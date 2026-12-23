@@ -1,4 +1,5 @@
 name: Release
+# modrinth_id: fLywLPig (https://modrinth.com/mod/better-ui-neoforge)
 
 on:
   push:
