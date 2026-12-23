@@ -1,0 +1,294 @@
+package com.senne.betterui;
+
+import com.mojang.logging.LogUtils;
+import io.netty.buffer.ByteBuf;
+import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.network.Connection;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentSerialization;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+import org.slf4j.Logger;
+
+public final class Network {
+    private static final Logger LOGGER = LogUtils.getLogger();
+    private static final String VERSION = "v1";
+    private static final int MAX_TAB_LENGTH = 32;
+    private static final int MAX_ACTION_LENGTH = 64;
+    private static final int MAX_ARG_LENGTH = 256;
+    // UTF-8 needs at most 3 bytes per char, which keeps a snapshot under the 1 MiB custom payload limit.
+    private static final int MAX_JSON_LENGTH = 262_144;
+    // Discord allows 4000 characters in a message and 20 different reactions on it.
+    private static final int MAX_CONTENT_LENGTH = 4_096;
+    private static final int MAX_REACTIONS = 20;
+    private static final int MAX_EMOJI_LENGTH = 64;
+    private static final int MAX_SENDER_LENGTH = 64;
+    // The longest chat message that a vanilla client can send.
+    private static final int MAX_CHAT_LENGTH = 256;
+    // Weak keys end each budget with its connection; only the server thread touches this map.
+    private static final Map<Connection, RateLimit> RATE_LIMITS = new WeakHashMap<>();
+
+    private Network() {}
+
+    public static void register(RegisterPayloadHandlersEvent event) {
+        event.registrar(VERSION).optional()
+                .playToClient(OpenUiPayload.TYPE, OpenUiPayload.STREAM_CODEC,
+                        (payload, context) -> ClientUi.open(Tab.parse(payload.tab())))
+                .playToClient(SnapshotPayload.TYPE, SnapshotPayload.STREAM_CODEC,
+                        (payload, context) -> ClientUi.snapshot(payload.json()))
+                .playToClient(DiscordEditPayload.TYPE, DiscordEditPayload.STREAM_CODEC,
+                        (payload, context) -> DiscordChat.edit(payload.messageId(), payload.content()))
+                .playToClient(DiscordReactionsPayload.TYPE, DiscordReactionsPayload.STREAM_CODEC,
+                        (payload, context) -> DiscordChat.reactions(payload.messageId(), payload.emoji(), payload.counts()))
+                .playToClient(TagLocalChatPayload.TYPE, TagLocalChatPayload.STREAM_CODEC,
+                        (payload, context) -> DiscordChat.tagLocal(payload.localMessageId(), payload.senderName(), payload.text()))
+                .playToClient(LinkChatMessagePayload.TYPE, LinkChatMessagePayload.STREAM_CODEC,
+                        (payload, context) -> DiscordChat.link(payload.localMessageId(), payload.discordMessageId()))
+                .playToServer(RequestSnapshotPayload.TYPE, RequestSnapshotPayload.STREAM_CODEC, Network::onRequest)
+                .playToServer(UiActionPayload.TYPE, UiActionPayload.STREAM_CODEC, Network::onAction);
+    }
+
+    /** Opens the UI for the player; false when their client cannot show it. Server thread only. */
+    public static boolean open(ServerPlayer player, Tab tab) {
+        if (!player.connection.hasChannel(OpenUiPayload.TYPE) || !player.connection.hasChannel(SnapshotPayload.TYPE)) {
+            return false;
+        }
+        PacketDistributor.sendToPlayer(player, new OpenUiPayload(tab.id()));
+        sendSnapshot(player);
+        return true;
+    }
+
+    /** Asks the server for a fresh snapshot; false when not connected or the server lacks this mod. Client only. */
+    public static boolean request(Tab tab) {
+        return Client.send(new RequestSnapshotPayload(tab.id()));
+    }
+
+    /** Runs an action on the server, which answers with a fresh snapshot. Client only. */
+    public static void action(String action, String arg) {
+        Client.send(new UiActionPayload(action, arg));
+    }
+
+    private static void onRequest(RequestSnapshotPayload payload, IPayloadContext context) {
+        ServerPlayer player = (ServerPlayer) context.player();
+        if (admit(player)) {
+            sendSnapshot(player);
+        }
+    }
+
+    private static void onAction(UiActionPayload payload, IPayloadContext context) {
+        ServerPlayer player = (ServerPlayer) context.player();
+        if (admit(player)) {
+            Actions.run(player, payload.action(), payload.arg());
+            sendSnapshot(player);
+        }
+    }
+
+    private static boolean admit(ServerPlayer player) {
+        return !player.hasDisconnected()
+                && RATE_LIMITS.computeIfAbsent(player.connection.getConnection(), connection -> new RateLimit()).tryAcquire();
+    }
+
+    private static void sendSnapshot(ServerPlayer player) {
+        if (!player.connection.hasChannel(SnapshotPayload.TYPE)) {
+            return;
+        }
+        String json = Bridge.snapshot(player).toString();
+        if (json.length() > MAX_JSON_LENGTH) {
+            LOGGER.error("Not sending a UI snapshot of {} characters, the limit is {}", json.length(), MAX_JSON_LENGTH);
+            return;
+        }
+        PacketDistributor.sendToPlayer(player, new SnapshotPayload(json));
+    }
+
+    private static <T extends CustomPacketPayload> CustomPacketPayload.Type<T> type(String path) {
+        return new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(BetterUi.MOD_ID, path));
+    }
+
+    public record OpenUiPayload(String tab) implements CustomPacketPayload {
+        public static final Type<OpenUiPayload> TYPE = Network.type("open_ui");
+        public static final StreamCodec<ByteBuf, OpenUiPayload> STREAM_CODEC =
+                ByteBufCodecs.stringUtf8(MAX_TAB_LENGTH).map(OpenUiPayload::new, OpenUiPayload::tab);
+
+        @Override
+        public Type<OpenUiPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record RequestSnapshotPayload(String tab) implements CustomPacketPayload {
+        public static final Type<RequestSnapshotPayload> TYPE = Network.type("request_snapshot");
+        public static final StreamCodec<ByteBuf, RequestSnapshotPayload> STREAM_CODEC =
+                ByteBufCodecs.stringUtf8(MAX_TAB_LENGTH).map(RequestSnapshotPayload::new, RequestSnapshotPayload::tab);
+
+        @Override
+        public Type<RequestSnapshotPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record SnapshotPayload(String json) implements CustomPacketPayload {
+        public static final Type<SnapshotPayload> TYPE = Network.type("snapshot");
+        public static final StreamCodec<ByteBuf, SnapshotPayload> STREAM_CODEC =
+                ByteBufCodecs.stringUtf8(MAX_JSON_LENGTH).map(SnapshotPayload::new, SnapshotPayload::json);
+
+        @Override
+        public Type<SnapshotPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record UiActionPayload(String action, String arg) implements CustomPacketPayload {
+        public static final Type<UiActionPayload> TYPE = Network.type("ui_action");
+        public static final StreamCodec<ByteBuf, UiActionPayload> STREAM_CODEC = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(MAX_ACTION_LENGTH), UiActionPayload::action,
+                ByteBufCodecs.stringUtf8(MAX_ARG_LENGTH), UiActionPayload::arg,
+                UiActionPayload::new);
+
+        @Override
+        public Type<UiActionPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** The new body of a Discord message that the client already shows. */
+    public record DiscordEditPayload(String messageId, Component content) implements CustomPacketPayload {
+        public static final Type<DiscordEditPayload> TYPE = Network.type("discord_edit");
+        public static final StreamCodec<RegistryFriendlyByteBuf, DiscordEditPayload> STREAM_CODEC = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(DiscordBridge.MAX_ID_LENGTH), DiscordEditPayload::messageId,
+                ComponentSerialization.STREAM_CODEC, DiscordEditPayload::content,
+                DiscordEditPayload::new);
+
+        public DiscordEditPayload {
+            DiscordBridge.requireId(messageId);
+            if (content.getString(MAX_CONTENT_LENGTH + 1).length() > MAX_CONTENT_LENGTH) {
+                throw new IllegalArgumentException("Discord message content exceeds " + MAX_CONTENT_LENGTH + " characters");
+            }
+        }
+
+        @Override
+        public Type<DiscordEditPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** All reactions on a Discord message, where each count belongs to the emoji at the same index. */
+    public record DiscordReactionsPayload(String messageId, List<String> emoji, List<Integer> counts)
+            implements CustomPacketPayload {
+        public static final Type<DiscordReactionsPayload> TYPE = Network.type("discord_reactions");
+        public static final StreamCodec<ByteBuf, DiscordReactionsPayload> STREAM_CODEC = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(DiscordBridge.MAX_ID_LENGTH), DiscordReactionsPayload::messageId,
+                ByteBufCodecs.stringUtf8(MAX_EMOJI_LENGTH).apply(ByteBufCodecs.list(MAX_REACTIONS)), DiscordReactionsPayload::emoji,
+                ByteBufCodecs.VAR_INT.apply(ByteBufCodecs.list(MAX_REACTIONS)), DiscordReactionsPayload::counts,
+                DiscordReactionsPayload::new);
+
+        public DiscordReactionsPayload {
+            DiscordBridge.requireId(messageId);
+            emoji = List.copyOf(emoji);
+            counts = List.copyOf(counts);
+            if (emoji.size() != counts.size() || emoji.size() > MAX_REACTIONS) {
+                throw new IllegalArgumentException(
+                        "Got " + emoji.size() + " Discord reactions with " + counts.size() + " counts, the limit is " + MAX_REACTIONS);
+            }
+            if (emoji.stream().anyMatch(name -> name.isBlank() || name.length() > MAX_EMOJI_LENGTH)) {
+                throw new IllegalArgumentException("A Discord reaction needs an emoji of 1 to " + MAX_EMOJI_LENGTH + " characters");
+            }
+            if (counts.stream().anyMatch(count -> count < 0)) {
+                throw new IllegalArgumentException("A Discord reaction cannot have a negative count");
+            }
+        }
+
+        @Override
+        public Type<DiscordReactionsPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** Names a player's chat line that the client already shows, so that it can be linked to its Discord message. */
+    public record TagLocalChatPayload(String localMessageId, String senderName, String text) implements CustomPacketPayload {
+        public static final Type<TagLocalChatPayload> TYPE = Network.type("tag_local_chat");
+        public static final StreamCodec<ByteBuf, TagLocalChatPayload> STREAM_CODEC = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(DiscordBridge.MAX_LOCAL_ID_LENGTH), TagLocalChatPayload::localMessageId,
+                ByteBufCodecs.stringUtf8(MAX_SENDER_LENGTH), TagLocalChatPayload::senderName,
+                ByteBufCodecs.stringUtf8(MAX_CHAT_LENGTH), TagLocalChatPayload::text,
+                TagLocalChatPayload::new);
+
+        public TagLocalChatPayload {
+            DiscordBridge.requireLocalId(localMessageId);
+            requireText("sender name", senderName, MAX_SENDER_LENGTH);
+            requireText("text", text, MAX_CHAT_LENGTH);
+        }
+
+        private static void requireText(String field, String value, int limit) {
+            if (value.isBlank() || value.length() > limit) {
+                throw new IllegalArgumentException(
+                        "A local chat " + field + " needs 1 to " + limit + " characters, got " + value.length());
+            }
+        }
+
+        @Override
+        public Type<TagLocalChatPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** Gives a chat line named by {@link TagLocalChatPayload} the id of its Discord message. */
+    public record LinkChatMessagePayload(String localMessageId, String discordMessageId) implements CustomPacketPayload {
+        public static final Type<LinkChatMessagePayload> TYPE = Network.type("link_chat_message");
+        public static final StreamCodec<ByteBuf, LinkChatMessagePayload> STREAM_CODEC = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(DiscordBridge.MAX_LOCAL_ID_LENGTH), LinkChatMessagePayload::localMessageId,
+                ByteBufCodecs.stringUtf8(DiscordBridge.MAX_ID_LENGTH), LinkChatMessagePayload::discordMessageId,
+                LinkChatMessagePayload::new);
+
+        public LinkChatMessagePayload {
+            DiscordBridge.requireLocalId(localMessageId);
+            DiscordBridge.requireId(discordMessageId);
+        }
+
+        @Override
+        public Type<LinkChatMessagePayload> type() {
+            return TYPE;
+        }
+    }
+
+    private static final class RateLimit {
+        private static final double BURST = 10;
+        private static final double PER_SECOND = 4;
+
+        private double tokens = BURST;
+        private long updatedAt = System.nanoTime();
+
+        boolean tryAcquire() {
+            long now = System.nanoTime();
+            tokens = Math.min(BURST, tokens + (now - updatedAt) / 1e9 * PER_SECOND);
+            updatedAt = now;
+            if (tokens < 1) {
+                return false;
+            }
+            tokens--;
+            return true;
+        }
+    }
+
+    // Keeps client classes out of Network itself, which a dedicated server loads.
+    private static final class Client {
+        static boolean send(CustomPacketPayload payload) {
+            ClientPacketListener connection = Minecraft.getInstance().getConnection();
+            if (connection == null || !connection.hasChannel(payload.type())) {
+                return false;
+            }
+            connection.send(payload);
+            return true;
+        }
+    }
+}

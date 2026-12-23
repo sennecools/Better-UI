@@ -1,0 +1,322 @@
+package com.senne.betterui;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.ToIntFunction;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.sounds.SoundEvents;
+import org.jetbrains.annotations.Nullable;
+
+record ModalShell(int x, int y, int width, int height) {
+    static final int NAV_HEIGHT = 30;
+    static final int BORDER = 0xFF2A303C;
+    static final int SURFACE = 0xFF11141A;
+    static final int DIM = 0x99000000;
+
+    private static final int MAX_WIDTH = 680;
+    private static final int MAX_HEIGHT = 400;
+    private static final int MARGINS_X = 96;
+    private static final int MARGINS_Y = 72;
+    private static final int SMALL_MARGINS_X = 56;
+    private static final int SMALL_MARGINS_Y = 40;
+    private static final int MIN_MARGINS = 8;
+    private static final int CONTENT_MARGIN = 10;
+    private static final int MIN_TAB_PADDING = 2;
+    private static final int MAX_TAB_PADDING = 8;
+    private static final int HOVER_INSET = 5;
+    private static final int GLYPH_HEIGHT = 8;
+    private static final int SEPARATOR_SPACE = 9;
+    private static final int DOT_SIZE = 5;
+    private static final int DOT_GAP = 3;
+    private static final int BUTTON_WIDTH = 18;
+    private static final String SETTINGS = "⚙";
+    private static final String CLOSE = "✕";
+    // The pills reserve room for these, so nothing moves when the values arrive or change.
+    private static final String COINS_SPACE = "$999,999.00";
+    private static final String LEVEL_SPACE = "Lv. 100";
+    private static final int PILL_PADDING = 4;
+    private static final int PILL_GAP = 3;
+    private static final int PILL_HEIGHT = 16;
+    private static final double MIN_SCALE_WITH_PILLS = 0.5;
+    private static final double HEALTHY_TPS = 18;
+    private static final double SLOW_TPS = 15;
+
+    // With both set, the menu serves servers without Better-UI, which cannot fill the hub page.
+    private record Target(String label, @Nullable Tab hub, @Nullable Actions.Menu menu) {
+        // Screens name the open view by its hub label, which can differ from the label shown here.
+        boolean isActive(String active) {
+            return label.equals(active) || hub != null && hub.label().equals(active);
+        }
+    }
+
+    private static final List<Target> TARGETS = List.of(
+            new Target("Home", Tab.OVERVIEW, null),
+            new Target("Today", Tab.TODAY, Actions.Menu.TODAY),
+            new Target("Wardrobe", null, Actions.Menu.WARDROBE),
+            new Target("Shop", null, Actions.Menu.SHOP),
+            new Target("RTP", null, Actions.Menu.RTP_PICKER),
+            new Target("Events", Tab.EVENTS, null),
+            new Target("Limits", Tab.LIMITS, Actions.Menu.BLOCK_LIMITS),
+            new Target("LagWatch", Tab.LAGWATCH, null));
+    private static final int SEPARATOR_BEFORE = 6;
+    private static final Target COINS = new Target("Coins", null, Actions.Menu.ECONOMY_HUB);
+    private static final Target LEVEL = new Target("Level", Tab.PROGRESS, null);
+
+    // One tab per target in order; both pills are missing when the bar is too narrow to read them.
+    record Nav(List<HubLayout.Rect> tabs, int separatorX, @Nullable HubLayout.Rect coins, @Nullable HubLayout.Rect level,
+               HubLayout.Rect settings, HubLayout.Rect close, float scale) {
+    }
+
+    static ModalShell of(int screenWidth, int screenHeight) {
+        int width = Math.min(MAX_WIDTH, screenWidth - margins(screenWidth, 320, SMALL_MARGINS_X, 480, MARGINS_X));
+        int height = Math.min(MAX_HEIGHT, screenHeight - margins(screenHeight, 240, SMALL_MARGINS_Y, 360, MARGINS_Y));
+        return new ModalShell((screenWidth - width) / 2, (screenHeight - height) / 2, width, height);
+    }
+
+    // Continuous on both sides of the smallest window Minecraft supports, so resizing never makes the modal jump.
+    private static int margins(int size, int small, int smallMargins, int large, int fullMargins) {
+        if (size < small) {
+            return Math.max(MIN_MARGINS, smallMargins - (small - size) / 2);
+        }
+        return Math.min(fullMargins, smallMargins + (size - small) * (fullMargins - smallMargins) / (large - small));
+    }
+
+    static List<String> labels() {
+        return TARGETS.stream().map(Target::label).toList();
+    }
+
+    HubLayout.Rect content() {
+        int top = NAV_HEIGHT + CONTENT_MARGIN;
+        return new HubLayout.Rect(x + CONTENT_MARGIN, y + top, width - 2 * CONTENT_MARGIN, height - top - CONTENT_MARGIN);
+    }
+
+    Nav nav(ToIntFunction<String> measure) {
+        int available = width - 2;
+        int coinsWidth = measure.applyAsInt(COINS_SPACE) + 2 * PILL_PADDING;
+        int levelWidth = measure.applyAsInt(LEVEL_SPACE) + 2 * PILL_PADDING;
+        int pills = coinsWidth + levelWidth + 3 * PILL_GAP;
+        int fixed = TARGETS.stream().mapToInt(target -> tabContent(target, measure)).sum() + SEPARATOR_SPACE + 2 * BUTTON_WIDTH;
+        boolean showPills = available >= MIN_SCALE_WITH_PILLS * (fixed + 2 * MIN_TAB_PADDING * TARGETS.size() + pills);
+        if (showPills) {
+            fixed += pills;
+        }
+        int padding = Math.clamp((available - fixed) / (2 * TARGETS.size()), MIN_TAB_PADDING, MAX_TAB_PADDING);
+        double scale = Math.min(1, (double) available / (fixed + 2 * padding * TARGETS.size()));
+
+        List<HubLayout.Rect> tabs = new ArrayList<>();
+        int offset = 0;
+        int separatorX = 0;
+        for (Target target : TARGETS) {
+            if (tabs.size() == SEPARATOR_BEFORE) {
+                separatorX = x + 1 + (int) ((offset + SEPARATOR_SPACE / 2) * scale);
+                offset += SEPARATOR_SPACE;
+            }
+            int left = (int) (offset * scale);
+            offset += tabContent(target, measure) + 2 * padding;
+            tabs.add(new HubLayout.Rect(x + 1 + left, y + 1, (int) (offset * scale) - left, NAV_HEIGHT - 2));
+        }
+
+        int levelStart = 2 * BUTTON_WIDTH + PILL_GAP;
+        int coinsStart = levelStart + levelWidth + PILL_GAP;
+        int pillHeight = (int) Math.round(PILL_HEIGHT * scale);
+        return new Nav(List.copyOf(tabs), separatorX,
+                showPills ? fromRight(coinsStart, coinsWidth, pillHeight, scale) : null,
+                showPills ? fromRight(levelStart, levelWidth, pillHeight, scale) : null,
+                fromRight(BUTTON_WIDTH, BUTTON_WIDTH, NAV_HEIGHT - 2, scale),
+                fromRight(0, BUTTON_WIDTH, NAV_HEIGHT - 2, scale), (float) scale);
+    }
+
+    private static int tabContent(Target target, ToIntFunction<String> measure) {
+        return measure.applyAsInt(target.label()) + (showsHealth(target) ? DOT_GAP + DOT_SIZE : 0);
+    }
+
+    private static boolean showsHealth(Target target) {
+        return target.hub() == Tab.LAGWATCH;
+    }
+
+    // Start and width are unscaled; the height is final and centered in the bar.
+    private HubLayout.Rect fromRight(int start, int areaWidth, int areaHeight, double scale) {
+        int near = (int) (start * scale);
+        int far = (int) ((start + areaWidth) * scale);
+        return new HubLayout.Rect(x + width - 1 - far, y + (NAV_HEIGHT - areaHeight) / 2, far - near, areaHeight);
+    }
+
+    HubLayout.Rect hubArea(Tab tab, ToIntFunction<String> measure) {
+        for (int i = 0; i < TARGETS.size(); i++) {
+            if (TARGETS.get(i).hub() == tab) {
+                return nav(measure).tabs().get(i);
+            }
+        }
+        throw new IllegalArgumentException("The shell does not link " + tab);
+    }
+
+    HubLayout.Rect settingsArea(ToIntFunction<String> measure) {
+        return nav(measure).settings();
+    }
+
+    HubLayout.Rect closeArea(ToIntFunction<String> measure) {
+        return nav(measure).close();
+    }
+
+    void draw(GuiGraphics g, Font original, String active, int mouseX, int mouseY) {
+        Font font = UiFonts.select(original);
+        g.fill(0, 0, g.guiWidth(), g.guiHeight(), DIM);
+        drawPanel(g);
+
+        Nav nav = nav(font::width);
+        HeaderStats stats = ClientUi.header();
+        Target hovered = targetAt(nav, stats, mouseX, mouseY);
+        for (int i = 0; i < TARGETS.size(); i++) {
+            Target target = TARGETS.get(i);
+            drawTab(g, font, target, nav.tabs().get(i), nav.scale(), target.isActive(active), target == hovered, stats.tps());
+        }
+        int middle = y + NAV_HEIGHT / 2;
+        g.fill(nav.separatorX(), middle - HOVER_INSET, nav.separatorX() + 1, middle + HOVER_INSET, UiPalette.BORDER);
+        if (showsPill(nav.coins(), stats.coins())) {
+            drawPill(g, font, stats.coins(), nav.coins(), nav.scale(), UiPalette.GOLD, hovered == COINS && available(COINS));
+        }
+        if (showsPill(nav.level(), stats.level())) {
+            drawPill(g, font, stats.level(), nav.level(), nav.scale(), UiPalette.VIOLET, hovered == LEVEL && available(LEVEL));
+        }
+        drawButton(g, font, SETTINGS, nav.settings(), nav.scale(), UiPalette.TEXT, mouseX, mouseY);
+        drawButton(g, font, CLOSE, nav.close(), nav.scale(), UiPalette.RED, mouseX, mouseY);
+    }
+
+    private void drawPanel(GuiGraphics g) {
+        int right = x + width - 1;
+        g.fillGradient(x, y, x + width, y + height, UiPalette.PANEL_TOP, UiPalette.PANEL_BOTTOM);
+        g.renderOutline(x, y, width, height, UiPalette.BORDER);
+        g.fill(x + 1, y + 1, right, y + 2, UiPalette.RAISED);
+        g.fill(x + 1, y + NAV_HEIGHT - 2, right, y + NAV_HEIGHT - 1, UiPalette.BACKDROP);
+        g.fill(x + 1, y + NAV_HEIGHT - 1, right, y + NAV_HEIGHT, UiPalette.BORDER);
+    }
+
+    private static void drawTab(GuiGraphics g, Font font, Target target, HubLayout.Rect area, float scale,
+                                boolean current, boolean pointed, @Nullable Double tps) {
+        boolean enabled = available(target);
+        boolean hovered = enabled && pointed;
+        if (hovered) {
+            g.fill(area.x(), area.y() + HOVER_INSET, area.right(), area.bottom() - HOVER_INSET, UiPalette.HOVER);
+        }
+        if (current) {
+            g.fill(area.x(), area.bottom() - 1, area.right(), area.bottom() + 1, UiPalette.CYAN);
+        }
+        int color = current ? UiPalette.CYAN : !enabled ? UiPalette.DISABLED : hovered ? UiPalette.TEXT : UiPalette.MUTED;
+        int dotSpace = showsHealth(target) ? Math.round((DOT_GAP + DOT_SIZE) * scale) : 0;
+        HubLayout.Rect label = new HubLayout.Rect(area.x(), area.y(), area.width() - dotSpace, area.height());
+        drawText(g, font, target.label(), label, scale, color);
+        if (dotSpace > 0) {
+            int size = Math.max(3, Math.round(DOT_SIZE * scale));
+            int left = Math.round(label.x() + (label.width() + font.width(target.label()) * scale) / 2 + DOT_GAP * scale);
+            int top = area.y() + (area.height() - size) / 2;
+            g.fill(left + 1, top, left + size - 1, top + size, healthColor(tps));
+            g.fill(left, top + 1, left + size, top + size - 1, healthColor(tps));
+        }
+    }
+
+    static int healthColor(@Nullable Double tps) {
+        if (tps == null) {
+            return UiPalette.MUTED;
+        }
+        return tps >= HEALTHY_TPS ? UiPalette.GREEN : tps >= SLOW_TPS ? UiPalette.ORANGE : UiPalette.RED;
+    }
+
+    private static void drawPill(GuiGraphics g, Font font, String value, HubLayout.Rect area, float scale, int color, boolean hovered) {
+        UiPalette.tile(g, area.x(), area.y(), area.width(), area.height(), hovered);
+        float room = area.width() - 2 * PILL_PADDING * scale;
+        drawText(g, font, value, area, Math.min(scale, room / font.width(value)), color);
+    }
+
+    private static void drawButton(GuiGraphics g, Font font, String icon, HubLayout.Rect area, float scale,
+                                   int hoverColor, int mouseX, int mouseY) {
+        boolean hovered = area.contains(mouseX, mouseY);
+        if (hovered) {
+            g.fill(area.x(), area.y() + HOVER_INSET, area.right(), area.bottom() - HOVER_INSET, UiPalette.HOVER);
+        }
+        drawText(g, font, icon, area, scale, hovered ? hoverColor : UiPalette.MUTED);
+    }
+
+    // Starts on a whole pixel, so unscaled text stays crisp.
+    private static void drawText(GuiGraphics g, Font font, String text, HubLayout.Rect area, float scale, int color) {
+        g.pose().pushPose();
+        g.pose().translate(Math.round(area.x() + (area.width() - font.width(text) * scale) / 2),
+                Math.round(area.y() + (area.height() - GLYPH_HEIGHT * scale) / 2), 0);
+        g.pose().scale(scale, scale, 1);
+        g.drawString(font, text, 0, 0, color, false);
+        g.pose().popPose();
+    }
+
+    private static boolean showsPill(@Nullable HubLayout.Rect area, String value) {
+        return area != null && !value.isEmpty();
+    }
+
+    @Nullable
+    private static Target targetAt(Nav nav, HeaderStats stats, double x, double y) {
+        for (int i = 0; i < TARGETS.size(); i++) {
+            if (nav.tabs().get(i).contains(x, y)) {
+                return TARGETS.get(i);
+            }
+        }
+        if (showsPill(nav.coins(), stats.coins()) && nav.coins().contains(x, y)) {
+            return COINS;
+        }
+        return showsPill(nav.level(), stats.level()) && nav.level().contains(x, y) ? LEVEL : null;
+    }
+
+    boolean click(double x, double y, Runnable close, Runnable settings) {
+        Minecraft minecraft = Minecraft.getInstance();
+        Nav nav = nav(UiFonts.select(minecraft.font)::width);
+        if (nav.close().contains(x, y)) {
+            playClick(minecraft);
+            close.run();
+            ClientUi.forgetCursor();
+            return true;
+        }
+        if (nav.settings().contains(x, y)) {
+            playClick(minecraft);
+            settings.run();
+            return true;
+        }
+        Target target = targetAt(nav, ClientUi.header(), x, y);
+        if (target == null) {
+            return false;
+        }
+        if (available(target)) {
+            playClick(minecraft);
+            open(minecraft, target);
+        }
+        return true;
+    }
+
+    private static void playClick(Minecraft minecraft) {
+        minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+    }
+
+    private static void open(Minecraft minecraft, Target target) {
+        if (!opensHub(minecraft.getConnection(), target)) {
+            ClientUi.openMenu(target.menu().command());
+        } else if (minecraft.screen instanceof BetterUiScreen hub) {
+            // The open hub already holds the snapshot every tab shares.
+            hub.select(target.hub());
+        } else if (Network.request(target.hub())) {
+            ClientUi.open(target.hub());
+        }
+    }
+
+    private static boolean available(Target target) {
+        ClientPacketListener connection = Minecraft.getInstance().getConnection();
+        if (connection == null) {
+            return false;
+        }
+        return opensHub(connection, target)
+                || target.menu() != null && HubContent.canOpen(connection.getCommands().getRoot(), target.menu());
+    }
+
+    private static boolean opensHub(ClientPacketListener connection, Target target) {
+        return target.hub() != null && connection.hasChannel(Network.RequestSnapshotPayload.TYPE);
+    }
+}

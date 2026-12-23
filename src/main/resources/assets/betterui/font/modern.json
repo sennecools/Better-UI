@@ -1,0 +1,15 @@
+{
+    "providers": [
+        {
+            "type": "ttf",
+            "file": "betterui:noto_sans_medium.ttf",
+            "size": 9.0,
+            "oversample": 4.0,
+            "shift": [0.0, -0.25]
+        },
+        {
+            "type": "reference",
+            "id": "minecraft:default"
+        }
+    ]
+}

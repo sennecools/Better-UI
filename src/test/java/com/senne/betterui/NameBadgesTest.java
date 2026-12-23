@@ -1,0 +1,699 @@
+package com.senne.betterui;
+
+import com.mojang.blaze3d.font.GlyphInfo;
+import com.mojang.blaze3d.font.SheetGlyphInfo;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.function.ToDoubleFunction;
+import java.util.stream.Collectors;
+import net.minecraft.ChatFormatting;
+import net.minecraft.SharedConstants;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.font.FontSet;
+import net.minecraft.client.gui.font.GlyphRenderTypes;
+import net.minecraft.client.gui.font.glyphs.BakedGlyph;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.resources.language.ClientLanguage;
+import net.minecraft.locale.Language;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.world.scores.criteria.ObjectiveCriteria;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import sun.misc.Unsafe;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class NameBadgesTest {
+    private static final int CHAR = 6;
+    private static final float UNEVEN = 4.5F;
+    private static final String HALF_PIXEL = "|";
+    private static final int GAP = 2;
+    private static final int LIGHT = 0x00A00050;
+    private static final ChatConfig.Values BADGES = legacy(true);
+    private static final ChatConfig.Values NO_BADGES = legacy(false);
+    private static final Style PLAYER = Style.EMPTY.withColor(ChatFormatting.AQUA)
+            .withInsertion("Ally")
+            .withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "/tell Ally "))
+            .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("Ally")));
+    private static final Style PLAYTIME = Style.EMPTY.withColor(0x123456).withItalic(true);
+    private static Font font;
+    private static Unsafe allocator;
+    private static Object originalConfig;
+    private static Language originalLanguage;
+    private static Language clientLanguage;
+
+    @BeforeAll
+    static void prepareClient() throws Exception {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        originalConfig = field(ChatConfig.class, "values").get(null);
+        originalLanguage = Language.getInstance();
+        clientLanguage = ClientLanguage.loadFrom(ResourceManager.Empty.INSTANCE, List.of(), false);
+        allocator = (Unsafe) field(Unsafe.class, "theUnsafe").get(null);
+        font = font(CHAR);
+    }
+
+    @BeforeEach
+    void enableBadges() throws Exception {
+        useConfig(BADGES);
+        Language.inject(clientLanguage);
+    }
+
+    @AfterAll
+    static void restoreClient() throws Exception {
+        field(ChatConfig.class, "values").set(null, originalConfig);
+        Language.inject(originalLanguage);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "Ally", "Owner Ally", "Ally [", "[Owner Ally", "Owner] Ally", "[] Ally", "[12h] Ally", "[random] Ally",
+            "Champion Ally", "Ally  240h"})
+    void nameWithoutRankIsLeftToVanilla(String name) throws Exception {
+        assertVanilla(Component.literal(name));
+        assertVanilla(Component.literal(name).withStyle(ChatFormatting.BOLD));
+    }
+
+    @Test
+    void disabledBadgesAreLeftToVanilla() throws Exception {
+        Component name = Component.literal("[Owner] Ally");
+        int width = badgeWidth(name) + GAP + 4 * CHAR;
+        assertEquals(width, NameBadges.width(font, name));
+        useConfig(NO_BADGES);
+        assertVanilla(name);
+        useConfig(BADGES);
+        assertEquals(width, NameBadges.width(font, name));
+    }
+
+    @Test
+    void badgesTakeThePlaceOfTheirLabels() throws Exception {
+        assertLayout("[Owner]", "<OWNER>");
+        assertLayout("[Owner] Ally 12h", "<OWNER>", "+2", "Ally 12h");
+        assertLayout("Ally [Owner] 12h", "Ally ", "<OWNER>", "+2", "12h");
+        assertLayout("Ally [Owner]", "Ally ", "<OWNER>");
+        assertLayout("[x] [VIP] Ally", "[x] ", "<VIP>", "+2", "Ally");
+        assertLayout("[All The Mods 10] Ally", "<ATM10>", "+2", "Ally");
+        assertLayout("\uD83D\uDE00[VIP]\uD83D\uDE00", "\uD83D\uDE00", "<VIP>", "+2", "\uD83D\uDE00");
+    }
+
+    @Test
+    void everyBadgeHasTwoPixelsBehindIt() throws Exception {
+        assertLayout("[VIP] [Mod] Ally", "<VIP>", "+2", "<MOD>", "+2", "Ally");
+        assertLayout("[VIP]   [Mod]  Ally Cat", "<VIP>", "+2", "<MOD>", "+2", "Ally Cat");
+        assertLayout("[ATM10] [Discord] [Mons] Ally", "<ATM10>", "+2", "<DISCORD>", "+2", "<MONS>", "+2", "Ally");
+        assertLayout("\u00A7c[VIP]\u00A7r \u00A77 [Mod] \u00A7fAlly", "<VIP>", "+2", "<MOD>", "+2", "Ally");
+        assertLayout("[VIP][Mod] Ally", "<VIP>", "+2", "<MOD>", "+2", "Ally");
+        assertLayout("[VIP]Ally", "<VIP>", "+2", "Ally");
+        assertLayout("[VIP][Mod]Ally", "<VIP>", "+2", "<MOD>", "+2", "Ally");
+        assertLayout("\u00A7c[VIP]\u00A79[Mod]\u00A7f Ally", "<VIP>", "+2", "<MOD>", "+2", "Ally");
+        assertLayout("Ally[VIP]", "Ally", "<VIP>");
+        assertLayout("[VIP]  ", "<VIP>");
+    }
+
+    @Test
+    void titleIsABadgeInANameWithoutBrackets() throws Exception {
+        assertLayout(title("").append("Ally"), "<CHAMPION>", "+2", "Ally");
+        assertLayout(title("\u265B ").append("Ally"), "<CHAMPION>", "+2", "Ally");
+        assertLayout(title("").append("[Insanium] Ally"), "<CHAMPION>", "+2", "<INSANIUM>", "+2", "Ally");
+    }
+
+    private static MutableComponent title(String crown) {
+        return Component.empty()
+                .append(Component.literal(crown + "Cham").withColor(0xFFAA00))
+                .append(Component.literal("pion").withColor(0xFFFF55))
+                .append(" ");
+    }
+
+    @Test
+    void labelSplitOverStyledLettersIsOneBadge() throws Exception {
+        Component name = Component.literal("[").append(Component.literal("O").withColor(0xFF0000)).append("wne")
+                .append(Component.literal("r").withColor(0x0000FF)).append("] Ally");
+        assertLayout(name, "<OWNER>", "+2", "Ally");
+    }
+
+    @Test
+    void boldTextIsWiderButBoldBadgeIsNot() {
+        Component name = Component.literal("[Owner] Ally").withStyle(ChatFormatting.BOLD);
+        assertEquals(badgeWidth(name) + GAP + 4 * (CHAR + 1), NameBadges.width(font, name));
+    }
+
+    @Test
+    void textAroundTheBadgeKeepsItsStyle() throws Exception {
+        Component name = Component.empty().withStyle(ChatFormatting.GREEN)
+                .append("<")
+                .append(Component.literal("[Owner]").withStyle(ChatFormatting.RED))
+                .append(" ")
+                .append(Component.literal("Ally").withStyle(PLAYER))
+                .append(Component.literal(" 12h").withStyle(PLAYTIME));
+        List<Map.Entry<String, Style>> vanilla = cells(name.getVisualOrderText());
+        List<Drawn> texts = draw(font, name).texts;
+        assertEquals(2, texts.size());
+        assertEquals(vanilla.subList(0, 1), cells(texts.get(0).text));
+        assertEquals(vanilla.subList(9, vanilla.size()), cells(texts.get(1).text));
+        assertTrue(cells(texts.get(1).text).contains(Map.entry("2", PLAYTIME)));
+    }
+
+    @Test
+    void legacyColorsRunOnBehindTheBadge() throws Exception {
+        List<Drawn> texts = draw(font, Component.literal("\u00A7c[Owner] Ally \u00A77[VIP] 12h")).texts;
+        assertEquals(2, texts.size());
+        assertEquals(cells(Component.literal("\u00A7cAlly ").getVisualOrderText()), cells(texts.get(0).text));
+        assertEquals(cells(Component.literal("\u00A7712h").getVisualOrderText()), cells(texts.get(1).text));
+    }
+
+    @Test
+    void insertionFromTheServerIsNeverTakenForABadge() throws Exception {
+        Component name = Component.literal("[Owner] ")
+                .append(Component.literal("Ally").withStyle(Style.EMPTY.withInsertion("betterui:badge0")));
+        assertLayout(name, "<OWNER>", "+2", "Ally");
+    }
+
+    @Test
+    void everyPieceStartsOnAWholePixel() throws Exception {
+        Component name = Component.literal("A[VIP] B");
+        Font uneven = font(UNEVEN);
+        int badgeEnd = 5 + badgeWidth(name);
+        assertEquals(List.of("100 A", "badge 105.." + (100 + badgeEnd), 100 + badgeEnd + GAP + " B"), draw(uneven, name).events);
+        assertEquals(badgeEnd + GAP + 5, NameBadges.width(uneven, name));
+    }
+
+    @Test
+    void badgeFollowsTheTextDirection() throws Exception {
+        assertLayout("[Owner] \u05D0\u05D1\u05D2", "<OWNER>", "+2", "\u05D2\u05D1\u05D0");
+        assertLayout("\u05D0\u05D1\u05D2 [Owner]", "<OWNER>", "+2", "\u05D2\u05D1\u05D0");
+    }
+
+    @Test
+    void sameNameIsLaidOutAgainForAnotherFontOrLanguage() throws Exception {
+        Component name = Component.literal("\u05D0\u05D1 [Owner]");
+        assertEquals(badgeWidth(name) + GAP + 2 * CHAR, NameBadges.width(font, name));
+        assertEquals(badgeWidth(name) + GAP + 2 * UNEVEN, NameBadges.width(font(UNEVEN), name));
+        assertLayout(name, "<OWNER>", "+2", "\u05D1\u05D0");
+        Language.inject(originalLanguage);
+        assertLayout(name, "\u05D0\u05D1 ", "<OWNER>");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"-1, -1", "-1862270977, -1862270977", "0xFFFFFF, -1"})
+    void tabTextHasAShadowAndTheBadgeFadesWithIt(int color, int visible) throws Exception {
+        Canvas canvas = canvas();
+        assertTrue(NameBadges.draw(canvas, font, Component.literal("[Owner] Ally"), 100, 20, color));
+        Drawn text = canvas.texts.getFirst();
+        assertEquals(visible, text.color);
+        assertTrue(text.shadow);
+        assertEquals(20, text.y);
+        assertFalse(canvas.badge.isEmpty());
+        int alpha = visible >>> 24;
+        assertTrue(canvas.badge.stream().anyMatch(vertex -> (vertex.color & 0xFFFFFF) == 0));
+        assertTrue(canvas.badge.stream().allMatch(vertex ->
+                vertex.color >>> 24 == ((vertex.color & 0xFFFFFF) == 0 ? alpha * 0xDD / 255 : alpha)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"[Owner]", "[Mod]", "[Prudentium]", "[Mons]"})
+    void badgeIsAsHighAsTheTabRow(String name) throws Exception {
+        List<Vertex> badge = draw(font, Component.literal(name)).badge;
+        assertEquals(20, min(badge, vertex -> vertex.y));
+        assertEquals(28, max(badge, vertex -> vertex.y));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Font.DisplayMode.class, names = {"NORMAL", "SEE_THROUGH"})
+    void nameTagLabelIsCentredInItsPill(Font.DisplayMode mode) {
+        Buffers drawn = new Buffers();
+        assertTrue(NameBadges.drawInWorld(font, Component.literal("[Owner]"), 0, 0, -1, new Matrix4f(), drawn, mode, 0, LIGHT));
+        RenderType background = drawn.vertices.getFirst().type;
+        List<Vertex> pill = drawn.vertices.stream().filter(vertex -> vertex.type == background).toList();
+        List<Vertex> label = drawn.vertices.stream().filter(vertex -> vertex.type != background).toList();
+        List<Vertex> ink = label.stream().filter(vertex -> vertex.color == -1).toList();
+        assertEquals(0, min(pill, vertex -> vertex.y));
+        assertEquals(8, max(pill, vertex -> vertex.y));
+        assertEquals(min(ink, vertex -> vertex.x), max(pill, vertex -> vertex.x) - max(ink, vertex -> vertex.x));
+        assertTrue(min(label, vertex -> vertex.x) > 0 && max(label, vertex -> vertex.x) < max(pill, vertex -> vertex.x));
+        assertTrue(min(label, vertex -> vertex.y) > 0 && max(label, vertex -> vertex.y) < 8);
+    }
+
+    // The passes of a name tag: through walls, in plain sight, and the only one of a sneaking player.
+    @ParameterizedTest
+    @CsvSource({"SEE_THROUGH, 0x20FFFFFF, 0x3F000000", "NORMAL, -1, 0", "NORMAL, 0x20FFFFFF, 0x3F000000"})
+    void nameTagHasOneVanillaBackgroundBehindAllPieces(Font.DisplayMode mode, int color, int background) {
+        assertNameTag(font, CHAR, "Ally", mode, color, background);
+        assertNameTag(font(UNEVEN), UNEVEN, "Ally", mode, color, background);
+    }
+
+    @Test
+    void playtimeInANameTagStaysBehindTheName() {
+        assertNameTag(font, CHAR, "Ally  240h", Font.DisplayMode.NORMAL, -1, 0x3F000000);
+    }
+
+    private static void assertNameTag(Font font, float advance, String text, Font.DisplayMode mode, int color, int background) {
+        Component name = Component.literal("[Owner] " + text);
+        Matrix4f pose = new Matrix4f().translate(3, 5, -7).rotateY(0.5F).scale(0.025F, -0.025F, 0.025F);
+        float x = -NameBadges.width(font, name) / 2;
+        float y = -10;
+        Buffers drawn = new Buffers();
+        assertTrue(NameBadges.drawInWorld(font, name, x, y, color, pose, drawn, mode, background, LIGHT));
+
+        Buffers expected = new Buffers();
+        RankBadges.Badge badge = badges(name).getFirst();
+        BadgeRenderer.drawInWorld(font, badge, x, y, color, pose, expected, mode, LIGHT);
+        int textX = badgeWidth(name) + GAP;
+        float width = textX + text.length() * advance;
+        font.drawInBatch(Component.literal(text), x + textX, y, color, false, pose, expected, mode, 0, LIGHT);
+        if (background != 0) {
+            Buffers plain = new Buffers();
+            Component sameWidth = Component.literal(HALF_PIXEL.repeat((int) (width * 2)));
+            font.drawInBatch(sameWidth, x, y, color, false, pose, plain, mode, background, LIGHT);
+            expected.vertices.addAll(plain.vertices.subList(plain.vertices.size() - 4, plain.vertices.size()));
+        }
+        assertVertices(expected.vertices, drawn.vertices);
+    }
+
+    @Test
+    void playtimeIsTakenOffTheLineWithItsStyle() {
+        Component line = Component.empty().withStyle(ChatFormatting.GREEN)
+                .append("[Owner] ")
+                .append(Component.literal("Ally").withStyle(PLAYER))
+                .append(Component.literal("  24").withStyle(PLAYTIME))
+                .append(Component.literal("0h").withStyle(ChatFormatting.BOLD));
+        assertSplit(line, "[Owner] Ally", "  ", "240h");
+    }
+
+    @Test
+    void playtimeKeepsTheLegacyColorInFrontOfIt() {
+        Component line = Component.literal("\u00A7c[Owner] Ally \u00A77 240h\u00A7r ").withStyle(ChatFormatting.ITALIC);
+        TabPlaytime playtime = assertSplit(line, "\u00A7c[Owner] Ally", "  ", "240h");
+        Component gray = Component.literal("\u00A77240h").withStyle(ChatFormatting.ITALIC);
+        assertEquals(cells(gray.getVisualOrderText()), cells(playtime.hours().getVisualOrderText()));
+    }
+
+    @Test
+    void anyNameCanHaveAPlaytime() {
+        assertSplit(Component.literal("Ally 0h"), "Ally", " ", "0h");
+        assertSplit(Component.literal("Ally Cat7  2048h"), "Ally Cat7", "  ", "2048h");
+        assertSplit(Component.literal("\uD83D\uDE00  7h"), "\uD83D\uDE00", "  ", "7h");
+        assertSplit(Component.literal("[Owner]  7h"), "[Owner]", "  ", "7h");
+    }
+
+    private static TabPlaytime assertSplit(Component line, String name, String space, String hours) {
+        TabPlaytime playtime = TabPlaytime.of(line);
+        assertEquals(name, playtime.name().getString());
+        assertEquals(space, playtime.space().getString());
+        assertEquals(hours, playtime.hours().getString());
+        List<Map.Entry<String, Style>> parts = new ArrayList<>();
+        for (Component part : List.of(playtime.name(), playtime.space(), playtime.hours())) {
+            parts.addAll(cells(part.getVisualOrderText()));
+        }
+        assertEquals(cells(line.getVisualOrderText()).subList(0, parts.size()), parts);
+        return playtime;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "Ally", "240h", "  240h", "Ally240h", "Ally  12m", "Ally  240", "Ally  240H", "Ally  1d 2h", "Ally  1d  2h",
+            "Ally  1,240h", "Ally  (240h)", "Ally  240h AFK", "240h Ally", "[Owner] Ally"})
+    void lineWithoutHoursStaysWhole(String text) {
+        Component line = Component.literal(text);
+        assertNull(TabPlaytime.of(line));
+        assertEquals(NameBadges.width(font, line), new TabPlaytime.Columns(null).add(font, line));
+    }
+
+    @Test
+    void playtimeDoesNotChangeTheColumnWidth() throws Exception {
+        for (String text : List.of("Ally  240h", "[Owner] Ally  2048h", "[VIP] [Mod] Ally Cat 0h")) {
+            Component line = Component.literal(text);
+            assertEquals(NameBadges.width(font, line), new TabPlaytime.Columns(null).add(font, line), text);
+            assertEquals(NameBadges.width(font, line), new TabPlaytime.Columns(ObjectiveCriteria.RenderType.INTEGER).add(font, line), text);
+        }
+        useConfig(NO_BADGES);
+        Component line = Component.literal("[Owner] Ally  240h");
+        assertEquals(font.width(line), new TabPlaytime.Columns(null).add(font, line));
+    }
+
+    @Test
+    void onlyAListWithScoresMakesRoomForTheWidestPlaytimeBehindTheWidestName() {
+        List<String> lines = List.of("Ally  2048h", "Ally Cat  7h", "Ally Cat Dog");
+        assertEquals(12 * CHAR, width(new TabPlaytime.Columns(null), lines));
+        assertEquals(12 * CHAR + 4 + 5 * CHAR, width(new TabPlaytime.Columns(ObjectiveCriteria.RenderType.INTEGER), lines));
+        assertEquals(12 * CHAR, width(new TabPlaytime.Columns(ObjectiveCriteria.RenderType.INTEGER), List.of("Ally", "Ally Cat Dog")));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"INTEGER, 24", "INTEGER, 60", "HEARTS, 90"})
+    void scoresLineUpInFrontOfTheWidestPlaytime(ObjectiveCriteria.RenderType type, int score) {
+        List<String> lines = List.of("Ally  2048h", "[Owner] Ally Cat  7h", "Ally", "[Owner] [VIP] Ally Dog");
+        TabPlaytime.Columns columns = new TabPlaytime.Columns(type);
+        int right = 100 + width(columns, lines) + score + 13;
+        columns.setScoreWidth(score);
+        for (String text : lines) {
+            TabPlaytime.Row row = row(columns, text, right);
+            assertEquals(right - 11 - 3 - 5 * CHAR - 3, row.scoreEnd(), text);
+            assertEquals(row.scoreEnd() - score, row.scoreX(), text);
+            assertTrue(nameEnd(text) <= row.nameEnd() && row.nameEnd() <= row.scoreX(), text);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 20, 200})
+    void playtimeEndsThreePixelsInFrontOfThePingBars(int squeezed) {
+        List<String> lines = List.of("Ally  240h", "[Owner] Ally  2048h", "Ally 0h");
+        TabPlaytime.Columns columns = new TabPlaytime.Columns(null);
+        int right = 100 + width(columns, lines) + 13 - squeezed;
+        for (String text : lines) {
+            TabPlaytime.Row row = row(columns, text, right);
+            assertEquals(right - 11 - 3, row.hoursX() + font.width(TabPlaytime.of(Component.literal(text)).hours()), text);
+            assertEquals(row.hoursX() - 3, row.nameEnd(), text);
+            assertTrue(squeezed > 0 || nameEnd(text) <= row.nameEnd(), text);
+        }
+    }
+
+    @Test
+    void squeezedNameEndsInFrontOfTheScore() {
+        TabPlaytime.Columns columns = new TabPlaytime.Columns(ObjectiveCriteria.RenderType.INTEGER);
+        width(columns, List.of("[Owner] Ally  240h", "Ally"));
+        columns.setScoreWidth(18);
+        assertEquals(new TabPlaytime.Row(141, 200 - 14 - 24, 141, 159), row(columns, "Ally  240h", 200));
+        assertEquals(new TabPlaytime.Row(141, 200 - 14, 141, 159), row(columns, "Ally", 200));
+    }
+
+    @Test
+    void squeezedHeartsLeaveHalfOfTheSpaceToTheName() {
+        TabPlaytime.Columns columns = new TabPlaytime.Columns(ObjectiveCriteria.RenderType.HEARTS);
+        width(columns, List.of("Ally Cat Dog  240h"));
+        assertEquals(new TabPlaytime.Row(129, 162, 129, 159), row(columns, "Ally  240h", 200));
+        columns = new TabPlaytime.Columns(ObjectiveCriteria.RenderType.HEARTS);
+        width(columns, List.of("Cat  240h"));
+        assertEquals(100 + 3 * CHAR + 2 * CHAR - 4, row(columns, "Cat  240h", 200).scoreX());
+    }
+
+    @Test
+    void listWithoutPlaytimesIsLeftToVanilla() {
+        TabPlaytime.Columns columns = new TabPlaytime.Columns(ObjectiveCriteria.RenderType.INTEGER);
+        width(columns, List.of("Ally", "[Owner] Ally  1d 2h"));
+        columns.setScoreWidth(18);
+        assertNull(columns.row(font, null, 100, 300));
+        columns = new TabPlaytime.Columns(null);
+        width(columns, List.of("Ally  7h", "Ally Cat"));
+        assertEquals(Integer.MAX_VALUE, row(columns, "Ally Cat", 110).nameEnd());
+    }
+
+    private static int width(TabPlaytime.Columns columns, List<String> lines) {
+        return lines.stream().mapToInt(line -> columns.add(font, Component.literal(line))).max().orElseThrow();
+    }
+
+    private static TabPlaytime.Row row(TabPlaytime.Columns columns, String line, int right) {
+        return columns.row(font, TabPlaytime.of(Component.literal(line)), 100, right);
+    }
+
+    private static int nameEnd(String text) {
+        Component line = Component.literal(text);
+        TabPlaytime playtime = TabPlaytime.of(line);
+        return 100 + NameBadges.width(font, playtime == null ? line : playtime.name());
+    }
+
+    private static void assertVertices(List<Vertex> expected, List<Vertex> actual) {
+        assertEquals(expected.size(), actual.size());
+        for (int index = 0; index < expected.size(); index++) {
+            Vertex vanilla = expected.get(index);
+            Vertex vertex = actual.get(index);
+            String at = "vertex " + index;
+            assertEquals(vanilla.type, vertex.type, at);
+            assertEquals(vanilla.x, vertex.x, 1.0E-4F, at);
+            assertEquals(vanilla.y, vertex.y, 1.0E-4F, at);
+            assertEquals(vanilla.z, vertex.z, 1.0E-4F, at);
+            assertEquals(vanilla.color, vertex.color, at);
+            assertEquals(vanilla.u, vertex.u, at);
+            assertEquals(vanilla.light, vertex.light, at);
+        }
+    }
+
+    private static void assertVanilla(Component name) throws Exception {
+        assertEquals(font.width(name), NameBadges.width(font, name));
+        Canvas canvas = canvas();
+        assertFalse(NameBadges.draw(canvas, font, name, 100, 20, -1));
+        assertTrue(canvas.texts.isEmpty());
+        assertTrue(canvas.buffers.vertices.isEmpty());
+        Buffers buffers = new Buffers();
+        assertFalse(NameBadges.drawInWorld(font, name, 0, 0, -1, new Matrix4f(), buffers, Font.DisplayMode.NORMAL, 0x3F000000, LIGHT));
+        assertTrue(buffers.vertices.isEmpty());
+    }
+
+    private static void assertLayout(String text, String... parts) throws Exception {
+        assertLayout(Component.literal(text), parts);
+    }
+
+    /** The parts are {@code <LABEL>} for a badge, {@code +2} for free pixels, or else text. */
+    private static void assertLayout(Component name, String... parts) throws Exception {
+        List<String> events = new ArrayList<>();
+        int x = 100;
+        for (String part : parts) {
+            if (part.startsWith("<")) {
+                int start = x;
+                x += badgeWidth(name, part.substring(1, part.length() - 1));
+                events.add("badge " + start + ".." + x);
+            } else if (part.startsWith("+")) {
+                x += Integer.parseInt(part.substring(1));
+            } else {
+                events.add(x + " " + part);
+                x += part.codePointCount(0, part.length()) * CHAR;
+            }
+        }
+        assertEquals(events, draw(font, name).events, name.getString());
+        assertEquals(x - 100, NameBadges.width(font, name), name.getString());
+    }
+
+    private static int badgeWidth(Component name) {
+        return RankBadges.width(font.getSplitter(), badges(name).getFirst());
+    }
+
+    private static int badgeWidth(Component name, String label) {
+        RankBadges.Badge labelled = badges(name).stream().filter(badge -> badge.label().equals(label)).findFirst().orElseThrow();
+        return RankBadges.width(font.getSplitter(), labelled);
+    }
+
+    private static List<RankBadges.Badge> badges(Component name) {
+        return RankBadges.find(name, 0, name.getString().length());
+    }
+
+    private static Canvas draw(Font font, Component name) throws Exception {
+        Canvas canvas = canvas();
+        assertTrue(NameBadges.draw(canvas, font, name, 100, 20, -1));
+        return canvas;
+    }
+
+    private static Canvas canvas() throws Exception {
+        Canvas canvas = (Canvas) allocator.allocateInstance(Canvas.class);
+        canvas.buffers = new Buffers();
+        canvas.events = new ArrayList<>();
+        canvas.texts = new ArrayList<>();
+        canvas.badge = List.of();
+        canvas.pose = new PoseStack();
+        return canvas;
+    }
+
+    private static double min(List<Vertex> vertices, ToDoubleFunction<Vertex> axis) {
+        return vertices.stream().mapToDouble(axis).min().orElseThrow();
+    }
+
+    private static double max(List<Vertex> vertices, ToDoubleFunction<Vertex> axis) {
+        return vertices.stream().mapToDouble(axis).max().orElseThrow();
+    }
+
+    private static List<Map.Entry<String, Style>> cells(FormattedCharSequence text) {
+        List<Map.Entry<String, Style>> cells = new ArrayList<>();
+        text.accept((index, style, codePoint) -> cells.add(Map.entry(Character.toString(codePoint), style)));
+        return cells;
+    }
+
+    // Pixel positions are pinned to the Minecraft+ style, which keeps the original look.
+    private static ChatConfig.Values legacy(boolean rankBadges) {
+        return new ChatConfig.Values(false, rankBadges, "", UiStyle.MINECRAFT_PLUS, true, true, true, true);
+    }
+
+    private static void useConfig(ChatConfig.Values values) throws Exception {
+        field(ChatConfig.class, "values").set(null, values);
+    }
+
+    private static Field field(Class<?> owner, String fieldName) throws NoSuchFieldException {
+        Field field = owner.getDeclaredField(fieldName);
+        field.setAccessible(true);
+        return field;
+    }
+
+    private static Font font(float advance) {
+        FontSet glyphs = new Glyphs(advance);
+        return new Font(location -> glyphs, false);
+    }
+
+    private record Drawn(FormattedCharSequence text, float y, int color, boolean shadow) {
+    }
+
+    private record Glyph(float advance) implements GlyphInfo {
+        @Override
+        public float getAdvance() {
+            return advance;
+        }
+
+        @Override
+        public BakedGlyph bake(Function<SheetGlyphInfo, BakedGlyph> stitcher) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    /** Glyphs without textures, which can be told apart by their texture coordinate. */
+    private static final class Glyphs extends FontSet {
+        private static final ResourceLocation NAME = ResourceLocation.withDefaultNamespace("default");
+        private final GlyphRenderTypes types = GlyphRenderTypes.createForColorTexture(NAME);
+        private final float advance;
+
+        private Glyphs(float advance) {
+            super(null, NAME);
+            this.advance = advance;
+        }
+
+        @Override
+        public GlyphInfo getGlyphInfo(int character, boolean filterFishyGlyphs) {
+            return new Glyph(character == HALF_PIXEL.charAt(0) ? 0.5F : advance);
+        }
+
+        @Override
+        public BakedGlyph getGlyph(int character) {
+            return new BakedGlyph(types, character, character, 0, 1, 0, advance - 1, 0, 8);
+        }
+
+        @Override
+        public BakedGlyph whiteGlyph() {
+            return getGlyph(-1);
+        }
+    }
+
+    private static final class Vertex {
+        private final RenderType type;
+        private final float x;
+        private final float y;
+        private final float z;
+        private int color;
+        private float u;
+        private int light;
+
+        private Vertex(RenderType type, float x, float y, float z) {
+            this.type = type;
+            this.x = x;
+            this.y = y;
+            this.z = z;
+        }
+    }
+
+    private static final class Buffers extends MultiBufferSource.BufferSource {
+        private final List<Vertex> vertices = new ArrayList<>();
+
+        private Buffers() {
+            super(null, null);
+        }
+
+        @Override
+        public VertexConsumer getBuffer(RenderType type) {
+            return new Recorder(type, vertices);
+        }
+    }
+
+    private record Recorder(RenderType type, List<Vertex> vertices) implements VertexConsumer {
+        @Override
+        public VertexConsumer addVertex(float x, float y, float z) {
+            vertices.add(new Vertex(type, x, y, z));
+            return this;
+        }
+
+        @Override
+        public VertexConsumer setColor(int red, int green, int blue, int alpha) {
+            vertices.getLast().color = alpha << 24 | red << 16 | green << 8 | blue;
+            return this;
+        }
+
+        @Override
+        public VertexConsumer setUv(float u, float v) {
+            vertices.getLast().u = u;
+            return this;
+        }
+
+        @Override
+        public VertexConsumer setUv1(int u, int v) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public VertexConsumer setUv2(int u, int v) {
+            vertices.getLast().light = v << 16 | u;
+            return this;
+        }
+
+        @Override
+        public VertexConsumer setNormal(float x, float y, float z) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    // Made without its constructor, which needs a running client.
+    private static final class Canvas extends GuiGraphics {
+        private Buffers buffers;
+        private List<String> events;
+        private List<Drawn> texts;
+        private List<Vertex> badge;
+        private PoseStack pose;
+
+        private Canvas() {
+            super(null, null);
+        }
+
+        @Override
+        public PoseStack pose() {
+            return pose;
+        }
+
+        @Override
+        public MultiBufferSource.BufferSource bufferSource() {
+            return buffers;
+        }
+
+        // Every badge is flushed at once, so the vertices since the last flush are one badge.
+        @Override
+        public void flush() {
+            badge = List.copyOf(buffers.vertices);
+            buffers.vertices.clear();
+            events.add("badge " + (int) min(badge, vertex -> vertex.x) + ".." + (int) max(badge, vertex -> vertex.x));
+        }
+
+        @Override
+        public int drawString(Font font, FormattedCharSequence text, float x, float y, int color, boolean shadow) {
+            Matrix4f matrix = pose.last().pose();
+            Vector3f at = matrix.transformPosition(x, y, 0, new Vector3f());
+            events.add((int) at.x + " " + cells(text).stream().map(Map.Entry::getKey).collect(Collectors.joining()));
+            texts.add(new Drawn(text, at.y, color, shadow));
+            return 0;
+        }
+    }
+}

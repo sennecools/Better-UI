@@ -1,0 +1,96 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version '2.0.149'
+}
+
+version = mod_version
+group = mod_group_id
+
+base {
+    archivesName = "${mod_id}-neoforge-${minecraft_version}"
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withSourcesJar()
+}
+
+repositories {
+    mavenCentral()
+}
+
+neoForge {
+    version = neoforge_version
+
+    parchment {
+        minecraftVersion = parchment_minecraft
+        mappingsVersion = parchment_version
+    }
+
+    runs {
+        client {
+            client()
+        }
+        server {
+            server()
+            programArgument '--nogui'
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet sourceSets.main
+        }
+    }
+
+    unitTest {
+        enable()
+        testedMod = mods."${mod_id}"
+    }
+}
+
+dependencies {
+    // jarJar is not transitive, so every TwelveMonkeys module the WebP reader needs is listed.
+    [
+        'com.twelvemonkeys.imageio:imageio-webp',
+        'com.twelvemonkeys.imageio:imageio-core',
+        'com.twelvemonkeys.imageio:imageio-metadata',
+        'com.twelvemonkeys.common:common-lang',
+        'com.twelvemonkeys.common:common-io',
+        'com.twelvemonkeys.common:common-image'
+    ].each { library ->
+        def notation = "${library}:${twelvemonkeys_version}"
+        implementation notation
+        jarJar notation
+        additionalRuntimeClasspath notation
+    }
+
+    testImplementation platform("org.junit:junit-bom:${junit_version}")
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('processResources', ProcessResources) {
+    def modProperties = [
+        mod_id           : mod_id,
+        mod_version      : mod_version,
+        minecraft_version: minecraft_version,
+        neoforge_version : neoforge_version
+    ]
+    inputs.properties modProperties
+    filesMatching('META-INF/neoforge.mods.toml') {
+        expand modProperties
+    }
+}
+
+tasks.named('jar', Jar) {
+    from('LICENSE', 'THIRD_PARTY_LICENSES')
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+tasks.named('test', Test) {
+    useJUnitPlatform()
+}

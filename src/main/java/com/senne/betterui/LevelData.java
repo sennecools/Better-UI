@@ -1,0 +1,312 @@
+package com.senne.betterui;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.mojang.logging.LogUtils;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.StringUtil;
+import net.minecraft.world.item.Item;
+import org.apache.commons.lang3.reflect.MethodUtils;
+import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+/** Reads the committed Better-Leveling cache; never blocks or touches its database. */
+final class LevelData {
+    static final int MAX_CHALLENGES = 16;
+    static final int MAX_TEXT_LENGTH = 128;
+    private static final Logger LOGGER = LogUtils.getLogger();
+    private static final Gson GSON = new Gson();
+    // Snapshots repeat while the screen is open, so each distinct failure is logged only once.
+    private static final Set<String> REPORTED = ConcurrentHashMap.newKeySet();
+    private static final int TOP_SIZE = 5;
+    private static final Comparator<Entry> HIGHEST_FIRST = Comparator.comparingInt(Entry::level)
+            .thenComparingLong(Entry::xp).reversed().thenComparing(Entry::name);
+
+    private record Entry(String name, int level, long xp) {
+    }
+
+    private LevelData() {
+    }
+
+    static JsonObject read(ServerPlayer p) throws ReflectiveOperationException {
+        Object view = ((Optional<?>) Class.forName("com.betterleveling.api.BetterLevelingAPI")
+                .getMethod("getProgressionView", UUID.class).invoke(null, p.getUUID()))
+                .orElseThrow(() -> new ReflectiveOperationException("Better-Leveling has no progression for this player"));
+        JsonObject json = new JsonObject();
+        json.addProperty("level", (int) call(view, "level"));
+        json.addProperty("xp", (long) call(view, "xp"));
+        long needed = (long) call(view, "xpForNextLevel");
+        // Better-Leveling reports 0 at the maximum level.
+        if (needed > 0) {
+            json.addProperty("needed", needed);
+        }
+        json.add("top", top());
+        attempt("daily overview", () -> {
+            Optional<?> context = (Optional<?>) Class.forName("com.betterleveling.bridge.ServerContextHolder")
+                    .getMethod("current").invoke(null);
+            if (context.isPresent()) {
+                addDaily(json, context.get(), p.getUUID(), LevelData::menuIcon);
+            }
+        });
+        return json;
+    }
+
+    /** Adds each field that the installed version provides and has loaded; the others stay absent. Server thread only. */
+    static void addDaily(JsonObject json, Object context, UUID player, Icons icons) throws ReflectiveOperationException {
+        Object snapshot = ((Optional<?>) call(call(context, "leveling"), "snapshot", player)).orElse(null);
+        if (snapshot == null) {
+            return;
+        }
+        add(json, "nextUnlock", () -> nextUnlock(context, (int) call(call(snapshot, "view"), "level")));
+        Object xpToday = ((Optional<?>) call(snapshot, "xpToday")).orElse(null);
+        // The snapshot reports a streak of 0 until the XP of today is loaded.
+        if (xpToday != null) {
+            add(json, "claimed", () -> loginGranted(xpToday));
+            add(json, "streak", () -> call(snapshot, "loginStreak"));
+            add(json, "dailyXp", () -> call(xpToday, "cappedTotal"));
+            add(json, "dailyCap", () -> call(call(config(context), "xp"), "globalDailyCap"));
+        }
+        Object day = ((Optional<?>) call(snapshot, "today")).orElse(null);
+        if (day != null) {
+            add(json, "challenges", () -> challenges(context, player, day, icons));
+            add(json, "bonusPaid", () -> {
+                Object bonus = bonus(day);
+                return bonus != null && (boolean) call(bonus, "paid");
+            });
+            add(json, "bonusXp", () -> {
+                Object bonus = bonus(day);
+                return bonus == null ? null : call(bonus, "xpReward");
+            });
+        }
+    }
+
+    private static boolean loginGranted(Object xpToday) throws ReflectiveOperationException {
+        for (Map.Entry<?, ?> source : ((Map<?, ?>) call(xpToday, "bySource")).entrySet()) {
+            if (((Enum<?>) source.getKey()).name().equals("LOGIN")) {
+                return (int) call(source.getValue(), "events") > 0;
+            }
+        }
+        return false;
+    }
+
+    @Nullable
+    private static String nextUnlock(Object context, int level) throws ReflectiveOperationException {
+        Object rules = call(context, "rules");
+        Object progression = call(rules, "progression");
+        List<?> ahead = (List<?>) call(progression, "milestonesBetween", level, call(progression, "maxLevel"));
+        if (ahead.isEmpty()) {
+            return null;
+        }
+        Object next = ahead.getFirst();
+        Object integrations = call(context, "integrations");
+        List<String> rewards = new ArrayList<>();
+        for (Object id : (List<?>) call(next, "cosmeticIds")) {
+            Object cosmetic = ((Optional<?>) call(call(rules, "cosmetics"), "find", id)).orElse(null);
+            rewards.add((String) (cosmetic == null ? id : call(cosmetic, "displayName")));
+        }
+        long coins = (long) call(next, "coins");
+        if (coins > 0 && (boolean) call(integrations, "simpleEconomy")) {
+            String amount = money(context, coins);
+            if (amount != null) {
+                rewards.add(amount);
+            }
+        }
+        if ((boolean) call(integrations, "ftbChunks")) {
+            addPerk(rewards, (int) call(next, "claimChunks"), "claim chunks");
+            addPerk(rewards, (int) call(next, "forceLoadChunks"), "force-load chunks");
+        }
+        if ((boolean) call(integrations, "ftbEssentialsHomes")) {
+            addPerk(rewards, (int) call(next, "homes"), "homes");
+        }
+        String title = "Level " + call(next, "level");
+        return shorten(rewards.isEmpty() ? title : title + ": " + String.join(", ", rewards));
+    }
+
+    private static void addPerk(List<String> rewards, int amount, String name) {
+        if (amount > 0) {
+            rewards.add("+" + amount + " " + name);
+        }
+    }
+
+    private static JsonArray challenges(Object context, UUID player, Object day, Icons icons)
+            throws ReflectiveOperationException {
+        List<?> assignments = (List<?>) call(day, "assignments");
+        boolean bonusCompleted = false;
+        for (Object assignment : assignments) {
+            bonusCompleted |= (boolean) call(assignment, "bonus") && (boolean) call(assignment, "completed");
+        }
+        JsonArray challenges = new JsonArray();
+        for (Object assignment : assignments) {
+            boolean bonus = (boolean) call(assignment, "bonus");
+            boolean completed = (boolean) call(assignment, "completed");
+            // The first completed bonus closes the other choices, which can then no longer be rerolled.
+            boolean open = !completed && !(bonus && bonusCompleted);
+            if (challenges.size() == MAX_CHALLENGES) {
+                break;
+            }
+            JsonObject challenge = new JsonObject();
+            challenge.addProperty("id", DailyActions.challengeId(day, assignment));
+            challenge.addProperty("title", shorten((String) call(assignment, "description")));
+            challenge.addProperty("bonus", bonus);
+            add(challenge, "icon", () -> icons.id(call(assignment, "type")));
+            challenge.addProperty("progress", (int) call(assignment, "progress"));
+            challenge.addProperty("target", (int) call(assignment, "required"));
+            challenge.addProperty("xp", (long) call(assignment, "xpReward"));
+            add(challenge, "tracked", () -> call(call(context, "challengeTracker"), "tracked", player)
+                    .equals(OptionalInt.of((int) call(assignment, "slot"))));
+            if (open) {
+                attempt("rerollPrice", () -> addReroll(challenge, context, day));
+            }
+            challenges.add(challenge);
+        }
+        return challenges;
+    }
+
+    private static void addReroll(JsonObject challenge, Object context, Object day) throws ReflectiveOperationException {
+        Long price = rerollPrice(context, day);
+        if (price == null) {
+            return;
+        }
+        challenge.addProperty("rerollPrice", price);
+        if (price > 0) {
+            add(challenge, "rerollLabel", () -> money(context, price));
+        }
+    }
+
+    /** The next reroll of the day in SimpleEconomy minor units, 0 when free; null when none is left. */
+    @Nullable
+    static Long rerollPrice(Object context, Object day) throws ReflectiveOperationException {
+        Object daily = call(config(context), "daily");
+        int used = (int) call(day, "rerollsUsed");
+        if (used >= (int) call(daily, "totalRerollsPerDay")) {
+            return null;
+        }
+        boolean free = (boolean) call(daily, "isFreeReroll", used)
+                || !(boolean) call(call(context, "integrations"), "simpleEconomy");
+        return free ? 0 : (long) call(daily, "rerollPrice");
+    }
+
+    /** Null when SimpleEconomy cannot format it. */
+    @Nullable
+    private static String money(Object context, long amount) throws ReflectiveOperationException {
+        String text = (String) call(call(context, "coins"), "format", amount);
+        // Better-Leveling then returns the bare minor units; a formatted amount always names its currency.
+        return text.equals(Long.toString(amount)) ? null : text;
+    }
+
+    /** The bonus choice that paid, or else the first one of the day. */
+    @Nullable
+    private static Object bonus(Object day) throws ReflectiveOperationException {
+        Object first = null;
+        for (Object assignment : (List<?>) call(day, "assignments")) {
+            if (!(boolean) call(assignment, "bonus")) {
+                continue;
+            }
+            if ((boolean) call(assignment, "paid")) {
+                return assignment;
+            }
+            first = first == null ? assignment : first;
+        }
+        return first;
+    }
+
+    private static Object config(Object context) throws ReflectiveOperationException {
+        return call(call(context, "rules"), "config");
+    }
+
+    private static String menuIcon(Object type) throws ReflectiveOperationException {
+        Method item = Class.forName("com.betterleveling.ui.DailiesMenu").getDeclaredMethod("item", type.getClass());
+        item.setAccessible(true);
+        return BuiltInRegistries.ITEM.getKey((Item) item.invoke(null, type)).toString();
+    }
+
+    private static String shorten(String text) {
+        return StringUtil.truncateStringIfNecessary(text, MAX_TEXT_LENGTH, true);
+    }
+
+    // The public API only looks up single players, so the ranking needs the service's private cache.
+    private static JsonArray top() throws ReflectiveOperationException {
+        Object service = Class.forName("com.betterleveling.api.internal.ApiInstaller").getMethod("current").invoke(null);
+        if (service == null) {
+            throw new ReflectiveOperationException("Better-Leveling is not running");
+        }
+        Field state = service.getClass().getDeclaredField("state");
+        state.setAccessible(true);
+        List<Entry> entries = new ArrayList<>();
+        for (Object player : ((Map<?, ?>) call(state.get(service), "players")).values()) {
+            Object progression = call(player, "record");
+            entries.add(new Entry((String) call(progression, "lastKnownName"), (int) call(progression, "level"),
+                    (long) call(progression, "xp")));
+        }
+        entries.sort(HIGHEST_FIRST);
+
+        JsonArray top = new JsonArray();
+        for (Entry entry : entries.subList(0, Math.min(TOP_SIZE, entries.size()))) {
+            JsonObject row = new JsonObject();
+            row.addProperty("name", entry.name());
+            row.addProperty("value", "Level " + entry.level());
+            top.add(row);
+        }
+        return top;
+    }
+
+    private static Object call(Object target, String name) throws ReflectiveOperationException {
+        Method method = target.getClass().getDeclaredMethod(name);
+        method.setAccessible(true);
+        return method.invoke(target);
+    }
+
+    private static Object call(Object target, String name, Object... args) throws ReflectiveOperationException {
+        return MethodUtils.invokeMethod(target, true, name, args);
+    }
+
+    private static void add(JsonObject json, String field, Source source) {
+        attempt(field, () -> {
+            Object value = source.read();
+            if (value != null) {
+                json.add(field, GSON.toJsonTree(value));
+            }
+        });
+    }
+
+    private static void attempt(String what, Step step) {
+        try {
+            step.run();
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            if (REPORTED.add(what + ' ' + unavailable)) {
+                LOGGER.warn("Better-UI could not read {} from Better-Leveling", what, unavailable);
+            }
+        }
+    }
+
+    /** Names the item that represents a Better-Leveling challenge type. */
+    @FunctionalInterface
+    interface Icons {
+        String id(Object type) throws ReflectiveOperationException;
+    }
+
+    @FunctionalInterface
+    private interface Source {
+        @Nullable
+        Object read() throws ReflectiveOperationException;
+    }
+
+    @FunctionalInterface
+    private interface Step {
+        void run() throws ReflectiveOperationException;
+    }
+}

@@ -1,0 +1,1173 @@
+package com.senne.betterui;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Renderable;
+import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.inventory.AnvilScreen;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.ItemLore;
+import org.jetbrains.annotations.Nullable;
+
+public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
+    private static final int GAP = 4;
+    private static final int SEARCH_INSET = 5;
+    private static final int SLOT = 18;
+    private static final int ROW_SLOTS = 9;
+    private static final int INVENTORY_SLOTS = 36;
+    private static final int HOTBAR_GAP = 4;
+    private static final int DOCK_WIDTH = ROW_SLOTS * SLOT;
+    private static final int DOCK_HEIGHT = 4 * SLOT + HOTBAR_GAP;
+    private static final int SIDE_DOCK_FROM = 420;
+    private static final int PENDING_TIMEOUT_TICKS = 40;
+    private static final int BACK_SLOT = 45;
+    private static final int HEADING_SLOT = 49;
+    private static final String ELLIPSIS = "...";
+    private static final String SHOP_LAYOUT_TITLE = "Marketplace";
+    private static final String TODAY_TITLE = "Today";
+    private static final String WARDROBE_TITLE = "Wardrobe";
+    private static final String WIDEST_PAGE = "88 / 88";
+    private static final int PAGER_BUTTON = 20;
+    private static final String CLASSIC = "Classic view";
+    private static final String CONFIG = "Better UI settings";
+    private static final int POPUP_PADDING = 4;
+    // Above item icons and the carried stack.
+    private static final int POPUP_Z = 400;
+    private static final int NOWHERE = -1;
+    // These open straight from the navigation, so their Back item leads somewhere the player never was.
+    private static final Set<String> TOP_TABS = Set.of(TODAY_TITLE, WARDROBE_TITLE);
+    // The highlighted tab already names these.
+    private static final Set<String> TAB_TITLES = Set.of(SHOP_LAYOUT_TITLE, TODAY_TITLE, WARDROBE_TITLE, "RTP Hub", "Block limits");
+
+    private static final MenuLayout EMPTY = new MenuLayout(List.of(), 0, 1, null);
+
+    private final MenuKind titleKind;
+    private MenuKind kind;
+    private String roleTitle;
+    private final int topSlots;
+    private final Map<Integer, MenuEntry> entries = new HashMap<>();
+    // Recognized menus never give items away, so a clicked icon stays in place until the server answers.
+    private int pendingSlot = -1;
+    private ItemStack pendingStack = ItemStack.EMPTY;
+    private int pendingState;
+    private boolean pendingPickup;
+    private int pendingTicks;
+    private ItemStack[] drawn;
+    private ModalShell shell;
+    private MenuLayout layout = EMPTY;
+    private List<MenuLayout.Cell> dock = List.of();
+    private boolean received;
+    private boolean verified;
+    private Boolean inventoryChoice;
+    private boolean asksForInventory;
+    // Servers redraw one container into another view, so the title alone does not identify what is shown.
+    @Nullable
+    private String view;
+    private String query = "";
+    private int page;
+    private int selected = -1;
+    private boolean activateHeld;
+    private boolean escapeHeld;
+    private final DressRoom dressRoom = new DressRoom();
+    private final MenuView shopView = new ShopView();
+    private final MenuView rtpView = new RtpView();
+    private EditBox search;
+    @Nullable
+    private HubLayout.Rect searchFrame;
+    private HubLayout.Rect headingArea;
+    @Nullable
+    private ServerSearch serverSearch;
+    private FlatButton inventoryButton;
+    private FlatButton previous;
+    private FlatButton next;
+    private FlatButton settingsButton;
+    // Empty while the settings popup is closed.
+    private List<FlatButton> popup = List.of();
+
+    public NativeMenuScreen(ChestMenu menu, Component title, MenuKind kind) {
+        super(menu, Minecraft.getInstance().player.getInventory(), title);
+        this.titleKind = kind;
+        this.kind = kind;
+        this.roleTitle = title.getString();
+        this.topSlots = menu.getRowCount() * ROW_SLOTS;
+        this.received = menu.getStateId() != 0;
+        this.verified = received;
+    }
+
+    @Override
+    protected void init() {
+        // Covering the whole window keeps item-list overlays from drawing over the cards.
+        imageWidth = width;
+        imageHeight = height;
+        super.init();
+
+        shell = ModalShell.of(width, height);
+        Font font = UiFonts.select(this.font);
+
+        popup = List.of();
+        HubLayout.Rect content = shell.content();
+
+        search = new EditBox(font, content.x(), content.y(), content.width(), 10, Component.literal("Search this menu"));
+        search.setBordered(false);
+        search.setMaxLength(50);
+        search.setTextColor(UiPalette.TEXT);
+        search.setValue(query);
+        search.setResponder(this::searchFor);
+        addRenderableWidget(search);
+        inventoryButton = addRenderableWidget(new FlatButton(content.x(), content.y(), buttonWidth("Inventory"),
+                "Inventory", "Inventory", this::toggleInventory));
+        previous = addRenderableWidget(new FlatButton(content.x(), content.y(), PAGER_BUTTON,
+                "\u2039", "Previous page", () -> turn(-1)));
+        next = addRenderableWidget(new FlatButton(content.x(), content.y(), PAGER_BUTTON,
+                "\u203a", "Next page", () -> turn(1)));
+        // The shell draws and clicks this button; the widget only makes it reachable with Tab.
+        HubLayout.Rect settings = shell.settingsArea(font::width);
+        settingsButton = addWidget(new FlatButton(settings.x(), settings.y(), settings.width(), "", "Settings", this::openSettings));
+        rebuild();
+        ClientUi.requestHeader();
+    }
+
+    private int buttonWidth(String label) {
+        return UiFonts.select(font).width(label) + 8;
+    }
+
+    private boolean docksBeside() {
+        return shell.width() >= SIDE_DOCK_FROM;
+    }
+
+    private int contentWidth() {
+        return inventoryShown() && docksBeside() ? shell.width() - DOCK_WIDTH - MenuLayout.MARGIN : shell.width();
+    }
+
+    private int contentHeight() {
+        int below = inventoryShown() && !docksBeside() ? DOCK_HEIGHT + GAP : 0;
+        return shell.height() - toolbarHeight() - below;
+    }
+
+    private int toolbarHeight() {
+        return inventoryOffered() || !heading().isBlank() ? MenuLayout.TOOLBAR : 0;
+    }
+
+    // A player shop can carry the title of another menu, so only a menu in its own role is named by its tab.
+    private String heading() {
+        String name = title.getString();
+        return kind != MenuKind.GENERIC && name.equals(roleTitle) && TAB_TITLES.contains(name) ? "" : name;
+    }
+
+    private boolean wardrobe() {
+        return kind == MenuKind.LEVELING && roleTitle.equals(WARDROBE_TITLE);
+    }
+
+    @Nullable
+    private MenuView customView() {
+        return switch (kind) {
+            case SHOP -> roleTitle.equals(SHOP_LAYOUT_TITLE) ? shopView : null;
+            case RTP -> rtpView;
+            case ECONOMY, LEVELING, LIMITS, DAILY, GENERIC -> null;
+        };
+    }
+
+    private void resetCustomView() {
+        if (customView() instanceof MenuView custom) {
+            custom.reset();
+        }
+    }
+
+    @Override
+    protected void rebuildWidgets() {
+        boolean typing = search != null && search.isFocused();
+        super.rebuildWidgets();
+        if (typing && search.visible) {
+            setFocused(search);
+        }
+    }
+
+    // Focusing a widget on open would let a held key type into it or press it.
+    @Override
+    protected void setInitialFocus() {
+    }
+
+    private static final int HEADER_REFRESH_TICKS = 100;
+    private int headerTicks;
+
+    @Override
+    protected void containerTick() {
+        if (++headerTicks >= HEADER_REFRESH_TICKS) {
+            headerTicks = 0;
+            ClientUi.requestHeader();
+        }
+        if (pendingSlot >= 0 && ++pendingTicks > PENDING_TIMEOUT_TICKS) {
+            pendingSlot = -1;
+        }
+        refresh();
+        if (received && !verified) {
+            verified = true;
+            if (kind != MenuKind.GENERIC && !ClientUi.isServerMenu(menu)) {
+                ClientUi.showClassic(menu, title);
+            }
+        }
+        if (serverSearch != null && !serverSearch.tick(minecraft)) {
+            serverSearch = null;
+        }
+    }
+
+    // While the menu is still open this screen is only being swapped or covered, so it must stay usable.
+    @Override
+    public void removed() {
+        if (minecraft.player != null && minecraft.player.containerMenu != menu) {
+            super.removed();
+        }
+    }
+
+    private ItemStack stack(int slot) {
+        return slot == pendingSlot ? pendingStack : menu.getSlot(slot).getItem();
+    }
+
+    // Custom views also have cells of their own, which have no slot behind them.
+    private boolean isSlot(int id) {
+        return id >= 0 && id < drawn.length;
+    }
+
+    private boolean refresh() {
+        if (menu.getStateId() != pendingState || pendingPickup && menu.getCarried().isEmpty()) {
+            pendingSlot = -1;
+        }
+        for (int slot = 0; slot < drawn.length; slot++) {
+            if (!ItemStack.matches(drawn[slot], stack(slot))) {
+                rebuild();
+                return true;
+            }
+        }
+        received |= menu.getStateId() != 0;
+        return false;
+    }
+
+    private void rebuild() {
+        ItemStack[] before = drawn;
+        String selectedLabel = before == null || !isSlot(selected) ? null : label(selected);
+        drawn = new ItemStack[menu.slots.size()];
+        boolean changed = before == null;
+        entries.clear();
+        asksForInventory = false;
+        classify();
+        for (int slot = 0; slot < drawn.length; slot++) {
+            ItemStack stack = stack(slot);
+            drawn[slot] = stack.copy();
+            changed = changed || slot < topSlots && !ItemStack.matches(before[slot], stack);
+            if (slot < topSlots && !stack.isEmpty() && (kind == MenuKind.GENERIC || !isFiller(stack))) {
+                MenuEntry entry = entry(slot, stack);
+                entries.put(slot, entry);
+                asksForInventory |= entry.lore().toLowerCase(Locale.ROOT).contains("inventory");
+            }
+        }
+        received |= menu.getStateId() != 0 || !entries.isEmpty();
+        // Enter must never act on an item that took the place of the selected one.
+        if (isSlot(selected) && !label(selected).equals(selectedLabel)) {
+            selected = -1;
+        }
+        // Picking up an item must not take back a confirmation, only a change in the menu itself.
+        if (changed) {
+            resetCustomView();
+        }
+        if (viewChanged() || !query.isEmpty() && !searchable()) {
+            // The responder clears query, page and selection together.
+            search.setValue("");
+        } else {
+            arrange();
+        }
+    }
+
+    private boolean viewChanged() {
+        if (entries.isEmpty()) {
+            return false;
+        }
+        String before = view;
+        view = switch (kind) {
+            case RTP -> kind + "\n" + label(BACK_SLOT);
+            case LIMITS -> kind + "\n" + label(BACK_SLOT) + "\n" + label(HEADING_SLOT);
+            default -> kind.toString();
+        };
+        return before != null && !before.equals(view);
+    }
+
+    private boolean searchable() {
+        return searchable(kind, roleTitle, entries.keySet());
+    }
+
+    static boolean searchable(MenuKind kind, String title, Set<Integer> slots) {
+        return switch (kind) {
+            case SHOP -> title.equals(SHOP_LAYOUT_TITLE);
+            case LEVELING -> title.equals(WARDROBE_TITLE);
+            // The hub and its biome and structure lists share one title; only the lists have a Back button.
+            case RTP -> slots.contains(BACK_SLOT);
+            case ECONOMY, LIMITS, DAILY, GENERIC -> false;
+        };
+    }
+
+    // These menus only send one page, so finding the rest takes the server's own search item.
+    private record SearchItem(int slot, int statusSlot, String statusPrefix, String scope) {
+    }
+
+    private static final SearchItem MARKET_SEARCH = new SearchItem(39, 39, "Searching: ", "listings");
+    private static final SearchItem RTP_SEARCH = new SearchItem(46, HEADING_SLOT, "Search: ", "destinations");
+
+    @Nullable
+    private SearchItem searchItem() {
+        SearchItem item = switch (kind) {
+            case SHOP -> MARKET_SEARCH;
+            case RTP -> RTP_SEARCH;
+            case ECONOMY, LEVELING, LIMITS, DAILY, GENERIC -> null;
+        };
+        MenuEntry entry = item == null || !searchable() ? null : entries.get(item.slot());
+        return entry != null && entry.name().equals("Search") ? item : null;
+    }
+
+    private String searchHint(int width) {
+        SearchItem item = searchItem();
+        if (item == null) {
+            return "Search...";
+        }
+        String full = "Search... (Enter: all " + item.scope() + ")";
+        MenuEntry status = entries.get(item.statusSlot());
+        return (status == null ? "" : status.lore()).lines()
+                .filter(line -> line.startsWith(item.statusPrefix()))
+                .map(line -> fit(line, width))
+                .findFirst().orElse(UiFonts.select(font).width(full) <= width ? full : fit("Enter: search all", width));
+    }
+
+    boolean takesPrompt(AnvilScreen prompt) {
+        return serverSearch != null && serverSearch.accept(prompt);
+    }
+
+    private boolean overSearch(double x, double y) {
+        return search.visible && searchFrame != null && searchFrame.contains(x, y);
+    }
+
+    private String label(int slot) {
+        MenuEntry entry = entries.get(slot);
+        return entry != null ? entry.name() : drawn[slot].getHoverName().getString();
+    }
+
+    // Shops carry any title, even that of another menu, and one container can be redrawn from one into the other.
+    private void classify() {
+        if (MenuKind.detectShop(menu.getRowCount(), slot -> stack(slot).getHoverName().getString())) {
+            kind = MenuKind.SHOP;
+            roleTitle = SHOP_LAYOUT_TITLE;
+        } else if (titleKind != MenuKind.GENERIC) {
+            kind = titleKind;
+            roleTitle = title.getString();
+        }
+    }
+
+    private MenuEntry entry(int slot, ItemStack stack) {
+        String lore = stack.getOrDefault(DataComponents.LORE, ItemLore.EMPTY).lines().stream()
+                .map(Component::getString)
+                .collect(Collectors.joining("\n"));
+        String name = stack.getHoverName().getString();
+        Component owner = owner(slot);
+        return new MenuEntry(slot, owner == null ? name : name + ": " + owner.getString(), lore,
+                kind.role(roleTitle, menu.getRowCount(), slot));
+    }
+
+    // Only their position ties these items to another one, and the card layout does not keep positions.
+    @Nullable
+    private Component owner(int slot) {
+        int linked = linkedSlot(roleTitle, menu.getRowCount(), slot);
+        if (linked < 0 || stack(linked).isEmpty() || isFiller(stack(linked))) {
+            return null;
+        }
+        return stack(linked).getHoverName();
+    }
+
+    static int linkedSlot(String title, int rows, int slot) {
+        if (title.equals("Daily Challenges") && rows == 5) {
+            int row = slot / ROW_SLOTS;
+            return row == 2 || row == 4 ? slot - ROW_SLOTS : -1;
+        }
+        if (title.equals("Coinflip") && rows == 3) {
+            return switch (slot) {
+                case 2, 20 -> 11;
+                case 6, 24 -> 15;
+                default -> -1;
+            };
+        }
+        return -1;
+    }
+
+    private static boolean isFiller(ItemStack stack) {
+        return stack.has(DataComponents.HIDE_TOOLTIP) || stack.getHoverName().getString().isBlank();
+    }
+
+    private boolean inventoryOffered() {
+        return !wardrobe() && customView() == null && (kind == MenuKind.GENERIC || asksForInventory);
+    }
+
+    private boolean inventoryShown() {
+        return inventoryOffered() && (inventoryChoice == null || inventoryChoice);
+    }
+
+    private void arrange() {
+        if (customView() instanceof MenuView custom) {
+            HubLayout.Rect content = shell.content();
+            int taken = toolbarHeight();
+            layout = custom.arrange(new HubLayout.Rect(content.x(), content.y() + taken, content.width(), content.height() - taken),
+                    ordered(), query, page);
+        } else if (wardrobe()) {
+            layout = EMPTY;
+            dressRoom.update(shell.content(), ordered(), this::stack, query);
+        } else {
+            layout = absolute(MenuLayout.compute(roleTitle, kind, contentWidth(), contentHeight(), ordered(), query, page));
+        }
+        page = layout.page();
+        dock = inventoryShown() ? dock() : List.of();
+        if (selected >= 0 && cell(selected) == null) {
+            selected = -1;
+        }
+        placeToolbar();
+        placePager();
+        placeSearch();
+    }
+
+    private void placeToolbar() {
+        HubLayout.Rect content = shell.content();
+        int right = content.right();
+        inventoryButton.visible = inventoryOffered();
+        inventoryButton.current = inventoryShown();
+        if (inventoryButton.visible) {
+            inventoryButton.setPosition(right - inventoryButton.getWidth(), content.y());
+            right = inventoryButton.getX() - GAP;
+        }
+        headingArea = new HubLayout.Rect(content.x(), content.y(), right - content.x(), FlatButton.HEIGHT);
+    }
+
+    private void placePager() {
+        HubLayout.Rect strip = layout.pager();
+        previous.visible = strip != null;
+        next.visible = strip != null;
+        if (strip == null) {
+            return;
+        }
+        int labelWidth = UiFonts.select(font).width(WIDEST_PAGE) + 8;
+        int width = labelWidth + 2 * PAGER_BUTTON;
+        HubLayout.Rect content = shell.content();
+        int left = Math.clamp(strip.x() + (strip.width() - width) / 2, content.x(), Math.max(content.x(), content.right() - width));
+        previous.setPosition(left, strip.y());
+        next.setPosition(left + PAGER_BUTTON + labelWidth, strip.y());
+        previous.active = page > 0;
+        next.active = page < layout.pages() - 1;
+    }
+
+    // The dressing room can open or close its drawer on any input, which moves or covers the search field.
+    private void placeSearch() {
+        MenuView custom = customView();
+        searchFrame = custom != null ? custom.searchFrame() : wardrobe() ? dressRoom.searchArea() : null;
+        search.visible = searchFrame != null && searchable() && !entries.isEmpty() && !(wardrobe() && dressRoom.drawerOpen());
+        if (searchFrame != null) {
+            int room = Math.max(1, searchFrame.width() - 2 * SEARCH_INSET);
+            search.setPosition(searchFrame.x() + SEARCH_INSET, searchFrame.y() + (searchFrame.height() - 8) / 2);
+            search.setWidth(room);
+            search.setHint(Component.literal(searchHint(room)).withColor(UiPalette.DISABLED));
+        }
+        if (getFocused() instanceof AbstractWidget widget && !widget.visible) {
+            setFocused(null);
+        }
+    }
+
+    private List<MenuEntry> ordered() {
+        return entries.values().stream()
+                .sorted((left, right) -> Integer.compare(left.slot(), right.slot()))
+                .toList();
+    }
+
+    private MenuLayout absolute(MenuLayout local) {
+        int y = shell.y() + toolbarHeight();
+        List<MenuLayout.Cell> cells = local.cells().stream()
+                .map(cell -> moved(cell, shell.x(), y))
+                .toList();
+        HubLayout.Rect pager = local.pager();
+        return new MenuLayout(cells, local.page(), local.pages(), pager == null ? null
+                : new HubLayout.Rect(pager.x() + shell.x(), pager.y() + y, pager.width(), pager.height()));
+    }
+
+    private static MenuLayout.Cell moved(MenuLayout.Cell cell, int x, int y) {
+        return new MenuLayout.Cell(cell.slot(), cell.x() + x, cell.y() + y, cell.width(), cell.height());
+    }
+
+    private List<MenuLayout.Cell> dock() {
+        boolean beside = docksBeside();
+        HubLayout.Rect content = shell.content();
+        int left = beside ? content.right() - DOCK_WIDTH : shell.x() + (shell.width() - DOCK_WIDTH) / 2;
+        int top = beside ? content.y() + toolbarHeight() : content.bottom() - DOCK_HEIGHT;
+        List<MenuLayout.Cell> cells = new ArrayList<>();
+        for (int index = 0; index < INVENTORY_SLOTS; index++) {
+            int row = index / ROW_SLOTS;
+            cells.add(new MenuLayout.Cell(topSlots + index, left + index % ROW_SLOTS * SLOT,
+                    top + row * SLOT + (row == 3 ? HOTBAR_GAP : 0), SLOT, SLOT));
+        }
+        return List.copyOf(cells);
+    }
+
+    private List<MenuLayout.Cell> targets() {
+        List<MenuLayout.Cell> targets = new ArrayList<>(layout.cells());
+        targets.addAll(dock);
+        return targets;
+    }
+
+    @Nullable
+    private MenuLayout.Cell cell(int slot) {
+        return targets().stream().filter(cell -> cell.slot() == slot).findFirst().orElse(null);
+    }
+
+    @Nullable
+    private MenuLayout.Cell cellAt(double x, double y) {
+        return targets().stream()
+                .filter(cell -> x >= cell.x() && x < cell.x() + cell.width() && y >= cell.y() && y < cell.y() + cell.height())
+                .findFirst().orElse(null);
+    }
+
+    // A challenge card carries its reroll button, which is an item of its own.
+    private int slotAt(MenuLayout.Cell cell, double x, double y) {
+        int inline = customView() != null || cell.slot() >= topSlots ? -1 : MenuExtras.inlineSlot(ordered(), cell, x, y);
+        return inline < 0 ? cell.slot() : inline;
+    }
+
+    private void toggleInventory() {
+        inventoryChoice = !inventoryShown();
+        arrange();
+    }
+
+    private void searchFor(String value) {
+        query = value;
+        selected = -1;
+        showPage(0);
+    }
+
+    private void turn(int step) {
+        selected = -1;
+        int target = Math.clamp(page + step, 0, layout.pages() - 1);
+        if (target != page) {
+            showPage(target);
+        }
+    }
+
+    private void showPage(int target) {
+        page = target;
+        resetCustomView();
+        arrange();
+    }
+
+    record Forward(int containerId, int slot, int button, ClickType type) {
+        @Nullable
+        static Forward of(int containerId, int slot, int button, boolean shift) {
+            ClickType type = MenuLayout.click(button, shift);
+            return type == null ? null : new Forward(containerId, slot, button, type);
+        }
+    }
+
+    private void press(int id, int button, boolean shift) {
+        MenuView custom = customView();
+        if (custom == null) {
+            activate(id, button, shift);
+            return;
+        }
+        // A packet may have replaced what the player is confirming since the last frame.
+        if (refresh() || MenuLayout.click(button, shift) == null) {
+            return;
+        }
+        int slot = custom.press(id, button, shift);
+        arrange();
+        if (entries.containsKey(slot)) {
+            activate(slot, button, shift);
+        }
+    }
+
+    private boolean activate(int slot, int button, boolean shift) {
+        ItemStack stack = stack(slot);
+        // A packet may have changed the slot since the frame the player reacted to.
+        if (pendingSlot >= 0 || minecraft.player.containerMenu != menu || !ItemStack.matches(drawn[slot], stack)
+                || stack.isEmpty() && menu.getCarried().isEmpty()) {
+            return false;
+        }
+        Forward forward = Forward.of(menu.containerId, slot, button, shift);
+        if (forward == null) {
+            return false;
+        }
+        if (kind != MenuKind.GENERIC && !stack.isEmpty()) {
+            pendingSlot = slot;
+            pendingStack = stack.copy();
+            pendingState = menu.getStateId();
+            pendingPickup = forward.type() == ClickType.PICKUP;
+            pendingTicks = 0;
+        }
+        selected = -1;
+        minecraft.gameMode.handleInventoryMouseClick(
+                forward.containerId(), forward.slot(), forward.button(), forward.type(), minecraft.player);
+        MenuEntry entry = entries.get(slot);
+        if (entry != null && entry.role() != MenuKind.Role.CARD) {
+            showPage(0);
+        }
+        refresh();
+        return true;
+    }
+
+    // Reached only through the inherited keyboard shortcuts, which make no sense on recognized menus.
+    @Override
+    protected void slotClicked(@Nullable Slot slot, int slotId, int mouseButton, ClickType type) {
+        if (kind == MenuKind.GENERIC && minecraft.player.containerMenu == menu) {
+            super.slotClicked(slot, slotId, mouseButton, type);
+        }
+    }
+
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        refresh();
+        if (popup.isEmpty()) {
+            renderMenu(g, mouseX, mouseY, partialTick);
+        } else {
+            // Nothing below the popup may react to the mouse.
+            renderMenu(g, NOWHERE, NOWHERE, partialTick);
+            renderPopup(g, mouseX, mouseY, partialTick);
+        }
+    }
+
+    private void renderMenu(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        Font font = UiFonts.select(this.font);
+        MenuView custom = customView();
+        MenuLayout.Cell pointed = selected >= 0 ? cell(selected) : cellAt(mouseX, mouseY);
+        int target = pointed == null ? -1 : selected >= 0 ? selected : slotAt(pointed, mouseX, mouseY);
+        hoveredSlot = isSlot(target) ? menu.getSlot(target) : null;
+        renderBackground(g, mouseX, mouseY, partialTick);
+        if (!entries.isEmpty()) {
+            if (custom != null) {
+                custom.draw(g, font, this::stack, target);
+            } else if (wardrobe()) {
+                dressRoom.draw(g, font, mouseX, mouseY, ClientUi.header());
+            }
+        }
+        renderPageLabel(g, font);
+        if (search.isFocused() && searchFrame != null) {
+            outline(g, searchFrame);
+        }
+        for (Renderable renderable : renderables) {
+            renderable.render(g, mouseX, mouseY, partialTick);
+        }
+        if (custom == null) {
+            renderCells(g, font, pointed, mouseX, mouseY);
+        }
+        renderDock(g, pointed);
+        renderNotice(g);
+        if (selected >= 0 && pointed != null) {
+            g.renderOutline(pointed.x() - 1, pointed.y() - 1, pointed.width() + 2, pointed.height() + 2, UiPalette.CYAN);
+        }
+
+        ItemStack carried = pendingSlot < 0 ? menu.getCarried() : ItemStack.EMPTY;
+        if (!carried.isEmpty()) {
+            g.pose().pushPose();
+            g.pose().translate(0, 0, 232);
+            g.renderItem(carried, mouseX - 8, mouseY - 8);
+            g.renderItemDecorations(font, carried, mouseX - 8, mouseY - 8);
+            g.pose().popPose();
+        } else if (pointed != null && isSlot(target) && !stack(target).isEmpty()) {
+            ItemStack stack = stack(target);
+            int x = selected >= 0 ? pointed.x() + pointed.width() / 2 : mouseX;
+            int y = selected >= 0 ? pointed.y() + pointed.height() : mouseY;
+            g.renderTooltip(font, tooltip(target, stack), stack.getTooltipImage(), stack, x, y);
+        } else if (searchItem() instanceof SearchItem item && overSearch(mouseX, mouseY)) {
+            List<Component> lines = new ArrayList<>(getTooltipFromContainerItem(stack(item.slot())));
+            lines.add(Component.literal("Typing filters this page, Enter searches all " + item.scope()).withColor(UiPalette.CYAN));
+            g.renderComponentTooltip(font, lines, mouseX, mouseY);
+        }
+    }
+
+    private static void outline(GuiGraphics g, HubLayout.Rect area) {
+        g.renderOutline(area.x(), area.y(), area.width(), area.height(), UiPalette.CYAN);
+    }
+
+    private void renderCells(GuiGraphics g, Font font, @Nullable MenuLayout.Cell pointed, int mouseX, int mouseY) {
+        List<MenuEntry> shown = ordered();
+        for (MenuLayout.Cell cell : layout.cells()) {
+            MenuPainter.draw(g, font, kind, entries.get(cell.slot()), cell, stack(cell.slot()), cell.equals(pointed), shown);
+        }
+        if (roleTitle.equals(TODAY_TITLE) && kind == MenuKind.LEVELING) {
+            MenuPainter.drawTodayHeader(g, font, shown, layout.cells());
+        }
+        for (MenuLayout.Cell cell : layout.cells()) {
+            MenuExtras.draw(g, font, kind, shown, cell, mouseX, mouseY);
+        }
+    }
+
+    private void renderPageLabel(GuiGraphics g, Font font) {
+        if (layout.pager() != null) {
+            String label = page + 1 + " / " + layout.pages();
+            g.drawString(font, label, (previous.getRight() + next.getX() - font.width(label)) / 2, previous.getY() + 4,
+                    UiPalette.MUTED, false);
+        }
+    }
+
+    private void renderPopup(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        HubLayout.Rect area = popupArea();
+        g.pose().pushPose();
+        g.pose().translate(0, 0, POPUP_Z);
+        g.fill(area.x(), area.y(), area.right(), area.bottom(), UiPalette.PANEL_BOTTOM);
+        g.renderOutline(area.x(), area.y(), area.width(), area.height(), UiPalette.BORDER);
+        for (FlatButton choice : popup) {
+            choice.render(g, mouseX, mouseY, partialTick);
+        }
+        g.pose().popPose();
+    }
+
+    private HubLayout.Rect popupArea() {
+        FlatButton first = popup.getFirst();
+        return new HubLayout.Rect(first.getX() - POPUP_PADDING, first.getY() - POPUP_PADDING, first.getWidth() + 2 * POPUP_PADDING,
+                popup.getLast().getBottom() - first.getY() + 2 * POPUP_PADDING);
+    }
+
+    private void openSettings() {
+        selected = -1;
+        setFocused(null);
+        int width = Math.max(buttonWidth(CLASSIC), buttonWidth(CONFIG));
+        int x = shell.settingsArea(UiFonts.select(font)::width).right() - POPUP_PADDING - width;
+        int y = shell.y() + ModalShell.NAV_HEIGHT + POPUP_PADDING;
+        popup = List.of(
+                new FlatButton(x, y, width, CLASSIC, CLASSIC, () -> ClientUi.showClassic(menu, title)),
+                new FlatButton(x, y + FlatButton.HEIGHT + GAP, width, CONFIG, CONFIG, this::openConfig));
+    }
+
+    // The server must see the menu close, because the settings screen does not return to it.
+    private void openConfig() {
+        minecraft.player.closeContainer();
+        minecraft.setScreen(new BetterUiConfigScreen(null));
+    }
+
+    private void clickPopup(double x, double y, int button) {
+        if (!popupArea().contains(x, y)) {
+            popup = List.of();
+            return;
+        }
+        for (FlatButton choice : popup) {
+            if (choice.mouseClicked(x, y, button)) {
+                return;
+            }
+        }
+    }
+
+    private void popupKey(int keyCode) {
+        switch (keyCode) {
+            case InputConstants.KEY_TAB -> focusChoice(hasShiftDown() ? -1 : 1);
+            case InputConstants.KEY_DOWN -> focusChoice(1);
+            case InputConstants.KEY_UP -> focusChoice(-1);
+            case InputConstants.KEY_RETURN, InputConstants.KEY_NUMPADENTER, InputConstants.KEY_SPACE -> {
+                if (!activateHeld) {
+                    activateHeld = true;
+                    popup.stream().filter(FlatButton::isFocused).findFirst().ifPresent(FlatButton::onPress);
+                }
+            }
+            default -> {
+            }
+        }
+    }
+
+    private void focusChoice(int step) {
+        int focused = IntStream.range(0, popup.size()).filter(index -> popup.get(index).isFocused()).findFirst().orElse(-1);
+        int target = focused < 0 ? 0 : Math.floorMod(focused + step, popup.size());
+        for (int index = 0; index < popup.size(); index++) {
+            popup.get(index).setFocused(index == target);
+        }
+        minecraft.getNarrator().sayNow(popup.get(target).getMessage());
+    }
+
+    private List<Component> tooltip(int slot, ItemStack stack) {
+        List<Component> lines = new ArrayList<>(getTooltipFromContainerItem(stack));
+        Component owner = slot < topSlots ? owner(slot) : null;
+        if (owner != null) {
+            lines.add(Math.min(1, lines.size()), owner);
+        }
+        return lines;
+    }
+
+    // The shell dims the world itself.
+    @Override
+    public void renderTransparentBackground(GuiGraphics g) {
+    }
+
+    @Override
+    protected void renderBg(GuiGraphics g, float partialTick, int mouseX, int mouseY) {
+        Font font = UiFonts.select(this.font);
+        shell.draw(g, font, activeTab(kind, roleTitle), mouseX, mouseY);
+
+        if (settingsButton.isFocused()) {
+            outline(g, shell.settingsArea(font::width));
+        }
+        if (toolbarHeight() > 0) {
+            g.drawString(font, fit(heading(), headingArea.width()), headingArea.x(), headingArea.y() + 4, UiPalette.TEXT, false);
+        }
+    }
+
+    private void renderDock(GuiGraphics g, @Nullable MenuLayout.Cell pointed) {
+        Font font = UiFonts.select(this.font);
+        for (MenuLayout.Cell cell : dock) {
+            ItemStack stack = stack(cell.slot());
+            boolean hovered = cell.equals(pointed);
+            g.fill(cell.x(), cell.y(), cell.x() + SLOT, cell.y() + SLOT, hovered ? UiPalette.HOVER : UiPalette.BACKDROP);
+            g.renderOutline(cell.x(), cell.y(), SLOT, SLOT, hovered ? UiPalette.CYAN : UiPalette.BORDER);
+            g.renderItem(stack, cell.x() + 1, cell.y() + 1);
+            g.renderItemDecorations(font, stack, cell.x() + 1, cell.y() + 1);
+        }
+    }
+
+    private void renderNotice(GuiGraphics g) {
+        String notice;
+        if (!received) {
+            notice = "Loading...";
+        } else if (entries.isEmpty()) {
+            notice = "This menu is empty";
+        } else if (kind == MenuKind.RTP && layout.cells().isEmpty()) {
+            notice = "Unrecognized RTP menu";
+        } else {
+            return;
+        }
+        Font font = UiFonts.select(this.font);
+        int bottom = contentHeight() - MenuLayout.MARGIN;
+        g.drawString(font, notice, shell.x() + (contentWidth() - font.width(notice)) / 2,
+                shell.y() + toolbarHeight() + (MenuLayout.TOP + bottom - font.lineHeight) / 2, UiPalette.MUTED, false);
+    }
+
+    private boolean isCard(MenuLayout.Cell cell) {
+        return entries.get(cell.slot()) instanceof MenuEntry entry && entry.role() == MenuKind.Role.CARD;
+    }
+
+    private String fit(String value, int maxWidth) {
+        Font font = UiFonts.select(this.font);
+        if (font.width(value) <= maxWidth) {
+            return value;
+        }
+        int room = maxWidth - font.width(ELLIPSIS);
+        return room < 0 ? "" : font.plainSubstrByWidth(value, room) + ELLIPSIS;
+    }
+
+    // The inherited mouse handling hit-tests vanilla slot positions, so none of it may run here.
+    @Override
+    public boolean mouseClicked(double x, double y, int button) {
+        selected = -1;
+        if (!popup.isEmpty()) {
+            clickPopup(x, y, button);
+            return true;
+        }
+        if (button == InputConstants.MOUSE_BUTTON_LEFT && shell.click(x, y, this::onClose, this::openSettings)) {
+            return true;
+        }
+        if (button == InputConstants.MOUSE_BUTTON_RIGHT && searchItem() == MARKET_SEARCH && overSearch(x, y)) {
+            activate(MARKET_SEARCH.slot(), button, false);
+            return true;
+        }
+        if (overSearch(x, y)) {
+            if (button == InputConstants.MOUSE_BUTTON_LEFT) {
+                setFocused(search);
+                setDragging(true);
+                search.onClick(x, y);
+            }
+            return true;
+        }
+        setFocused(null);
+        for (GuiEventListener child : List.copyOf(children())) {
+            if (child.mouseClicked(x, y, button)) {
+                return true;
+            }
+        }
+        if (wardrobe()) {
+            if (!entries.isEmpty()) {
+                dress(dressRoom.click(x, y, button));
+            }
+            return true;
+        }
+        MenuLayout.Cell cell = cellAt(x, y);
+        if (cell != null) {
+            press(slotAt(cell, x, y), button, hasShiftDown());
+        }
+        return true;
+    }
+
+    // The dressing room names at most one slot per input, and the server only expects a plain click on it.
+    private void dress(int slot) {
+        placeSearch();
+        if (slot >= 0) {
+            activate(slot, 0, false);
+        }
+    }
+
+    @Override
+    public boolean mouseDragged(double x, double y, int button, double dragX, double dragY) {
+        return isDragging() && getFocused() != null && getFocused().mouseDragged(x, y, button, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(double x, double y, int button) {
+        setDragging(false);
+        return getFocused() != null && getFocused().mouseReleased(x, y, button);
+    }
+
+    @Override
+    public void mouseMoved(double x, double y) {
+        selected = -1;
+        super.mouseMoved(x, y);
+    }
+
+    @Override
+    public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
+        if (scrollY != 0 && popup.isEmpty()) {
+            if (wardrobe()) {
+                dressRoom.scroll(scrollY);
+            } else {
+                turn(scrollY > 0 ? -1 : 1);
+            }
+        }
+        return true;
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (keyCode == InputConstants.KEY_ESCAPE) {
+            escape();
+            return true;
+        }
+        if (!popup.isEmpty()) {
+            popupKey(keyCode);
+            return true;
+        }
+        if (search.isFocused()) {
+            return typed(keyCode, scanCode, modifiers);
+        }
+        if (wardrobe() && dressRoomKey(keyCode)) {
+            return true;
+        }
+        switch (keyCode) {
+            case InputConstants.KEY_F -> {
+                if (hasControlDown()) {
+                    if (search.visible) {
+                        selected = -1;
+                        setFocused(search);
+                    }
+                    return true;
+                }
+            }
+            case InputConstants.KEY_PAGEUP -> {
+                turn(-1);
+                return true;
+            }
+            case InputConstants.KEY_PAGEDOWN -> {
+                turn(1);
+                return true;
+            }
+            case InputConstants.KEY_LEFT -> {
+                return select(-1, 0);
+            }
+            case InputConstants.KEY_RIGHT -> {
+                return select(1, 0);
+            }
+            case InputConstants.KEY_UP -> {
+                return select(0, -1);
+            }
+            case InputConstants.KEY_DOWN -> {
+                return select(0, 1);
+            }
+            case InputConstants.KEY_RETURN, InputConstants.KEY_NUMPADENTER, InputConstants.KEY_SPACE -> {
+                if (getFocused() == null) {
+                    // Key repeat must not confirm a purchase twice.
+                    if (selected >= 0 && !activateHeld) {
+                        activateHeld = true;
+                        press(selected, hasControlDown() ? 1 : 0, hasShiftDown());
+                    }
+                    return true;
+                }
+            }
+            default -> {
+            }
+        }
+        boolean handled = super.keyPressed(keyCode, scanCode, modifiers);
+        // The key that opened the popup must not also pick a choice by repeating.
+        activateHeld |= !popup.isEmpty();
+        return handled;
+    }
+
+    private boolean dressRoomKey(int keyCode) {
+        switch (keyCode) {
+            case InputConstants.KEY_LEFT, InputConstants.KEY_RIGHT, InputConstants.KEY_UP, InputConstants.KEY_DOWN -> moveInRoom(keyCode);
+            case InputConstants.KEY_PAGEUP -> dressRoom.scroll(1);
+            case InputConstants.KEY_PAGEDOWN -> dressRoom.scroll(-1);
+            case InputConstants.KEY_RETURN, InputConstants.KEY_NUMPADENTER, InputConstants.KEY_SPACE -> {
+                if (getFocused() != null) {
+                    return false;
+                }
+                // Key repeat must not confirm a purchase twice.
+                if (!activateHeld && !entries.isEmpty()) {
+                    activateHeld = true;
+                    dress(dressRoom.enter());
+                }
+            }
+            default -> {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void moveInRoom(int keyCode) {
+        setFocused(null);
+        if (!entries.isEmpty()) {
+            dressRoom.key(keyCode);
+            placeSearch();
+        }
+    }
+
+    static int backSlot(String title, List<MenuEntry> entries) {
+        if (TOP_TABS.contains(title)) {
+            return -1;
+        }
+        return entries.stream()
+                .filter(entry -> entry.role() == MenuKind.Role.CONTROL)
+                .filter(entry -> entry.name().equals("Back") || entry.name().equals("Back to lobby"))
+                .mapToInt(MenuEntry::slot)
+                .findFirst().orElse(-1);
+    }
+
+    static String activeTab(MenuKind kind, String title) {
+        return switch (kind) {
+            case SHOP, ECONOMY -> "Shop";
+            case LEVELING -> title.equals(WARDROBE_TITLE) ? WARDROBE_TITLE : TODAY_TITLE;
+            case RTP -> "RTP";
+            case LIMITS -> "Limits";
+            case DAILY, GENERIC -> "";
+        };
+    }
+
+    // Key repeat must not close the parent view right after going back to it.
+    private void escape() {
+        if (escapeHeld) {
+            return;
+        }
+        escapeHeld = true;
+        if (!popup.isEmpty()) {
+            popup = List.of();
+            return;
+        }
+        if (wardrobe() && leaveDrawerOrSearch()) {
+            return;
+        }
+        int back = backSlot(roleTitle, ordered());
+        if (back >= 0 && minecraft.player.containerMenu == menu) {
+            activate(back, 0, false);
+        } else if (Network.request(Tab.OVERVIEW)) {
+            ClientUi.open(Tab.OVERVIEW);
+        } else {
+            onClose();
+        }
+    }
+
+    private boolean leaveDrawerOrSearch() {
+        if (dressRoom.escape()) {
+            placeSearch();
+            return true;
+        }
+        if (!search.isFocused() && query.isEmpty()) {
+            return false;
+        }
+        setFocused(null);
+        search.setValue("");
+        return true;
+    }
+
+    private void leaveSearch() {
+        if (wardrobe()) {
+            moveInRoom(InputConstants.KEY_DOWN);
+        } else {
+            select(0, 1);
+        }
+    }
+
+    private boolean typed(int keyCode, int scanCode, int modifiers) {
+        switch (keyCode) {
+            case InputConstants.KEY_TAB -> {
+                return super.keyPressed(keyCode, scanCode, modifiers);
+            }
+            case InputConstants.KEY_DOWN -> {
+                if (wardrobe()) {
+                    search.keyPressed(keyCode, scanCode, modifiers);
+                } else {
+                    select(0, 1);
+                }
+            }
+            case InputConstants.KEY_RETURN, InputConstants.KEY_NUMPADENTER -> {
+                boolean repeated = activateHeld;
+                activateHeld = true;
+                SearchItem item = searchItem();
+                if (item == null || query.isBlank()) {
+                    leaveSearch();
+                } else if (!repeated && serverSearch == null && activate(item.slot(), 0, false)) {
+                    serverSearch = new ServerSearch(query.strip());
+                }
+            }
+            // Always consumed, otherwise typing the inventory key would close the menu.
+            default -> search.keyPressed(keyCode, scanCode, modifiers);
+        }
+        return true;
+    }
+
+    @Override
+    public boolean keyReleased(int keyCode, int scanCode, int modifiers) {
+        if (keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER || keyCode == InputConstants.KEY_SPACE) {
+            activateHeld = false;
+        }
+        if (keyCode == InputConstants.KEY_ESCAPE) {
+            escapeHeld = false;
+        }
+        return super.keyReleased(keyCode, scanCode, modifiers);
+    }
+
+    private boolean select(int stepX, int stepY) {
+        setFocused(null);
+        MenuLayout.Cell from = selected < 0 ? null : cell(selected);
+        MenuLayout.Cell best = null;
+        if (from == null) {
+            best = layout.cells().stream().filter(this::isCard).findFirst()
+                    .orElse(layout.cells().isEmpty() ? null : layout.cells().getFirst());
+        } else {
+            int bestCost = Integer.MAX_VALUE;
+            for (MenuLayout.Cell cell : targets()) {
+                int dx = cell.x() + cell.width() / 2 - from.x() - from.width() / 2;
+                int dy = cell.y() + cell.height() / 2 - from.y() - from.height() / 2;
+                int forward = dx * stepX + dy * stepY;
+                int sideways = Math.abs(dx * stepY) + Math.abs(dy * stepX);
+                int cost = forward + 3 * sideways;
+                if (forward > 0 && cost < bestCost) {
+                    bestCost = cost;
+                    best = cell;
+                }
+            }
+        }
+        if (best != null) {
+            selected = best.slot();
+            if (isSlot(selected)) {
+                minecraft.getNarrator().sayNow(Component.literal(stack(selected).isEmpty() ? "Empty slot" : label(selected)));
+            }
+        }
+        return true;
+    }
+}

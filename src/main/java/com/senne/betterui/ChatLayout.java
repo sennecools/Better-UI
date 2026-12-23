@@ -1,0 +1,611 @@
+package com.senne.betterui;
+
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntList;
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.IntStream;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.StringSplitter;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.locale.Language;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FormattedText;
+import net.minecraft.network.chat.Style;
+import net.minecraft.network.chat.TextColor;
+import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.util.FormattedCharSink;
+import net.minecraft.util.Mth;
+import net.minecraft.util.StringDecomposer;
+import org.jetbrains.annotations.Nullable;
+
+/** A wrapped chat line that keeps its literal text and draws a head, a reply connector, rank badges, emotes and reactions in place of it. */
+public final class ChatLayout implements ChatLine {
+    static final int HEAD_ADVANCE = 10;
+    static final int REPLY_ADVANCE = 16;
+    static final int EMOTE_SIZE = 9;
+    static final int EMOTE_ADVANCE = 10;
+    static final int BADGE_GAP = 2;
+    private static final char UNBREAKABLE_SPACE = '\u00A0';
+    private static final TextColor QUOTE = TextColor.fromRgb(MenuPainter.Tone.IDLE.color & 0xFFFFFF);
+    private static final FormattedCharSequence INDENT = FormattedCharSequence.codepoint(' ', Style.EMPTY);
+    private static final Pattern LINK = Pattern.compile("https?://[^\\s<>\"|§]*[^\\s<>\"|§.,!?;:'()\\[\\]{}*]", Pattern.CASE_INSENSITIVE);
+
+    private final Component message;
+    @Nullable
+    private final ChatTokens.Sender sender;
+    private final IntList codePoints = new IntArrayList();
+    private final List<Style> styles = new ArrayList<>();
+    private final List<Inline> inlines = new ArrayList<>();
+    // Images this line still shows as a link.
+    private final Set<String> waiting = new HashSet<>();
+    // Hit tests follow the last drawn frame, because only drawing tells whether the head is available.
+    private boolean headShown;
+
+    record Link(int start, int end, ClickEvent click) {
+    }
+
+    /** A reaction needs its image and stays text without it; a pill is always drawn, with its emoji as text when there is no image. */
+    private enum Kind {
+        HEAD, REPLY, BADGE, EMOTE, REACTION, PILL, COLON, GAP, INDENT
+    }
+
+    /** What is drawn instead of text; the number is the count of a reaction, or the width of an empty space or the one behind a badge. */
+    private record Picture(Kind kind, @Nullable ChatTokens.Token emote, int number, @Nullable RankBadges.Badge badge) {
+        static final Picture HEAD = new Picture(Kind.HEAD, null, 0, null);
+        static final Picture REPLY = new Picture(Kind.REPLY, null, 0, null);
+        static final Picture COLON = new Picture(Kind.COLON, null, 0, null);
+
+        static Picture gap(int width) {
+            return new Picture(Kind.GAP, null, width, null);
+        }
+
+        static Picture indent(int width) {
+            return new Picture(Kind.INDENT, null, width, null);
+        }
+
+        static Picture emote(ChatTokens.Token token) {
+            return new Picture(Kind.EMOTE, token, 0, null);
+        }
+
+        static Picture reaction(ChatReactions.Reaction reaction) {
+            return new Picture(reaction.emoji().named() ? Kind.REACTION : Kind.PILL, reaction.emoji(), reaction.count(), null);
+        }
+
+        static Picture badge(RankBadges.Badge badge, int gap) {
+            return new Picture(Kind.BADGE, null, gap, badge);
+        }
+
+        int advance(StringSplitter splitter, Style style, @Nullable ChatMedia.Frame frame) {
+            return switch (kind) {
+                case HEAD -> HEAD_ADVANCE;
+                case REPLY -> REPLY_ADVANCE;
+                case BADGE -> RankBadges.width(splitter, badge) + number;
+                case EMOTE -> EMOTE_ADVANCE;
+                case REACTION, PILL -> ChatReactions.width(splitter, frame, emote, number);
+                case COLON -> Mth.ceil(splitter.stringWidth(colon(style)));
+                case GAP, INDENT -> number;
+            };
+        }
+
+        /** The most it can take up, whether or not its image is there yet. */
+        int reserved(StringSplitter splitter, Style style) {
+            return switch (kind) {
+                case REACTION -> ChatReactions.width(splitter, number);
+                case PILL -> Math.max(ChatReactions.width(splitter, number), advance(splitter, style, null));
+                default -> advance(splitter, style, null);
+            };
+        }
+    }
+
+    /** The UTF-16 offsets in the message of the text that belongs to a picture. */
+    private record Span(Picture picture, int start, int end) {
+    }
+
+    /** One character as it was, the span it is part of, whether the head goes in front of its line, and the width that wrapping reserves. */
+    private record Mark(@Nullable Span span, boolean head, int codePoint, Style style, float width) {
+    }
+
+    /** A picture and the code points of this line it takes the place of. */
+    private record Inline(Picture picture, int from, int to, Style style) {
+    }
+
+    /** Either text or a picture. */
+    private record Part(int x, float width, Style style, @Nullable FormattedCharSequence text, @Nullable Picture picture,
+            @Nullable ChatMedia.Frame frame) {
+    }
+
+    private ChatLayout(FormattedCharSequence line, Component message, @Nullable ChatTokens.Sender sender, Style senderStyle,
+            Map<String, Mark> marks, Set<String> unknown) {
+        this.message = message;
+        this.sender = sender;
+        StringBuilder text = new StringBuilder();
+        List<Mark> marked = new ArrayList<>();
+        line.accept((index, style, codePoint) -> {
+            Mark mark = marks.get(style.getInsertion());
+            Style original = mark == null ? style : mark.style;
+            int literal = mark != null && mark.codePoint == ' ' ? ' ' : codePoint;
+            if (original.getClickEvent() != null && unknown.contains(original.getClickEvent().getValue())) {
+                waiting.add(original.getClickEvent().getValue());
+            }
+            marked.add(mark);
+            codePoints.add(literal);
+            styles.add(original);
+            text.appendCodePoint(literal);
+            return true;
+        });
+        if (marked.stream().anyMatch(mark -> mark != null && mark.head)) {
+            inlines.add(new Inline(Picture.HEAD, 0, 0, senderStyle));
+        }
+        addMarked(marked, marks);
+        if (ChatConfig.discordEmotes()) {
+            for (ChatTokens.Token token : ChatTokens.emotes(text.toString())) {
+                int from = text.codePointCount(0, token.start());
+                int to = text.codePointCount(0, token.end());
+                inlines.add(new Inline(Picture.emote(token), from, to, styles.get(from)));
+            }
+        }
+        // Stable, so the head stays in front of a badge and a reaction in front of the emote inside it.
+        inlines.sort(Comparator.comparingInt(Inline::from));
+    }
+
+    // A span that was broken over two lines stays text.
+    private void addMarked(List<Mark> marked, Map<String, Mark> marks) {
+        int to;
+        for (int from = 0; from < marked.size(); from = to) {
+            to = from + 1;
+            Mark first = marked.get(from);
+            if (first == null) {
+                continue;
+            }
+            Span span = first.span;
+            while (span != null && to < marked.size() && marked.get(to) != null && marked.get(to).span == span) {
+                to++;
+            }
+            // Counts the marks, because the offsets of a span include color codes that are not visible.
+            if (span != null && to - from == marks.values().stream().filter(mark -> mark.span == span).count()) {
+                inlines.add(new Inline(span.picture, from, to, span.picture.badge == null ? first.style : span.picture.badge.style()));
+            }
+        }
+    }
+
+    public static List<FormattedCharSequence> wrap(Component message, int maxWidth, Font font,
+            Function<FormattedText, List<FormattedCharSequence>> vanilla) {
+        return wrap(message, maxWidth, InlineImageLine.lineHeight(), UiFonts.select(font).getSplitter(),
+                Minecraft.getInstance().options.chatColors().get(), vanilla);
+    }
+
+    static List<FormattedCharSequence> wrap(Component message, int maxWidth, int lineHeight, StringSplitter splitter, boolean colors,
+            Function<FormattedText, List<FormattedCharSequence>> vanilla) {
+        if (!ChatConfig.overridesEnabled()) {
+            return vanilla.apply(message);
+        }
+        String text = message.getString();
+        ChatReply.Match reply = ChatReply.parse(text);
+        int body = reply == null ? 0 : reply.bodyStart();
+        ChatReply.Match banner = ChatConfig.replyBanners() ? reply : null;
+        List<ChatReactions.Reaction> reactions = ChatConfig.discordEmotes() ? ChatReactions.parse(text) : List.of();
+        boolean senders = ChatConfig.chatHeads() || ChatConfig.rankBadges();
+        List<RankBadges.Badge> found = senders ? RankBadges.find(message, body, text.length()) : List.of();
+        ChatTokens.Sender sender = senders ? ChatTokens.sender(text, found) : null;
+        Span head = sender == null || !ChatConfig.chatHeads() ? null
+                : new Span(Picture.HEAD, text.lastIndexOf('\n', sender.start()) + 1, sender.end());
+        List<Span> spans = spans(text, sender, banner, reactions, maxWidth, splitter);
+        List<Link> links = links(text);
+        // An image in a quote stays a link, because the message it comes from already shows it.
+        List<InlineImages.Image> images = ChatConfig.inlineImages()
+                ? InlineImages.find(message, text, links).stream().filter(image -> image.start() >= body).toList()
+                : List.of();
+        if (ChatConfig.rankBadges()) {
+            spans.addAll(spaced(text, badges(found, spans, links, images, head, maxWidth, splitter), sender));
+        }
+        spans.sort(Comparator.comparingInt(Span::start));
+        if (head == null && spans.isEmpty() && links.isEmpty() && images.isEmpty()) {
+            return decorate(vanilla.apply(message), message, null, Style.EMPTY, new IdentityHashMap<>(), Set.of());
+        }
+        Set<String> unknown = new HashSet<>();
+        List<InlineImages.Image> shown = new ArrayList<>();
+        for (InlineImages.Image image : images) {
+            if (InlineImages.size(image.url()) == null) {
+                unknown.add(image.url());
+            } else {
+                shown.add(image);
+            }
+        }
+        Restyler restyler = new Restyler(head, sender, spans, banner, links, shown, colors, splitter);
+        message.visit(restyler, Style.EMPTY);
+        FormattedText restyled = restyler.finish();
+        List<FormattedCharSequence> lines =
+                restyler.marks.isEmpty() ? vanilla.apply(restyled) : split(restyled, maxWidth, splitter, restyler.marks);
+        List<FormattedCharSequence> decorated = decorate(lines, message, sender, restyler.senderStyle, restyler.marks, unknown);
+        if (!shown.isEmpty()) {
+            decorated.removeIf(ChatLayout::isBlank);
+            shown.stream().map(InlineImages.Image::url).distinct().forEach(url ->
+                    decorated.addAll(InlineImageLine.lines(url, InlineImages.size(url), maxWidth, lineHeight)));
+        }
+        return decorated;
+    }
+
+    private static List<Span> spans(String text, @Nullable ChatTokens.Sender sender, @Nullable ChatReply.Match reply,
+            List<ChatReactions.Reaction> reactions, int maxWidth, StringSplitter splitter) {
+        List<Span> spans = new ArrayList<>();
+        int bracket = sender == null ? -1 : ChatTokens.openingBracket(text, sender);
+        if (bracket != -1) {
+            spans.add(new Span(Picture.gap(0), bracket, bracket + 1));
+            spans.add(new Span(Picture.COLON, sender.end(), sender.end() + 1));
+        }
+        if (reply != null) {
+            // The spaces in front of a marker can include empty lines, which stay.
+            int line = text.lastIndexOf('\n', reply.end() - 1) + 1;
+            spans.add(new Span(Picture.REPLY, Math.max(reply.start(), line), reply.end()));
+        }
+        int space = Mth.ceil(splitter.stringWidth(INDENT));
+        int end = -1;
+        for (ChatReactions.Reaction reaction : reactions) {
+            if (end == -1) {
+                spans.add(new Span(Picture.indent(space), ChatReactions.labelStart(text), reaction.start()));
+            } else {
+                spans.addAll(gap(IntStream.range(end, reaction.start()).toArray(), space));
+            }
+            Picture picture = Picture.reaction(reaction);
+            // One that cannot fit on a line stays text, so it still wraps.
+            if (picture.reserved(splitter, Style.EMPTY) <= maxWidth) {
+                spans.add(new Span(picture, reaction.start(), reaction.end()));
+            }
+            end = reaction.end();
+        }
+        return spans;
+    }
+
+    // Only the last character gets the width, because a line that breaks at the gap drops that one.
+    private static List<Span> gap(int[] characters, int width) {
+        List<Span> gap = new ArrayList<>();
+        for (int index = 0; index < characters.length; index++) {
+            gap.add(new Span(Picture.gap(index == characters.length - 1 ? width : 0), characters[index], characters[index] + 1));
+        }
+        return gap;
+    }
+
+    /** The badges with a small gap to a badge or the sender name behind them, in place of any spaces there. */
+    private static List<Span> spaced(String text, List<Span> badges, @Nullable ChatTokens.Sender sender) {
+        List<Span> spaced = new ArrayList<>();
+        for (Span badge : badges) {
+            IntList spaces = new IntArrayList();
+            boolean[] followed = {false};
+            StringDecomposer.iterateFormatted(text, badge.end, Style.EMPTY, Style.EMPTY, (index, style, codePoint) -> {
+                if (codePoint == ' ') {
+                    return spaces.add(index);
+                }
+                followed[0] = isName(sender, index) || badges.stream().anyMatch(next -> next.start == index);
+                return false;
+            });
+            if (followed[0] && spaces.isEmpty()) {
+                spaced.add(new Span(Picture.badge(badge.picture.badge, BADGE_GAP), badge.start, badge.end));
+                continue;
+            }
+            spaced.add(badge);
+            if (followed[0]) {
+                spaced.addAll(gap(spaces.toIntArray(), BADGE_GAP));
+            }
+        }
+        return spaced;
+    }
+
+    // A badge that cannot fit on a line together with its head stays text, so it still wraps.
+    private static List<Span> badges(List<RankBadges.Badge> found, List<Span> spans, List<Link> links, List<InlineImages.Image> images,
+            @Nullable Span head, int maxWidth, StringSplitter splitter) {
+        BitSet taken = new BitSet();
+        spans.forEach(span -> taken.set(span.start, span.end));
+        links.forEach(link -> taken.set(link.start, link.end));
+        images.forEach(image -> taken.set(image.start(), image.end()));
+        List<Span> badges = new ArrayList<>();
+        for (RankBadges.Badge badge : found) {
+            int before = head != null && badge.start() >= head.start && badge.start() < head.end ? HEAD_ADVANCE : 0;
+            if (taken.get(badge.start(), badge.end()).isEmpty() && before + RankBadges.width(splitter, badge) <= maxWidth) {
+                taken.set(badge.start(), badge.end());
+                badges.add(new Span(Picture.badge(badge, 0), badge.start(), badge.end()));
+            }
+        }
+        return badges;
+    }
+
+    private static boolean isName(@Nullable ChatTokens.Sender sender, int index) {
+        return sender != null && index >= sender.start() && index < sender.end();
+    }
+
+    private static boolean isBlank(FormattedCharSequence line) {
+        // Not every line reports whether it was read to its end.
+        boolean[] blank = {true};
+        line.accept((index, style, codePoint) -> blank[0] = Character.isWhitespace(codePoint));
+        return blank[0];
+    }
+
+    // Everything with an image keeps the width of its widest form here, so a picture that loads later never moves a line break.
+    private static List<FormattedCharSequence> split(FormattedText text, int maxWidth, StringSplitter splitter, Map<String, Mark> marks) {
+        StringSplitter reserving = new StringSplitter((codePoint, style) -> {
+            Mark mark = marks.get(style.getInsertion());
+            return mark == null ? splitter.stringWidth(FormattedCharSequence.codepoint(codePoint, style)) : mark.width;
+        });
+        List<FormattedCharSequence> lines = new ArrayList<>();
+        reserving.splitLines(text, maxWidth, Style.EMPTY, (line, continued) -> {
+            FormattedCharSequence visual = Language.getInstance().getVisualOrder(line);
+            lines.add(continued ? FormattedCharSequence.composite(INDENT, visual) : visual);
+        });
+        return lines;
+    }
+
+    private static List<FormattedCharSequence> decorate(List<FormattedCharSequence> lines, Component message,
+            @Nullable ChatTokens.Sender sender, Style senderStyle, Map<String, Mark> marks, Set<String> unknown) {
+        List<FormattedCharSequence> decorated = new ArrayList<>(lines.size());
+        for (FormattedCharSequence line : lines) {
+            ChatLayout layout = new ChatLayout(line, message, sender, senderStyle, marks, unknown);
+            decorated.add(marks.isEmpty() && layout.inlines.isEmpty() && layout.waiting.isEmpty() ? line : layout);
+        }
+        return decorated;
+    }
+
+    private static List<Link> links(String text) {
+        List<Link> links = new ArrayList<>();
+        Matcher matcher = LINK.matcher(text);
+        while (matcher.find()) {
+            if (ChatUrls.media(matcher.group())) {
+                links.add(new Link(matcher.start(), matcher.end(), new ClickEvent(ClickEvent.Action.OPEN_URL, matcher.group())));
+            }
+        }
+        return links;
+    }
+
+    @Override
+    public boolean accept(FormattedCharSink sink) {
+        return slice(0, codePoints.size()).accept(sink);
+    }
+
+    @Override
+    public int draw(GuiGraphics graphics, Font font, int x, int y, int alpha, TextDrawer drawer) {
+        waiting.forEach(InlineImages::request);
+        headShown = false;
+        Font selected = UiFonts.select(font);
+        List<Part> parts = parts(selected.getSplitter(), () -> headShown = ChatHeads.draw(graphics, message, sender, x, y, alpha));
+        for (Part part : parts) {
+            int at = x + part.x;
+            if (part.picture == null) {
+                drawer.draw(part.text, at);
+                continue;
+            }
+            switch (part.picture.kind) {
+                case HEAD, GAP, INDENT -> {
+                    // A head is already drawn to find out whether it is available.
+                }
+                case REPLY -> ChatReply.draw(graphics, at, y, REPLY_ADVANCE, alpha);
+                case BADGE -> BadgeRenderer.draw(graphics, selected, part.picture.badge, at, y, alpha, drawer);
+                case EMOTE -> part.frame.draw(graphics, at, y - 1, EMOTE_SIZE, EMOTE_SIZE, alpha);
+                case REACTION, PILL -> ChatReactions.draw(graphics, selected, part.frame, part.picture.emote, part.picture.number, at, y, alpha, drawer);
+                case COLON -> drawer.draw(colon(part.style), at);
+            }
+        }
+        return x + end(parts);
+    }
+
+    @Override
+    public int width(StringSplitter splitter) {
+        return end(parts(splitter, () -> headShown));
+    }
+
+    @Override
+    @Nullable
+    public Style styleAt(StringSplitter splitter, int x) {
+        for (Part part : parts(splitter, () -> headShown)) {
+            if (x < part.x + part.width) {
+                return part.text == null ? part.style : splitter.componentStyleAtWidth(part.text, x - part.x);
+            }
+        }
+        return null;
+    }
+
+    private static FormattedCharSequence colon(Style style) {
+        return FormattedCharSequence.codepoint(':', style);
+    }
+
+    private static int end(List<Part> parts) {
+        return parts.isEmpty() ? 0 : Mth.ceil(parts.getLast().x + parts.getLast().width);
+    }
+
+    private List<Part> parts(StringSplitter splitter, BooleanSupplier showHead) {
+        List<Part> parts = new ArrayList<>();
+        int from = 0;
+        int x = 0;
+        for (Inline inline : inlines) {
+            // An emote can be part of a badge or reaction that already took its place.
+            if (inline.from < from) {
+                continue;
+            }
+            FormattedCharSequence before = slice(from, inline.from);
+            float width = splitter.stringWidth(before);
+            int at = Mth.ceil(x + width);
+            Picture picture = inline.picture;
+            ChatMedia.Frame frame = picture.emote == null ? null : frame(picture.emote);
+            boolean available = switch (picture.kind) {
+                case HEAD -> showHead.getAsBoolean();
+                case REPLY, BADGE, PILL, COLON, GAP, INDENT -> true;
+                case EMOTE, REACTION -> frame != null;
+            };
+            if (!available) {
+                continue;
+            }
+            if (inline.from > from) {
+                parts.add(new Part(x, width, Style.EMPTY, before, null, null));
+            }
+            int advance = picture.advance(splitter, inline.style, frame);
+            parts.add(new Part(at, advance, inline.style, null, picture, frame));
+            from = inline.to;
+            x = at + advance;
+        }
+        if (from < codePoints.size()) {
+            FormattedCharSequence rest = slice(from, codePoints.size());
+            parts.add(new Part(x, splitter.stringWidth(rest), Style.EMPTY, rest, null, null));
+        }
+        return parts;
+    }
+
+    @Nullable
+    private static ChatMedia.Frame frame(ChatTokens.Token emote) {
+        String url = emote.image() == null ? EmoteCatalog.url(emote.name()) : emote.image();
+        return url == null ? null : ChatMedia.get(url);
+    }
+
+    private FormattedCharSequence slice(int from, int to) {
+        return sink -> {
+            for (int i = from; i < to; i++) {
+                if (!sink.accept(i, styles.get(i), codePoints.getInt(i))) {
+                    return false;
+                }
+            }
+            return true;
+        };
+    }
+
+    // Resolves legacy color codes first, so splitting a run cannot drop the color it started with.
+    private static final class Restyler implements FormattedText.StyledContentConsumer<Void> {
+        @Nullable
+        private Span head;
+        @Nullable
+        private final ChatTokens.Sender sender;
+        private final List<Span> spans;
+        @Nullable
+        private final ChatReply.Match reply;
+        private final List<Link> links;
+        private final List<InlineImages.Image> shown;
+        private final boolean colors;
+        private final StringSplitter splitter;
+        private final Map<String, Mark> marks = new IdentityHashMap<>();
+        private final List<FormattedText> runs = new ArrayList<>();
+        private final StringBuilder run = new StringBuilder();
+        private Style runStyle = Style.EMPTY;
+        private Style senderStyle = Style.EMPTY;
+        private int offset;
+        private int nextSpan;
+        private float reserved;
+
+        private Restyler(@Nullable Span head, @Nullable ChatTokens.Sender sender, List<Span> spans, @Nullable ChatReply.Match reply,
+                List<Link> links, List<InlineImages.Image> shown, boolean colors, StringSplitter splitter) {
+            this.head = head;
+            this.sender = sender;
+            this.spans = spans;
+            this.reply = reply;
+            this.links = links;
+            this.shown = shown;
+            this.colors = colors;
+            this.splitter = splitter;
+        }
+
+        @Override
+        public Optional<Void> accept(Style base, String text) {
+            StringDecomposer.iterateFormatted(text, base, (index, style, codePoint) -> {
+                add(offset + index, colors ? style : base, codePoint);
+                return true;
+            });
+            offset += text.length();
+            return Optional.empty();
+        }
+
+        private void add(int index, Style original, int codePoint) {
+            if (shown.stream().anyMatch(image -> image.replaces(index))) {
+                return;
+            }
+            Style style = original.getClickEvent() == null ? linked(index, original) : original;
+            if (reply != null && index >= reply.start() && index < reply.bodyStart()) {
+                style = style.withColor(QUOTE);
+            }
+            while (nextSpan < spans.size() && index >= spans.get(nextSpan).end) {
+                nextSpan++;
+                reserved = 0;
+            }
+            Span span = nextSpan < spans.size() && index >= spans.get(nextSpan).start ? spans.get(nextSpan) : null;
+            // The last character, because the name of a Discord user can start with a badge.
+            if (isName(sender, index)) {
+                senderStyle = style;
+            }
+            boolean first = head != null && index >= head.start;
+            if (first) {
+                head = null;
+            }
+            if (span == null && !first) {
+                append(style, codePoint);
+            } else {
+                boolean breakable = span == null || span.picture.kind == Kind.GAP;
+                append(mark(span, first, index, style, codePoint), codePoint == ' ' && !breakable ? UNBREAKABLE_SPACE : codePoint);
+            }
+        }
+
+        // ClientLanguage merges adjacent equal styles. Give each mark a distinct value
+        // and look it up by identity so server-provided insertions cannot claim it.
+        private Style mark(@Nullable Span span, boolean head, int index, Style style, int codePoint) {
+            String id = "betterui:mark" + marks.size();
+            float width = (head ? HEAD_ADVANCE : 0) + width(span, index, style, codePoint);
+            marks.put(id, new Mark(span, head, codePoint, style, width));
+            return style.withInsertion(id);
+        }
+
+        // A badge or pill is as wide as its first character, so no line breaks inside it; other pictures widen their last one.
+        private float width(@Nullable Span span, int index, Style style, int codePoint) {
+            float literal = splitter.stringWidth(FormattedCharSequence.codepoint(codePoint, style));
+            if (span == null) {
+                return literal;
+            }
+            // Comes on top of the maximum width, like the indent of a continued line.
+            if (span.picture.kind == Kind.INDENT) {
+                return 0;
+            }
+            int advance = span.picture.reserved(splitter, style);
+            float width = switch (span.picture.kind) {
+                case REPLY, COLON, GAP -> 0;
+                case BADGE, PILL -> reserved == 0 ? advance : 0;
+                default -> literal;
+            };
+            reserved += width;
+            return index == span.end - 1 ? width + Math.max(0, advance - reserved) : width;
+        }
+
+        private void append(Style style, int codePoint) {
+            if (!style.equals(runStyle) || style.getInsertion() != runStyle.getInsertion()) {
+                flush();
+                runStyle = style;
+            }
+            run.appendCodePoint(codePoint);
+        }
+
+        private Style linked(int index, Style style) {
+            for (Link link : links) {
+                if (index >= link.start && index < link.end) {
+                    return style.withClickEvent(link.click);
+                }
+            }
+            return style;
+        }
+
+        private void flush() {
+            if (!run.isEmpty()) {
+                runs.add(FormattedText.of(run.toString(), runStyle));
+                run.setLength(0);
+            }
+        }
+
+        private FormattedText finish() {
+            flush();
+            return FormattedText.composite(runs);
+        }
+    }
+}
