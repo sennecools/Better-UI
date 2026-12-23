@@ -17,6 +17,22 @@ events, block limits and server speed in one place, and see player faces, rank b
 | **Java** | 21 |
 | **Required mods** | None |
 
+## Screenshots
+
+**Home** shows your character, level, live event and coins. The event, level and coins come from the optional companion
+mods.
+
+![Home tab in game: a 3D Steve with a crown and gradient name, a live Scavenger Hunt with the time left, and progress to level 64](docs/screenshots/home.png)
+
+**Wardrobe** previews a cosmetic on your 3D character before you equip or buy it.
+
+![Wardrobe tab in game: the Sunset name gradient previewed on a 3D Steve, next to equipped, owned, priced and locked gradients](docs/screenshots/wardrobe.png)
+
+**Chat and tab list** show rank badges, gradient names, player faces, Discord messages, emotes and reactions. The players
+and messages here are samples.
+
+![Chat and tab list in game: Steve, Alex and Noor with Owner, Admin and Mod badges, emotes in chat, a Discord reply and reaction counts](docs/screenshots/chat-tablist.png)
+
 ## Where to install it
 
 Better-UI works best on **both** the server and your own game, but neither side requires it.
