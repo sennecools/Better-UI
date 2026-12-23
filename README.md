@@ -1,26 +1,81 @@
 # Better-UI
 
-Better-UI gives Minecraft a cleaner player menu and a richer chat. Press **U** to see your daily progress, events,
-levels, coins, block limits, random teleport and server speed in one place, and see player faces, rank badges, emotes
-and images in chat. It works best when it is installed on **both** the server and your own game, but neither side is
-required to have it: with the mod only in your game you get the chat features and restyled chest menus on any server,
-and with the mod only on the server players without it can still join and get a clickable text summary from `/ui`.
+[![CI](https://github.com/sennecools/Better-UI/actions/workflows/ci.yml/badge.svg)](https://github.com/sennecools/Better-UI/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/sennecools/Better-UI?label=version&color=blue)](https://github.com/sennecools/Better-UI/releases)
+![Minecraft 1.21.1](https://img.shields.io/badge/minecraft-1.21.1-62B47A)
+![Loader: NeoForge](https://img.shields.io/badge/loader-NeoForge-F16436)
+![Side: client and server](https://img.shields.io/badge/side-client%20%26%20server-4FACFE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
-**Minecraft 1.21.1** · **NeoForge 21.1.268 or newer (21.1.x)** · **Java 21**
+Better-UI gives Minecraft a cleaner player menu and a richer chat. Press **U** to see your character, daily progress,
+events, block limits and server speed in one place, and see player faces, rank badges, emotes and images in chat.
 
-The menu shows information from other mods on the server, and leaves out what is not installed: Better-Events,
-Better-Leveling, SimpleEconomy, Better-Limits, Better-RTP and Better-LagWatch. All of them are optional.
+| | |
+|---|---|
+| **Minecraft** | 1.21.1 |
+| **Mod loader** | NeoForge 21.1.268 or a newer 21.1.x |
+| **Java** | 21 |
+| **Required mods** | None |
 
-## Installation
+## Where to install it
+
+Better-UI works best on **both** the server and your own game, but neither side requires it.
+
+| Installed on | What you get |
+|---|---|
+| Both | Everything below |
+| Only your game | The chat features on any server, and restyled chest menus. The **U** menu needs the mod on the server. |
+| Only the server | Players can still join without the mod, and `/ui` gives them a clickable text summary in chat |
+
+## Features
+
+### The menu
+
+Eight screens share one navigation bar. The other mods they use are all optional. When one is missing, its screen says
+that it is not available on this server, or its button in the bar does nothing.
+
+| Screen | What it shows | Uses |
+|---|---|---|
+| Home | Your character in 3D, the live event or next teleport, today's progress and your next level | All of the mods below |
+| Today | Login streak, daily XP and challenges, which you can track or reroll | Better-Leveling, SimpleEconomy |
+| Wardrobe | Titles, badges, name gradients, trails and messages. Titles, badges and names can be previewed above your 3D character before you equip them | Better-Leveling |
+| Shop | The marketplace and player shops, with search and a Buy button | SimpleEconomy |
+| RTP | Random teleport, with a picker for destinations | Better-RTP |
+| Events | The running event with its top players, or the countdown to the next one | Better-Events |
+| Limits | How many limited blocks you have placed, and where | Better-Limits |
+| LagWatch | Server speed, and what costs the most in your own base | Better-LagWatch |
+
+The other chest menus of SimpleEconomy and Better-Leveling, such as the inbox and coinflip, get the same look. Use the
+**Classic view** and **Better view** buttons to switch a chest menu between the normal and the restyled screen.
+
+### Chat
+
+- Player faces beside messages, and rank badges in chat, in the tab list and above players.
+- Discord emotes, stickers and GIFs, with a searchable picker, favorite GIFs and `:name` suggestions while you type.
+- Linked images and GIFs shown in the chat itself.
+- Reply banners, reactions, and messages that slide and fade in.
+- Live Discord edits and reactions, when the server also runs Better-Discord-Link.
+
+### Three styles
+
+| Style | Look |
+|---|---|
+| **Modern** | A smooth font, with all chat features |
+| **Minecraft+** (default) | The Minecraft font, with all chat features |
+| **Vanilla** | The classic chat, tab list and names. The menus stay on. |
+
+## Quick start
 
 1. Install [NeoForge](https://neoforged.net/) 21.1.268 or a newer 21.1 version for Minecraft 1.21.1.
-2. Put `betterui-neoforge-1.21.1-<version>.jar` in the `mods` folder of your game, and in the `mods` folder of the server
-   if you run one. Do not use the file that ends in `-sources.jar`.
-3. Start the game, join a server and press **U**. You can pick another key in the game's Controls settings.
+2. Get `betterui-neoforge-1.21.1-<version>.jar` from the [releases page](https://github.com/sennecools/Better-UI/releases),
+   or [build it yourself](#building-from-source).
+3. Put it in the `mods` folder of your game, and in the `mods` folder of the server if you run one.
+4. Start the game, join a server and press **U**. You can pick another key in the game's Controls settings.
 
 ## Configuration
 
-Most settings are in the game: open the mod list, select Better-UI and click **Config**. They are saved in
+Most settings are in the game: click the gear in the Better-UI menu, or open the mod list, select
+Better-UI and click **Config**. They are saved in
 `config/betterui-client.json` in your own game folder, which is created the first time you start the game. The server has
 no Better-UI config.
 
@@ -92,6 +147,20 @@ use the `vanilla` style, if you do not want that.
 Better-UI has no permission nodes of its own. Buttons in the menu follow the rules of the mod they belong to, so a player
 cannot do more through the menu than through that mod's commands. Operators (level 2 or higher) also see the server-wide
 Better-LagWatch details and a link to its dashboard.
+
+## Building from source
+
+You need Git and JDK 21.
+
+```sh
+git clone https://github.com/sennecools/Better-UI.git
+cd Better-UI
+./gradlew build
+```
+
+On Windows, use `gradlew.bat build`. This also runs the tests. The mod is
+`build/libs/betterui-neoforge-1.21.1-<version>.jar`; the file that ends in `-sources.jar` is not the mod.
+Use `./gradlew runClient` or `./gradlew runServer` to try it in a development game or server.
 
 ## License and credits
 
