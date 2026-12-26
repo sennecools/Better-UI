@@ -19,12 +19,15 @@ events, block limits and server speed in one place, and see player faces, rank b
 
 ## Screenshots
 
-**Home** shows your character, level, live event and coins. The event, level and coins come from the optional companion
-mods.
+The Home and Wardrobe pictures are from 3.1.0. Version 3.2.0 has a calmer menu with fewer boxes and accent colors, and
+adds trail previews that are not in these pictures.
+
+**Home** shows your character with its trail, your level, the live event and your coins. The trail, event, level and coins
+come from the optional companion mods.
 
 ![Home tab in game: a 3D Steve with a crown and gradient name, a live Scavenger Hunt with the time left, and progress to level 64](docs/screenshots/home.png)
 
-**Wardrobe** previews a cosmetic on your 3D character before you equip or buy it.
+**Wardrobe** previews a cosmetic, such as a name gradient or a trail, on your 3D character before you equip or buy it.
 
 ![Wardrobe tab in game: the Sunset name gradient previewed on a 3D Steve, next to equipped, owned, priced and locked gradients](docs/screenshots/wardrobe.png)
 
@@ -52,14 +55,19 @@ that it is not available on this server, or its button in the bar does nothing.
 
 | Screen | What it shows | Uses |
 |---|---|---|
-| Home | Your character in 3D, the live event or next teleport, today's progress and your next level | All of the mods below |
-| Today | Login streak, daily XP and challenges, which you can track or reroll | Better-Leveling, SimpleEconomy |
-| Wardrobe | Titles, badges, name gradients, trails and messages. Titles, badges and names can be previewed above your 3D character before you equip them | Better-Leveling |
+| Home | Your character in 3D with its trail, the live event or next teleport, today's progress and your next level | All of the mods below |
+| Today | Login streak, daily XP and challenges, which you can track or reroll. Longer challenge texts stay readable | Better-Leveling, SimpleEconomy |
+| Wardrobe | Titles, badges, name gradients, trails, messages and level-up bursts. Titles, badges, names and trails can be previewed on your 3D character before you equip them | Better-Leveling |
 | Shop | The marketplace and player shops, with search and a Buy button | SimpleEconomy |
 | RTP | Random teleport, with a picker for destinations | Better-RTP |
 | Events | The running event with its top players, or the countdown to the next one | Better-Events |
 | Limits | How many limited blocks you have placed, and where | Better-Limits |
 | LagWatch | Server speed, and what costs the most in your own base | Better-LagWatch |
+
+Trails are drawn with their own particle sprites, on your character in Home and Wardrobe and on the Wardrobe cards. Home
+shows the trail you have equipped, which needs Better-UI 3.2.0 on the server too. The Wardrobe reads the particle id from
+the first lore line of the trail's item. A card shows the item icon and name instead when the particle is unknown, comes
+from another mod or needs extra settings. Level-up effects have a burst preview, and longer messages stay readable.
 
 The other chest menus of SimpleEconomy and Better-Leveling, such as the inbox and coinflip, get the same look. Use the
 **Classic view** and **Better view** buttons to switch a chest menu between the normal and the restyled screen.
