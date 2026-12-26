@@ -28,6 +28,7 @@ class LevelDataTest {
     private static final Assignment BONUS = new Assignment(2, "quest", Type.COMPLETE_QUEST, "Finish Smelting", 1, 0, true, 60, 0, false);
     private static final Assignment OTHER_BONUS = new Assignment(3, "quest", Type.COMPLETE_QUEST, "Finish Farming", 1, 0, true, 80, 0, false);
     private static final Assignment PAID_BONUS = new Assignment(3, "quest", Type.COMPLETE_QUEST, "Finish Farming", 1, 1, true, 80, 0, true);
+    private static final Map<String, Reward> TIERS = Map.of("expert", new Reward(160, 30_000));
     private static final Integrations ALL = new Integrations(true, true, true);
 
     @Test
@@ -181,22 +182,49 @@ class LevelDataTest {
     }
 
     @Test
-    void namesTheTierOfEveryChallengeExceptQuests() throws ReflectiveOperationException {
-        JsonObject json = read(context(snapshot(day(0, MINE, DONE, BONUS)), ALL));
+    void namesTheTierOfRegularChallengesOnly() throws ReflectiveOperationException {
+        Assignment bonus = new Assignment(2, "mine", Type.MINE_BLOCK, "Mine 9 stone", 9, 0, true, 60, 0, false);
+        Assignment quest = new Assignment(3, "quest", Type.COMPLETE_QUEST, "Finish Farming", 1, 0, false, 80, 0, false);
+
+        JsonObject json = read(context(snapshot(day(0, MINE, DONE, bonus, quest)), ALL));
 
         assertEquals("Expert", challenge(json, 0).get("difficulty").getAsString());
         assertEquals("Medium", challenge(json, 1).get("difficulty").getAsString());
         assertFalse(challenge(json, 2).has("difficulty"));
+        assertFalse(challenge(json, 3).has("difficulty"));
     }
 
     @Test
-    void versionsWithoutTiersLoseOnlyTheDifficulty() throws ReflectiveOperationException {
+    void prefersTheDifficultyOfTheAssignment() throws ReflectiveOperationException {
+        Day day = day(0, rated(0, false, "hard"), rated(1, false, Tier.EASY), rated(2, false, null), rated(3, true, "hard"));
+
+        JsonObject json = read(context(snapshot(day), ALL));
+
+        assertEquals("Hard", challenge(json, 0).get("difficulty").getAsString());
+        assertEquals("Easy", challenge(json, 1).get("difficulty").getAsString());
+        assertFalse(challenge(json, 2).has("difficulty"));
+        assertFalse(challenge(json, 3).has("difficulty"));
+        assertFalse(challenge(read(context(snapshot(day), new Daily(2, 5000, Map.of()))), 0).has("difficulty"));
+    }
+
+    @Test
+    void serversWithoutTiersLoseOnlyTheDifficulty() throws ReflectiveOperationException {
         Snapshot snapshot = snapshot(day(0, MINE));
         JsonObject expected = read(context(snapshot, ALL));
         challenge(expected, 0).remove("difficulty");
 
-        assertEquals(expected, read(new Context(new Leveling(snapshot),
-                rules(new OldDaily(2, 5000), new Presentation(true)), new Tracker(), new Coins(), ALL)));
+        for (Object daily : List.of(new Daily(2, 5000, Map.of()), new OldDaily(2, 5000), new UnnamedTiers(2, 5000, TIERS))) {
+            assertEquals(expected, read(context(snapshot, daily)), daily.toString());
+        }
+    }
+
+    @Test
+    void takesRewardsFromTheAssignmentAndHidesItsTarget() throws ReflectiveOperationException {
+        JsonObject json = read(context(snapshot(day(0, MINE)), ALL));
+
+        assertEquals(35, challenge(json, 0).get("xp").getAsLong());
+        assertEquals("$5.00", challenge(json, 0).get("coins").getAsString());
+        assertFalse(json.toString().contains(MINE.target()));
     }
 
     @Test
@@ -209,8 +237,8 @@ class LevelDataTest {
 
     @Test
     void boundsTheSizeOfTheSection() throws ReflectiveOperationException {
-        Assignment[] many = IntStream.range(0, 100).mapToObj(slot -> new Assignment(slot, "mine", Type.MINE_BLOCK,
-                "x".repeat(10_000), 64, 0, false, 35, 0, false)).toArray(Assignment[]::new);
+        Object[] many = IntStream.range(0, 100).mapToObj(slot -> new Assignment(slot, "mine", Type.MINE_BLOCK,
+                "x".repeat(10_000), 64, 0, false, 35, 0, false)).toArray();
 
         JsonObject json = read(context(snapshot(day(0, many)), ALL));
 
@@ -228,8 +256,12 @@ class LevelDataTest {
         return json.getAsJsonArray("challenges").get(index).getAsJsonObject();
     }
 
-    private static Day day(int rerollsUsed, Assignment... assignments) {
+    private static Day day(int rerollsUsed, Object... assignments) {
         return new Day(LocalDate.of(2026, 12, 23), rerollsUsed, List.of(assignments));
+    }
+
+    private static RatedAssignment rated(int slot, boolean bonus, Object difficulty) {
+        return new RatedAssignment(slot, "mine", Type.MINE_BLOCK, "Mine 9 stone", 9, 0, bonus, 35, 0, false, difficulty);
     }
 
     private static Snapshot snapshot(Day day) {
@@ -257,7 +289,13 @@ class LevelDataTest {
         return new Context(new Leveling(snapshot), rules(), new Tracker(), new Coins(), integrations);
     }
 
+    private static Context context(Object snapshot, Object daily) {
+        return new Context(new Leveling(snapshot), rules(daily, new Presentation(true)), new Tracker(), new Coins(), ALL);
+    }
+
     public enum Type { MINE_BLOCK, COMPLETE_QUEST }
+
+    public enum Tier { EASY }
 
     public enum XpSource { LOGIN, MINING }
 
@@ -265,7 +303,7 @@ class LevelDataTest {
                              boolean bonus, long xpReward, long coinReward, boolean paid) {
 
         public String target() {
-            return description;
+            return "hidden:" + templateId;
         }
 
         public boolean completed() {
@@ -273,7 +311,15 @@ class LevelDataTest {
         }
     }
 
-    public record Day(LocalDate day, int rerollsUsed, List<Assignment> assignments) { }
+    public record RatedAssignment(int slot, String templateId, Type type, String description, int required, int progress,
+                                  boolean bonus, long xpReward, long coinReward, boolean paid, Object difficulty) {
+
+        public boolean completed() {
+            return progress >= required;
+        }
+    }
+
+    public record Day(LocalDate day, int rerollsUsed, List<Object> assignments) { }
 
     public record SourceTotal(long xp, int events) { }
 
@@ -311,7 +357,13 @@ class LevelDataTest {
 
     public record Xp(long globalDailyCap) { }
 
-    public record Daily(int totalRerollsPerDay, long rerollPrice) {
+    public record Reward(long xp, long coins) { }
+
+    public record Daily(int totalRerollsPerDay, long rerollPrice, Map<String, Reward> tierRewards) {
+
+        public Daily(int totalRerollsPerDay, long rerollPrice) {
+            this(totalRerollsPerDay, rerollPrice, TIERS);
+        }
 
         public boolean isFreeReroll(int used) {
             return used < 1;
@@ -323,6 +375,13 @@ class LevelDataTest {
     }
 
     public record OldDaily(int totalRerollsPerDay, long rerollPrice) {
+
+        public boolean isFreeReroll(int used) {
+            return used < 1;
+        }
+    }
+
+    public record UnnamedTiers(int totalRerollsPerDay, long rerollPrice, Map<String, Reward> tierRewards) {
 
         public boolean isFreeReroll(int used) {
             return used < 1;

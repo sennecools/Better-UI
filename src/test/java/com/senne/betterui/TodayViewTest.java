@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -68,6 +69,8 @@ class TodayViewTest {
             {"id":"2026-12-26:2:1","title":"Catch 10 fish\\nOnly counts in rivers of the Overworld\\n\\nAuto-fishers do not count","difficulty":"Hard","bonus":false,"icon":"minecraft:cod","progress":3,"target":10,"xp":40,"tracked":false,"rerollPrice":0}""";
     private static final String LONG_BONUS = """
             {"id":"2026-12-26:3:1","title":"Complete quest: The Long Road to the Allthemodium Smithing Template","difficulty":"Nightmare","bonus":true,"icon":"minecraft:book","progress":0,"target":1,"xp":600,"coins":"$5,000.00","tracked":false,"rerollPrice":0}""";
+    private static final String HARD = """
+            {"id":"2026-12-26:4:1","title":"Mine 2,500 Deepslate","difficulty":"Hard","bonus":false,"icon":"minecraft:deepslate","progress":0,"target":2500,"xp":120,"coins":"2,500 coins","tracked":false,"rerollPrice":0}""";
     private static final String LONG_DAY = String.join(",", LONG, MEDIUM, LORE, LONG_BONUS, BONUS_A, BONUS_B);
 
     private static final List<UiActionPayload> SENT = new ArrayList<>();
@@ -167,7 +170,7 @@ class TodayViewTest {
     @CsvSource({"660, 350", "544, 238", "524, 238", "480, 200", "364, 172", "364, 162", "320, 160", "319, 160", "204, 90"})
     void nothingDrawnOverlapsOrLeavesItsCard(int width, int height) throws Exception {
         String closed = "," + OPEN_BONUS.replace(BONUS_C, BONUS_DONE) + "],\"bonusPaid\":true,\"bonusXp\":60";
-        for (String day : List.of(day(REGULAR + "," + OPEN_BONUS), day(LONG_DAY), day(LONG_DAY + "," + BONUS_DONE), STATUS + ",\"challenges\":[" + REGULAR + closed, day(MINE), day(BONUS_A), day(""), STATUS)) {
+        for (String day : List.of(day(REGULAR + "," + OPEN_BONUS), day(LONG_DAY), day(LONG_DAY + "," + BONUS_DONE), day(HARD + "," + LONG_BONUS), STATUS + ",\"challenges\":[" + REGULAR + closed, day(MINE), day(BONUS_A), day(""), STATUS)) {
             Drawn drawn = draw(day, width, height);
             Rect content = new Rect(0, 0, width, drawn.height());
             List<Rect> pieces = new ArrayList<>(drawn.canvas().buttons);
@@ -206,6 +209,42 @@ class TodayViewTest {
             assertTrue(text.contains(expected), () -> expected + " is missing from " + values);
         }
         assertTrue(values.containsAll(List.of("0 / 2,500", "1,250 / 12,500", "+1,250 XP", "$1,250.00", "+35 XP", "$25.00", "+40 XP", "+600 XP", "$5,000.00")), values::toString);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"524, 238, true", "364, 172, true", "364, 162, true", "320, 160, true", "204, 90, false"})
+    void aChallengeIsReadAtOnceOnCompactScreens(int width, int height, boolean withoutScrolling) throws Exception {
+        Drawn drawn = draw(day(HARD + "," + MEDIUM), width, height);
+        List<Text> first = drawn.cardTexts(0);
+
+        assertEquals("Mine 2,500 Deepslate Hard 0 / 2,500 +120 XP 2,500 coins", joined(first));
+        assertEquals("Mine 12,500 blocks Medium 1,250 / 12,500 +35 XP $25.00", joined(drawn.cardTexts(1)));
+        assertTrue(first.getLast().area().bottom() - first.getFirst().area().y() <= height);
+        assertTrue(!withoutScrolling || first.getLast().area().bottom() <= height, first::toString);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"660, 350", "544, 238", "524, 238", "480, 200"})
+    void aSingleBonusLinesItsActionsUpWithTheLastColumn(int width, int height) throws Exception {
+        Drawn drawn = draw(day(REGULAR + "," + BONUS_A), width, height);
+        List<Rect> buttons = drawn.canvas().buttons;
+
+        assertEquals(List.of("Daily coins", "Track", "Reroll $50.00", "Untrack", "Reroll Free", "Track", "Reroll Free"), drawn.labels());
+        for (int column = 3; column <= 4; column++) {
+            assertEquals(buttons.get(column).x(), buttons.get(column + 2).x());
+            assertEquals(buttons.get(column).width(), buttons.get(column + 2).width());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {204, 319, 320, 364, 479, 480, 524, 660})
+    void noActionStretchesAcrossTheScreen(int width) throws Exception {
+        String used = CRAFT.replace(",\"rerollPrice\":5000,\"rerollLabel\":\"$50.00\"", "");
+        for (String day : List.of(CRAFT, used, CRAFT + "," + CATCH, REGULAR + "," + BONUS_A, REGULAR + "," + BONUS_A + "," + BONUS_B)) {
+            List<Rect> buttons = draw(day(day), width, 238).canvas().buttons;
+
+            assertTrue(buttons.stream().allMatch(button -> button.width() <= 200), () -> buttons + " in " + day);
+        }
     }
 
     @ParameterizedTest
@@ -428,6 +467,10 @@ class TodayViewTest {
         };
     }
 
+    private static String joined(List<Text> texts) {
+        return texts.stream().map(Text::value).collect(Collectors.joining(" "));
+    }
+
     private static List<String> colored(List<Text> texts, int color) {
         return texts.stream().filter(text -> text.color() == color).map(Text::value).toList();
     }
@@ -486,6 +529,12 @@ class TodayViewTest {
 
         private boolean isLabel(Text text) {
             return canvas.buttons.stream().anyMatch(button -> button.contains(text.area().x(), text.area().y()));
+        }
+
+        /** The first two cards are the streak and the daily XP. */
+        private List<Text> cardTexts(int challenge) {
+            Rect card = canvas.cards.get(challenge + 2);
+            return canvas.texts.stream().filter(text -> !isLabel(text) && card.contains(text.area().x(), text.area().y())).toList();
         }
 
         private boolean isBonusHeading(Rect area) {

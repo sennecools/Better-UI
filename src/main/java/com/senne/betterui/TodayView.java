@@ -42,6 +42,7 @@ final class TodayView {
     private static final int LABEL_PAD = 8;
     private static final int TRACK_WIDTH = 50;
     private static final int FOOTER_WIDTH = 150;
+    private static final int MAX_FOOTER_WIDTH = 200;
     private static final int COINS_WIDTH = 80;
     private static final int MENU_WIDTH = 130;
     private static final String FREE = "Free";
@@ -156,8 +157,12 @@ final class TodayView {
             this.pad = pad;
         }
 
-        static Shape of(boolean bonus, int contentWidth) {
-            return contentWidth >= WIDE ? bonus ? SMALL : LARGE : contentWidth >= ROW_WIDTH ? ROW : LARGE;
+        /** A card with a row to itself has room for its actions beside the text. */
+        static Shape of(boolean bonus, int contentWidth, int cardWidth) {
+            if (cardWidth < contentWidth) {
+                return bonus ? SMALL : LARGE;
+            }
+            return contentWidth >= ROW_WIDTH ? ROW : LARGE;
         }
     }
 
@@ -165,7 +170,7 @@ final class TodayView {
     }
 
     /** The text of one card, wrapped for its width. */
-    private record Body(Shape shape, int indent, int textWidth, List<Label> heading, List<List<Label>> facts, int factLines) {
+    private record Body(Shape shape, int indent, int textWidth, int footerWidth, List<Label> heading, List<List<Label>> facts, int factLines) {
         int headingHeight() {
             return Math.max(indent == 0 ? 0 : shape.icon, linesHeight(heading.size()));
         }
@@ -212,7 +217,7 @@ final class TodayView {
 
             @Override
             public int card(boolean extra, int index, int area) {
-                return body(s, (extra ? bonus : regular).get(index), Shape.of(extra, width), area).height();
+                return body(s, (extra ? bonus : regular).get(index), Shape.of(extra, width, area), width, area).height();
             }
         });
         streak(s, leveling, listed, layout.streak());
@@ -222,13 +227,13 @@ final class TodayView {
             return layout.height();
         }
         for (int i = 0; i < regular.size(); i++) {
-            card(s, regular.get(i), Shape.of(false, width), "Completed", layout.regular().get(i));
+            card(s, regular.get(i), false, width, "Completed", layout.regular().get(i));
         }
         if (!bonus.isEmpty()) {
             heading(s, bonus.size(), paid, finished, layout.heading());
         }
         for (int i = 0; i < bonus.size(); i++) {
-            card(s, bonus.get(i), Shape.of(true, width), paid ? "Bonus paid" : "Completed", layout.bonus().get(i));
+            card(s, bonus.get(i), true, width, paid ? "Bonus paid" : "Completed", layout.bonus().get(i));
         }
         return layout.height();
     }
@@ -401,10 +406,19 @@ final class TodayView {
         return s.font().getSplitter().splitLines(text, width, Style.EMPTY).stream().map(FormattedText::getString).toList();
     }
 
-    private Body body(BetterUiScreen s, Quest quest, Shape shape, int width) {
+    /** On wide screens every footer is as wide as the one in the last of three columns, so the actions line up. */
+    private static int footerWidth(int contentWidth) {
+        if (contentWidth >= WIDE) {
+            return contentWidth - 2 * (contentWidth + GAP) / 3 - 2 * PAD;
+        }
+        return contentWidth >= ROW_WIDTH ? FOOTER_WIDTH : MAX_FOOTER_WIDTH;
+    }
+
+    private Body body(BetterUiScreen s, Quest quest, Shape shape, int contentWidth, int width) {
         int indent = quest.icon().isEmpty() ? 0 : shape.icon + shape.iconGap;
         int inner = width - 2 * PAD;
-        int textWidth = inner - indent - (shape == Shape.ROW ? FOOTER_WIDTH + GAP : 0);
+        int footerWidth = Math.min(inner, footerWidth(contentWidth));
+        int textWidth = inner - indent - (shape == Shape.ROW ? footerWidth + GAP : 0);
         int factWidth = shape == Shape.ROW ? textWidth : inner;
         List<Label> heading = new ArrayList<>();
         split(s, quest.title(), textWidth).forEach(line -> heading.add(new Label(line, quest.open() ? UiPalette.TEXT : UiPalette.MUTED)));
@@ -416,7 +430,7 @@ final class TodayView {
         // Room for both states keeps the reroll button in place between its two presses.
         int factLines = Math.max(calm.size(), warning.size());
         boolean warn = quest.offer() != null && armed(quest.offer().arg());
-        return new Body(shape, indent, textWidth, heading, warn ? warning : calm, factLines);
+        return new Body(shape, indent, textWidth, footerWidth, heading, warn ? warning : calm, factLines);
     }
 
     private static List<Label> facts(Quest quest, boolean warn) {
@@ -445,14 +459,14 @@ final class TodayView {
         return lines;
     }
 
-    private void card(BetterUiScreen s, Quest quest, Shape shape, String completed, Rect area) {
+    private void card(BetterUiScreen s, Quest quest, boolean bonus, int contentWidth, String completed, Rect area) {
         s.card(area.x(), area.y(), area.width(), area.height());
         if (quest.pinned()) {
             s.fill(area.x(), area.y(), 2, area.height(), UiPalette.CYAN);
         }
-        Body body = body(s, quest, shape, area.width());
+        Body body = body(s, quest, Shape.of(bonus, contentWidth, area.width()), contentWidth, area.width());
         int x = area.x() + PAD;
-        if (shape == Shape.ROW) {
+        if (body.shape() == Shape.ROW) {
             row(s, quest, body, completed, x, area);
         } else {
             stacked(s, quest, body, completed, x, area);
@@ -466,7 +480,7 @@ final class TodayView {
         icon(s, quest, x, y, body.shape().icon);
         title(s, body, x + body.indent(), y + (body.headingHeight() - linesHeight(body.heading().size())) / 2);
         progress(s, quest, body, x, footerY - BUTTON_GAP - body.progressHeight(), inner);
-        footer(s, quest, completed, x, footerY, inner);
+        footer(s, quest, completed, x, footerY, body.footerWidth());
     }
 
     private void row(BetterUiScreen s, Quest quest, Body body, String completed, int x, Rect area) {
@@ -475,7 +489,7 @@ final class TodayView {
         icon(s, quest, x, area.y() + (area.height() - body.shape().icon) / 2, body.shape().icon);
         title(s, body, textX, y);
         progress(s, quest, body, textX, y + linesHeight(body.heading().size()) + LINE_GAP, body.textWidth());
-        footer(s, quest, completed, area.right() - PAD - FOOTER_WIDTH, area.y() + (area.height() - BUTTON) / 2, FOOTER_WIDTH);
+        footer(s, quest, completed, area.right() - PAD - body.footerWidth(), area.y() + (area.height() - BUTTON) / 2, body.footerWidth());
     }
 
     private static void icon(BetterUiScreen s, Quest quest, int x, int y, int size) {

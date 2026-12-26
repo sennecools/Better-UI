@@ -16,8 +16,10 @@ import org.slf4j.Logger;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -212,19 +214,23 @@ final class LevelData {
         return coins > 0 && (boolean) call(call(context, "integrations"), "simpleEconomy") ? money(context, coins) : null;
     }
 
-    /** The tier, such as "Hard"; null for generated quests and for versions without tiers. */
+    /** The tier, such as "Hard"; null for bonuses, generated quests and servers without configured tiers. */
     @Nullable
     private static String difficulty(Object context, Object assignment) throws ReflectiveOperationException {
-        if (((Enum<?>) call(assignment, "type")).name().equals("COMPLETE_QUEST")) {
+        if ((boolean) call(assignment, "bonus") || ((Enum<?>) call(assignment, "type")).name().equals("COMPLETE_QUEST")) {
             return null;
         }
         Object daily = call(config(context), "daily");
-        Object template = call(assignment, "templateId");
-        try {
-            return StringUtils.capitalize((String) call(daily, "tierFor", template));
-        } catch (NoSuchMethodException older) {
+        if (!has(daily, "tierRewards") || ((Map<?, ?>) call(daily, "tierRewards")).isEmpty()) {
             return null;
         }
+        Object tier = null;
+        if (has(assignment, "difficulty")) {
+            tier = call(assignment, "difficulty");
+        } else if (has(daily, "tierFor")) {
+            tier = call(daily, "tierFor", call(assignment, "templateId"));
+        }
+        return tier == null ? null : StringUtils.capitalize(tier.toString().toLowerCase(Locale.ROOT));
     }
 
     private static void addReroll(JsonObject challenge, Object context, Object day) throws ReflectiveOperationException {
@@ -313,6 +319,10 @@ final class LevelData {
             top.add(row);
         }
         return top;
+    }
+
+    private static boolean has(Object target, String name) {
+        return Arrays.stream(target.getClass().getMethods()).anyMatch(method -> method.getName().equals(name));
     }
 
     private static Object call(Object target, String name) throws ReflectiveOperationException {
