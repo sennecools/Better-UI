@@ -8,9 +8,10 @@ import com.senne.betterui.GuiParticles.Mote;
 import com.senne.betterui.GuiParticles.Style;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class GuiParticlesTest {
     // The room PlayerStage leaves around the feet on its narrowest stage, in blocks.
@@ -22,10 +23,13 @@ class GuiParticlesTest {
     private static final float LEAN = 0.52F;
     private static final int FRAME = 16;
 
+    static Stream<String> particles() {
+        return Stream.of("flame", "soul_fire_flame", "heart", "sculk_soul", "note", "witch", "cherry_leaves", "snowflake", "end_rod",
+                "totem_of_undying", "crit", "electric_spark", "enchant", "happy_villager").map("minecraft:"::concat);
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = {"minecraft:flame", "minecraft:soul_fire_flame", "minecraft:heart", "minecraft:sculk_soul",
-            "minecraft:note", "minecraft:witch", "minecraft:cherry_leaves", "minecraft:snowflake", "minecraft:end_rod",
-            "minecraft:totem_of_undying", "minecraft:crit", "minecraft:electric_spark", "minecraft:enchant", "minecraft:other"})
+    @MethodSource("particles")
     void trailsStayAroundThePlayer(String id) {
         Style style = GuiParticles.style(id);
         for (int slot = 0; slot < GuiParticles.TRAIL; slot++) {
@@ -61,6 +65,48 @@ class GuiParticlesTest {
             motes.add(mote);
         }
         assertEquals(GuiParticles.TRAIL, motes.size());
+    }
+
+    @ParameterizedTest
+    @MethodSource("particles")
+    void samplesStayInsideTheirAreaAtAnyResolution(String id) {
+        Style style = GuiParticles.style(id);
+        int[][] areas = {{110, 32}, {52, 32}, {51, 32}, {20, 32}, {60, 16}, {0, 32}};
+        for (int[] area : areas) {
+            for (int pixels : new int[] {1, 3, 8, 16, 128, 1024}) {
+                int size = GuiParticles.sampleSize(pixels, area[0], area[1]);
+                for (int slot = 0; slot < GuiParticles.sampleCount(size, area[0]); slot++) {
+                    for (long now = -5_000; now < 15_000; now += FRAME) {
+                        Mote mote = GuiParticles.sample(style, slot, now, size, area[0], area[1]);
+                        double half = mote.size() / 2 * (Math.abs(Math.cos(mote.roll())) + Math.abs(Math.sin(mote.roll())));
+                        assertTrue(Math.abs(mote.x()) + half <= area[0] / 2.0 + 0.01, mote.toString());
+                        assertTrue(Math.abs(mote.y()) + half <= area[1] / 2.0 + 0.01, mote.toString());
+                        assertTrue(mote.frame() >= 0 && mote.frame() <= 60, mote.toString());
+                    }
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("particles")
+    void everyParticleOfASampleVisiblyMoves(String id) {
+        Style style = GuiParticles.style(id);
+        int size = GuiParticles.sampleSize(8, 110, 32);
+        assertEquals(3, GuiParticles.sampleCount(size, 110));
+        for (int slot = 0; slot < 3; slot++) {
+            float low = Float.MAX_VALUE;
+            float high = -Float.MAX_VALUE;
+            for (long now = 0; now < 2_000; now += FRAME) {
+                Mote mote = GuiParticles.sample(style, slot, now, size, 110, 32);
+                assertTrue(slot > 0 || mote.alpha() == 1, "The large particle disappears");
+                if (mote.alpha() > 0.3F) {
+                    low = Math.min(low, mote.y());
+                    high = Math.max(high, mote.y());
+                }
+            }
+            assertTrue(high - low >= 4, id + " only moves " + (high - low) + " pixels in slot " + slot);
+        }
     }
 
     @Test

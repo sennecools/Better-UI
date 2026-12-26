@@ -499,6 +499,12 @@ final class DressRoom {
         return shown;
     }
 
+    /** Whether the preview of a title or badge reads the same as its name, so the card only needs the preview. */
+    static boolean samplesItsName(int category, MenuEntry entry) {
+        return (category == WardrobeModel.TITLE || category == WardrobeModel.BADGE)
+                && MenuPainter.clean(entry.lore().lines().findFirst().orElse("")).equals(MenuPainter.clean(entry.name()));
+    }
+
     /** The width a card leaves for its text. */
     static int textRoom(Rect card) {
         return Math.max(0, card.width() - 2 * CARD_PAD);
@@ -705,6 +711,11 @@ final class DressRoom {
                 g.renderOutline(area.x(), area.y(), area.width(), area.height(), UiPalette.CYAN);
             }
             int room = textRoom(area);
+            if (samplesItsName(category, item.entry())) {
+                sample(item.entry().slot(), new Rect(area.x(), area.y() + 2, area.width(), area.height()), room, locked);
+                state(item, area, room, area.y() + 40);
+                return;
+            }
             if (category == WardrobeModel.TRAIL || category == LEVEL_UP) {
                 effect(item.entry(), area, room, locked, raised ? UiPalette.HOVER : UiPalette.RAISED);
             } else {

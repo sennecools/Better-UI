@@ -3,6 +3,7 @@ package com.senne.betterui;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import it.unimi.dsi.fastutil.HashCommon;
 import java.util.Map;
+import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.RenderType;
@@ -25,7 +26,7 @@ final class GuiParticles {
     private static final int FRAMES = 60;
     // Early enough for a shrinking sprite to still be large, late enough for a soul to have its glow.
     private static final int SAMPLE_FRAME = 24;
-    private static final int SAMPLE_PIXELS = 8;
+    private static final int SAMPLE_MILLIS = 1800;
     private static final int SAMPLE_GAP = 2;
     private static final int STAGGER = 130;
     private static final float GOLDEN_ANGLE = 2.3999632F;
@@ -68,29 +69,70 @@ final class GuiParticles {
         g.flush();
     }
 
-    /** Draws a still picture of the particle in the middle of the area, or returns false when it has no sprite. */
+    /** Draws a few moving particles that never leave the area, or returns false when the particle has no sprite. */
     static boolean sample(GuiGraphics g, String id, int x, int y, int width, int height) {
         TextureAtlasSprite sprite = ParticleSprites.frame(id, SAMPLE_FRAME, FRAMES);
         if (sprite == null) {
             return false;
         }
         Style style = style(id);
-        int pixels = sprite.contents().width();
-        // Whole multiples keep the pixels of the sprite square.
-        int zoom = Math.max(1, Math.min(width, height) / Math.max(SAMPLE_PIXELS, pixels));
-        int size = pixels * zoom;
-        int small = pixels * Math.max(1, zoom / 2);
-        int left = x + (width - size) / 2;
-        int top = y + (height - size) / 2;
+        int size = sampleSize(sprite.contents().width(), width, height);
+        // Every particle starts at its own moment, so neighbouring samples do not move in step.
+        long now = Util.getMillis() + (id.hashCode() & 0xFFFF);
         VertexConsumer out = buffer(g);
         Matrix4f pose = g.pose().last().pose();
-        still(out, pose, sprite, left, top, size, style.tint(0));
-        if (size + 2 * (SAMPLE_GAP + small) <= width) {
-            still(out, pose, variant(style, id, sprite, 0), left - SAMPLE_GAP - small, top, small, style.tint(1));
-            still(out, pose, variant(style, id, sprite, FRAMES), left + size + SAMPLE_GAP, top + size - small, small, style.tint(2));
+        for (int slot = 0; slot < sampleCount(size, width); slot++) {
+            Mote mote = sample(style, slot, now, size, width, height);
+            TextureAtlasSprite frame = ParticleSprites.frame(id, mote.frame(), FRAMES);
+            quad(out, pose, frame == null ? sprite : frame, x + width / 2F + mote.x(), y + height / 2F - mote.y(), 0,
+                    mote.size() / 2, mote.roll(), mote.color());
         }
         g.flush();
         return true;
+    }
+
+    /** The size on screen, which leaves room to move and does not grow with the resolution of a resource pack. */
+    static int sampleSize(int pixels, int width, int height) {
+        return Math.min(width, height) * 3 / 4 * Math.clamp(pixels, 4, 8) / 8;
+    }
+
+    static int sampleCount(int size, int width) {
+        return 2 * (size + SAMPLE_GAP) <= width ? 3 : 1;
+    }
+
+    /** The large particle in the middle, which is always visible, or one of the small ones that come and go beside it. */
+    static Mote sample(Style style, int slot, long now, int size, int width, int height) {
+        Motion motion = style.motion();
+        if (slot == 0) {
+            float phase = Mth.TWO_PI * Math.floorMod(now, SAMPLE_MILLIS) / SAMPLE_MILLIS;
+            float wave = Mth.sin(phase);
+            float shown = size * (1 - motion.pulse * (1 + wave) / 2);
+            float roll = 0.15F * motion.spin * Mth.cos(phase);
+            int frame = SAMPLE_FRAME + (style.variants() ? 0 : (int) (SAMPLE_FRAME / 2 * wave));
+            return new Mote(0, motion.bob * wave * room(height, shown, roll), 0, shown, roll, 1, frame, style.tint(0));
+        }
+        int side = slot == 1 ? -1 : 1;
+        int period = SAMPLE_MILLIS + side * STAGGER;
+        long time = now + (long) period * slot / 3;
+        long seed = Math.floorDiv(time, period) * 3 + slot;
+        float age = Math.floorMod(time, period) / (float) period;
+        float shown = size / 2F;
+        float roll = motion.spin * (age + noise(seed, 5)) * side;
+        float sway = SAMPLE_GAP * Mth.sin(Mth.TWO_PI * (age + noise(seed, 2)));
+        float edge = room(width, shown, roll);
+        float across = Mth.clamp(side * (size / 2F + SAMPLE_GAP + shown / 2) + sway, -edge, edge);
+        int frame = (int) (FRAMES * (style.variants() ? noise(seed, 6) : age));
+        return new Mote(across, motion.drift * (2 * age - 1) * room(height, shown, roll), 0, shown, roll, fade(age), frame,
+                style.tint(slot));
+    }
+
+    // How far the middle of a turned square can move from the middle of the area.
+    private static float room(int length, float size, float roll) {
+        return Math.max(0, (length - size * (Math.abs(Mth.cos(roll)) + Math.abs(Mth.sin(roll)))) / 2);
+    }
+
+    private static float fade(float age) {
+        return Math.min(1, Math.min(age / 0.15F, (1 - age) / 0.35F));
     }
 
     static Style style(String id) {
@@ -111,9 +153,8 @@ final class GuiParticles {
         float height = Mth.lerp(age, motion.from, motion.to) + motion.spread * noise(seed, 3);
         float size = style.size() * Mth.lerp(noise(seed, 4), 0.8F, 1.2F) * (1 - 0.3F * age * age);
         float roll = motion.spin * (age + noise(seed, 5)) * (slot % 2 == 0 ? 1 : -1);
-        float alpha = Math.min(1, Math.min(age / 0.15F, (1 - age) / 0.35F));
         int frame = (int) (FRAMES * (style.variants() ? noise(seed, 6) : age));
-        return new Mote(Mth.cos(angle) * radius + sway, height, Mth.sin(angle) * radius, size, roll, alpha, frame,
+        return new Mote(Mth.cos(angle) * radius + sway, height, Mth.sin(angle) * radius, size, roll, fade(age), frame,
                 style.tint((int) (seed & Integer.MAX_VALUE)));
     }
 
@@ -136,11 +177,6 @@ final class GuiParticles {
         return g.bufferSource().getBuffer(RenderType.text(TextureAtlas.LOCATION_PARTICLES));
     }
 
-    private static TextureAtlasSprite variant(Style style, String id, TextureAtlasSprite sprite, int frame) {
-        TextureAtlasSprite other = style.variants() ? ParticleSprites.frame(id, frame, FRAMES) : null;
-        return other == null ? sprite : other;
-    }
-
     private static void draw(VertexConsumer out, Matrix4f pose, Stand stand, String id, Mote mote) {
         TextureAtlasSprite sprite = ParticleSprites.frame(id, mote.frame(), FRAMES);
         if (sprite == null) {
@@ -150,11 +186,7 @@ final class GuiParticles {
         float x = stand.x() + mote.x() * scale;
         float y = stand.feet() - (mote.y() - mote.z() * SLANT) * scale;
         float z = stand.z() + (mote.z() - mote.y() * stand.lean()) * scale;
-        quad(out, pose, sprite, x, y, z, mote.size() * scale / 2, mote.roll(), MenuPainter.alpha(mote.tint(), (int) (255 * mote.alpha())));
-    }
-
-    private static void still(VertexConsumer out, Matrix4f pose, TextureAtlasSprite sprite, int x, int y, int size, int tint) {
-        quad(out, pose, sprite, x + size / 2F, y + size / 2F, 0, size / 2F, 0, MenuPainter.alpha(tint, 255));
+        quad(out, pose, sprite, x, y, z, mote.size() * scale / 2, mote.roll(), mote.color());
     }
 
     private static void quad(VertexConsumer out, Matrix4f pose, TextureAtlasSprite sprite, float x, float y, float z, float half,
@@ -183,8 +215,11 @@ final class GuiParticles {
     record Stand(float x, float feet, float z, float scale, float lean) {
     }
 
-    /** One particle, measured in blocks from the feet of the player, with z towards the viewer. */
+    /** One particle, in blocks from the feet of the player or in pixels from the middle of a sample; y is up, z towards the viewer. */
     record Mote(float x, float y, float z, float size, float roll, float alpha, int frame, int tint) {
+        int color() {
+            return MenuPainter.alpha(tint, (int) (255 * alpha));
+        }
     }
 
     /** How a particle looks; with variants every particle keeps one random frame instead of playing them all. */
@@ -195,9 +230,9 @@ final class GuiParticles {
     }
 
     enum Motion {
-        RISE(2200, 0.14F, 0.55F, 0.12F, 0.03F, 0),
-        HOVER(1900, 0.14F, 0.24F, 0.35F, 0.02F, 0),
-        FALL(3200, 0.85F, 0.14F, 0.2F, 0.07F, 2);
+        RISE(2200, 0.14F, 0.55F, 0.12F, 0.03F, 0, 1, 1, 0.1F),
+        HOVER(1900, 0.14F, 0.24F, 0.35F, 0.02F, 0, 0.5F, 0.4F, 0.3F),
+        FALL(3200, 0.85F, 0.14F, 0.2F, 0.07F, 2, -1, 0.7F, 0);
 
         private final int millis;
         private final float from;
@@ -205,14 +240,21 @@ final class GuiParticles {
         private final float spread;
         private final float sway;
         private final float spin;
+        // Only for samples: the way the small ones go, and how much the large one bobs and shrinks.
+        private final float drift;
+        private final float bob;
+        private final float pulse;
 
-        Motion(int millis, float from, float to, float spread, float sway, float spin) {
+        Motion(int millis, float from, float to, float spread, float sway, float spin, float drift, float bob, float pulse) {
             this.millis = millis;
             this.from = from;
             this.to = to;
             this.spread = spread;
             this.sway = sway;
             this.spin = spin;
+            this.drift = drift;
+            this.bob = bob;
+            this.pulse = pulse;
         }
     }
 }

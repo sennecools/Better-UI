@@ -606,6 +606,25 @@ class DressRoomTest {
         assertTrue(lines.stream().allMatch(line -> SPLITTER.stringWidth(line) <= 60));
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "0, Novice, Novice, true", "0, Novice, §6Novice, true", "1, Star, Star, true",
+            "0, Novice, The Novice, false", "1, Star, ✦, false",
+            "2, Alex, Alex, false", "3, Flame, Flame, false", "4, Storm, Storm, false", "7, Classic, Classic, false"
+    })
+    void onlyTitlesAndBadgesThatReadLikeTheirNameAreDrawnOnce(int category, String name, String sample, boolean once) {
+        put(9, name, sample, OWNED);
+
+        assertEquals(once, DressRoom.samplesItsName(category, entries.get(9)));
+    }
+
+    @Test
+    void aCardWithoutAPreviewKeepsItsName() {
+        put(9, "Novice");
+
+        assertFalse(DressRoom.samplesItsName(0, entries.get(9)));
+    }
+
     @Test
     void messagesAreReadOutInFull() {
         open(JOIN);
