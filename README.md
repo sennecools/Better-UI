@@ -50,9 +50,10 @@ opens with commands, such as `/today` and `/dailies`, get the same look.
 - Player faces next to messages
 - Rank badges in chat, in the player list and above players
 - GIFs and images in the chat itself
-- Discord emotes, replies and reactions
+- A picker for GIFs, stickers and emotes, on servers that offer it
+- Discord messages with emotes, replies and reactions
 
-![Chat with player faces, rank badges, emotes and reactions](docs/screenshots/chat.png)
+![Chat with player faces, rank badges, emotes and a GIF, next to the GIF picker](docs/screenshots/chat.png)
 
 ![Player list with rank badges and playtime](docs/screenshots/tablist.png)
 
