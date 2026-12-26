@@ -261,6 +261,41 @@ class LimitsViewTest {
     }
 
     @Test
+    void anUnusedBanIsStatedOncePerPane() throws Exception {
+        String ban = "{\"name\":\"Spawners\",\"count\":0,\"limit\":0,\"teamCount\":0,\"teamLimit\":0,\"placed\":[]}";
+        Drawing drawing = draw(groupsJson(ban), 660, 350);
+
+        assertEquals(List.of("Spawners", "Not allowed", "Spawners", "Cannot be placed on this server"),
+                drawing.canvas().texts.stream().map(Text::value).filter(text -> !text.isEmpty()).toList());
+        assertEquals(List.of(), drawing.canvas().bars);
+
+        Drawing older = draw(groupsJson(ban.replace(",\"placed\":[]", "")), 660, 350);
+        assertEquals(1, older.count("Not allowed"));
+        assertEquals(1, older.count("Open Limits Menu"));
+        assertEquals(List.of(), older.canvas().bars);
+
+        draw(groupsJson("{\"name\":\"Hoppers\",\"count\":9,\"limit\":8}," + ban), 660, 350).click("Hoppers");
+        Drawing other = redraw();
+        assertEquals(0, other.count("Cannot be placed on this server"));
+        other.click("Not allowed");
+        assertEquals(1, redraw().count("Cannot be placed on this server"));
+    }
+
+    @ParameterizedTest(name = "{0} of {1}, team {2} of {3}")
+    @CsvSource({"0, 0, 2, 16, You 0/0, Team 2/16", "0, 0, 0, 16, You 0/0, Team 0/16", "0, 0, 0, -1, You 0/0, Team 0", "0, 0, 1, 0, You 0/0, Team 1/0"})
+    void aBanWithUsageOrAnotherScopeKeepsItsNumbers(int count, int limit, int teamCount, int teamLimit, String own, String team) throws Exception {
+        Drawing drawing = draw(groupsJson("{\"name\":\"Spawners\",\"count\":%d,\"limit\":%d,\"teamCount\":%d,\"teamLimit\":%d,\"placed\":[{\"x\":1,\"y\":2,\"z\":3}]}"
+                .formatted(count, limit, teamCount, teamLimit)), 660, 350);
+
+        assertEquals(1, drawing.count(own));
+        assertEquals(1, drawing.count(team));
+        assertTrue(drawing.shows("1, 2, 3"));
+        assertFalse(drawing.canvas().bars.isEmpty());
+        assertFalse(groups("{\"name\":\"Spawners\",\"count\":%d,\"limit\":%d,\"teamCount\":%d,\"teamLimit\":%d,\"placed\":[]}"
+                .formatted(count, limit, teamCount, teamLimit)).getFirst().isUnusedBan());
+    }
+
+    @Test
     void placedBlocksTellWhereTheyAre() {
         Block near = new Block("minecraft:overworld", 120, 64, -340, OptionalDouble.of(37), "Ally");
         Block far = new Block("minecraft:the_nether", 8, 70, 9, OptionalDouble.empty(), "");

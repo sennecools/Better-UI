@@ -12,8 +12,10 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.senne.betterui.HubLayout.Rect;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import net.minecraft.client.gui.Font;
@@ -397,6 +399,33 @@ class RtpViewTest {
         }
     }
 
+    @Test
+    void onlyTheNextStepIsASolidCyanButton() throws Exception {
+        List<MenuEntry> hub = hub(READY, PAID);
+        assertPrimary(arrange(LARGE, hub), RANDOM, "Random teleport");
+        view.press(RANDOM, 0, false);
+        assertPrimary(arrange(LARGE, hub), RtpView.CONFIRM, "Confirm: pay $250");
+        assertEquals(UiPalette.TEXT, draw().colors.get("Cancel"));
+
+        List<MenuEntry> picker = picker(45, PAID);
+        arrange(LARGE, picker);
+        view.press(7, 0, false);
+        assertPrimary(arrange(LARGE, picker), RtpView.TELEPORT, "Teleport");
+        view.press(RtpView.TELEPORT, 0, false);
+        assertPrimary(arrange(LARGE, picker), RtpView.CONFIRM, "Confirm: pay $250");
+
+        arrange(LARGE, hub("Ready in 1m 5s", PAID));
+        assertEquals(List.of(), draw().cyan, "there is no next step during the cooldown");
+    }
+
+    private void assertPrimary(MenuLayout layout, int slot, String label) throws Exception {
+        MenuLayout.Cell button = cell(layout, slot);
+        Canvas resting = draw();
+        assertEquals(List.of(new Rect(button.x() + 2, button.y() + 2, button.width() - 4, button.height() - 4)), resting.cyan);
+        assertEquals(UiPalette.BACKDROP, resting.colors.get(label));
+        assertTrue(draw(slot).cyan.contains(new Rect(button.x(), button.y(), button.width(), 1)), "hovering draws a ring");
+    }
+
     private void armHub() {
         arrange(LARGE, hub(READY, PAID));
         view.press(RANDOM, 0, false);
@@ -479,15 +508,21 @@ class RtpViewTest {
     }
 
     private Canvas draw() throws Exception {
+        return draw(NOTHING);
+    }
+
+    private Canvas draw(int pointed) throws Exception {
         Field field = Unsafe.class.getDeclaredField("theUnsafe");
         field.setAccessible(true);
         Canvas canvas = (Canvas) ((Unsafe) field.get(null)).allocateInstance(Canvas.class);
         canvas.drawn = new ArrayList<>();
         canvas.texts = new ArrayList<>();
         canvas.gold = new ArrayList<>();
+        canvas.cyan = new ArrayList<>();
+        canvas.colors = new HashMap<>();
         canvas.pose = new PoseStack();
         FontSet glyphs = new Glyphs();
-        view.draw(canvas, new Font(location -> glyphs, false), slot -> null, NOTHING);
+        view.draw(canvas, new Font(location -> glyphs, false), slot -> null, pointed);
         return canvas;
     }
 
@@ -519,6 +554,8 @@ class RtpViewTest {
         private List<Rect> drawn;
         private List<String> texts;
         private List<String> gold;
+        private List<Rect> cyan;
+        private Map<String, Integer> colors;
         private PoseStack pose;
 
         private Canvas() {
@@ -543,6 +580,9 @@ class RtpViewTest {
         @Override
         public void fill(int minX, int minY, int maxX, int maxY, int color) {
             record(minX, minY, maxX - minX, maxY - minY);
+            if (color == UiPalette.CYAN) {
+                cyan.add(drawn.getLast());
+            }
         }
 
         @Override
@@ -554,6 +594,7 @@ class RtpViewTest {
         public int drawString(Font font, String text, int x, int y, int color, boolean shadow) {
             record(x, y, font.width(text), 8);
             texts.add(text);
+            colors.put(text, color);
             if (color == UiPalette.GOLD) {
                 gold.add(text);
             }

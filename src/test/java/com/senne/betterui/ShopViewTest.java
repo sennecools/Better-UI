@@ -27,6 +27,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -44,6 +45,7 @@ class ShopViewTest {
             Map.entry(47, "Inbox"), Map.entry(49, "Balance: $12,345,678.90"), Map.entry(51, "My shop"), Map.entry(53, "Next page"));
 
     private final ShopView view = new ShopView();
+    private int count = 1;
 
     @BeforeAll
     static void startClient() throws Exception {
@@ -53,6 +55,11 @@ class ShopViewTest {
     @AfterAll
     static void stopClient() throws Exception {
         NativeMenuScreenTest.stopClient();
+    }
+
+    @AfterEach
+    void clearHeader() {
+        ClientUi.snapshot("{}");
     }
 
     @ParameterizedTest
@@ -318,7 +325,7 @@ class ShopViewTest {
     @Test
     void searchFieldGetsItsBackground() {
         view.arrange(LARGE, market(4), "", 0);
-        assertTrue(draw(-1).fills.contains(view.searchFrame()) || draw(-1).gradients.contains(view.searchFrame()));
+        assertTrue(draw(-1).fills.contains(new Fill(view.searchFrame(), UiPalette.RAISED)));
     }
 
     @Test
@@ -339,12 +346,66 @@ class ShopViewTest {
         assertFalse(plain.shows("★ Featured"));
     }
 
+    @ParameterizedTest
+    @CsvSource({"660, 350", "524, 218", "364, 152", "244, 130"})
+    void stackCountsStayClearOfThePriceAndTheMarks(int width, int height) {
+        count = 64;
+        MenuLayout layout = view.arrange(new Rect(37, 21, width, height), market(36), "", 0);
+        Canvas canvas = draw(-1);
+        assertTrue(canvas.decorations.stream().allMatch(""::equals), "The vanilla count covers the price");
+        for (Cell cell : layout.cells().stream().filter(placed -> placed.slot() < 36).toList()) {
+            Rect card = rect(cell);
+            List<Text> texts = canvas.texts.stream().filter(text -> card.contains(text.area().x(), text.area().y())).toList();
+            assertEquals(1, texts.stream().filter(text -> text.value().equals("64")).count(), "One count on " + cell);
+            assertEquals(1, texts.stream().filter(text -> text.color() == UiPalette.GOLD).count(), "One price on " + cell);
+            assertApart(card, texts.stream().map(Text::area).toList());
+        }
+    }
+
+    @Test
+    void buyAndConfirmAreSolidCyanAndViewIsNeutral() {
+        List<MenuEntry> entries = market(4);
+        Rect button = rect(cell(view.arrange(LARGE, entries, "", 0), ShopView.ACTION));
+        Fill face = new Fill(new Rect(button.x() + 2, button.y() + 2, button.width() - 4, button.height() - 4), UiPalette.CYAN);
+        Fill ring = new Fill(new Rect(button.x(), button.y(), button.width(), 1), UiPalette.CYAN);
+        for (String label : List.of("Buy", "Confirm")) {
+            Canvas resting = draw(-1);
+            assertTrue(resting.fills.contains(face), label);
+            assertEquals(UiPalette.BACKDROP, resting.color(label));
+            assertFalse(resting.fills.contains(ring), label);
+            assertTrue(draw(ShopView.ACTION).fills.contains(ring), label);
+            view.press(ShopView.ACTION, 0, false);
+            view.arrange(LARGE, entries, "", 0);
+        }
+
+        view.arrange(LARGE, List.of(listing(0, "Diamond", "$5.00", "0")), "", 0);
+        Canvas soldOut = draw(-1);
+        assertFalse(soldOut.fills.contains(face));
+        assertEquals(UiPalette.TEXT, soldOut.color("View"));
+        assertTrue(draw(ShopView.ACTION).fills.contains(ring));
+    }
+
     @Test
     void goldIsKeptForCoinAmounts() {
         arm(market(4));
         List<Text> gold = draw(-1).texts.stream().filter(text -> text.color() == UiPalette.GOLD).toList();
         assertTrue(gold.stream().anyMatch(text -> text.value().equals("$1.00")), "What the shop pays is an amount too");
         assertTrue(gold.stream().allMatch(text -> text.value().startsWith("$")), gold.toString());
+    }
+
+    @Test
+    void balanceIsLeftOutOnlyWhileTheHeaderShowsTheSameAmount() {
+        String balance = "$12,345,678.90";
+        view.arrange(LARGE, market(4), "", 0);
+        ClientUi.snapshot("{}");
+        assertTrue(draw(-1).shows(balance), "The header has no coins");
+        ClientUi.snapshot("{\"economy\":{\"balance\":\"$12,345,000.00\"}}");
+        assertTrue(draw(-1).shows(balance), "The header is out of date");
+
+        ClientUi.snapshot("{\"economy\":{\"balance\":\"" + balance + "\"}}");
+        assertFalse(draw(-1).shows(balance));
+        assertTrue(draw(49).shows(balance), "A pointed cell is never blank");
+        assertTrue(draw(-1, 214, 120).shows(balance), "A narrow window has no coins in its header");
     }
 
     private void arm(List<MenuEntry> entries) {
@@ -355,8 +416,12 @@ class ShopViewTest {
     }
 
     private Canvas draw(int pointed) {
-        Canvas canvas = new Canvas();
-        view.draw(canvas, FONT, slot -> new ItemStack(Items.DIAMOND), pointed);
+        return draw(pointed, 960, 540);
+    }
+
+    private Canvas draw(int pointed, int screenWidth, int screenHeight) {
+        Canvas canvas = new Canvas(screenWidth, screenHeight);
+        view.draw(canvas, FONT, slot -> new ItemStack(Items.DIAMOND, count), pointed);
         return canvas;
     }
 
@@ -409,18 +474,40 @@ class ShopViewTest {
     private record Text(String value, Rect area, int color) {
     }
 
+    private record Fill(Rect area, int color) {
+    }
+
     private static final class Canvas extends GuiGraphics {
         private final List<Text> texts = new ArrayList<>();
-        private final List<Rect> fills = new ArrayList<>();
+        private final List<Fill> fills = new ArrayList<>();
         private final List<Rect> gradients = new ArrayList<>();
         private final List<Rect> icons = new ArrayList<>();
+        private final List<String> decorations = new ArrayList<>();
+        private final int screenWidth;
+        private final int screenHeight;
 
-        private Canvas() {
+        private Canvas(int screenWidth, int screenHeight) {
             super(Minecraft.getInstance(), null);
+            this.screenWidth = screenWidth;
+            this.screenHeight = screenHeight;
+        }
+
+        @Override
+        public int guiWidth() {
+            return screenWidth;
+        }
+
+        @Override
+        public int guiHeight() {
+            return screenHeight;
         }
 
         private boolean shows(String value) {
             return texts.stream().anyMatch(text -> text.value().equals(value));
+        }
+
+        private int color(String value) {
+            return texts.stream().filter(text -> text.value().equals(value)).findFirst().orElseThrow().color();
         }
 
         private boolean showsOnlyOn(String value, Rect card) {
@@ -434,7 +521,7 @@ class ShopViewTest {
 
         private List<Rect> all() {
             List<Rect> all = new ArrayList<>(texts.stream().map(Text::area).toList());
-            all.addAll(fills);
+            all.addAll(fills.stream().map(Fill::area).toList());
             all.addAll(gradients);
             all.addAll(icons);
             return all;
@@ -442,7 +529,7 @@ class ShopViewTest {
 
         @Override
         public void fill(int left, int top, int right, int bottom, int color) {
-            fills.add(new Rect(left, top, right - left, bottom - top));
+            fills.add(new Fill(new Rect(left, top, right - left, bottom - top), color));
         }
 
         @Override
@@ -464,7 +551,8 @@ class ShopViewTest {
         }
 
         @Override
-        public void renderItemDecorations(Font font, ItemStack stack, int x, int y) {
+        public void renderItemDecorations(Font font, ItemStack stack, int x, int y, String text) {
+            decorations.add(text);
         }
     }
 

@@ -42,8 +42,7 @@ record ModalShell(int x, int y, int width, int height) {
     private static final int PILL_GAP = 3;
     private static final int PILL_HEIGHT = 16;
     private static final double MIN_SCALE_WITH_PILLS = 0.5;
-    private static final double HEALTHY_TPS = 18;
-    private static final double SLOW_TPS = 15;
+    private static final double UNHEALTHY_TPS = 15;
 
     // With both set, the menu serves servers without Better-UI, which cannot fill the hub page.
     private record Target(String label, @Nullable Tab hub, @Nullable Actions.Menu menu) {
@@ -130,6 +129,7 @@ record ModalShell(int x, int y, int width, int height) {
                 fromRight(0, BUTTON_WIDTH, NAV_HEIGHT - 2, scale), (float) scale);
     }
 
+    // Always reserves room for the warning dot, so no tab moves when the TPS drop.
     private static int tabContent(Target target, ToIntFunction<String> measure) {
         return measure.applyAsInt(target.label()) + (showsHealth(target) ? DOT_GAP + DOT_SIZE : 0);
     }
@@ -203,23 +203,17 @@ record ModalShell(int x, int y, int width, int height) {
             g.fill(area.x(), area.bottom() - 1, area.right(), area.bottom() + 1, UiPalette.CYAN);
         }
         int color = current ? UiPalette.CYAN : !enabled ? UiPalette.DISABLED : hovered ? UiPalette.TEXT : UiPalette.MUTED;
-        int dotSpace = showsHealth(target) ? Math.round((DOT_GAP + DOT_SIZE) * scale) : 0;
+        boolean warning = showsHealth(target) && tps != null && tps < UNHEALTHY_TPS;
+        int dotSpace = warning ? Math.round((DOT_GAP + DOT_SIZE) * scale) : 0;
         HubLayout.Rect label = new HubLayout.Rect(area.x(), area.y(), area.width() - dotSpace, area.height());
         drawText(g, font, target.label(), label, scale, color);
-        if (dotSpace > 0) {
+        if (warning) {
             int size = Math.max(3, Math.round(DOT_SIZE * scale));
             int left = Math.round(label.x() + (label.width() + font.width(target.label()) * scale) / 2 + DOT_GAP * scale);
             int top = area.y() + (area.height() - size) / 2;
-            g.fill(left + 1, top, left + size - 1, top + size, healthColor(tps));
-            g.fill(left, top + 1, left + size, top + size - 1, healthColor(tps));
+            g.fill(left + 1, top, left + size - 1, top + size, UiPalette.RED);
+            g.fill(left, top + 1, left + size, top + size - 1, UiPalette.RED);
         }
-    }
-
-    static int healthColor(@Nullable Double tps) {
-        if (tps == null) {
-            return UiPalette.MUTED;
-        }
-        return tps >= HEALTHY_TPS ? UiPalette.TEXT : tps >= SLOW_TPS ? UiPalette.MUTED : UiPalette.RED;
     }
 
     private static void drawPill(GuiGraphics g, Font font, String value, HubLayout.Rect area, float scale, int color, boolean hovered) {
@@ -244,6 +238,12 @@ record ModalShell(int x, int y, int width, int height) {
         g.pose().scale(scale, scale, 1);
         g.drawString(font, text, 0, 0, color, false);
         g.pose().popPose();
+    }
+
+    /** Whether the bar of a window this size shows exactly this amount of coins right now. */
+    static boolean showsCoins(int screenWidth, int screenHeight, Font font, String amount) {
+        return ClientUi.header().coins().equals(amount)
+                && showsPill(of(screenWidth, screenHeight).nav(UiFonts.select(font)::width).coins(), amount);
     }
 
     private static boolean showsPill(@Nullable HubLayout.Rect area, String value) {

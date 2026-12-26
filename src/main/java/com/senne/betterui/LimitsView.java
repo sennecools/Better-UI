@@ -180,6 +180,11 @@ final class LimitsView {
             return fraction() >= WARNING ? HubData.amount(left()) + " left" : "";
         }
 
+        /** Forbidden for everyone with nothing placed, so usage would only repeat the status. */
+        boolean isUnusedBan() {
+            return !usages().isEmpty() && usages().stream().allMatch(usage -> usage.limit() == 0) && !inUse() && (placed == null || placed.isEmpty());
+        }
+
         private boolean isForbidden() {
             return usages().stream().anyMatch(usage -> usage.limit() == 0);
         }
@@ -312,8 +317,13 @@ final class LimitsView {
         int x = area.x() + icon(s, group, area.x() + 5, area.y() + (area.height() - icon) / 2, icon) + 5;
         int inner = area.right() - 6 - x;
         int spread = Math.clamp((area.height() - MIN_ROW) / 6, 0, 3);
-        int y = area.y() + (area.height() - 25 - 2 * spread) / 2;
+        int content = group.isUnusedBan() ? 8 : 25 + 2 * spread;
+        int y = area.y() + (area.height() - content) / 2;
+        s.hit(area.x(), area.y(), area.width(), area.height(), () -> select(group));
         HubContent.pair(s, group.name(), UiPalette.TEXT, group.tag(), group.fraction() >= 1 ? UiPalette.RED : UiPalette.TEXT, x, y, inner);
+        if (group.isUnusedBan()) {
+            return;
+        }
         Usage own = group.own();
         Usage team = group.team();
         HubContent.pair(s, own == null ? "" : own.brief(), own == null ? UiPalette.MUTED : own.color(UiPalette.MUTED),
@@ -322,7 +332,6 @@ final class LimitsView {
         if (nearest != null && nearest.capped()) {
             s.bar(x, y + 21 + 2 * spread, inner, nearest.fraction(), nearest.color(UiPalette.CYAN));
         }
-        s.hit(area.x(), area.y(), area.width(), area.height(), () -> select(group));
     }
 
     private void detail(BetterUiScreen s, Group group, Rect area) {
@@ -338,7 +347,10 @@ final class LimitsView {
         s.text(group.status(), x + text, y + icon / 2 + 2, inner - text, nearest == null ? UiPalette.MUTED : nearest.color(UiPalette.MUTED));
         y += icon + PAD;
 
-        List<Usage> usages = group.usages();
+        if (group.isUnusedBan() && !group.missesBlocks()) {
+            return;
+        }
+        List<Usage> usages = group.isUnusedBan() ? List.of() : group.usages();
         int columns = inner >= METER_COLUMNS ? Math.max(1, usages.size()) : 1;
         int meter = (inner - GAP * (columns - 1)) / columns;
         for (int i = 0; i < usages.size(); i++) {

@@ -358,6 +358,20 @@ final class ShopView implements MenuView {
         return new Cell(slot, area.x(), area.y(), area.width(), area.height());
     }
 
+    /** A button on a panel; only the player's next step is primary, and its fill leaves a gap for the hover ring. */
+    static void button(GuiGraphics g, Rect box, boolean primary, boolean hovered) {
+        UiPalette.tile(g, box.x(), box.y(), box.width(), box.height(), true);
+        if (primary) {
+            g.fill(box.x() + 2, box.y() + 2, box.right() - 2, box.bottom() - 2, UiPalette.CYAN);
+        }
+        if (primary && hovered) {
+            g.fill(box.x() + 2, box.y() + 2, box.right() - 2, box.bottom() - 2, MenuPainter.alpha(UiPalette.TEXT, 0x40));
+        }
+        if (hovered) {
+            g.renderOutline(box.x(), box.y(), box.width(), box.height(), UiPalette.CYAN);
+        }
+    }
+
     private final class Painter {
         private final GuiGraphics g;
         private final Font font;
@@ -412,20 +426,26 @@ final class ShopView implements MenuView {
         }
 
         private void balance(String name, Cell cell) {
+            String amount = MenuLabels.button(name, List.of()).getLast();
+            // The cell keeps its tooltip and keyboard focus, so it is never blank while pointed at.
+            if (cell.slot() != pointed && ModalShell.showsCoins(g.guiWidth(), g.guiHeight(), font, amount)) {
+                return;
+            }
             int y = cell.y() + (cell.height() - GLYPH) / 2;
-            pair(new Fact("Balance", MenuLabels.button(name, List.of()).getLast(), UiPalette.GOLD, true), cell.x() + 5, y, cell.width() - 10);
+            pair(new Fact("Balance", amount, UiPalette.GOLD, true), cell.x() + 5, y, cell.width() - 10);
         }
 
         private void card(Offer offer, Cell cell) {
             boolean current = offer.equals(selected);
             UiPalette.tile(g, cell.x(), cell.y(), cell.width(), cell.height(), cell.slot() == pointed);
             if (current) {
-                tint(cell, 0x30);
+                g.fill(cell.x(), cell.y(), cell.x() + cell.width(), cell.y() + cell.height(), MenuPainter.alpha(UiPalette.CYAN, 0x30));
             }
             int scale = cell.height() >= LARGE_CARD ? 2 : 1;
             int size = ICON * scale;
             int top = cell.y() + (cell.height() - size - GLYPH) / 2;
-            item(stacks.apply(offer.slot()), cell.x() + (cell.width() - size) / 2, top, scale);
+            ItemStack stack = stacks.apply(offer.slot());
+            item(stack, cell.x() + (cell.width() - size) / 2, top, scale);
             int room = cell.width() - 4;
             String amount = UNIT.matcher(offer.price()).replaceFirst("");
             String price = font.width(offer.price()) <= room ? offer.price() : fit(amount, room);
@@ -433,16 +453,16 @@ final class ShopView implements MenuView {
             g.pose().pushPose();
             g.pose().translate(0, 0, MARK_Z);
             if (offer.featured()) {
-                text(FEATURED, cell.x() + 3, cell.y() + 2, UiPalette.TEXT);
+                text(FEATURED, cell.x() + 3, cell.y() + 1, UiPalette.TEXT);
             }
             if (current) {
-                text(SELECTED, cell.x() + cell.width() - 3 - font.width(SELECTED), cell.y() + 2, UiPalette.CYAN);
+                text(SELECTED, cell.x() + cell.width() - 3 - font.width(SELECTED), cell.y() + 1, UiPalette.CYAN);
+            }
+            if (stack.getCount() > 1) {
+                String count = Integer.toString(stack.getCount());
+                g.drawString(font, count, cell.x() + cell.width() - 3 - font.width(count), top + size - GLYPH, UiPalette.TEXT, true);
             }
             g.pose().popPose();
-        }
-
-        private void tint(Cell cell, int alpha) {
-            g.fill(cell.x(), cell.y(), cell.x() + cell.width(), cell.y() + cell.height(), MenuPainter.alpha(UiPalette.CYAN, alpha));
         }
 
         private void detail() {
@@ -508,15 +528,10 @@ final class ShopView implements MenuView {
         }
 
         private void action(Cell cell) {
-            UiPalette.tile(g, cell.x(), cell.y(), cell.width(), cell.height(), true);
-            if (!selected.soldOut()) {
-                tint(cell, confirming() ? 0x70 : 0x40);
-            }
-            if (cell.slot() == pointed) {
-                g.renderOutline(cell.x(), cell.y(), cell.width(), cell.height(), UiPalette.CYAN);
-            }
-            String label = selected.soldOut() ? "View" : confirming() ? "Confirm" : "Buy";
-            centered(label, cell.x(), cell.y() + (cell.height() - GLYPH) / 2, cell.width(), UiPalette.TEXT);
+            boolean primary = !selected.soldOut();
+            button(g, new Rect(cell.x(), cell.y(), cell.width(), cell.height()), primary, cell.slot() == pointed);
+            String label = !primary ? "View" : confirming() ? "Confirm" : "Buy";
+            centered(label, cell.x(), cell.y() + (cell.height() - GLYPH) / 2, cell.width(), primary ? UiPalette.BACKDROP : UiPalette.TEXT);
         }
 
         private void message(String value) {
@@ -544,7 +559,8 @@ final class ShopView implements MenuView {
             g.pose().translate(left, top, -150F * (scale - 1));
             g.pose().scale(scale, scale, scale);
             g.renderItem(stack, 0, 0);
-            g.renderItemDecorations(font, stack, 0, 0);
+            // The vanilla count hangs below the icon, over the text there; the empty one keeps the durability bar.
+            g.renderItemDecorations(font, stack, 0, 0, "");
             g.pose().popPose();
         }
 

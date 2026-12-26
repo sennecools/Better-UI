@@ -335,8 +335,7 @@ class ModalShellTest {
             Drawn drawn = canvas.texts.get(i);
             assertSame(UiFonts.select(minecraft.font), drawn.font());
             assertEquals(drawn.text().length() * advance, drawn.font().width(drawn.text()));
-            float room = areas.get(i).width() - (drawn.text().equals("LagWatch") ? 8 : 0);
-            assertEquals(areas.get(i).x() + (room - drawn.width()) / 2, drawn.x(), 0.51F, drawn.text());
+            assertEquals(areas.get(i).x() + (areas.get(i).width() - drawn.width()) / 2, drawn.x(), 0.51F, drawn.text());
         }
     }
 
@@ -466,20 +465,19 @@ class ModalShellTest {
     }
 
     @ParameterizedTest(name = "{0} TPS")
-    @CsvSource({"20, TEXT", "18, TEXT", "17.9, MUTED", "15, MUTED", "14.9, RED", "0, RED", ", MUTED"})
-    void lagWatchShowsTheServerHealth(Double tps, String color) throws Exception {
+    @CsvSource({"20, false", "17.9, false", "15, false", "14.9, true", "0, true", ", false"})
+    void lagWatchShowsARedDotOnlyWhenTheServerIsUnhealthy(Double tps, boolean warning) {
         ClientUi.snapshot(tps == null ? "{\"lagwatch\":{}}" : "{\"lagwatch\":{\"tps\":" + tps + "}}");
-        int expected = (int) field(UiPalette.class, color).get(null);
-        assertEquals(expected, ModalShell.healthColor(ClientUi.header().tps()));
-
         ModalShell shell = ModalShell.of(960, 540);
         Rect lagWatch = shell.hubArea(Tab.LAGWATCH, UiFonts.select(minecraft.font)::width);
-        List<Fill> dot = draw(shell, "Home", 0, 0).fills.stream().filter(fill -> fill.color() == expected).toList();
-        assertEquals(2, dot.size());
-        for (Fill fill : dot) {
-            assertTrue(fill.area().x() >= lagWatch.x() && fill.area().right() <= lagWatch.right()
-                    && fill.area().y() >= lagWatch.y() && fill.area().bottom() <= lagWatch.bottom(), fill + " leaves " + lagWatch);
-        }
+        Canvas canvas = draw(shell, "Home", 0, 0);
+
+        List<Integer> expected = warning ? List.of(UiPalette.RED, UiPalette.RED) : List.of();
+        assertEquals(expected, canvas.fills.stream().filter(fill -> fill.area().equals(fill.area().intersect(lagWatch))).map(Fill::color).toList());
+
+        Drawn label = canvas.texts.get(ModalShell.labels().indexOf("LagWatch"));
+        float room = lagWatch.width() - (warning ? 8 : 0);
+        assertEquals(lagWatch.x() + (room - label.width()) / 2, label.x(), 0.51F);
     }
 
     @Test

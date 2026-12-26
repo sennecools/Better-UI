@@ -434,10 +434,6 @@ final class RtpView implements MenuView {
             }
         }
 
-        private void tint(Rect box, int alpha) {
-            g.fill(box.x(), box.y(), box.right(), box.bottom(), MenuPainter.alpha(UiPalette.CYAN, alpha));
-        }
-
         void card(MenuLayout.Cell cell, MenuEntry entry) {
             Rect box = box(cell);
             boolean hovered = pointed == cell.slot();
@@ -464,7 +460,7 @@ final class RtpView implements MenuView {
                 tile(box, true);
             }
             if (current) {
-                tint(box, 0x30);
+                g.fill(box.x(), box.y(), box.right(), box.bottom(), MenuPainter.alpha(UiPalette.CYAN, 0x30));
             }
             icon(entry, box, box.x() + 1, box.y() + 1, 1);
             int x = box.x() + ICON + GAP;
@@ -491,18 +487,11 @@ final class RtpView implements MenuView {
                     hovered ? UiPalette.CYAN : link ? UiPalette.TEXT : UiPalette.MUTED);
         }
 
-        // Lies on a panel, so an open button needs the brighter surface to stand out.
         void action(Rect box, int slot, List<String> labels, boolean open, boolean primary) {
-            if (open && box.width() > 2 && box.height() > 2) {
-                tile(box, true);
-                if (primary) {
-                    tint(box, 0x40);
-                }
-                if (pointed == slot) {
-                    g.renderOutline(box.x(), box.y(), box.width(), box.height(), UiPalette.CYAN);
-                }
+            if (open && box.width() > 4 && box.height() > 4) {
+                ShopView.button(g, box, primary, pointed == slot);
             }
-            int color = open ? UiPalette.TEXT : UiPalette.MUTED;
+            int color = !open ? UiPalette.MUTED : primary ? UiPalette.BACKDROP : UiPalette.TEXT;
             String label = labels.getFirst();
             int width = 2 * font.width(label);
             if (box.height() >= 2 * ICON && width <= box.width() - 2 * PAD) {
