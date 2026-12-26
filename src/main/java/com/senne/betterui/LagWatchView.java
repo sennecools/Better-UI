@@ -46,7 +46,6 @@ final class LagWatchView {
     private static final int MESSAGE = 27;
     private static final int ICON = 16;
     private static final int LARGE_ICON = 32;
-    private static final int DOT = 6;
     private static final String SHOW = "Show in world";
     private static final String SHOW_SHORT = "Show";
 
@@ -152,24 +151,26 @@ final class LagWatchView {
 
         String rate = tps.isPresent() ? String.format(Locale.ROOT, "%.1f TPS", tps.getAsDouble()) : "";
         int rateWidth = s.font().width(rate);
-        s.text(rate, right - rateWidth, y, rateWidth, UiPalette.TEXT);
+        s.text(rate, right - rateWidth, y, rateWidth, HubContent.tpsColor(tps.orElse(0)));
 
-        int color = mspt.isPresent() ? HubContent.msptColor(mspt.getAsDouble()) : UiPalette.DISABLED;
-        int left = x + DOT + 4;
-        int room = right - left - (rate.isEmpty() ? 0 : rateWidth + GAP);
+        int color = mspt.isPresent() ? HubContent.msptColor(mspt.getAsDouble()) : UiPalette.MUTED;
+        int room = right - x - (rate.isEmpty() ? 0 : rateWidth + GAP);
         String verdict = verdict(HubData.string(lagWatch, "verdict"), mspt);
         String load = mspt.isPresent() ? String.format(Locale.ROOT, "%.1f of 50 ms per tick", mspt.getAsDouble()) : "";
-        s.fill(x, y + 1, DOT, DOT, color);
         if (stacked || load.isEmpty()) {
-            s.text(verdict, left, y, room, UiPalette.TEXT);
-            s.text(load, left, y + LINE, right - left, UiPalette.MUTED);
+            s.text(verdict, x, y, room, color);
+            s.text(load, x, y + LINE, right - x, UiPalette.MUTED);
         } else {
             String detail = " · " + load;
             int verdictWidth = Math.min(s.font().width(verdict), Math.max(0, room - s.font().width(detail)));
-            s.text(verdict, left, y, verdictWidth, UiPalette.TEXT);
-            s.text(detail, left + verdictWidth, y, room - verdictWidth, UiPalette.MUTED);
+            s.text(verdict, x, y, verdictWidth, color);
+            s.text(detail, x + verdictWidth, y, room - verdictWidth, UiPalette.MUTED);
         }
-        s.bar(x, full ? 50 : strip.height() - PAD - 4, right - x, mspt.orElse(0) / BUDGET, color);
+        s.bar(x, full ? 50 : strip.height() - PAD - 4, right - x, mspt.orElse(0) / BUDGET, overBudget(mspt.orElse(0), UiPalette.CYAN));
+    }
+
+    private static int overBudget(double mspt, int neutral) {
+        return mspt > BUDGET ? UiPalette.RED : neutral;
     }
 
     // The server uses the short words of the Better-LagWatch dashboard, and an older one sends no verdict at all.
@@ -217,12 +218,11 @@ final class LagWatchView {
         List<Double> samples = samples(lagWatch);
         if (samples == null || samples.isEmpty()) {
             boolean older = samples == null && HubData.number(lagWatch, "mspt").isPresent();
-            s.fill(x, plot.y(), inner, plot.height(), UiPalette.BACKDROP);
-            s.text(older ? "No tick history" : "No ticks measured yet", x + 6, plot.y() + (plot.height() - GLYPH) / 2, inner - 12, UiPalette.MUTED);
+            s.text(older ? "No tick history" : "No ticks measured yet", x, plot.y(), inner, UiPalette.MUTED);
             return;
         }
 
-        String budget = "50 ms budget";
+        String budget = "Tick budget";
         int budgetX = headerRight - s.font().width(budget);
         if (budgetX - 12 >= x + titleWidth + PAD * 2) {
             s.fill(budgetX - 12, titleY + 3, 8, 1, UiPalette.TEXT);
@@ -233,7 +233,7 @@ final class LagWatchView {
         double peak = shown.stream().mapToDouble(Double::doubleValue).max().orElseThrow();
         double scale = peak <= CALM_SCALE ? CALM_SCALE : SPIKE_SCALE;
         int budgetY = plot.bottom() - barHeight(BUDGET, scale, plot.height());
-        s.fill(plot.x(), plot.y(), plot.width(), plot.height(), UiPalette.BACKDROP);
+        s.fill(plot.x(), plot.bottom(), plot.width(), 1, UiPalette.BORDER);
         for (Bar bar : bars(shown, plot, scale)) {
             s.fill(bar.area().x(), bar.area().y(), bar.area().width(), bar.area().height(), bar.color());
         }
@@ -263,7 +263,7 @@ final class LagWatchView {
             int left = plot.x() + plot.width() * (first + i) / slots;
             int right = plot.x() + plot.width() * (first + i + 1) / slots;
             int height = barHeight(samples.get(i), scale, plot.height());
-            bars.add(new Bar(new Rect(left + space, plot.bottom() - height, right - left - space, height), HubContent.msptColor(samples.get(i))));
+            bars.add(new Bar(new Rect(left + space, plot.bottom() - height, right - left - space, height), overBudget(samples.get(i), UiPalette.MUTED)));
         }
         return bars;
     }
@@ -343,7 +343,7 @@ final class LagWatchView {
     }
 
     private static void cause(BetterUiScreen s, Cause cause, int x, int y, int width) {
-        HubContent.pair(s, cause.name(), UiPalette.TEXT, cause.value(), UiPalette.ORANGE, x, y, width);
+        HubContent.pair(s, cause.name(), UiPalette.TEXT, cause.value(), UiPalette.TEXT, x, y, width);
         Level level = Minecraft.getInstance().level;
         if (!cause.canHighlight(level == null ? null : level.dimension().location())) {
             String position = cause.dimension() == null ? cause.position()

@@ -222,7 +222,7 @@ class HomeViewTest {
 
         assertEquals("Explore Overworld", hero.title());
         assertEquals("Ready", hero.detail());
-        assertEquals(UiPalette.GREEN, hero.detailColor());
+        assertEquals(UiPalette.TEXT, hero.detailColor());
         assertEquals("Teleport now", hero.action());
         assertTrue(hero.enabled());
     }
@@ -248,25 +248,80 @@ class HomeViewTest {
     }
 
     @Test
-    void anEmptySnapshotStillOffersOneAction() {
+    void anEmptySnapshotStillOffersOneAction() throws Exception {
         HomeView.Hero hero = HomeView.hero(new JsonObject());
+        Drawn drawn = draw(new JsonObject(), HUB);
 
-        assertEquals("Not available on this server", hero.detail());
+        assertEquals("Levels and leaderboards", hero.title());
         assertEquals("View progress", hero.action());
         assertTrue(hero.enabled());
+        assertEquals(2, drawn.count("Not available on this server"), "Events and Leveling each say it once");
+        assertFalse(drawn.labels().contains("Event BossBar") || drawn.labels().contains("View events"), drawn.labels().toString());
     }
 
     @Test
-    void submittingAnItemIsOfferedOnlyDuringAnEvent() {
-        assertEquals(List.of("Submit Event Item", "Event BossBar"), eventActions(snapshot(LIVE)));
-        assertEquals(List.of("Event BossBar", "View events"), eventActions(snapshot(UPCOMING)));
+    void submittingAnItemIsOfferedOnlyDuringAnEventThatTakesItems() {
+        assertEquals(List.of("Submit Event Item", "Event BossBar"), eventActions(snapshot(LIVE), false));
+        assertEquals(List.of("Event BossBar"), eventActions(snapshot(LIVE.replace("}", ",\"canSubmit\":false}")), false));
+        assertEquals(List.of("Event BossBar", "View events"), eventActions(snapshot(UPCOMING), false));
+    }
+
+    @Test
+    void theEventCardOffersNothingTheHeroAlreadyDoes() {
+        assertEquals(List.of("Event BossBar"), eventActions(snapshot(UPCOMING), true));
+        assertEquals(List.of(), eventActions(new JsonObject(), true));
+    }
+
+    @Test
+    void theRunningEventIsNamedOnce() throws Exception {
+        Drawn drawn = draw(snapshot(LIVE.replace("}", ",\"score\":12,\"rank\":3,\"top\":[{\"name\":\"Ally\",\"value\":\"40\"}]}"), RTP), HUB);
+
+        assertEquals(1, drawn.count("Mining Rush"));
+        assertEquals(1, drawn.count("1m 30s left"));
+        assertTrue(drawn.values().containsAll(List.of("Event standings", "Score: 12", "#3", "Top: Ally", "40")), drawn.values().toString());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true", "false"})
+    void theNextEventIsAnnouncedOnce(boolean teleport) throws Exception {
+        Drawn drawn = draw(teleport ? snapshot(UPCOMING, RTP) : snapshot(UPCOMING), HUB);
+
+        assertEquals(1, drawn.count("Next in 10m 0s"));
+        assertEquals(1, drawn.count("View events"));
+        assertTrue(drawn.labels().contains("Event BossBar"));
+    }
+
+    @Test
+    void theHeroHoldsTheOnlyFilledButton() throws Exception {
+        Drawn drawn = draw(snapshot(LIVE, RTP), HUB);
+        Rect hero = HomeView.Layout.of(HUB.contentWidth(), HUB.viewport().height()).hero();
+        Rect label = drawn.label("View event");
+
+        List<Rect> filled = drawn.fills(UiPalette.CYAN);
+        assertEquals(1, filled.size(), filled.toString());
+        assertTrue(hero.contains(label.x(), label.y()) && filled.getFirst().contains(label.x(), label.y())
+                && filled.getFirst().contains(label.right() - 1, label.bottom() - 1), label + " leaves " + filled);
+        assertEquals(Tab.EVENTS, tabAfterClicking(drawn, "View event"));
+    }
+
+    @Test
+    void aBlockedTeleportIsNotFilled() throws Exception {
+        Drawn drawn = draw(snapshot(RTP.replace("\"cooldown\":0", "\"cooldown\":75")), HUB);
+
+        assertTrue(drawn.labels().contains("Teleport now"));
+        assertEquals(List.of(), drawn.fills(UiPalette.CYAN));
+    }
+
+    @Test
+    void theBalanceIsLeftToTheShell() throws Exception {
+        assertEquals(0, draw(snapshot("\"economy\":{\"balance\":\"52,150 coins\"}"), HUB).count("52,150 coins"));
     }
 
     @Test
     void theGoalCountsDownToTheNextLevel() {
         HomeView.Goal goal = HomeView.goal(leveling("\"level\":12,\"xp\":120,\"needed\":480"));
 
-        assertEquals(new HomeView.Goal("Level 12", "Next: level 13", "360 XP to go", 0.25, UiPalette.VIOLET, ""), goal);
+        assertEquals(new HomeView.Goal("Level 12", "Next: level 13", "360 XP to go", 0.25, UiPalette.CYAN, ""), goal);
     }
 
     @Test
@@ -290,9 +345,9 @@ class HomeViewTest {
     @Test
     void todayShowsTheServerValuesWithTheTrackedChallengeFirst() {
         assertEquals(List.of(
-                new Entry("", List.of(new Line("Login XP earned", UiPalette.GREEN, "Streak 4", UiPalette.GOLD))),
-                new Entry("", List.of(new Line("Daily XP", UiPalette.TEXT, "150/600", UiPalette.VIOLET))),
-                new Entry("", List.of(new Line("Goals 1/3", UiPalette.TEXT, "Bonus +60 XP", UiPalette.GOLD))),
+                new Entry("", List.of(new Line("Login XP earned", UiPalette.GREEN, "Streak 4", UiPalette.MUTED))),
+                new Entry("", List.of(new Line("Daily XP", UiPalette.TEXT, "150/600", UiPalette.MUTED))),
+                new Entry("", List.of(new Line("Goals 1/3", UiPalette.TEXT, "Bonus +60 XP", UiPalette.MUTED))),
                 new Entry("minecraft:egg", List.of(new Line("Catch", UiPalette.CYAN, "3/10", UiPalette.MUTED),
                         new Line("+40 XP, tracked", UiPalette.MUTED, "Free reroll", UiPalette.MUTED))),
                 new Entry("minecraft:chest", List.of(new Line("Craft", UiPalette.TEXT, "1/8", UiPalette.MUTED))),
@@ -391,16 +446,40 @@ class HomeViewTest {
         assertTrue(drawn.values().containsAll(List.of("Next: level 13", "Next unlock: Sparkle trail", "Top: Ally")), drawn.values().toString());
     }
 
+    @ParameterizedTest(name = "{0}x{1}")
+    @MethodSource("screens")
+    void theNextUnlockFitsAboveTheButtonsOnEveryScreen(int width, int height) throws Exception {
+        HubLayout screen = HubLayout.of(width, height);
+        Rect progress = HomeView.Layout.of(screen.contentWidth(), screen.viewport().height()).progress();
+        Drawn drawn = draw(DAILY, screen);
+
+        assertEquals(1, drawn.count("Next unlock: Sparkle trail"));
+        int buttons = drawn.label("Progress").y();
+        for (Text text : drawn.canvas().texts) {
+            Rect area = text.area();
+            if (progress.contains(area.x(), area.y()) && !drawn.isLabel(text)) {
+                assertTrue(area.right() <= progress.right() - 8 && area.y() + 11 <= buttons, text + " leaves the progress card");
+            }
+        }
+    }
+
+    @Test
+    void theLevelBarIsDrawnOnlyOnTheStage() throws Exception {
+        Drawn drawn = draw(DAILY, HUB);
+        Rect stage = HomeView.Layout.of(HUB.contentWidth(), HUB.viewport().height()).stage();
+
+        List<Rect> tracks = drawn.fills(UiPalette.BACKDROP);
+        assertEquals(1, tracks.size(), tracks.toString());
+        assertTrue(stage.contains(tracks.getFirst().x(), tracks.getFirst().y()));
+        assertTrue(drawn.values().containsAll(List.of("Level 12", "120/480 XP", "360 XP to go")), drawn.values().toString());
+    }
+
     @ParameterizedTest
     @CsvSource(delimiter = '|', quoteCharacter = '`', value = {"true | Today", "false | Today's overview"})
     void theTodayButtonOpensTheTodayTab(boolean daily, String label) throws Exception {
         Drawn drawn = draw(daily ? DAILY : "\"level\":12", HUB);
-        Rect button = HUB.toScreen(drawn.label(label), 0);
-        List<BetterUiScreen.Hit> hits = ((List<?>) field(BetterUiScreen.class, "hits").get(drawn.screen())).stream()
-                .map(BetterUiScreen.Hit.class::cast).toList();
-        BetterUiScreen.hitAt(hits, button.x(), button.y()).orElseThrow().action().run();
 
-        assertEquals(Tab.TODAY, field(BetterUiScreen.class, "tab").get(drawn.screen()));
+        assertEquals(Tab.TODAY, tabAfterClicking(drawn, label));
     }
 
     @Test
@@ -431,13 +510,25 @@ class HomeViewTest {
         return Math.max(horizontal, vertical);
     }
 
+    private static Object tabAfterClicking(Drawn drawn, String label) throws ReflectiveOperationException {
+        Rect button = HUB.toScreen(drawn.label(label), 0);
+        List<BetterUiScreen.Hit> hits = ((List<?>) field(BetterUiScreen.class, "hits").get(drawn.screen())).stream()
+                .map(BetterUiScreen.Hit.class::cast).toList();
+        BetterUiScreen.hitAt(hits, button.x(), button.y()).orElseThrow().action().run();
+        return field(BetterUiScreen.class, "tab").get(drawn.screen());
+    }
+
     private static Drawn draw(String leveling, HubLayout layout) throws ReflectiveOperationException {
+        return draw(snapshot("\"leveling\":{" + leveling + "}"), layout);
+    }
+
+    private static Drawn draw(JsonObject root, HubLayout layout) throws ReflectiveOperationException {
         BetterUiScreen screen = new BetterUiScreen(Tab.OVERVIEW);
         Canvas canvas = new Canvas();
         field(Screen.class, "font").set(screen, FONT);
         field(BetterUiScreen.class, "layout").set(screen, layout);
         field(BetterUiScreen.class, "graphics").set(screen, canvas);
-        HomeView.draw(screen, snapshot("\"leveling\":{" + leveling + "}"), layout.contentWidth(), layout.viewport().height());
+        HomeView.draw(screen, root, layout.contentWidth(), layout.viewport().height());
 
         return new Drawn(screen, canvas);
     }
@@ -448,8 +539,8 @@ class HomeViewTest {
         return field;
     }
 
-    private static List<String> eventActions(JsonObject root) {
-        return HomeView.eventActions(null, HubData.section(root, "events")).stream().map(HubContent.Action::label).toList();
+    private static List<String> eventActions(JsonObject root, boolean nextInHero) {
+        return HomeView.eventActions(null, HubData.section(root, "events"), nextInHero).stream().map(HubContent.Action::label).toList();
     }
 
     private static JsonObject leveling(String fields) {
@@ -462,10 +553,20 @@ class HomeViewTest {
 
     private record Text(String value, Rect area) {}
 
+    private record Fill(Rect area, int color) {}
+
     /** Home drawn by the real screen, in content coordinates. */
     private record Drawn(BetterUiScreen screen, Canvas canvas) {
         private List<String> values() {
             return canvas.texts.stream().map(Text::value).toList();
+        }
+
+        private long count(String value) {
+            return values().stream().filter(value::equals).count();
+        }
+
+        private List<Rect> fills(int color) {
+            return canvas.fills.stream().filter(fill -> fill.color() == color).map(Fill::area).toList();
         }
 
         private boolean isLabel(Text text) {
@@ -484,6 +585,7 @@ class HomeViewTest {
     private static final class Canvas extends GuiGraphics {
         private final List<Text> texts = new ArrayList<>();
         private final List<Rect> buttons = new ArrayList<>();
+        private final List<Fill> fills = new ArrayList<>();
         private final Map<String, Rect> icons = new LinkedHashMap<>();
 
         private Canvas() {
@@ -498,6 +600,7 @@ class HomeViewTest {
 
         @Override
         public void fill(int left, int top, int right, int bottom, int color) {
+            fills.add(new Fill(new Rect(left, top, right - left, bottom - top), color));
             if (bottom - top == 20) {
                 buttons.add(new Rect(left, top, right - left, 20));
             }

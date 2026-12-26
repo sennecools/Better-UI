@@ -40,7 +40,7 @@ final class HubContent {
             OptionalDouble level = HubData.number(leveling, "level");
             s.card(0, 0, width, 34);
             pair(s, level.isPresent() ? "Level " + HubData.amount(level.getAsDouble()) : "Level unknown",
-                level.isPresent() ? UiPalette.VIOLET : UiPalette.MUTED, xpLabel(leveling, " XP"), UiPalette.MUTED, PAD, PAD, inner);
+                level.isPresent() ? UiPalette.TEXT : UiPalette.MUTED, xpLabel(leveling, " XP"), UiPalette.MUTED, PAD, PAD, inner);
             xpBar(s, leveling, PAD, 22, inner);
             y = 34 + GAP;
         }
@@ -52,7 +52,7 @@ final class HubContent {
         List<JsonObject> levels = HubData.objects(leveling, "top");
         List<JsonObject> coins = HubData.objects(economy, "top");
         int height = boardHeight(Math.max(levels.size(), coins.size()), stacked);
-        board(s, "Top levels", leveling, levels, UiPalette.VIOLET, 0, y, w, height, stacked);
+        board(s, "Top levels", leveling, levels, UiPalette.TEXT, 0, y, w, height, stacked);
         board(s, "Top coins", economy, coins, UiPalette.GOLD, w + GAP, y, w, height, stacked);
         return y + height;
     }
@@ -192,24 +192,20 @@ final class HubContent {
         double needed = HubData.number(leveling, "needed").orElse(0);
         OptionalDouble xp = HubData.number(leveling, "xp");
         if (xp.isPresent()) {
-            s.bar(x, y, w, needed > 0 ? clamp(xp.getAsDouble() / needed) : 1);
+            s.bar(x, y, w, needed > 0 ? xp.getAsDouble() / needed : 1, UiPalette.CYAN);
         }
     }
 
     static int tpsColor(double tps) {
-        return tps >= 18 ? UiPalette.GREEN : tps >= 15 ? UiPalette.ORANGE : UiPalette.RED;
+        return tps >= 18 ? UiPalette.TEXT : tps >= 15 ? UiPalette.MUTED : UiPalette.RED;
     }
 
     static int msptColor(double mspt) {
-        return mspt > 50 ? UiPalette.RED : mspt >= 40 ? UiPalette.ORANGE : UiPalette.GREEN;
+        return mspt > 50 ? UiPalette.RED : mspt >= 40 ? UiPalette.MUTED : UiPalette.TEXT;
     }
 
     static int usageColor(double fraction) {
-        return fraction >= 1 ? UiPalette.RED : fraction >= 0.8 ? UiPalette.ORANGE : UiPalette.GREEN;
-    }
-
-    private static double clamp(double fraction) {
-        return Math.clamp(fraction, 0.0, 1.0);
+        return fraction >= 1 ? UiPalette.RED : UiPalette.CYAN;
     }
 
     private static int columnWidth(int width, int columns) {

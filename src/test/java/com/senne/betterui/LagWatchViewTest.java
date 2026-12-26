@@ -285,7 +285,7 @@ class LagWatchViewTest {
         Rect plot = new Rect(10, 20, 120, 60);
         List<Bar> bars = LagWatchView.bars(List.of(0.0, 25.0, 45.0, 500.0), plot, 100);
 
-        assertEquals(List.of(UiPalette.GREEN, UiPalette.GREEN, UiPalette.ORANGE, UiPalette.RED), bars.stream().map(Bar::color).toList());
+        assertEquals(List.of(UiPalette.MUTED, UiPalette.MUTED, UiPalette.MUTED, UiPalette.RED), bars.stream().map(Bar::color).toList());
         assertEquals(List.of(1, 15, 27, 60), bars.stream().map(bar -> bar.area().height()).toList());
         assertEquals(plot.right(), bars.getLast().area().right());
         assertTrue(bars.stream().allMatch(bar -> bar.area().bottom() == plot.bottom()));
@@ -312,7 +312,17 @@ class LagWatchViewTest {
     })
     void theGraphNamesWhatItShows(String samples, boolean averaged, String label, String peak) throws Exception {
         View view = draw(LIVE + ",\"samples\":[" + samples + "],\"samplesAveraged\":" + averaged, LARGE);
-        assertTrue(view.texts().containsAll(List.of(label, peak, "50 ms budget")), view.texts().toString());
+        assertTrue(view.texts().containsAll(List.of(label, peak, "50 ms", "Tick budget")), view.texts().toString());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"12.5, true", "50, true", "50.1, false"})
+    void theLoadBarTurnsRedOnlyOverTheBudget(double mspt, boolean withinBudget) throws Exception {
+        List<Integer> colors = draw("\"tps\":20,\"mspt\":" + mspt, LARGE).canvas.fills.stream()
+                .filter(fill -> fill.area().bottom() <= LagWatchView.FULL_STRIP).map(Bar::color).toList();
+
+        assertEquals(withinBudget, colors.contains(UiPalette.CYAN));
+        assertEquals(!withinBudget, colors.contains(UiPalette.RED));
     }
 
     @Test

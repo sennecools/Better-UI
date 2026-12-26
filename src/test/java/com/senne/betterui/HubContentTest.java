@@ -6,20 +6,22 @@ import org.junit.jupiter.api.Test;
 
 class HubContentTest {
     @Test
-    void usageWarnsNearTheCapAndTurnsRedAtTheCap() {
-        assertEquals(UiPalette.GREEN, HubContent.usageColor(0.79));
-        assertEquals(UiPalette.ORANGE, HubContent.usageColor(0.8));
-        assertEquals(UiPalette.ORANGE, HubContent.usageColor(0.99));
+    void usageStaysCyanUntilTheCapTurnsItRed() {
+        assertEquals(UiPalette.CYAN, HubContent.usageColor(0));
+        assertEquals(UiPalette.CYAN, HubContent.usageColor(0.99));
         assertEquals(UiPalette.RED, HubContent.usageColor(1));
+        assertEquals(UiPalette.RED, HubContent.usageColor(1.2));
     }
 
     @Test
-    void serverHealthGoesFromGreenThroughOrangeToRed() {
-        assertEquals(UiPalette.GREEN, HubContent.tpsColor(18));
-        assertEquals(UiPalette.ORANGE, HubContent.tpsColor(17.9));
+    void serverHealthIsNeutralUntilItTurnsRed() {
+        assertEquals(UiPalette.TEXT, HubContent.tpsColor(18));
+        assertEquals(UiPalette.MUTED, HubContent.tpsColor(17.9));
+        assertEquals(UiPalette.MUTED, HubContent.tpsColor(15));
         assertEquals(UiPalette.RED, HubContent.tpsColor(14.9));
-        assertEquals(UiPalette.GREEN, HubContent.msptColor(39.9));
-        assertEquals(UiPalette.ORANGE, HubContent.msptColor(50));
+        assertEquals(UiPalette.TEXT, HubContent.msptColor(39.9));
+        assertEquals(UiPalette.MUTED, HubContent.msptColor(40));
+        assertEquals(UiPalette.MUTED, HubContent.msptColor(50));
         assertEquals(UiPalette.RED, HubContent.msptColor(50.1));
     }
 }

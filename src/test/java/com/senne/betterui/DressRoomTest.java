@@ -5,15 +5,20 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import net.minecraft.SharedConstants;
+import net.minecraft.client.StringSplitter;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FormattedText;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,9 +27,13 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.glfw.GLFW;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DressRoomTest {
@@ -32,6 +41,12 @@ class DressRoomTest {
     private static final List<String> CATEGORIES = List.of("Title", "Badge", "Name gradient", "Trail", "Join message", "Leave message",
             "Death message", "Level up effect");
     private static final int MESSAGES_TAB = 4;
+    private static final int TRAIL = 3;
+    private static final int JOIN = 4;
+    private static final int LEVEL_UP = 7;
+    private static final int NOTHING = -1;
+    private static final HeaderStats SNAPSHOT = new HeaderStats("", "", "", null, "cherry_leaves", true);
+    private static final StringSplitter SPLITTER = new StringSplitter((codePoint, style) -> 6);
     private static final String EQUIPPED = "Equipped - click to unequip";
     private static final String OWNED = "Owned - click to equip";
     private static final String BUY = "Click to buy";
@@ -47,6 +62,12 @@ class DressRoomTest {
     static void bootstrap() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+    }
+
+    @BeforeEach
+    @AfterEach
+    void forgetTheTrailOfTheSession() {
+        EquippedTrail.clear();
     }
 
     @BeforeEach
@@ -442,6 +463,160 @@ class DressRoomTest {
         assertEquals(List.of("Star", "[Star]", "Equipped"), described(10));
     }
 
+    @Test
+    void theStageShowsThePointedThenTheSelectedThenTheEquippedTrail() {
+        open(TRAIL);
+        put(9, "Flames", "Particle: minecraft:flame", EQUIPPED);
+        put(10, "Hearts", "§7Particle: minecraft:heart", OWNED);
+        put(11, "Starlight", "Particle: end_rod", "Requires level 40");
+        update("");
+        assertEquals("minecraft:flame", room.trail(NOTHING, SNAPSHOT));
+
+        click(card(10));
+        assertEquals("minecraft:heart", room.trail(NOTHING, SNAPSHOT));
+        assertEquals("minecraft:heart", room.trail(53, SNAPSHOT));
+        assertEquals("minecraft:end_rod", room.trail(11, SNAPSHOT));
+    }
+
+    @Test
+    void theEquippedTrailStaysOnTheOtherTabs() {
+        update("");
+        assertEquals("minecraft:cherry_leaves", room.trail(NOTHING, SNAPSHOT));
+
+        open(TRAIL);
+        put(9, "Flames", "Particle: minecraft:flame", EQUIPPED);
+        update("");
+        room.trail(NOTHING, SNAPSHOT);
+        open(0);
+        put(9, "Crown", "[King]", OWNED);
+        update("");
+        click(card(9));
+        assertEquals("minecraft:flame", room.trail(9, SNAPSHOT));
+    }
+
+    @Test
+    void aSearchThatHidesTheEquippedTrailDoesNotTakeItOff() {
+        open(TRAIL);
+        put(9, "Flames", "Particle: minecraft:flame", EQUIPPED);
+        put(10, "Hearts", "Particle: minecraft:heart", OWNED);
+        update("hearts");
+
+        assertEquals("minecraft:flame", room.trail(NOTHING, SNAPSHOT));
+    }
+
+    @Test
+    void onlyACompletePageProvesThatNoTrailIsEquipped() {
+        open(TRAIL);
+        update("");
+        assertEquals("minecraft:cherry_leaves", room.trail(NOTHING, SNAPSHOT));
+
+        put(9, "Flames", "Particle: minecraft:flame", OWNED);
+        put(53, "Next page", "Page 2 / 2");
+        update("");
+        assertEquals("minecraft:cherry_leaves", room.trail(NOTHING, SNAPSHOT));
+
+        entries.remove(53);
+        update("");
+        assertEquals("", room.trail(NOTHING, SNAPSHOT));
+    }
+
+    @Test
+    void takingTheTrailOffIsSeenOnAPageOfMany() {
+        open(TRAIL);
+        put(9, "Flames", "Particle: minecraft:flame", EQUIPPED);
+        put(53, "Next page", "Page 2 / 2");
+        update("");
+        assertEquals("minecraft:flame", room.trail(NOTHING, SNAPSHOT));
+
+        put(9, "Flames", "Particle: minecraft:flame", OWNED);
+        update("");
+        update("");
+        assertEquals("", room.trail(NOTHING, SNAPSHOT));
+    }
+
+    @Test
+    void fireworksHaveTheColoursOfTheirSwatches() {
+        putEffect(9, 0xFF5555, 0x55FF55);
+        put(10, "Quiet", "Sound: minecraft:entity.player.levelup", "No fireworks", OWNED);
+        put(11, "Broken");
+
+        assertArrayEquals(new int[]{0xFFFF5555, 0xFF55FF55}, DressRoom.fireworks(stacks.get(9)));
+        assertEquals(0, DressRoom.fireworks(stacks.get(10)).length);
+        assertEquals(0, DressRoom.fireworks(stacks.get(11)).length);
+    }
+
+    @Test
+    void everySelectionOfALevelUpEffectFiresOnce() {
+        open(LEVEL_UP);
+        putEffect(9, 0xFFD700);
+        putEffect(10, 0xFF5555, 0x5555FF);
+        put(11, "Quiet", "Sound: minecraft:entity.player.levelup", "No fireworks", OWNED);
+        update("");
+        assertNull(room.burst());
+
+        click(card(9));
+        GuiParticles.Burst clicked = room.burst();
+        assertNotNull(clicked);
+        update("");
+        assertSame(clicked, room.burst());
+
+        room.key(GLFW.GLFW_KEY_RIGHT);
+        GuiParticles.Burst walked = room.burst();
+        assertNotNull(walked);
+        assertNotSame(clicked, walked);
+        click(card(10));
+        assertNotSame(walked, room.burst());
+
+        room.key(GLFW.GLFW_KEY_RIGHT);
+        assertEquals(11, selected());
+        assertNull(room.burst());
+    }
+
+    @Test
+    void fireworksEndWithTheirSelectionAndBelongToLevelUpEffects() {
+        open(LEVEL_UP);
+        putEffect(9, 0xFFD700);
+        update("");
+        click(card(9));
+        update("nothing like it");
+        assertNull(room.burst());
+
+        open(0);
+        update("");
+        click(card(9));
+        assertEquals(9, selected());
+        assertNull(room.burst());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"660, 350", "480, 260", "407, 210", "300, 190"})
+    void aLongMessageIsShownWhole(int width, int height) {
+        String message = "SixteenCharsName has descended from the heavens!";
+        Rect card = DressLayout.of(new Rect(0, 0, width, height), true, true, 15, 4).card(0, 0);
+        List<FormattedText> lines = DressRoom.wrap(SPLITTER, Component.literal(message), DressRoom.textRoom(card), DressRoom.SAMPLE_LINES);
+
+        assertEquals(message, lines.stream().map(FormattedText::getString).collect(Collectors.joining(" ")));
+    }
+
+    @Test
+    void onlyTextBeyondTheLastLineIsCut() {
+        List<FormattedText> lines = DressRoom.wrap(SPLITTER, Component.literal("one two three four five six"), 60, 2);
+
+        assertEquals(List.of("one two", "three f..."), lines.stream().map(FormattedText::getString).toList());
+        assertTrue(lines.stream().allMatch(line -> SPLITTER.stringWidth(line) <= 60));
+    }
+
+    @Test
+    void messagesAreReadOutInFull() {
+        open(JOIN);
+        put(9, "Storm", "Alex rode in on the storm", OWNED);
+        update("");
+        room.key(GLFW.GLFW_KEY_DOWN);
+
+        assertEquals("Storm, Alex rode in on the storm, Owned, Equip", spoken.getLast());
+        assertTrue(described(9).contains("Alex rode in on the storm"));
+    }
+
     private List<String> described(int slot) {
         return DressRoom.describe(stacks.get(slot)).stream().map(Component::getString).toList();
     }
@@ -471,12 +646,23 @@ class DressRoomTest {
         IntStream.range(9, 9 + count).forEach(slot -> put(slot, "Item " + slot, OWNED));
     }
 
+    private void putEffect(int slot, int... colors) {
+        MutableComponent fireworks = Component.empty().append(Component.literal("Fireworks: ").withColor(0xAAAAAA));
+        IntStream.of(colors).forEach(color -> fireworks.append(Component.literal("█").withColor(color)));
+        put(slot, "Effect " + slot, List.of(Component.literal("Sound: minecraft:entity.player.levelup"), fireworks, Component.literal(OWNED)));
+    }
+
     private void put(int slot, String name, String... lore) {
+        put(slot, name, Stream.of(lore).<Component>map(Component::literal).toList());
+    }
+
+    private void put(int slot, String name, List<Component> lore) {
         ItemStack stack = new ItemStack(Items.PAPER);
         stack.set(DataComponents.CUSTOM_NAME, Component.literal(name));
-        stack.set(DataComponents.LORE, new ItemLore(Stream.of(lore).<Component>map(Component::literal).toList()));
+        stack.set(DataComponents.LORE, new ItemLore(lore));
         stacks.put(slot, stack);
-        entries.put(slot, new MenuEntry(slot, name, String.join("\n", lore), MenuKind.Role.CARD));
+        entries.put(slot, new MenuEntry(slot, name, lore.stream().map(Component::getString).collect(Collectors.joining("\n")),
+                MenuKind.Role.CARD));
     }
 
     private void update(String query) {

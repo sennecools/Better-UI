@@ -2,6 +2,7 @@ package com.senne.betterui;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -47,7 +48,8 @@ final class PlayerStage {
     private PlayerStage() {
     }
 
-    static void render(GuiGraphics g, int x, int y, int width, int height, int mouseX, int mouseY, @Nullable Component nameplate) {
+    static void render(GuiGraphics g, int x, int y, int width, int height, int mouseX, int mouseY,
+            @Nullable Component nameplate, String trailParticle, @Nullable GuiParticles.Burst burst) {
         if (width <= 0 || height <= 0) {
             return;
         }
@@ -75,6 +77,12 @@ final class PlayerStage {
             InventoryScreen.renderEntityInInventoryFollowsMouse(g, x, head, x + width, floor, scale, Y_OFFSET,
                     mouseX, mouseY, minecraft.player);
             g.pose().popPose();
+            // The figure tilts around its feet by this angle, and the particles have to pass in front of and behind it.
+            float tilt = (float) Math.atan(((head + floor) / 2F - mouseY) / 40F) * 20 * Mth.DEG_TO_RAD;
+            g.enableScissor(x, y, x + width, floor);
+            GuiParticles.around(g, new GuiParticles.Stand(x + width / 2F, floor - FEET * scale, REACH * scale, scale, Mth.sin(tilt)),
+                    trailParticle, burst, Util.getMillis());
+            g.disableScissor();
         }
         if (nameplate != null) {
             nameplate(g, UiFonts.select(minecraft.font), nameplate, x, width, head, 2 * REACH * scale);

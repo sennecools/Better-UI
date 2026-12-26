@@ -95,6 +95,7 @@ public final class ClientUi {
             LOGGER.warn("Could not read the coins and level from the server snapshot", invalid);
             header = HeaderStats.EMPTY;
         }
+        EquippedTrail.snapshot(header.trailsEnabled(), header.trailParticle());
         if (Minecraft.getInstance().screen instanceof BetterUiScreen screen) {
             screen.update(json);
         }
@@ -139,6 +140,7 @@ public final class ClientUi {
     @SubscribeEvent
     static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         header = HeaderStats.EMPTY;
+        EquippedTrail.clear();
         CURSOR.forget();
     }
 

@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import com.senne.betterui.HubLayout.Rect;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.OptionalDouble;
 import java.util.function.LongSupplier;
@@ -17,32 +18,28 @@ import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.Style;
 import org.jetbrains.annotations.Nullable;
 
-/** The Quest Board: login streak and daily XP above today's challenges, with the bonus choices in one frame. */
+/** The Quest Board: login streak and daily XP above today's challenges, with the bonus choices under one heading. */
 final class TodayView {
     static final int GAP = 6;
     static final int WIDE = 480;
-    static final int ROW_WIDTH = 280;
+    static final int ROW_WIDTH = 320;
     static final int STREAK_HEIGHT = 36;
     static final int XP_HEIGHT = 44;
-    static final int FULL_HEIGHT = 92;
-    static final int ROW_HEIGHT = 52;
-    static final int SMALL_HEIGHT = 60;
+    static final int HEADING_HEIGHT = 12;
     static final int NOTICE_HEIGHT = 72;
-    static final int FRAME_TOP = 22;
-    static final int FRAME_PAD = 8;
     static final long MIN_CONFIRM_MILLIS = 300;
     static final long MAX_CONFIRM_MILLIS = 5_000;
     private static final int MAX_TOP_EXTRA = 12;
 
     private static final int PAD = 8;
-    private static final int SMALL_PAD = 6;
     private static final int LINE = 11;
     private static final int TEXT_HEIGHT = 8;
+    private static final int LINE_GAP = LINE - TEXT_HEIGHT;
     private static final int BUTTON = 20;
     private static final int BUTTON_GAP = 4;
+    private static final int BAR = 4;
+    private static final int FACT_GAP = 8;
     private static final int LABEL_PAD = 8;
-    private static final int ICON = 32;
-    private static final int SMALL_ICON = 16;
     private static final int TRACK_WIDTH = 50;
     private static final int FOOTER_WIDTH = 150;
     private static final int COINS_WIDTH = 80;
@@ -53,71 +50,76 @@ final class TodayView {
     private String armedOffer = "";
     private long armedAt;
 
-    record Layout(Rect streak, Rect xp, List<Rect> regular, Rect frame, List<Rect> bonus, Rect notice) {
-        static Layout of(int width, int height, int regular, int bonus) {
+    /** The heights that the content needs at a given width. */
+    interface Measure {
+        int xp(int width);
+
+        int card(boolean bonus, int index, int width);
+    }
+
+    record Layout(Rect streak, Rect xp, List<Rect> regular, Rect heading, List<Rect> bonus, Rect notice) {
+        static Layout of(int width, int height, int regular, int bonus, Measure measure) {
             boolean wide = width >= WIDE;
-            int inner = width - 2 * FRAME_PAD;
-            int regularRows = rows(regular, wide);
-            int bonusRows = rows(bonus, wide);
-            int rows = regularRows + bonusRows;
-            int regularMin = wide || width < ROW_WIDTH ? FULL_HEIGHT : ROW_HEIGHT;
-            int bonusMin = wide ? SMALL_HEIGHT : inner < ROW_WIDTH ? FULL_HEIGHT : ROW_HEIGHT;
-            int top = wide ? XP_HEIGHT : STREAK_HEIGHT + GAP + XP_HEIGHT;
-            int needed = top + regularRows * (GAP + regularMin) + bonusRows * (GAP + bonusMin) + (bonus > 0 ? FRAME_TOP + FRAME_PAD : 0);
+            int half = (width - GAP) / 2;
+            int xpX = wide ? half + GAP : 0;
+            int xpHeight = measure.xp(width - xpX);
+            List<List<Rect>> rows = rows(regular, false, width, measure);
+            int regularRows = rows.size();
+            rows.addAll(rows(bonus, true, width, measure));
+
+            int top = wide ? Math.max(STREAK_HEIGHT, xpHeight) : STREAK_HEIGHT + GAP + xpHeight;
+            int needed = top + (bonus > 0 ? HEADING_HEIGHT : 0) + rows.stream().mapToInt(row -> GAP + tallest(row)).sum();
             int extra = Math.max(0, height - needed);
-            int topExtra = wide && rows > 0 ? Math.min(MAX_TOP_EXTRA, extra / 8) : 0;
+            int topExtra = wide && !rows.isEmpty() ? Math.min(MAX_TOP_EXTRA, extra / 8) : 0;
             top += topExtra;
             extra -= topExtra;
 
-            int half = (width - GAP) / 2;
-            Rect streak = wide ? new Rect(0, 0, half, top) : new Rect(0, 0, width, STREAK_HEIGHT);
-            Rect xp = wide ? new Rect(half + GAP, 0, width - half - GAP, top) : new Rect(0, STREAK_HEIGHT + GAP, width, XP_HEIGHT);
+            Rect streak = new Rect(0, 0, wide ? half : width, wide ? top : STREAK_HEIGHT);
+            Rect xp = new Rect(xpX, wide ? 0 : STREAK_HEIGHT + GAP, width - xpX, wide ? top : xpHeight);
             int y = top + GAP;
             Rect none = new Rect(0, y, 0, 0);
-            if (rows == 0) {
+            if (rows.isEmpty()) {
                 return new Layout(streak, xp, List.of(), none, List.of(), new Rect(0, y, width, Math.max(NOTICE_HEIGHT, height - y)));
             }
+            Rect heading = none;
             List<Rect> cards = new ArrayList<>();
-            for (int row = 0; row < regularRows; row++) {
-                y = row(cards, row, regular, wide, 0, y, width, regularMin + share(extra, rows, row));
+            for (int row = 0; row < rows.size(); row++) {
+                if (row == regularRows) {
+                    heading = new Rect(0, y, width, TEXT_HEIGHT);
+                    y += HEADING_HEIGHT;
+                }
+                int rowHeight = tallest(rows.get(row)) + extra / rows.size() + (row < extra % rows.size() ? 1 : 0);
+                for (Rect cell : rows.get(row)) {
+                    cards.add(new Rect(cell.x(), y, cell.width(), rowHeight));
+                }
+                y += rowHeight + GAP;
             }
-            if (bonus == 0) {
-                return new Layout(streak, xp, cards, none, List.of(), none);
-            }
-            List<Rect> choices = new ArrayList<>();
-            int frameY = y;
-            y += FRAME_TOP;
-            for (int row = 0; row < bonusRows; row++) {
-                y = row(choices, row, bonus, wide, FRAME_PAD, y, inner, bonusMin + share(extra, rows, regularRows + row));
-            }
-            return new Layout(streak, xp, cards, new Rect(0, frameY, width, y - GAP + FRAME_PAD - frameY), choices, none);
-        }
-
-        private static int columns(int count, boolean wide) {
-            return !wide ? 1 : count == 4 ? 2 : Math.clamp(count, 1, 3);
-        }
-
-        private static int rows(int count, boolean wide) {
-            return Math.ceilDiv(count, columns(count, wide));
-        }
-
-        private static int share(int extra, int rows, int row) {
-            return extra / rows + (row < extra % rows ? 1 : 0);
+            return new Layout(streak, xp, cards.subList(0, regular), heading, cards.subList(regular, cards.size()), none);
         }
 
         // The last row can hold fewer cards, which then share the full width.
-        private static int row(List<Rect> cells, int row, int count, boolean wide, int x, int y, int width, int height) {
-            int columns = columns(count, wide);
-            int inRow = Math.min(columns, count - row * columns);
-            for (int i = 0; i < inRow; i++) {
-                int left = i * (width + GAP) / inRow;
-                cells.add(new Rect(x + left, y, (i + 1) * (width + GAP) / inRow - GAP - left, height));
+        private static List<List<Rect>> rows(int count, boolean bonus, int width, Measure measure) {
+            int columns = width < WIDE ? 1 : count == 4 ? 2 : Math.clamp(count, 1, 3);
+            List<List<Rect>> rows = new ArrayList<>();
+            for (int first = 0; first < count; first += columns) {
+                int inRow = Math.min(columns, count - first);
+                List<Rect> row = new ArrayList<>();
+                for (int i = 0; i < inRow; i++) {
+                    int left = i * (width + GAP) / inRow;
+                    int cell = (i + 1) * (width + GAP) / inRow - GAP - left;
+                    row.add(new Rect(left, 0, cell, measure.card(bonus, first + i, cell)));
+                }
+                rows.add(row);
             }
-            return y + height + GAP;
+            return rows;
+        }
+
+        private static int tallest(List<Rect> row) {
+            return row.stream().mapToInt(Rect::height).max().orElseThrow();
         }
 
         int height() {
-            return Stream.concat(Stream.of(xp, frame, notice), regular.stream()).mapToInt(Rect::bottom).max().orElseThrow();
+            return Stream.of(List.of(xp, notice), regular, bonus).flatMap(List::stream).mapToInt(Rect::bottom).max().orElseThrow();
         }
     }
 
@@ -125,9 +127,9 @@ final class TodayView {
     record Offer(String arg, String price) {
     }
 
-    /** Tracked is null when the server does not report it. */
-    record Quest(String id, String title, String icon, String progress, double fraction, String xp, @Nullable Boolean tracked,
-                 boolean done, boolean closed, @Nullable Offer offer) {
+    /** Details are the difficulty and any further lines of the description; tracked is null when the server does not report it. */
+    record Quest(String id, String title, List<String> details, String icon, String progress, double fraction, String xp, String coins,
+                 @Nullable Boolean tracked, boolean done, boolean closed, @Nullable Offer offer) {
         boolean open() {
             return !done && !closed;
         }
@@ -138,6 +140,48 @@ final class TodayView {
 
         boolean canToggle() {
             return !id.isEmpty() && (pinned() || open() && tracked != null);
+        }
+    }
+
+    private enum Shape {
+        LARGE(32, 8, 8), SMALL(16, 4, 6), ROW(32, 8, 8);
+
+        private final int icon;
+        private final int iconGap;
+        private final int pad;
+
+        Shape(int icon, int iconGap, int pad) {
+            this.icon = icon;
+            this.iconGap = iconGap;
+            this.pad = pad;
+        }
+
+        static Shape of(boolean bonus, int contentWidth) {
+            return contentWidth >= WIDE ? bonus ? SMALL : LARGE : contentWidth >= ROW_WIDTH ? ROW : LARGE;
+        }
+    }
+
+    private record Label(String text, int color) {
+    }
+
+    /** The text of one card, wrapped for its width. */
+    private record Body(Shape shape, int indent, int textWidth, List<Label> heading, List<List<Label>> facts, int factLines) {
+        int headingHeight() {
+            return Math.max(indent == 0 ? 0 : shape.icon, linesHeight(heading.size()));
+        }
+
+        int progressHeight() {
+            return linesHeight(factLines) + LINE_GAP + BAR;
+        }
+
+        int columnHeight() {
+            return linesHeight(heading.size()) + LINE_GAP + progressHeight();
+        }
+
+        int height() {
+            int content = shape == Shape.ROW ? Math.max(Math.max(shape.icon, BUTTON), columnHeight())
+                    : headingHeight() + BUTTON_GAP + progressHeight() + BUTTON_GAP + BUTTON;
+            return content + 2 * shape.pad;
         }
     }
 
@@ -155,12 +199,22 @@ final class TodayView {
         boolean listed = leveling != null && leveling.get("challenges") instanceof JsonArray;
         Map<Boolean, List<JsonObject>> challenges = HubData.objects(leveling, "challenges").stream()
                 .collect(Collectors.partitioningBy(challenge -> isTrue(challenge, "bonus")));
-        List<JsonObject> regular = challenges.get(false);
-        List<JsonObject> bonus = challenges.get(true);
         boolean paid = isTrue(leveling, "bonusPaid");
-        boolean finished = paid || bonus.stream().anyMatch(TodayView::isDone);
+        boolean finished = paid || challenges.get(true).stream().anyMatch(TodayView::isDone);
+        List<Quest> regular = challenges.get(false).stream().map(challenge -> quest(challenge, false)).toList();
+        List<Quest> bonus = challenges.get(true).stream().map(challenge -> quest(challenge, finished)).toList();
 
-        Layout layout = Layout.of(width, height, regular.size(), bonus.size());
+        Layout layout = Layout.of(width, height, regular.size(), bonus.size(), new Measure() {
+            @Override
+            public int xp(int area) {
+                return xpHeight(s, leveling, area);
+            }
+
+            @Override
+            public int card(boolean extra, int index, int area) {
+                return body(s, (extra ? bonus : regular).get(index), Shape.of(extra, width), area).height();
+            }
+        });
         streak(s, leveling, listed, layout.streak());
         xp(s, leveling, layout.xp());
         if (regular.isEmpty() && bonus.isEmpty()) {
@@ -168,13 +222,13 @@ final class TodayView {
             return layout.height();
         }
         for (int i = 0; i < regular.size(); i++) {
-            card(s, quest(regular.get(i), false), "Completed", layout.regular().get(i));
+            card(s, regular.get(i), Shape.of(false, width), "Completed", layout.regular().get(i));
         }
         if (!bonus.isEmpty()) {
-            frame(s, leveling, bonus.size(), paid, finished, layout.frame());
+            heading(s, bonus.size(), paid, finished, layout.heading());
         }
         for (int i = 0; i < bonus.size(); i++) {
-            card(s, quest(bonus.get(i), finished), paid ? "Bonus paid" : "Completed", layout.bonus().get(i));
+            card(s, bonus.get(i), Shape.of(true, width), paid ? "Bonus paid" : "Completed", layout.bonus().get(i));
         }
         return layout.height();
     }
@@ -189,15 +243,23 @@ final class TodayView {
         double reached = known ? Math.min(progress.getAsDouble(), target.getAsDouble()) : 0;
         boolean done = isDone(challenge);
         boolean closed = bonusFinished && !done;
-        return new Quest(id, HubData.string(challenge, "title"), HubData.string(challenge, "icon"),
-                known ? HubData.amount(reached) + " / " + HubData.amount(target.getAsDouble()) : "",
+        List<String> lines = HubData.string(challenge, "title").lines().map(String::strip).filter(line -> !line.isEmpty()).toList();
+        List<String> details = Stream.concat(Stream.of(HubData.string(challenge, "difficulty")), lines.stream().skip(1))
+                .filter(line -> !line.isEmpty()).toList();
+        return new Quest(id, lines.isEmpty() ? "" : lines.getFirst(), details, HubData.string(challenge, "icon"),
+                known ? grouped(reached) + " / " + grouped(target.getAsDouble()) : "",
                 known ? reached / target.getAsDouble() : -1,
-                xp.isPresent() ? "+" + HubData.amount(xp.getAsDouble()) + " XP" : "",
+                xp.isPresent() ? "+" + grouped(xp.getAsDouble()) + " XP" : "", HubData.string(challenge, "coins"),
                 switch (HubData.string(challenge, "tracked")) {
                     case "true" -> Boolean.TRUE;
                     case "false" -> Boolean.FALSE;
                     default -> null;
                 }, done, closed, done || closed || id.isEmpty() ? null : offer(challenge, id));
+    }
+
+    /** A challenge counts single items, so its amounts are never rounded to thousands. */
+    private static String grouped(double amount) {
+        return String.format(Locale.ROOT, "%,.0f", amount);
     }
 
     @Nullable
@@ -239,48 +301,58 @@ final class TodayView {
         String claimed = HubData.string(leveling, "claimed");
         String login = switch (claimed) {
             case "true" -> fitting(s, width, "Login XP auto-claimed", "Login XP earned");
-            case "false" -> fitting(s, width, "Login XP not claimed yet", "Login XP pending");
+            case "false" -> fitting(s, width, "Login XP not claimed yet", "Login XP pending", "Login pending");
             default -> "";
         };
         int y = area.y() + (area.height() - TEXT_HEIGHT - (login.isEmpty() ? 0 : LINE)) / 2;
-        s.text(title, x, y, width, days.orElse(0) > 0 ? UiPalette.GOLD : UiPalette.TEXT);
+        s.text(title, x, y, width, UiPalette.TEXT);
         if (!login.isEmpty()) {
             s.text(login, x, y + LINE, width, claimed.equals("true") ? UiPalette.GREEN : UiPalette.MUTED);
         }
     }
 
+    private static List<String> unlock(BetterUiScreen s, @Nullable JsonObject leveling, int width) {
+        String unlock = HubData.string(leveling, "nextUnlock");
+        return unlock.isEmpty() ? List.of() : split(s, "Next unlock: " + unlock, width);
+    }
+
+    private static int xpHeight(BetterUiScreen s, @Nullable JsonObject leveling, int width) {
+        return XP_HEIGHT + LINE * Math.max(0, unlock(s, leveling, width - 2 * PAD).size() - 1);
+    }
+
     private static void xp(BetterUiScreen s, @Nullable JsonObject leveling, Rect area) {
         s.card(area.x(), area.y(), area.width(), area.height());
         int x = area.x() + PAD;
-        int y = area.y() + PAD + (area.height() - XP_HEIGHT) / 2;
+        int y = area.y() + PAD + (area.height() - xpHeight(s, leveling, area.width())) / 2;
         int width = area.width() - 2 * PAD;
         OptionalDouble daily = HubData.number(leveling, "dailyXp");
         OptionalDouble level = HubData.number(leveling, "level");
         String current = level.isPresent() ? "Level " + HubData.amount(level.getAsDouble()) : "";
         String levelXp = HubContent.xpLabel(leveling, " XP");
-        String unlock = HubData.string(leveling, "nextUnlock");
+        List<String> unlock = unlock(s, leveling, width);
         if (daily.isPresent()) {
             double cap = HubData.number(leveling, "dailyCap").orElse(0);
-            int color = cap > 0 && daily.getAsDouble() >= cap ? UiPalette.GREEN : UiPalette.VIOLET;
+            boolean full = cap > 0 && daily.getAsDouble() >= cap;
             HubContent.pair(s, "Daily XP", UiPalette.TEXT, HubData.amount(daily.getAsDouble()) + (cap > 0 ? " / " + HubData.amount(cap) : ""),
-                    color, x, y, width);
+                    full ? UiPalette.GREEN : UiPalette.MUTED, x, y, width);
             if (cap > 0) {
-                s.bar(x, y + 12, width, daily.getAsDouble() / cap, color);
+                s.bar(x, y + 12, width, daily.getAsDouble() / cap, full ? UiPalette.GREEN : UiPalette.CYAN);
             }
         } else if (!current.isEmpty()) {
             HubContent.pair(s, current, UiPalette.TEXT, levelXp, UiPalette.MUTED, x, y, width);
             double needed = HubData.number(leveling, "needed").orElse(0);
             if (needed > 0) {
-                s.bar(x, y + 12, width, HubData.number(leveling, "xp").orElse(0) / needed, UiPalette.VIOLET);
+                s.bar(x, y + 12, width, HubData.number(leveling, "xp").orElse(0) / needed, UiPalette.CYAN);
             }
         } else {
             s.text("Leveling", x, y, width, UiPalette.TEXT);
             s.text(leveling == null ? "Not available on this server" : "Your level is not known yet", x, y + LINE, width, UiPalette.MUTED);
         }
-        if (!unlock.isEmpty()) {
-            s.text("Next unlock: " + unlock, x, y + 21, width, UiPalette.GOLD);
-        } else if (daily.isPresent()) {
+        if (unlock.isEmpty() && daily.isPresent()) {
             HubContent.pair(s, current, UiPalette.MUTED, levelXp, UiPalette.MUTED, x, y + 21, width);
+        }
+        for (int i = 0; i < unlock.size(); i++) {
+            s.text(unlock.get(i), x, y + 21 + i * LINE, width, UiPalette.MUTED);
         }
     }
 
@@ -309,109 +381,129 @@ final class TodayView {
         s.text(text, area.x() + (area.width() - width) / 2, y, width, color);
     }
 
-    private static void frame(BetterUiScreen s, @Nullable JsonObject leveling, int choices, boolean paid, boolean finished, Rect area) {
-        int color = finished ? UiPalette.GREEN : UiPalette.GOLD;
-        s.fill(area.x(), area.y(), area.width(), area.height(), color);
-        s.fill(area.x() + 1, area.y() + 1, area.width() - 2, area.height() - 2, UiPalette.BACKDROP);
-        OptionalDouble xp = HubData.number(leveling, "bonusXp");
-        String reward = xp.isPresent() ? "+" + HubData.amount(xp.getAsDouble()) + " XP" : "";
-        int width = area.width() - 2 * FRAME_PAD;
-        int room = width - s.font().width(reward) - GAP;
+    private static void heading(BetterUiScreen s, int choices, boolean paid, boolean finished, Rect area) {
         String state = paid ? "Bonus paid" : "Bonus completed";
         String title;
         if (choices == 1) {
             title = finished ? state : "Daily bonus";
         } else {
-            title = finished ? fitting(s, room, state + ", the others are closed", state)
-                    : fitting(s, room, "Finish any ONE bonus, the others then close", "Finish any ONE bonus");
+            title = finished ? fitting(s, area.width(), state + ", the others are closed", state)
+                    : fitting(s, area.width(), "Finish any ONE bonus, the others then close", "Finish any ONE bonus");
         }
-        HubContent.pair(s, title, color, reward, color, area.x() + FRAME_PAD, area.y() + PAD, width);
+        s.text(title, area.x(), area.y(), area.width(), finished ? UiPalette.GREEN : UiPalette.TEXT);
     }
 
-    private void card(BetterUiScreen s, Quest quest, String completed, Rect area) {
+    private static int linesHeight(int lines) {
+        return Math.max(0, lines * LINE - LINE_GAP);
+    }
+
+    private static List<String> split(BetterUiScreen s, String text, int width) {
+        return s.font().getSplitter().splitLines(text, width, Style.EMPTY).stream().map(FormattedText::getString).toList();
+    }
+
+    private Body body(BetterUiScreen s, Quest quest, Shape shape, int width) {
+        int indent = quest.icon().isEmpty() ? 0 : shape.icon + shape.iconGap;
+        int inner = width - 2 * PAD;
+        int textWidth = inner - indent - (shape == Shape.ROW ? FOOTER_WIDTH + GAP : 0);
+        int factWidth = shape == Shape.ROW ? textWidth : inner;
+        List<Label> heading = new ArrayList<>();
+        split(s, quest.title(), textWidth).forEach(line -> heading.add(new Label(line, quest.open() ? UiPalette.TEXT : UiPalette.MUTED)));
+        for (String detail : quest.details()) {
+            split(s, detail, textWidth).forEach(line -> heading.add(new Label(line, UiPalette.MUTED)));
+        }
+        List<List<Label>> calm = wrap(s, facts(quest, false), factWidth);
+        List<List<Label>> warning = quest.offer() == null ? calm : wrap(s, facts(quest, true), factWidth);
+        // Room for both states keeps the reroll button in place between its two presses.
+        int factLines = Math.max(calm.size(), warning.size());
+        boolean warn = quest.offer() != null && armed(quest.offer().arg());
+        return new Body(shape, indent, textWidth, heading, warn ? warning : calm, factLines);
+    }
+
+    private static List<Label> facts(Quest quest, boolean warn) {
+        return Stream.of(warn ? new Label("Loses progress", UiPalette.RED) : new Label(quest.progress(), UiPalette.MUTED),
+                        new Label(quest.xp(), quest.closed() ? UiPalette.MUTED : UiPalette.TEXT),
+                        new Label(quest.coins(), quest.closed() ? UiPalette.MUTED : UiPalette.GOLD))
+                .filter(fact -> !fact.text().isEmpty()).toList();
+    }
+
+    /** Puts as many labels on each line as fit; a label that is too wide continues on the next line. */
+    private static List<List<Label>> wrap(BetterUiScreen s, List<Label> labels, int width) {
+        List<List<Label>> lines = new ArrayList<>();
+        int used = 0;
+        for (Label label : labels) {
+            for (String part : split(s, label.text(), width)) {
+                int partWidth = s.font().width(part);
+                if (lines.isEmpty() || used + FACT_GAP + partWidth > width) {
+                    lines.add(new ArrayList<>());
+                    used = partWidth;
+                } else {
+                    used += FACT_GAP + partWidth;
+                }
+                lines.getLast().add(new Label(part, label.color()));
+            }
+        }
+        return lines;
+    }
+
+    private void card(BetterUiScreen s, Quest quest, Shape shape, String completed, Rect area) {
         s.card(area.x(), area.y(), area.width(), area.height());
         if (quest.pinned()) {
             s.fill(area.x(), area.y(), 2, area.height(), UiPalette.CYAN);
         }
-        if (area.height() >= FULL_HEIGHT) {
-            full(s, quest, completed, area);
-        } else if (area.width() >= ROW_WIDTH) {
-            row(s, quest, completed, area);
+        Body body = body(s, quest, shape, area.width());
+        int x = area.x() + PAD;
+        if (shape == Shape.ROW) {
+            row(s, quest, body, completed, x, area);
         } else {
-            small(s, quest, completed, area);
+            stacked(s, quest, body, completed, x, area);
         }
     }
 
-    private void full(BetterUiScreen s, Quest quest, String completed, Rect area) {
-        int x = area.x() + PAD;
+    private void stacked(BetterUiScreen s, Quest quest, Body body, String completed, int x, Rect area) {
         int inner = area.width() - 2 * PAD;
-        int y = area.y() + PAD + (area.height() - FULL_HEIGHT) / 2;
-        int indent = icon(s, quest, x, y, ICON);
-        int lines = title(s, quest, x + indent, y, inner - indent);
-        s.text(quest.xp(), x + indent, y + lines * LINE, inner - indent, quest.closed() ? UiPalette.DISABLED : UiPalette.GOLD);
-        counter(s, quest, quest.pinned() ? "Tracked" : "", UiPalette.CYAN, x, area.bottom() - 48, inner);
-        bar(s, quest, x, area.bottom() - 37, inner);
-        footer(s, quest, completed, x, area.bottom() - PAD - BUTTON, inner);
+        int y = area.y() + body.shape().pad;
+        int footerY = area.bottom() - body.shape().pad - BUTTON;
+        icon(s, quest, x, y, body.shape().icon);
+        title(s, body, x + body.indent(), y + (body.headingHeight() - linesHeight(body.heading().size())) / 2);
+        progress(s, quest, body, x, footerY - BUTTON_GAP - body.progressHeight(), inner);
+        footer(s, quest, completed, x, footerY, inner);
     }
 
-    private void row(BetterUiScreen s, Quest quest, String completed, Rect area) {
-        int x = area.x() + PAD;
-        int y = area.y() + (area.height() - ROW_HEIGHT) / 2;
-        int footerX = area.right() - PAD - FOOTER_WIDTH;
-        int indent = icon(s, quest, x, y + 10, ICON);
-        int width = footerX - GAP - x - indent;
-        title(s, quest, x + indent, y + 7, width);
-        counter(s, quest, quest.xp(), quest.closed() ? UiPalette.DISABLED : UiPalette.GOLD, x + indent, y + 29, width);
-        bar(s, quest, x + indent, y + 40, width);
-        footer(s, quest, completed, footerX, y + 16, FOOTER_WIDTH);
+    private void row(BetterUiScreen s, Quest quest, Body body, String completed, int x, Rect area) {
+        int textX = x + body.indent();
+        int y = area.y() + (area.height() - body.columnHeight()) / 2;
+        icon(s, quest, x, area.y() + (area.height() - body.shape().icon) / 2, body.shape().icon);
+        title(s, body, textX, y);
+        progress(s, quest, body, textX, y + linesHeight(body.heading().size()) + LINE_GAP, body.textWidth());
+        footer(s, quest, completed, area.right() - PAD - FOOTER_WIDTH, area.y() + (area.height() - BUTTON) / 2, FOOTER_WIDTH);
     }
 
-    private void small(BetterUiScreen s, Quest quest, String completed, Rect area) {
-        int x = area.x() + SMALL_PAD;
-        int inner = area.width() - 2 * SMALL_PAD;
-        int indent = icon(s, quest, x, area.y() + 7, SMALL_ICON);
-        s.text(quest.title(), x + indent, area.y() + SMALL_PAD, inner - indent, titleColor(quest));
-        counter(s, quest, quest.xp(), quest.closed() ? UiPalette.DISABLED : UiPalette.GOLD, x + indent, area.bottom() - 43, inner - indent);
-        bar(s, quest, x, area.bottom() - 32, inner);
-        footer(s, quest, completed, x, area.bottom() - 4 - BUTTON, inner);
-    }
-
-    /** Returns how far the text next to the icon has to move. */
-    private static int icon(BetterUiScreen s, Quest quest, int x, int y, int size) {
-        if (quest.icon().isEmpty()) {
-            return 0;
+    private static void icon(BetterUiScreen s, Quest quest, int x, int y, int size) {
+        if (!quest.icon().isEmpty()) {
+            s.icon(quest.icon(), x, y, size);
         }
-        s.icon(quest.icon(), x, y, size);
-        return size + (size == ICON ? PAD : BUTTON_GAP);
     }
 
-    private static int titleColor(Quest quest) {
-        return quest.closed() ? UiPalette.DISABLED : quest.done() ? UiPalette.GREEN : UiPalette.TEXT;
-    }
-
-    /** Uses at most two lines and returns how many. */
-    private static int title(BetterUiScreen s, Quest quest, int x, int y, int width) {
-        List<String> lines = s.font().getSplitter().splitLines(quest.title(), width, Style.EMPTY).stream()
-                .map(FormattedText::getString).toList();
-        if (lines.size() > 2) {
-            lines = List.of(lines.getFirst(), String.join(" ", lines.subList(1, lines.size())));
+    private static void title(BetterUiScreen s, Body body, int x, int y) {
+        for (Label line : body.heading()) {
+            s.text(line.text(), x, y, body.textWidth(), line.color());
+            y += LINE;
         }
-        for (int i = 0; i < lines.size(); i++) {
-            s.text(lines.get(i), x, y + i * LINE, width, titleColor(quest));
+    }
+
+    private static void progress(BetterUiScreen s, Quest quest, Body body, int x, int y, int width) {
+        int lineY = y;
+        for (List<Label> line : body.facts()) {
+            int at = x;
+            for (Label fact : line) {
+                s.text(fact.text(), at, lineY, x + width - at, fact.color());
+                at += s.font().width(fact.text()) + FACT_GAP;
+            }
+            lineY += LINE;
         }
-        return lines.size();
-    }
-
-    private void counter(BetterUiScreen s, Quest quest, String right, int rightColor, int x, int y, int width) {
-        boolean warn = quest.offer() != null && armed(quest.offer().arg());
-        HubContent.pair(s, warn ? "Loses progress" : quest.progress(), warn ? UiPalette.ORANGE : quest.closed() ? UiPalette.DISABLED : UiPalette.MUTED,
-                right, rightColor, x, y, width);
-    }
-
-    private static void bar(BetterUiScreen s, Quest quest, int x, int y, int width) {
         if (quest.fraction() >= 0) {
-            s.bar(x, y, width, quest.fraction(), quest.done() ? UiPalette.GREEN : quest.closed() ? UiPalette.DISABLED
-                    : quest.pinned() ? UiPalette.CYAN : UiPalette.VIOLET);
+            s.bar(x, y + body.progressHeight() - BAR, width, quest.fraction(),
+                    quest.done() ? UiPalette.GREEN : quest.closed() ? UiPalette.DISABLED : UiPalette.CYAN);
         }
     }
 
@@ -427,7 +519,7 @@ final class TodayView {
             reroll(s, quest.offer(), x + used, y, room);
         } else if (!quest.open()) {
             s.text(quest.done() ? completed : fitting(s, room, "Another bonus was done", "Closed"), x + used, y + (BUTTON - TEXT_HEIGHT) / 2, room,
-                    quest.done() ? UiPalette.GREEN : UiPalette.DISABLED);
+                    quest.done() ? UiPalette.GREEN : UiPalette.MUTED);
         }
     }
 

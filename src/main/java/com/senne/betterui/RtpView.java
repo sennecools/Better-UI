@@ -64,10 +64,11 @@ final class RtpView implements MenuView {
     private static final int MAX_COLUMNS = 3;
     private static final int ROOMY = 200;
     private static final int ROOMY_FACTS = 120;
-    private static final int FACT_TILE = 34;
     private static final int HINT_WIDTH = 160;
     private static final String ELLIPSIS = "...";
     private static final String FREE = "Free";
+    private static final String UNKNOWN = "Unknown";
+    private static final String SELECTED = "› ";
     private static final MenuLayout EMPTY = new MenuLayout(List.of(), 0, 1, null);
 
     private enum Mode {
@@ -363,11 +364,13 @@ final class RtpView implements MenuView {
     }
 
     private void drawHub(Painter painter) {
-        painter.panel(left, UiPalette.CYAN);
+        painter.tile(left, false);
         MenuEntry random = entry(RANDOM);
         Status status = status();
         int reserved = hasCell(HUB_SEARCH) ? HUB_SEARCH_WIDTH + GAP : 0;
-        painter.info(offer.info(), reserved, "You are in", LimitsView.dimensionName(dimension.get()), status, random);
+        // The button already shows the countdown.
+        Status shown = random != null && waiting() ? null : status;
+        painter.info(offer.info(), reserved, "You are in", LimitsView.dimensionName(dimension.get()), shown, random);
         if (random != null) {
             boolean open = teleports(random) && !waiting();
             String label = waiting() && status != null ? status.text() : MenuPainter.clean(random.name());
@@ -376,9 +379,8 @@ final class RtpView implements MenuView {
         for (MenuLayout.Cell cell : layout.cells()) {
             MenuEntry entry = entry(cell.slot());
             switch (cell.slot()) {
-                case HUB_SEARCH -> painter.control(cell, entry);
-                case BIOMES -> painter.card(cell, entry, UiPalette.GREEN);
-                case STRUCTURES -> painter.card(cell, entry, UiPalette.GOLD);
+                case HUB_SEARCH -> painter.action(Painter.box(cell), HUB_SEARCH, List.of(MenuPainter.clean(entry.name())), true, false);
+                case BIOMES, STRUCTURES -> painter.card(cell, entry);
                 default -> {
                 }
             }
@@ -401,7 +403,7 @@ final class RtpView implements MenuView {
         if (!query.isBlank() && matching(destinations()).isEmpty()) {
             painter.message(list, entry(SEARCH) == null ? "Nothing matches your search" : "Not on this page, Enter searches all");
         }
-        painter.panel(right, UiPalette.CYAN);
+        painter.tile(right, false);
         if (selected == null) {
             painter.message(inset(right), "Pick a destination to see its price");
             return;
@@ -414,12 +416,11 @@ final class RtpView implements MenuView {
     private void drawOffer(Painter painter, int slot, MenuEntry entry, String label, boolean open) {
         String price = Details.parse(entry.lore()).price();
         boolean confirming = hasCell(CONFIRM);
-        painter.action(offer.button(), slot, confirming ? List.of("Confirm below", "Confirm") : List.of(label), open && !confirming,
-                UiPalette.CYAN);
+        painter.action(offer.button(), slot, confirming ? List.of("Confirm below", "Confirm") : List.of(label), open && !confirming, true);
         if (confirming) {
             painter.action(offer.confirm(), CONFIRM,
-                    price.isEmpty() ? List.of("Confirm") : List.of("Confirm: pay " + price, "Pay " + price, "Confirm"), true, UiPalette.GOLD);
-            painter.action(offer.cancel(), CANCEL, List.of("Cancel", "✕"), true, UiPalette.MUTED);
+                    price.isEmpty() ? List.of("Confirm") : List.of("Confirm: pay " + price, "Pay " + price, "Confirm"), true, true);
+            painter.action(offer.cancel(), CANCEL, List.of("Cancel", "✕"), true, false);
         } else if (open && !price.equals(FREE)) {
             painter.centered(offer.confirmRow(), List.of("You confirm before you pay", "Asks to confirm"), UiPalette.MUTED);
         }
@@ -433,28 +434,21 @@ final class RtpView implements MenuView {
             }
         }
 
-        void panel(Rect box, int accent) {
-            tile(box, false);
-            accent(box, accent);
+        private void tint(Rect box, int alpha) {
+            g.fill(box.x(), box.y(), box.right(), box.bottom(), MenuPainter.alpha(UiPalette.CYAN, alpha));
         }
 
-        private void accent(Rect box, int color) {
-            if (box.width() > 2 && box.height() > 2) {
-                g.fill(box.x(), box.y(), box.right(), box.y() + 2, color);
-            }
-        }
-
-        void card(MenuLayout.Cell cell, MenuEntry entry, int accent) {
+        void card(MenuLayout.Cell cell, MenuEntry entry) {
             Rect box = box(cell);
-            tile(box, pointed == cell.slot());
-            accent(box, accent);
+            boolean hovered = pointed == cell.slot();
+            tile(box, hovered);
             Rect inner = inset(box);
             int scale = inner.height() >= 140 ? 4 : inner.height() >= 90 ? 2 : 1;
             icon(entry, inner, inner.x(), inner.y(), scale);
             boolean beside = scale == 1;
             Rect heading = beside ? new Rect(inner.x() + ICON + GAP, inner.y() + GAP, inner.width() - ICON - GAP, GLYPH).intersect(inner)
                     : band(inner, inner.y() + ICON * scale + PAD, inner.y() + ICON * scale + PAD + GLYPH);
-            text(heading, MenuPainter.clean(entry.name()), accent);
+            text(heading, MenuPainter.clean(entry.name()), hovered ? UiPalette.CYAN : UiPalette.TEXT);
             Rect lore = band(inner, heading.bottom() + (beside ? PAD : GAP), inner.bottom());
             int y = lore.y();
             for (String line : wrap(String.join(" ", Details.parse(entry.lore()).notes()), lore)) {
@@ -466,7 +460,12 @@ final class RtpView implements MenuView {
         void row(MenuLayout.Cell cell, MenuEntry entry, boolean current) {
             Rect box = box(cell);
             boolean open = teleports(entry);
-            tile(box, open && (current || pointed == cell.slot()));
+            if (open && pointed == cell.slot()) {
+                tile(box, true);
+            }
+            if (current) {
+                tint(box, 0x30);
+            }
             icon(entry, box, box.x() + 1, box.y() + 1, 1);
             int x = box.x() + ICON + GAP;
             Rect label = new Rect(x, box.y() + 5, box.right() - GAP - x, GLYPH).intersect(box);
@@ -477,10 +476,8 @@ final class RtpView implements MenuView {
                 text(new Rect(label.right() - width, label.y(), width, label.height()), shown, priceColor(price));
                 label = new Rect(label.x(), label.y(), label.width() - width - GAP, label.height());
             }
-            text(label, MenuPainter.clean(entry.name()), !open ? UiPalette.DISABLED : current ? UiPalette.CYAN : UiPalette.TEXT);
-            if (current) {
-                g.renderOutline(box.x(), box.y(), box.width(), box.height(), UiPalette.CYAN);
-            }
+            String name = MenuPainter.clean(entry.name());
+            text(label, current ? SELECTED + name : name, !open ? UiPalette.DISABLED : current ? UiPalette.CYAN : UiPalette.TEXT);
         }
 
         void control(MenuLayout.Cell cell, MenuEntry entry) {
@@ -494,14 +491,18 @@ final class RtpView implements MenuView {
                     hovered ? UiPalette.CYAN : link ? UiPalette.TEXT : UiPalette.MUTED);
         }
 
-        void action(Rect box, int slot, List<String> labels, boolean open, int accent) {
-            boolean hovered = open && pointed == slot;
-            tile(box, hovered);
+        // Lies on a panel, so an open button needs the brighter surface to stand out.
+        void action(Rect box, int slot, List<String> labels, boolean open, boolean primary) {
             if (open && box.width() > 2 && box.height() > 2) {
-                g.fill(box.x() + 1, box.y() + 1, box.right() - 1, box.bottom() - 1, MenuPainter.alpha(accent, hovered ? 0x50 : 0x28));
-                g.renderOutline(box.x(), box.y(), box.width(), box.height(), accent);
+                tile(box, true);
+                if (primary) {
+                    tint(box, 0x40);
+                }
+                if (pointed == slot) {
+                    g.renderOutline(box.x(), box.y(), box.width(), box.height(), UiPalette.CYAN);
+                }
             }
-            int color = open ? UiPalette.TEXT : UiPalette.DISABLED;
+            int color = open ? UiPalette.TEXT : UiPalette.MUTED;
             String label = labels.getFirst();
             int width = 2 * font.width(label);
             if (box.height() >= 2 * ICON && width <= box.width() - 2 * PAD) {
@@ -545,25 +546,23 @@ final class RtpView implements MenuView {
         }
 
         private int facts(Rect box, Details details, boolean priced) {
-            String price = details.price().isEmpty() && priced ? "Unknown" : details.price();
+            String price = details.price().isEmpty() && priced ? UNKNOWN : details.price();
             List<List<String>> facts = Stream.of(List.of("Price", price), List.of("Cooldown", details.cooldown()))
                     .filter(fact -> !fact.get(1).isEmpty()).toList();
             if (facts.isEmpty()) {
                 return box.bottom();
             }
-            boolean tiles = box.height() >= ROOMY_FACTS;
-            int top = box.bottom() - (tiles ? FACT_TILE : facts.size() * LINE);
+            boolean columns = box.height() >= ROOMY_FACTS;
+            int top = box.bottom() - (columns ? 2 : facts.size()) * LINE;
             int width = (box.width() + GAP) / facts.size() - GAP;
             for (int index = 0; index < facts.size(); index++) {
                 String label = facts.get(index).getFirst();
                 String value = facts.get(index).getLast();
                 int color = label.equals("Price") ? priceColor(value) : UiPalette.TEXT;
-                if (tiles) {
-                    Rect fact = new Rect(box.x() + index * (width + GAP), top, width, FACT_TILE);
-                    tile(fact, true);
-                    Rect inner = inset(fact);
-                    text(band(inner, inner.y(), inner.y() + GLYPH), label, UiPalette.MUTED);
-                    text(band(inner, inner.y() + GLYPH + 2, inner.bottom()), value, color);
+                if (columns) {
+                    Rect fact = new Rect(box.x() + index * (width + GAP), top, width, 2 * LINE);
+                    text(band(fact, top, top + GLYPH), label, UiPalette.MUTED);
+                    text(band(fact, top + LINE, fact.bottom()), value, color);
                 } else {
                     Rect line = new Rect(box.x(), top + index * LINE, box.width(), GLYPH).intersect(box);
                     int labelWidth = font.width(label + "  ");
@@ -640,7 +639,7 @@ final class RtpView implements MenuView {
         }
 
         private static int priceColor(String price) {
-            return price.equals(FREE) ? UiPalette.GREEN : UiPalette.GOLD;
+            return price.equals(FREE) || price.equals(UNKNOWN) ? UiPalette.TEXT : UiPalette.GOLD;
         }
 
         private static Rect box(MenuLayout.Cell cell) {

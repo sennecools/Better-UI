@@ -180,19 +180,16 @@ record ModalShell(int x, int y, int width, int height) {
             drawPill(g, font, stats.coins(), nav.coins(), nav.scale(), UiPalette.GOLD, hovered == COINS && available(COINS));
         }
         if (showsPill(nav.level(), stats.level())) {
-            drawPill(g, font, stats.level(), nav.level(), nav.scale(), UiPalette.VIOLET, hovered == LEVEL && available(LEVEL));
+            drawPill(g, font, stats.level(), nav.level(), nav.scale(), UiPalette.TEXT, hovered == LEVEL && available(LEVEL));
         }
-        drawButton(g, font, SETTINGS, nav.settings(), nav.scale(), UiPalette.TEXT, mouseX, mouseY);
-        drawButton(g, font, CLOSE, nav.close(), nav.scale(), UiPalette.RED, mouseX, mouseY);
+        drawButton(g, font, SETTINGS, nav.settings(), nav.scale(), mouseX, mouseY);
+        drawButton(g, font, CLOSE, nav.close(), nav.scale(), mouseX, mouseY);
     }
 
     private void drawPanel(GuiGraphics g) {
-        int right = x + width - 1;
         g.fillGradient(x, y, x + width, y + height, UiPalette.PANEL_TOP, UiPalette.PANEL_BOTTOM);
         g.renderOutline(x, y, width, height, UiPalette.BORDER);
-        g.fill(x + 1, y + 1, right, y + 2, UiPalette.RAISED);
-        g.fill(x + 1, y + NAV_HEIGHT - 2, right, y + NAV_HEIGHT - 1, UiPalette.BACKDROP);
-        g.fill(x + 1, y + NAV_HEIGHT - 1, right, y + NAV_HEIGHT, UiPalette.BORDER);
+        g.fill(x + 1, y + NAV_HEIGHT - 1, x + width - 1, y + NAV_HEIGHT, UiPalette.BORDER);
     }
 
     private static void drawTab(GuiGraphics g, Font font, Target target, HubLayout.Rect area, float scale,
@@ -222,7 +219,7 @@ record ModalShell(int x, int y, int width, int height) {
         if (tps == null) {
             return UiPalette.MUTED;
         }
-        return tps >= HEALTHY_TPS ? UiPalette.GREEN : tps >= SLOW_TPS ? UiPalette.ORANGE : UiPalette.RED;
+        return tps >= HEALTHY_TPS ? UiPalette.TEXT : tps >= SLOW_TPS ? UiPalette.MUTED : UiPalette.RED;
     }
 
     private static void drawPill(GuiGraphics g, Font font, String value, HubLayout.Rect area, float scale, int color, boolean hovered) {
@@ -231,13 +228,12 @@ record ModalShell(int x, int y, int width, int height) {
         drawText(g, font, value, area, Math.min(scale, room / font.width(value)), color);
     }
 
-    private static void drawButton(GuiGraphics g, Font font, String icon, HubLayout.Rect area, float scale,
-                                   int hoverColor, int mouseX, int mouseY) {
+    private static void drawButton(GuiGraphics g, Font font, String icon, HubLayout.Rect area, float scale, int mouseX, int mouseY) {
         boolean hovered = area.contains(mouseX, mouseY);
         if (hovered) {
             g.fill(area.x(), area.y() + HOVER_INSET, area.right(), area.bottom() - HOVER_INSET, UiPalette.HOVER);
         }
-        drawText(g, font, icon, area, scale, hovered ? hoverColor : UiPalette.MUTED);
+        drawText(g, font, icon, area, scale, hovered ? UiPalette.TEXT : UiPalette.MUTED);
     }
 
     // Starts on a whole pixel, so unscaled text stays crisp.

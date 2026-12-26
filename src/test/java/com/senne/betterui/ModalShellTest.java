@@ -466,7 +466,7 @@ class ModalShellTest {
     }
 
     @ParameterizedTest(name = "{0} TPS")
-    @CsvSource({"20, GREEN", "18, GREEN", "17.9, ORANGE", "15, ORANGE", "14.9, RED", "0, RED", ", MUTED"})
+    @CsvSource({"20, TEXT", "18, TEXT", "17.9, MUTED", "15, MUTED", "14.9, RED", "0, RED", ", MUTED"})
     void lagWatchShowsTheServerHealth(Double tps, String color) throws Exception {
         ClientUi.snapshot(tps == null ? "{\"lagwatch\":{}}" : "{\"lagwatch\":{\"tps\":" + tps + "}}");
         int expected = (int) field(UiPalette.class, color).get(null);
@@ -484,9 +484,9 @@ class ModalShellTest {
 
     @Test
     void paletteHasTheAgreedColors() {
-        assertEquals(List.of(0xFF0B0E16, 0xFF141926, 0xFF10141F, 0xFF1D2436, 0xFFF2B84B, 0xFF9B7BFF, 0xFF4CC9F0, 0xFF5BD48A, 0xFFFF8A3D, 0xFFFF5C5C),
-                List.of(UiPalette.BACKDROP, UiPalette.PANEL_TOP, UiPalette.PANEL_BOTTOM, UiPalette.RAISED, UiPalette.GOLD, UiPalette.VIOLET,
-                        UiPalette.CYAN, UiPalette.GREEN, UiPalette.ORANGE, UiPalette.RED));
+        assertEquals(List.of(0xFF0B0E16, 0xFF141926, 0xFF10141F, 0xFF1D2436, 0xFFF2B84B, 0xFF4CC9F0, 0xFF5BD48A, 0xFFFF5C5C),
+                List.of(UiPalette.BACKDROP, UiPalette.PANEL_TOP, UiPalette.PANEL_BOTTOM, UiPalette.RAISED, UiPalette.GOLD,
+                        UiPalette.CYAN, UiPalette.GREEN, UiPalette.RED));
         for (int color : List.of(UiPalette.BORDER, UiPalette.HOVER, UiPalette.TEXT, UiPalette.MUTED, UiPalette.DISABLED)) {
             assertEquals(0xFF, color >>> 24);
         }
@@ -494,15 +494,20 @@ class ModalShellTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void tileFillsItsAreaAndStaysInside(boolean hovered) {
+    void tileIsOneFlatSurface(boolean highlighted) {
         Canvas canvas = new Canvas();
         Rect tile = new Rect(10, 20, 40, 16);
-        UiPalette.tile(canvas, tile.x(), tile.y(), tile.width(), tile.height(), hovered);
+        UiPalette.tile(canvas, tile.x(), tile.y(), tile.width(), tile.height(), highlighted);
 
-        assertEquals(new Fill(tile, hovered ? UiPalette.HOVER : UiPalette.RAISED), canvas.fills.getFirst());
-        for (Fill fill : canvas.fills) {
-            assertEquals(fill.area(), fill.area().intersect(tile));
-        }
+        assertEquals(List.of(new Fill(tile, highlighted ? UiPalette.HOVER : UiPalette.RAISED)), canvas.fills);
+    }
+
+    @Test
+    void onlyTheCoinsAreGoldInTheHeader() {
+        ClientUi.snapshot(VALUES);
+        List<Drawn> texts = draw(ModalShell.of(960, 540), "Home", 0, 0).texts;
+        assertEquals(List.of("$1,234.00"), texts.stream().filter(text -> text.color() == UiPalette.GOLD).map(Drawn::text).toList());
+        assertEquals(List.of("Lv. 12"), texts.stream().filter(text -> text.color() == UiPalette.TEXT).map(Drawn::text).toList());
     }
 
     @Test

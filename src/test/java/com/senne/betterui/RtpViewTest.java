@@ -367,6 +367,34 @@ class RtpViewTest {
         Canvas canvas = draw();
         assertTrue(canvas.shows("Ready in 1m 5s"));
         assertFalse(canvas.shows("Random teleport"));
+        assertEquals(1, canvas.texts.stream().filter(text -> text.contains("Ready in")).count(), "the countdown is shown once");
+    }
+
+    @Test
+    void theSelectedDestinationIsMarkedInItsRow() throws Exception {
+        List<MenuEntry> picker = picker(45, PAID);
+        arrange(LARGE, picker);
+        assertFalse(draw().shows("› Biome"));
+        view.press(7, 0, false);
+        arrange(LARGE, picker);
+        Canvas canvas = draw();
+        assertTrue(canvas.shows("› Biome 7"));
+        assertEquals(1, canvas.texts.stream().filter(text -> text.contains("› Biome")).count());
+    }
+
+    @Test
+    void goldIsKeptForCoinAmounts() throws Exception {
+        for (String terms : List.of(PAID, FREE, "Click to teleport")) {
+            boolean paid = terms.equals(PAID);
+            arrange(LARGE, hub(READY, terms));
+            assertEquals(paid ? List.of("$250") : List.of(), draw().gold);
+            List<MenuEntry> picker = picker(3, terms);
+            arrange(LARGE, picker);
+            view.press(1, 0, false);
+            arrange(LARGE, picker);
+            assertEquals(paid, draw().gold.contains("$250"));
+            assertTrue(draw().gold.stream().allMatch("$250"::equals));
+        }
     }
 
     private void armHub() {
@@ -456,6 +484,7 @@ class RtpViewTest {
         Canvas canvas = (Canvas) ((Unsafe) field.get(null)).allocateInstance(Canvas.class);
         canvas.drawn = new ArrayList<>();
         canvas.texts = new ArrayList<>();
+        canvas.gold = new ArrayList<>();
         canvas.pose = new PoseStack();
         FontSet glyphs = new Glyphs();
         view.draw(canvas, new Font(location -> glyphs, false), slot -> null, NOTHING);
@@ -489,6 +518,7 @@ class RtpViewTest {
     private static final class Canvas extends GuiGraphics {
         private List<Rect> drawn;
         private List<String> texts;
+        private List<String> gold;
         private PoseStack pose;
 
         private Canvas() {
@@ -524,6 +554,9 @@ class RtpViewTest {
         public int drawString(Font font, String text, int x, int y, int color, boolean shadow) {
             record(x, y, font.width(text), 8);
             texts.add(text);
+            if (color == UiPalette.GOLD) {
+                gold.add(text);
+            }
             return 0;
         }
     }

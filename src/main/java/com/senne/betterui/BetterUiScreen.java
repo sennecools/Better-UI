@@ -236,7 +236,7 @@ public class BetterUiScreen extends Screen {
     }
 
     public void bar(int x, int y, int width, double fraction) {
-        bar(x, y, width, fraction, UiPalette.VIOLET);
+        bar(x, y, width, fraction, UiPalette.CYAN);
     }
 
     public void bar(int x, int y, int width, double fraction, int color) {
@@ -269,7 +269,11 @@ public class BetterUiScreen extends Screen {
     public void button(String label, int x, int y, int width, boolean enabled, Runnable onClick) {
         HubLayout.Rect area = layout.toScreen(new HubLayout.Rect(x, y, width, BUTTON_HEIGHT), scroll);
         boolean hovered = enabled && area.contains(mouseX, mouseY);
-        UiPalette.tile(graphics, x, y, width, BUTTON_HEIGHT, hovered);
+        // Cards use the resting surface, so a usable button needs the brighter one to stand out on them.
+        UiPalette.tile(graphics, x, y, width, BUTTON_HEIGHT, enabled);
+        if (hovered) {
+            graphics.renderOutline(x, y, width, BUTTON_HEIGHT, UiPalette.CYAN);
+        }
         String fitted = fit(label, width - 8);
         int color = !enabled ? UiPalette.DISABLED : hovered ? UiPalette.TEXT : UiPalette.CYAN;
         graphics.drawString(font, fitted, x + (width - font.width(fitted)) / 2, y + (BUTTON_HEIGHT - font.lineHeight) / 2 + 1, color, false);

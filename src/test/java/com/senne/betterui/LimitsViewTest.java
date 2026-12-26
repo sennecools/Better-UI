@@ -210,15 +210,30 @@ class LimitsViewTest {
     }
 
     @ParameterizedTest(name = "{0} of {1}")
-    @CsvSource({"0, 8, NEUTRAL", "5, 8, NEUTRAL", "6, 8, ORANGE", "7, 8, ORANGE", "8, 8, RED", "9, 8, RED", "0, 0, RED", "3, 0, RED", "500, -1, NEUTRAL"})
-    void usageIsColoredFromThreeQuarters(int used, int limit, String expected) {
-        int color = switch (expected) {
-            case "ORANGE" -> UiPalette.ORANGE;
-            case "RED" -> UiPalette.RED;
-            default -> UiPalette.TEXT;
-        };
+    @CsvSource({"0, 8, false", "7, 8, false", "8, 8, true", "9, 8, true", "0, 0, true", "3, 0, true", "500, -1, false"})
+    void onlyBlockedUsageTurnsRed(int used, int limit, boolean blocked) {
+        Usage usage = new Usage("You", used, limit);
 
-        assertEquals(color, new Usage("You", used, limit).color(UiPalette.TEXT));
+        assertEquals(blocked ? UiPalette.RED : UiPalette.TEXT, usage.color(UiPalette.TEXT));
+        assertEquals(blocked ? UiPalette.RED : UiPalette.CYAN, usage.color(UiPalette.CYAN));
+    }
+
+    @ParameterizedTest(name = "{0} of {1}, team {2} of {3}")
+    @CsvSource({
+        "5, 8, 5, 16, ''",
+        "6, 8, 6, 16, 2 left",
+        "5, 8, 15, 16, 1 left",
+        "8, 8, 8, 16, Full",
+        "5, 8, 16, 16, Full",
+        "0, 0, 0, 0, Not allowed",
+        "500, -1, 500, -1, ''"
+    })
+    void theListNamesWhatNeedsAttention(int count, int limit, int teamCount, int teamLimit, String tag) throws Exception {
+        String group = "{\"name\":\"Hoppers\",\"count\":%d,\"limit\":%d,\"teamCount\":%d,\"teamLimit\":%d,\"placed\":[]}"
+                .formatted(count, limit, teamCount, teamLimit);
+
+        assertEquals(tag, groups(group).getFirst().tag());
+        assertTrue(draw(groupsJson(group), 364, 162).shows(tag));
     }
 
     @ParameterizedTest(name = "{0} of {1}")

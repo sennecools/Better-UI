@@ -321,6 +321,32 @@ class ShopViewTest {
         assertTrue(draw(-1).fills.contains(view.searchFrame()) || draw(-1).gradients.contains(view.searchFrame()));
     }
 
+    @Test
+    void featuredAndSelectedListingsAreMarkedWithIcons() {
+        List<MenuEntry> entries = List.of(listing(0, "Diamond", "$5.00", "3"),
+                new MenuEntry(1, "Emerald", "Price: $5.00 each\nStock: 3\nClick to view", role(1)));
+        MenuLayout layout = view.arrange(LARGE, entries, "", 0);
+        Canvas featured = draw(-1);
+        assertTrue(featured.showsOnlyOn("★", rect(cell(layout, 0))));
+        assertTrue(featured.showsOnlyOn("✓", rect(cell(layout, 0))));
+        assertTrue(featured.shows("★ Featured"));
+
+        view.press(1, 0, false);
+        view.arrange(LARGE, entries, "", 0);
+        Canvas plain = draw(-1);
+        assertTrue(plain.showsOnlyOn("★", rect(cell(layout, 0))));
+        assertTrue(plain.showsOnlyOn("✓", rect(cell(layout, 1))));
+        assertFalse(plain.shows("★ Featured"));
+    }
+
+    @Test
+    void goldIsKeptForCoinAmounts() {
+        arm(market(4));
+        List<Text> gold = draw(-1).texts.stream().filter(text -> text.color() == UiPalette.GOLD).toList();
+        assertTrue(gold.stream().anyMatch(text -> text.value().equals("$1.00")), "What the shop pays is an amount too");
+        assertTrue(gold.stream().allMatch(text -> text.value().startsWith("$")), gold.toString());
+    }
+
     private void arm(List<MenuEntry> entries) {
         view.arrange(LARGE, entries, "", 0);
         view.press(ShopView.ACTION, 0, false);
@@ -380,7 +406,7 @@ class ShopViewTest {
         }
     }
 
-    private record Text(String value, Rect area) {
+    private record Text(String value, Rect area, int color) {
     }
 
     private static final class Canvas extends GuiGraphics {
@@ -395,6 +421,11 @@ class ShopViewTest {
 
         private boolean shows(String value) {
             return texts.stream().anyMatch(text -> text.value().equals(value));
+        }
+
+        private boolean showsOnlyOn(String value, Rect card) {
+            List<Rect> areas = texts.stream().filter(text -> text.value().equals(value)).map(Text::area).toList();
+            return areas.size() == 1 && areas.getFirst().equals(areas.getFirst().intersect(card));
         }
 
         private String joined() {
@@ -421,7 +452,7 @@ class ShopViewTest {
 
         @Override
         public int drawString(Font font, String text, int x, int y, int color, boolean shadow) {
-            texts.add(new Text(text, new Rect(x, y, font.width(text), 8)));
+            texts.add(new Text(text, new Rect(x, y, font.width(text), 8), color));
             return x + font.width(text);
         }
 

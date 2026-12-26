@@ -19,6 +19,7 @@ record DressLayout(Rect stage, Rect action, List<Rect> tabs, Rect options, Rect 
     private static final int GRID = 370;
     private static final int TAB_HEIGHT = 40;
     private static final int MIN_CARD_WIDTH = 100;
+    private static final int MIN_MESSAGE_WIDTH = 150;
     private static final int MAX_COLUMNS = 3;
     private static final int SEARCH_HEIGHT = 20;
     private static final int BUTTON_HEIGHT = 16;
@@ -73,7 +74,8 @@ record DressLayout(Rect stage, Rect action, List<Rect> tabs, Rect options, Rect 
                         drawer.width() - 2 * GAP, TOGGLE_HEIGHT))
                 .toList();
 
-        int columns = Math.clamp((gridWidth + GAP) / (MIN_CARD_WIDTH + GAP), 1, MAX_COLUMNS);
+        int minCardWidth = messages ? MIN_MESSAGE_WIDTH : MIN_CARD_WIDTH;
+        int columns = Math.clamp((gridWidth + GAP) / (minCardWidth + GAP), 1, MAX_COLUMNS);
         return new DressLayout(stage, action, tabs, options, search, owned, chips, cards, previous, page, next, drawer, close, toggles,
                 columns, cardCount);
     }

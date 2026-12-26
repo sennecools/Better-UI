@@ -8,7 +8,9 @@ import com.senne.betterui.EventsView.Layout;
 import com.senne.betterui.EventsView.Needs;
 import com.senne.betterui.HubLayout.Rect;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -175,6 +177,34 @@ class EventsViewTest {
     }
 
     @ParameterizedTest
+    @MethodSource("sizes")
+    void aRunningEventIsAlwaysMarkedLive(int width, int height) {
+        Page page = page(HUNT, width, height, WIDE_ADVANCE);
+        assertTrue(page.shows("Live event") || page.shows("Live"));
+        assertFalse(page(IDLE, width, height, WIDE_ADVANCE).shows("Live"));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "{\"title\":\"Trivia\",\"remaining\":31} | Time left | false",
+            "{\"title\":\"Trivia\",\"remaining\":30} | Ending soon | true",
+            "{\"title\":\"Trivia\",\"remaining\":0} | Ending soon | true",
+            "{\"next\":10} | Next event in | false"})
+    void theLastSecondsAreNamedAndAccented(String events, String caption, boolean accented) {
+        Page page = page(events, 660, 350, WIDE_ADVANCE);
+        assertTrue(page.shows(caption));
+        assertEquals(accented, page.fillColors.contains(UiPalette.CYAN));
+    }
+
+    @ParameterizedTest
+    @MethodSource("pages")
+    void onlyNeutralColorsAndTheAccentAreUsed(String events, int width, int height, int advance) {
+        Page page = page(events, width, height, advance);
+        assertTrue(Set.of(UiPalette.TEXT, UiPalette.MUTED, UiPalette.CYAN).containsAll(page.textColors));
+        assertTrue(Set.of(UiPalette.TEXT, UiPalette.MUTED, UiPalette.CYAN, UiPalette.BACKDROP).containsAll(page.fillColors));
+    }
+
+    @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
             "{\"title\":\"Trivia\",\"top\":[]} | No scores yet",
             "{\"title\":\"Trivia\",\"lastTitle\":\"Fishing Derby\",\"lastTop\":[{\"name\":\"Alex\",\"value\":\"1\"}]} | No scores yet",
@@ -292,6 +322,8 @@ class EventsViewTest {
         private final List<Rect> cards = new ArrayList<>();
         private final List<Rect> fills = new ArrayList<>();
         private final List<Rect> icons = new ArrayList<>();
+        private final Set<Integer> textColors = new HashSet<>();
+        private final Set<Integer> fillColors = new HashSet<>();
         private final List<Text> texts = new ArrayList<>();
         private final List<Button> buttons = new ArrayList<>();
         private final List<String> actions = new ArrayList<>();
@@ -325,6 +357,7 @@ class EventsViewTest {
             String shown = glyphs.width(value) <= maxWidth ? value
                     : glyphs.plainSubstrByWidth(value, Math.max(0, maxWidth - glyphs.width("..."))) + "...";
             texts.add(new Text(shown, new Rect(x, y, Math.min(maxWidth, glyphs.width(value)), TEXT_HEIGHT), maxWidth));
+            textColors.add(color);
         }
 
         @Override
@@ -333,13 +366,9 @@ class EventsViewTest {
         }
 
         @Override
-        public void bar(int x, int y, int width, double fraction, int color) {
-            fills.add(new Rect(x, y, width, 4));
-        }
-
-        @Override
         void fill(int x, int y, int width, int height, int color) {
             fills.add(new Rect(x, y, width, height));
+            fillColors.add(color);
         }
 
         @Override

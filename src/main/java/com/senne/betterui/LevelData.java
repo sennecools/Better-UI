@@ -8,6 +8,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.StringUtil;
 import net.minecraft.world.item.Item;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.reflect.MethodUtils;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -27,7 +28,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Reads the committed Better-Leveling cache; never blocks or touches its database. */
 final class LevelData {
     static final int MAX_CHALLENGES = 16;
-    static final int MAX_TEXT_LENGTH = 128;
+    static final int MAX_TEXT_LENGTH = 256;
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Gson GSON = new Gson();
     // Snapshots repeat while the screen is open, so each distinct failure is logged only once.
@@ -72,6 +73,7 @@ final class LevelData {
             return;
         }
         add(json, "nextUnlock", () -> nextUnlock(context, (int) call(call(snapshot, "view"), "level")));
+        attempt("trailsEnabled", () -> addTrail(json, context, snapshot));
         Object xpToday = ((Optional<?>) call(snapshot, "xpToday")).orElse(null);
         // The snapshot reports a streak of 0 until the XP of today is loaded.
         if (xpToday != null) {
@@ -94,6 +96,32 @@ final class LevelData {
         }
     }
 
+    private static void addTrail(JsonObject json, Object context, Object snapshot) throws ReflectiveOperationException {
+        boolean enabled = (boolean) call(call(config(context), "presentation"), "trails");
+        json.addProperty("trailsEnabled", enabled);
+        if (enabled) {
+            add(json, "trailParticle", () -> trailParticle(context, snapshot));
+        }
+    }
+
+    /** Null when no known trail is equipped. */
+    @Nullable
+    private static String trailParticle(Object context, Object snapshot) throws ReflectiveOperationException {
+        for (Map.Entry<?, ?> equipped : ((Map<?, ?>) call(call(snapshot, "loadout"), "equipped")).entrySet()) {
+            if (((Enum<?>) equipped.getKey()).name().equals("TRAIL")) {
+                Object cosmetic = cosmetic(context, equipped.getValue());
+                return cosmetic == null || call(cosmetic, "category") != equipped.getKey() ? null
+                        : (String) call(cosmetic, "resourceId");
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static Object cosmetic(Object context, Object id) throws ReflectiveOperationException {
+        return ((Optional<?>) call(call(call(context, "rules"), "cosmetics"), "find", id)).orElse(null);
+    }
+
     private static boolean loginGranted(Object xpToday) throws ReflectiveOperationException {
         for (Map.Entry<?, ?> source : ((Map<?, ?>) call(xpToday, "bySource")).entrySet()) {
             if (((Enum<?>) source.getKey()).name().equals("LOGIN")) {
@@ -105,8 +133,7 @@ final class LevelData {
 
     @Nullable
     private static String nextUnlock(Object context, int level) throws ReflectiveOperationException {
-        Object rules = call(context, "rules");
-        Object progression = call(rules, "progression");
+        Object progression = call(call(context, "rules"), "progression");
         List<?> ahead = (List<?>) call(progression, "milestonesBetween", level, call(progression, "maxLevel"));
         if (ahead.isEmpty()) {
             return null;
@@ -115,7 +142,7 @@ final class LevelData {
         Object integrations = call(context, "integrations");
         List<String> rewards = new ArrayList<>();
         for (Object id : (List<?>) call(next, "cosmeticIds")) {
-            Object cosmetic = ((Optional<?>) call(call(rules, "cosmetics"), "find", id)).orElse(null);
+            Object cosmetic = cosmetic(context, id);
             rewards.add((String) (cosmetic == null ? id : call(cosmetic, "displayName")));
         }
         long coins = (long) call(next, "coins");
@@ -166,6 +193,8 @@ final class LevelData {
             challenge.addProperty("progress", (int) call(assignment, "progress"));
             challenge.addProperty("target", (int) call(assignment, "required"));
             challenge.addProperty("xp", (long) call(assignment, "xpReward"));
+            add(challenge, "coins", () -> coinReward(context, assignment));
+            add(challenge, "difficulty", () -> difficulty(context, assignment));
             add(challenge, "tracked", () -> call(call(context, "challengeTracker"), "tracked", player)
                     .equals(OptionalInt.of((int) call(assignment, "slot"))));
             if (open) {
@@ -174,6 +203,28 @@ final class LevelData {
             challenges.add(challenge);
         }
         return challenges;
+    }
+
+    /** Null when the challenge pays no coins or SimpleEconomy cannot format them. */
+    @Nullable
+    private static String coinReward(Object context, Object assignment) throws ReflectiveOperationException {
+        long coins = (long) call(assignment, "coinReward");
+        return coins > 0 && (boolean) call(call(context, "integrations"), "simpleEconomy") ? money(context, coins) : null;
+    }
+
+    /** The tier, such as "Hard"; null for generated quests and for versions without tiers. */
+    @Nullable
+    private static String difficulty(Object context, Object assignment) throws ReflectiveOperationException {
+        if (((Enum<?>) call(assignment, "type")).name().equals("COMPLETE_QUEST")) {
+            return null;
+        }
+        Object daily = call(config(context), "daily");
+        Object template = call(assignment, "templateId");
+        try {
+            return StringUtils.capitalize((String) call(daily, "tierFor", template));
+        } catch (NoSuchMethodException older) {
+            return null;
+        }
     }
 
     private static void addReroll(JsonObject challenge, Object context, Object day) throws ReflectiveOperationException {

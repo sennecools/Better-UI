@@ -136,8 +136,8 @@ final class HomeView {
         Goal goal = goal(leveling);
         stageControls(s, leveling, goal, layout.stage());
         hero(s, hero(root), layout.hero());
-        today(s, HubData.section(root, "economy"), leveling, layout.today());
-        events(s, HubData.section(root, "events"), layout.events());
+        today(s, leveling, layout.today());
+        events(s, HubData.section(root, "events"), destination(root).isEmpty(), layout.events());
         progress(s, leveling, goal, layout.progress());
         return layout.height();
     }
@@ -146,7 +146,8 @@ final class HomeView {
     static void stage(GuiGraphics g, JsonObject root, Rect viewport, int scroll, int mouseX, int mouseY) {
         Rect area = stageArea(viewport, scroll);
         if (area.bottom() > viewport.y()) {
-            PlayerStage.render(g, area.x(), area.y(), area.width(), area.height(), mouseX, mouseY, nameplate());
+            String trail = EquippedTrail.current(HubData.string(HubData.section(root, "leveling"), "trailParticle"));
+            PlayerStage.render(g, area.x(), area.y(), area.width(), area.height(), mouseX, mouseY, nameplate(), trail, null);
         }
     }
 
@@ -179,13 +180,13 @@ final class HomeView {
         int y = stage.bottom() - PlayerStage.RESERVED;
         int inner = stage.width() - 2 * PAD;
         if (goal != null) {
-            HubContent.pair(s, goal.level(), UiPalette.VIOLET, HubContent.xpLabel(leveling, " XP"), UiPalette.MUTED, x, y + 8, inner);
-            s.bar(x, y + 22, inner, goal.fraction(), UiPalette.VIOLET);
+            HubContent.pair(s, goal.level(), UiPalette.TEXT, HubContent.xpLabel(leveling, " XP"), UiPalette.MUTED, x, y + 8, inner);
+            s.bar(x, y + 22, inner, goal.fraction(), goal.color());
         }
         row(s, List.of(menu("Wardrobe", Actions.Menu.WARDROBE)), stage);
     }
 
-    /** What deserves the most attention: a live event, else a random teleport, else the next event. */
+    /** What deserves the most attention: a live event, else a random teleport, else the next event, else the levels. */
     static Hero hero(JsonObject root) {
         JsonObject events = HubData.section(root, "events");
         String event = HubData.string(events, "title");
@@ -193,43 +194,60 @@ final class HomeView {
             return new Hero("Live event", UiPalette.CYAN, event, HubContent.eventTime(events), UiPalette.TEXT,
                     "View event", true, s -> s.select(Tab.EVENTS));
         }
-        JsonObject rtp = HubData.section(root, "rtp");
-        Optional<JsonObject> destination = HubData.objects(rtp, "dimensions").stream()
-                .filter(dimension -> !HubData.string(dimension, "id").isEmpty()).findFirst();
+        Optional<JsonObject> destination = destination(root);
         if (destination.isPresent()) {
             String id = HubData.string(destination.get(), "id");
             String name = HubData.string(destination.get(), "name");
-            double cooldown = HubData.number(rtp, "cooldown").orElse(0);
+            double cooldown = HubData.number(HubData.section(root, "rtp"), "cooldown").orElse(0);
             boolean ready = cooldown <= 0;
             return new Hero("Random teleport", UiPalette.MUTED, "Explore " + (name.isEmpty() ? id : name),
-                    ready ? "Ready" : "Ready in " + HubData.duration(cooldown), ready ? UiPalette.GREEN : UiPalette.MUTED,
+                    ready ? "Ready" : "Ready in " + HubData.duration(cooldown), ready ? UiPalette.TEXT : UiPalette.MUTED,
                     "Teleport now", ready, s -> s.action("rtp", id));
         }
         if (events == null) {
-            return new Hero("Events", UiPalette.MUTED, "No live event", UNAVAILABLE, UiPalette.MUTED,
+            return new Hero("Progress", UiPalette.MUTED, "Levels and leaderboards", "", UiPalette.MUTED,
                     "View progress", true, s -> s.select(Tab.PROGRESS));
         }
         return new Hero("Events", UiPalette.MUTED, "No live event", HubContent.eventTime(events), UiPalette.TEXT,
                 "View events", true, s -> s.select(Tab.EVENTS));
     }
 
-    private static void hero(BetterUiScreen s, Hero hero, Rect area) {
-        int x = area.x() + PAD;
-        int inner = area.width() - 2 * PAD;
-        s.card(area.x(), area.y(), area.width(), area.height());
-        s.bar(area.x(), area.y(), area.width(), 1, UiPalette.CYAN);
-        s.text(hero.label(), x, area.y() + 12, inner, hero.labelColor());
-        s.text(hero.title(), x, area.y() + 25, inner, UiPalette.TEXT);
-        s.text(hero.detail(), x, area.y() + 38, inner, hero.detailColor());
-        s.button(hero.action(), x, area.bottom() - PAD - BUTTON, Math.min(inner, HERO_BUTTON_WIDTH), hero.enabled(), () -> hero.run().accept(s));
+    private static Optional<JsonObject> destination(JsonObject root) {
+        return HubData.objects(HubData.section(root, "rtp"), "dimensions").stream()
+                .filter(dimension -> !HubData.string(dimension, "id").isEmpty()).findFirst();
     }
 
-    private static void today(BetterUiScreen s, @Nullable JsonObject economy, @Nullable JsonObject leveling, Rect area) {
+    private static void hero(BetterUiScreen s, Hero hero, Rect area) {
         int x = area.x() + PAD;
         int y = area.y() + PAD;
         int inner = area.width() - 2 * PAD;
         s.card(area.x(), area.y(), area.width(), area.height());
-        HubContent.pair(s, "Today", UiPalette.TEXT, HubData.string(economy, "balance"), UiPalette.GOLD, x, y, inner);
+        s.text(hero.label(), x, y, inner, hero.labelColor());
+        s.text(hero.title(), x, y + LINE + 2, inner, UiPalette.TEXT);
+        s.text(hero.detail(), x, y + 2 * LINE + 2, inner, hero.detailColor());
+        primary(s, new Action(hero.action(), hero.enabled(), () -> hero.run().accept(s)),
+                x, area.bottom() - PAD - BUTTON, Math.min(inner, HERO_BUTTON_WIDTH));
+    }
+
+    // The shared button below handles clicks, and its hover outline stays visible around the fill.
+    private static void primary(BetterUiScreen s, Action action, int x, int y, int width) {
+        if (!action.enabled()) {
+            button(s, action, x, y, width);
+            return;
+        }
+        s.button("", x, y, width, true, action.run());
+        s.fill(x + 2, y + 2, width - 4, BUTTON - 4, UiPalette.CYAN);
+        int room = width - PAD;
+        int left = x + (width - Math.min(s.font().width(action.label()), room)) / 2;
+        s.text(action.label(), left, y + (BUTTON - s.font().lineHeight) / 2 + 1, room, UiPalette.BACKDROP);
+    }
+
+    private static void today(BetterUiScreen s, @Nullable JsonObject leveling, Rect area) {
+        int x = area.x() + PAD;
+        int y = area.y() + PAD;
+        int inner = area.width() - 2 * PAD;
+        s.card(area.x(), area.y(), area.width(), area.height());
+        s.text("Today", x, y, inner, UiPalette.TEXT);
         y += LINE + 2;
         List<Entry> entries = todayEntries(leveling);
         if (entries.isEmpty()) {
@@ -309,8 +327,7 @@ final class HomeView {
             case "false" -> "Login XP pending";
             default -> "";
         }, claimed.equals("true") ? UiPalette.GREEN : UiPalette.MUTED,
-                streak.isPresent() ? "Streak " + HubData.amount(streak.getAsDouble()) : "",
-                streak.orElse(0) > 0 ? UiPalette.GOLD : UiPalette.MUTED);
+                streak.isPresent() ? "Streak " + HubData.amount(streak.getAsDouble()) : "", UiPalette.MUTED);
     }
 
     private static Line dailyXp(@Nullable JsonObject leveling) {
@@ -320,7 +337,7 @@ final class HomeView {
         }
         double cap = HubData.number(leveling, "dailyCap").orElse(0);
         return new Line("Daily XP", UiPalette.TEXT, HubData.amount(xp.getAsDouble()) + (cap > 0 ? "/" + HubData.amount(cap) : ""),
-                cap > 0 && xp.getAsDouble() >= cap ? UiPalette.GREEN : UiPalette.VIOLET);
+                cap > 0 && xp.getAsDouble() >= cap ? UiPalette.GREEN : UiPalette.MUTED);
     }
 
     private static Line challengeSummary(@Nullable JsonObject leveling, List<JsonObject> challenges) {
@@ -328,7 +345,7 @@ final class HomeView {
         double xp = HubData.number(leveling, "bonusXp").orElse(0);
         String bonus = paid ? "Bonus earned" : xp > 0 ? "Bonus +" + HubData.amount(xp) + " XP" : "";
         String done = challenges.isEmpty() ? "" : "Goals " + goals(challenges.stream().filter(HomeView::isDone)) + "/" + goals(challenges.stream());
-        return new Line(done, UiPalette.TEXT, bonus, paid ? UiPalette.GREEN : UiPalette.GOLD);
+        return new Line(done, UiPalette.TEXT, bonus, paid ? UiPalette.GREEN : UiPalette.MUTED);
     }
 
     // Only one of the bonus choices can be completed, so together they are one goal.
@@ -383,30 +400,32 @@ final class HomeView {
         return target > 0 && HubData.number(challenge, "progress").orElse(0) >= target;
     }
 
-    private static void events(BetterUiScreen s, @Nullable JsonObject events, Rect area) {
+    // The hero already names the running event, or the next one without a teleport, so this card adds only the rest.
+    private static void events(BetterUiScreen s, @Nullable JsonObject events, boolean nextInHero, Rect area) {
         int x = area.x() + PAD;
         int y = area.y() + PAD;
         int inner = area.width() - 2 * PAD;
         boolean live = isLive(events);
         s.card(area.x(), area.y(), area.width(), area.height());
-        HubContent.pair(s, "Events", UiPalette.TEXT, live ? "Live" : "", UiPalette.CYAN, x, y, inner);
+        s.text(live ? "Event standings" : "Events", x, y, inner, UiPalette.TEXT);
         if (live) {
             OptionalDouble score = HubData.number(events, "score");
             OptionalDouble rank = HubData.number(events, "rank");
             HubContent.pair(s, score.isPresent() ? "Score: " + HubData.amount(score.getAsDouble()) : "No score yet", UiPalette.TEXT,
                     rank.isPresent() ? "#" + (int) rank.getAsDouble() : "Unranked", UiPalette.MUTED, x, y + LINE + 2, inner);
             leader(s, events, x, y + 2 * LINE + 2, inner);
-        } else {
+        } else if (events == null || !nextInHero) {
             String next = HubContent.eventTime(events);
             s.text(events == null ? UNAVAILABLE : next.isEmpty() ? "No event is running" : next, x, y + LINE + 2, inner, UiPalette.MUTED);
         }
-        column(s, eventActions(s, events), area);
+        column(s, eventActions(s, events, nextInHero), area);
     }
 
-    static List<Action> eventActions(BetterUiScreen s, @Nullable JsonObject events) {
+    static List<Action> eventActions(BetterUiScreen s, @Nullable JsonObject events, boolean nextInHero) {
         Action toggle = HubContent.toggleBossBar(events);
-        return isLive(events) ? List.of(HubContent.submitItem(events), toggle)
-                : List.of(toggle, new Action("View events", true, () -> s.select(Tab.EVENTS)));
+        Stream<Action> actions = isLive(events) ? Stream.of(HubContent.submitItem(events), toggle)
+                : Stream.of(toggle, new Action("View events", events != null && !nextInHero, () -> s.select(Tab.EVENTS)));
+        return actions.filter(Action::enabled).toList();
     }
 
     private static boolean isLive(@Nullable JsonObject events) {
@@ -437,9 +456,10 @@ final class HomeView {
         }
         return new Goal(current, "Next: level " + HubData.amount(level.getAsDouble() + 1),
                 HubData.amount(Math.max(0, needed - xp.getAsDouble())) + " XP to go",
-                Math.clamp(xp.getAsDouble() / needed, 0.0, 1.0), UiPalette.VIOLET, unlock);
+                Math.clamp(xp.getAsDouble() / needed, 0.0, 1.0), UiPalette.CYAN, unlock);
     }
 
+    // The level and its bar are on the stage, so this card only looks ahead.
     private static void progress(BetterUiScreen s, @Nullable JsonObject leveling, @Nullable Goal goal, Rect area) {
         int x = area.x() + PAD;
         int y = area.y() + PAD;
@@ -449,14 +469,12 @@ final class HomeView {
             s.text("Leveling", x, y, inner, UiPalette.TEXT);
             s.text(UNAVAILABLE, x, y + LINE + 2, inner, UiPalette.MUTED);
         } else {
-            HubContent.pair(s, goal.next(), goal.color(), goal.left(), UiPalette.MUTED, x, y, inner);
-            s.bar(x, y + 14, inner, goal.fraction(), goal.color());
+            HubContent.pair(s, goal.next(), UiPalette.TEXT, goal.left(), UiPalette.MUTED, x, y, inner);
         }
-        int top = row(s, List.of(new Action("Progress", true, () -> s.select(Tab.PROGRESS)),
-                menu("Economy", Actions.Menu.ECONOMY_HUB), new Action("Limits", true, () -> s.select(Tab.LIMITS))), area);
-        int lineY = y + 25;
+        int top = row(s, List.of(new Action("Progress", true, () -> s.select(Tab.PROGRESS)), menu("Economy", Actions.Menu.ECONOMY_HUB)), area);
+        int lineY = y + LINE + 2;
         if (goal != null && !goal.unlock().isEmpty() && lineY + LINE <= top) {
-            s.text("Next unlock: " + goal.unlock(), x, lineY, inner, UiPalette.GOLD);
+            s.text("Next unlock: " + goal.unlock(), x, lineY, inner, UiPalette.TEXT);
             lineY += LINE;
         }
         if (goal != null && lineY + LINE <= top) {

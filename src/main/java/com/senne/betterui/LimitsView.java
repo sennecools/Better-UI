@@ -81,7 +81,7 @@ final class LimitsView {
         }
 
         int color(int neutral) {
-            return fraction() >= 1 ? UiPalette.RED : fraction() >= WARNING ? UiPalette.ORANGE : neutral;
+            return fraction() >= 1 ? UiPalette.RED : neutral;
         }
 
         String brief() {
@@ -157,18 +157,35 @@ final class LimitsView {
             if (usages().isEmpty()) {
                 return "Usage is not available";
             }
-            List<Usage> capped = usages().stream().filter(Usage::capped).toList();
-            if (capped.isEmpty()) {
+            if (usages().stream().noneMatch(Usage::capped)) {
                 return "No limit";
             }
-            if (capped.stream().anyMatch(usage -> usage.limit() == 0)) {
+            if (isForbidden()) {
                 return "Cannot be placed on this server";
             }
-            double left = capped.stream().mapToDouble(usage -> usage.limit() - usage.used()).min().orElseThrow();
-            if (left <= 0) {
+            if (fraction() >= 1) {
                 return own != null && own.fraction() >= 1 ? "Your limit is reached" : "Your team's limit is reached";
             }
-            return HubData.amount(left) + " more can be placed";
+            return HubData.amount(left()) + " more can be placed";
+        }
+
+        /** Names in the list what needs attention, and is empty while there is plenty of room. */
+        String tag() {
+            if (isForbidden()) {
+                return "Not allowed";
+            }
+            if (fraction() >= 1) {
+                return "Full";
+            }
+            return fraction() >= WARNING ? HubData.amount(left()) + " left" : "";
+        }
+
+        private boolean isForbidden() {
+            return usages().stream().anyMatch(usage -> usage.limit() == 0);
+        }
+
+        private double left() {
+            return usages().stream().filter(Usage::capped).mapToDouble(usage -> usage.limit() - usage.used()).min().orElseThrow();
         }
 
         String blocksTitle() {
@@ -285,24 +302,25 @@ final class LimitsView {
     }
 
     private void row(BetterUiScreen s, Group group, boolean selected, Rect area) {
-        s.card(area.x(), area.y(), area.width(), area.height());
         if (selected) {
-            s.fill(area.x() + 1, area.y() + 1, area.width() - 2, area.height() - 2, UiPalette.HOVER);
+            s.fill(area.x(), area.y(), area.width(), area.height(), UiPalette.HOVER);
             s.fill(area.x(), area.y(), 2, area.height(), UiPalette.CYAN);
+        } else {
+            s.card(area.x(), area.y(), area.width(), area.height());
         }
         int icon = area.height() >= LARGE_ICON_ROW ? LARGE_ICON : SMALL_ICON;
         int x = area.x() + icon(s, group, area.x() + 5, area.y() + (area.height() - icon) / 2, icon) + 5;
         int inner = area.right() - 6 - x;
         int spread = Math.clamp((area.height() - MIN_ROW) / 6, 0, 3);
         int y = area.y() + (area.height() - 25 - 2 * spread) / 2;
-        s.text(group.name(), x, y, inner, UiPalette.TEXT);
+        HubContent.pair(s, group.name(), UiPalette.TEXT, group.tag(), group.fraction() >= 1 ? UiPalette.RED : UiPalette.TEXT, x, y, inner);
         Usage own = group.own();
         Usage team = group.team();
         HubContent.pair(s, own == null ? "" : own.brief(), own == null ? UiPalette.MUTED : own.color(UiPalette.MUTED),
                 team == null ? "" : team.brief(), team == null ? UiPalette.MUTED : team.color(UiPalette.MUTED), x, y + 10 + spread, inner);
         Usage nearest = group.nearest();
         if (nearest != null && nearest.capped()) {
-            s.bar(x, y + 21 + 2 * spread, inner, nearest.fraction(), nearest.color(UiPalette.MUTED));
+            s.bar(x, y + 21 + 2 * spread, inner, nearest.fraction(), nearest.color(UiPalette.CYAN));
         }
         s.hit(area.x(), area.y(), area.width(), area.height(), () -> select(group));
     }
@@ -336,7 +354,7 @@ final class LimitsView {
     private static void meter(BetterUiScreen s, Usage usage, int x, int y, int width) {
         HubContent.pair(s, usage.label(), UiPalette.MUTED, usage.text(), usage.color(UiPalette.TEXT), x, y, width);
         if (usage.capped()) {
-            s.bar(x, y + 11, width, usage.fraction(), usage.color(UiPalette.MUTED));
+            s.bar(x, y + 11, width, usage.fraction(), usage.color(UiPalette.CYAN));
         }
     }
 
@@ -360,10 +378,12 @@ final class LimitsView {
         int y = area.y();
         for (Block block : page(placed, blockPage, perPage)) {
             int text = area.width() - button - 8;
-            s.fill(area.x(), y, area.width(), BLOCK_ROW - 2, UiPalette.PANEL_TOP);
-            s.text(block.position(), area.x() + 4, y + 2, text, UiPalette.TEXT);
-            s.text(block.where(), area.x() + 4, y + 12, text, UiPalette.MUTED);
-            s.button(block.isTooFar() ? "Too far" : "Highlight", area.right() - button - 1, y + 1, button, block.canHighlight(), () -> highlight(s, block));
+            if (y > area.y()) {
+                s.fill(area.x(), y - 2, area.width(), 1, UiPalette.BORDER);
+            }
+            s.text(block.position(), area.x(), y + 2, text, UiPalette.TEXT);
+            s.text(block.where(), area.x(), y + 12, text, UiPalette.MUTED);
+            s.button(block.isTooFar() ? "Too far" : "Highlight", area.right() - button, y + 1, button, block.canHighlight(), () -> highlight(s, block));
             y += BLOCK_ROW;
         }
         if (pages > 1) {

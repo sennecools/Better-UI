@@ -64,6 +64,10 @@ final class ShopView implements MenuView {
     private static final int DETAIL_LINES = 4;
     private static final int MAX_NAME_LINES = 3;
     private static final String ELLIPSIS = "...";
+    private static final String FEATURED = "★";
+    private static final String SELECTED = "✓";
+    // Above the item icons and below the tooltips.
+    private static final int MARK_Z = 200;
     private static final Pattern UNIT = Pattern.compile(" \\D+$");
 
     record Offer(MenuEntry entry, List<String> description, String price, String stock, String buysAt, String shop, String seller,
@@ -372,12 +376,10 @@ final class ShopView implements MenuView {
                 UiPalette.tile(g, searchFrame.x(), searchFrame.y(), searchFrame.width(), searchFrame.height(), false);
             }
             detail();
-            int shown = 0;
             for (Cell cell : layout.cells()) {
                 Offer offer = offers.get(cell.slot());
                 if (offer != null) {
                     card(offer, cell);
-                    shown++;
                 } else if (cell.slot() == ACTION) {
                     action(cell);
                 } else if (notice != null && cell.slot() == notice.slot()) {
@@ -388,11 +390,6 @@ final class ShopView implements MenuView {
             }
             if (unmatched) {
                 message(searchFrame == null ? "Nothing matches your search" : "Nothing on this page matches, press Enter to search all listings");
-            } else if (shown > 0) {
-                for (int i = shown; i < columns * rows; i++) {
-                    Rect empty = ShopView.this.card(i);
-                    g.fill(empty.x(), empty.y(), empty.right(), empty.bottom(), MenuPainter.alpha(UiPalette.RAISED, 0x50));
-                }
             }
         }
 
@@ -421,9 +418,9 @@ final class ShopView implements MenuView {
 
         private void card(Offer offer, Cell cell) {
             boolean current = offer.equals(selected);
-            UiPalette.tile(g, cell.x(), cell.y(), cell.width(), cell.height(), current || cell.slot() == pointed);
-            if (current || offer.featured()) {
-                g.renderOutline(cell.x(), cell.y(), cell.width(), cell.height(), current ? UiPalette.CYAN : MenuPainter.alpha(UiPalette.GOLD, 0x90));
+            UiPalette.tile(g, cell.x(), cell.y(), cell.width(), cell.height(), cell.slot() == pointed);
+            if (current) {
+                tint(cell, 0x30);
             }
             int scale = cell.height() >= LARGE_CARD ? 2 : 1;
             int size = ICON * scale;
@@ -433,25 +430,39 @@ final class ShopView implements MenuView {
             String amount = UNIT.matcher(offer.price()).replaceFirst("");
             String price = font.width(offer.price()) <= room ? offer.price() : fit(amount, room);
             centered(price, cell.x() + 2, top + size, room, offer.soldOut() ? UiPalette.DISABLED : UiPalette.GOLD);
+            g.pose().pushPose();
+            g.pose().translate(0, 0, MARK_Z);
+            if (offer.featured()) {
+                text(FEATURED, cell.x() + 3, cell.y() + 2, UiPalette.TEXT);
+            }
+            if (current) {
+                text(SELECTED, cell.x() + cell.width() - 3 - font.width(SELECTED), cell.y() + 2, UiPalette.CYAN);
+            }
+            g.pose().popPose();
+        }
+
+        private void tint(Cell cell, int alpha) {
+            g.fill(cell.x(), cell.y(), cell.x() + cell.width(), cell.y() + cell.height(), MenuPainter.alpha(UiPalette.CYAN, alpha));
         }
 
         private void detail() {
-            g.fillGradient(detail.x(), detail.y(), detail.right(), detail.bottom(), UiPalette.PANEL_TOP, UiPalette.PANEL_BOTTOM);
-            g.renderOutline(detail.x(), detail.y(), detail.width(), detail.height(), UiPalette.BORDER);
+            UiPalette.tile(g, detail.x(), detail.y(), detail.width(), detail.height(), false);
             int padding = padding();
             int left = detail.x() + padding;
             int room = detail.width() - 2 * padding;
             if (selected == null) {
-                centered("No listing selected", left, detail.y() + (detail.height() - GLYPH) / 2, room, UiPalette.DISABLED);
+                centered("No listing selected", left, detail.y() + (detail.height() - GLYPH) / 2, room, UiPalette.MUTED);
                 return;
             }
             int scale = iconScale();
-            int size = ICON * scale + 4;
-            int well = detail.x() + (detail.width() - size) / 2;
+            int size = ICON * scale;
+            int icon = detail.x() + (detail.width() - size) / 2;
             int y = detail.y() + padding;
-            g.fill(well, y, well + size, y + size, UiPalette.BACKDROP);
-            g.renderOutline(well, y, size, size, selected.featured() ? UiPalette.GOLD : UiPalette.BORDER);
-            item(stacks.apply(selected.slot()), well + 2, y + 2, scale);
+            item(stacks.apply(selected.slot()), icon, y, scale);
+            if (selected.featured()) {
+                String label = FEATURED + " Featured";
+                text(font.width(label) <= icon - left ? label : FEATURED, left, y, UiPalette.TEXT);
+            }
             y += size + GAP;
 
             int bottom = layout.cells().getLast().y() - 4;
@@ -491,21 +502,21 @@ final class ShopView implements MenuView {
             facts.add(offer.soldOut() ? new Fact("Stock", "Out of stock", UiPalette.RED) : new Fact("Stock", offer.stock(), UiPalette.TEXT));
             facts.add(new Fact("Seller", offer.seller(), UiPalette.TEXT));
             facts.add(new Fact("Shop", offer.shop(), UiPalette.TEXT));
-            facts.add(new Fact("Buys at", offer.buysAt(), UiPalette.GREEN));
+            facts.add(new Fact("Buys at", offer.buysAt(), UiPalette.GOLD));
             facts.removeIf(fact -> fact.value().isEmpty());
             return facts;
         }
 
         private void action(Cell cell) {
-            boolean hovered = cell.slot() == pointed;
-            UiPalette.tile(g, cell.x(), cell.y(), cell.width(), cell.height(), hovered);
-            int color = confirming() ? UiPalette.GREEN : UiPalette.CYAN;
-            if (confirming()) {
-                g.fill(cell.x(), cell.y(), cell.x() + cell.width(), cell.y() + cell.height(), MenuPainter.alpha(UiPalette.GREEN, 0x40));
+            UiPalette.tile(g, cell.x(), cell.y(), cell.width(), cell.height(), true);
+            if (!selected.soldOut()) {
+                tint(cell, confirming() ? 0x70 : 0x40);
             }
-            g.renderOutline(cell.x(), cell.y(), cell.width(), cell.height(), hovered || confirming() ? color : UiPalette.BORDER);
+            if (cell.slot() == pointed) {
+                g.renderOutline(cell.x(), cell.y(), cell.width(), cell.height(), UiPalette.CYAN);
+            }
             String label = selected.soldOut() ? "View" : confirming() ? "Confirm" : "Buy";
-            centered(label, cell.x(), cell.y() + (cell.height() - GLYPH) / 2, cell.width(), hovered || confirming() ? color : UiPalette.TEXT);
+            centered(label, cell.x(), cell.y() + (cell.height() - GLYPH) / 2, cell.width(), UiPalette.TEXT);
         }
 
         private void message(String value) {

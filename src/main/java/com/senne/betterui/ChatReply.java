@@ -56,7 +56,7 @@ final class ChatReply {
             boxes.add(new Box(left, middle + STROKE, left + STROKE, bottom, muted));
         }
         if (bar >= x) {
-            boxes.add(new Box(bar, y, bar + BAR, y + TEXT_HEIGHT, MenuPainter.VIOLET));
+            boxes.add(new Box(bar, y, bar + BAR, y + TEXT_HEIGHT, UiPalette.CYAN));
         }
         return boxes;
     }

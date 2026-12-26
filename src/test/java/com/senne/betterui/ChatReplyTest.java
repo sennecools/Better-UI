@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ChatReplyTest {
     private static final int MUTED = MenuPainter.Tone.IDLE.color;
-    private static final int ACCENT = MenuPainter.VIOLET;
+    private static final int ACCENT = UiPalette.CYAN;
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """

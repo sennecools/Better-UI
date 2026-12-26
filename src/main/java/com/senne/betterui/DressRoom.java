@@ -5,13 +5,16 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.StringSplitter;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.core.component.DataComponents;
@@ -29,12 +32,15 @@ import org.lwjgl.glfw.GLFW;
 final class DressRoom {
     /** The server swallows a second click this shortly after the first one, so the button waits as long. */
     static final long CONFIRM_HOLD = 300;
+    static final int SAMPLE_LINES = 3;
+    private static final int CARD_PAD = 6;
+    private static final String ELLIPSIS = "...";
+    private static final char SWATCH = '█';
     private static final int NONE = -1;
     private static final int OPTIONS = -2;
     private static final int MESSAGES = -3;
     private static final int ACTION = -4;
     private static final int CLOSE = -5;
-    private static final int TRAIL = 3;
     private static final int FIRST_MESSAGE = 4;
     private static final int LAST_MESSAGE = 6;
     private static final int LEVEL_UP = 7;
@@ -46,7 +52,8 @@ final class DressRoom {
     private static final int LAST_TOGGLE = 51;
     private static final int SCROLL_STEP = (DressLayout.CARD_HEIGHT + DressLayout.GAP) / 2;
     private static final List<Tab> TABS = List.of(new Tab(WardrobeModel.TITLE, "Title"), new Tab(WardrobeModel.BADGE, "Badge"),
-            new Tab(WardrobeModel.NAME_GRADIENT, "Name"), new Tab(TRAIL, "Trail"), new Tab(MESSAGES, "Msgs"), new Tab(LEVEL_UP, "Level"));
+            new Tab(WardrobeModel.NAME_GRADIENT, "Name"), new Tab(WardrobeModel.TRAIL, "Trail"),
+            new Tab(MESSAGES, "Msgs"), new Tab(LEVEL_UP, "Level"));
     private static final List<String> MESSAGE_LABELS = List.of("Join", "Leave", "Death");
     private static final Pattern PAGE = Pattern.compile("Page (\\d{1,9}) / (\\d{1,9})");
     private static final Pattern INSTRUCTION = Pattern.compile("(?i)(?:(.+) - )?click .+");
@@ -76,6 +83,8 @@ final class DressRoom {
     @Nullable
     private Component nameplate;
     private String nameplateRank = "";
+    @Nullable
+    private GuiParticles.Burst burst;
 
     DressRoom() {
         this(Util::getMillis, text -> Minecraft.getInstance().getNarrator().sayNow(text));
@@ -101,6 +110,7 @@ final class DressRoom {
         this.query = query;
         model.update(all, category, query);
         nameplate = null;
+        burst = model.selected() == null ? null : burst;
 
         boolean paged = this.entries.containsKey(PREVIOUS_PAGE) || this.entries.containsKey(NEXT_PAGE);
         layout = DressLayout.of(content, isMessage(category), paged, model.items().size(), toggles.size());
@@ -122,6 +132,19 @@ final class DressRoom {
 
     double scrolled() {
         return scroll;
+    }
+
+    /** The fireworks of the level up effect that was selected last, or null while there are none to show. */
+    @Nullable
+    GuiParticles.Burst burst() {
+        return burst;
+    }
+
+    /** The particle around the character: the pointed trail, else the selected one, else the equipped one. */
+    String trail(int pointed, HeaderStats stats) {
+        // Repeated for every frame, so a late snapshot cannot replace what the open page shows.
+        model.equippedTrail().ifPresent(EquippedTrail::observe);
+        return model.trail(pointed).orElseGet(() -> WardrobeModel.particle(EquippedTrail.current(stats.trailParticle())));
     }
 
     Rect searchArea() {
@@ -197,7 +220,7 @@ final class DressRoom {
             nameplateRank = stats.rankPrefix();
             nameplate = model.nameplate(all, stacks, nameplateRank, Minecraft.getInstance().getUser().getName());
         }
-        new Painter(g, UiFonts.select(font), mouseX, mouseY).draw();
+        new Painter(g, UiFonts.select(font), mouseX, mouseY).draw(stats);
     }
 
     private int press(int id) {
@@ -247,6 +270,8 @@ final class DressRoom {
     private void preview(int slot) {
         model.preview(slot);
         nameplate = null;
+        int[] colors = category == LEVEL_UP ? fireworks(stacks.apply(slot)) : new int[0];
+        burst = colors.length == 0 ? null : new GuiParticles.Burst(clock.getAsLong(), colors);
     }
 
     // Keyboard users return to the button that opened the popup.
@@ -286,7 +311,9 @@ final class DressRoom {
         preview(id);
         scroll = layout.reveal(cardIndex(id), scroll);
         WardrobeModel.Item item = model.selected();
-        narrator.accept(MenuPainter.clean(item.entry().name()) + ", " + status(item) + (item.enabled() ? ", " + item.action() : ""));
+        String message = isMessage(category) ? ", " + MenuPainter.clean(item.entry().lore().lines().findFirst().orElse("")) : "";
+        narrator.accept(MenuPainter.clean(item.entry().name()) + message + ", " + status(item)
+                + (item.enabled() ? ", " + item.action() : ""));
     }
 
     // Reads on to the next row, but leaves for the rail at the left edge.
@@ -442,6 +469,41 @@ final class DressRoom {
         return stack.getOrDefault(DataComponents.LORE, ItemLore.EMPTY).lines();
     }
 
+    /** The colours of the firework swatches of a level up effect, empty when it has no fireworks. */
+    static int[] fireworks(ItemStack effect) {
+        List<Component> lore = lore(effect);
+        if (lore.size() < 2) {
+            return new int[0];
+        }
+        IntStream.Builder colors = IntStream.builder();
+        lore.get(1).visit((style, text) -> {
+            if (style.getColor() != null) {
+                int color = MenuPainter.alpha(style.getColor().getValue(), 0xFF);
+                text.chars().filter(symbol -> symbol == SWATCH).forEach(symbol -> colors.add(color));
+            }
+            return Optional.empty();
+        }, Style.EMPTY);
+        return colors.build().toArray();
+    }
+
+    /** Wraps a preview over at most the given number of lines; only what still does not fit ends in an ellipsis. */
+    static List<FormattedText> wrap(StringSplitter splitter, Component text, int room, int limit) {
+        List<FormattedText> lines = splitter.splitLines(text, room, Style.EMPTY);
+        if (lines.size() <= limit) {
+            return lines;
+        }
+        List<FormattedText> shown = new ArrayList<>(lines.subList(0, limit));
+        int head = Math.max(0, room - (int) Math.ceil(splitter.stringWidth(ELLIPSIS)));
+        FormattedText last = splitter.headByWidth(lines.get(limit - 1), head, Style.EMPTY);
+        shown.set(limit - 1, FormattedText.composite(last, FormattedText.of(ELLIPSIS)));
+        return shown;
+    }
+
+    /** The width a card leaves for its text. */
+    static int textRoom(Rect card) {
+        return Math.max(0, card.width() - 2 * CARD_PAD);
+    }
+
     /** The tooltip of a cosmetic without the server's click instructions, which do not apply to the cards. */
     static List<Component> describe(ItemStack stack) {
         List<Component> lines = new ArrayList<>();
@@ -461,8 +523,9 @@ final class DressRoom {
         private static final int GLYPH = 8;
         private static final int LINE = 10;
         private static final int ICON = 16;
-        private static final int PAD = 6;
+        private static final int PAD = CARD_PAD;
         private static final int LOCK = 7;
+        private static final int ICON_GAP = 4;
         private static final int CHECK = 7;
         private static final int TAB_WITH_ICON = 30;
         private static final int DIMMED_Z = 200;
@@ -470,7 +533,9 @@ final class DressRoom {
         private static final int SWITCH_WIDTH = 20;
         private static final int SWITCH_HEIGHT = 10;
         private static final int SHINE = 0x30FFFFFF;
-        private static final String ELLIPSIS = "...";
+        private static final int EFFECT_HEIGHT = 32;
+        private static final int MARKER = 2;
+        private static final int SAMPLE_MIDDLE = 22;
 
         private final GuiGraphics g;
         private final Font font;
@@ -487,9 +552,10 @@ final class DressRoom {
             hovered = at(mouseX, mouseY);
         }
 
-        void draw() {
+        void draw(HeaderStats stats) {
             Rect stage = layout.stage();
-            PlayerStage.render(g, stage.x(), stage.y(), stage.width(), stage.height(), mouseX, mouseY, nameplate);
+            PlayerStage.render(g, stage.x(), stage.y(), stage.width(), stage.height(), mouseX, mouseY, nameplate,
+                    trail(hovered == null ? NONE : hovered.id(), stats), burst);
             action();
             rail();
             header();
@@ -504,6 +570,8 @@ final class DressRoom {
                 drawer();
             } else if (hovered != null) {
                 tooltip(hovered);
+            } else if (isMessage(category) && isCard(focus)) {
+                focusedMessage();
             }
         }
 
@@ -521,24 +589,23 @@ final class DressRoom {
             String label = pick(room, item.action(), item.action().split(" · ")[0]);
             if (!item.enabled()) {
                 UiPalette.tile(g, area.x(), area.y(), area.width(), area.height(), false);
-                int width = Math.min(room - LOCK - 4, font.width(label));
-                int left = area.x() + (area.width() - width - LOCK - 4) / 2;
-                lock(left, textY, UiPalette.MUTED);
-                text(label, left + LOCK + 4, width, textY, UiPalette.MUTED);
+                lock(besideIcon(label, area, room, textY, LOCK, UiPalette.MUTED), textY, UiPalette.MUTED);
                 return;
             }
             double hold = hold();
-            int color = item.confirmed() ? UiPalette.GOLD : UiPalette.CYAN;
             boolean filled = item.state() != WardrobeModel.State.EQUIPPED && hold == 1;
             UiPalette.tile(g, area.x(), area.y(), area.width(), area.height(), isHovered(ACTION));
             if (filled) {
-                g.fill(area.x(), area.y(), area.right(), area.bottom(), color);
-                g.fill(area.x(), area.y(), area.right(), area.y() + (isHovered(ACTION) ? area.height() : 1), SHINE);
+                g.fill(area.x(), area.y(), area.right(), area.bottom(), UiPalette.CYAN);
+                if (isHovered(ACTION)) {
+                    g.fill(area.x(), area.y(), area.right(), area.bottom(), SHINE);
+                }
             } else if (hold < 1) {
                 int progress = (int) (area.width() * hold);
-                g.fill(area.x(), area.y(), area.x() + progress, area.bottom(), MenuPainter.alpha(color, 0x60));
+                g.fill(area.x(), area.y(), area.x() + progress, area.bottom(), MenuPainter.alpha(UiPalette.CYAN, 0x60));
             }
-            g.renderOutline(area.x(), area.y(), area.width(), area.height(), focus == ACTION ? UiPalette.TEXT : color);
+            // The button itself can be cyan, so its focus ring needs a gap.
+            focusRing(ACTION, new Rect(area.x() - 2, area.y() - 2, area.width() + 4, area.height() + 4));
             centered(label, area, room, textY, filled ? UiPalette.BACKDROP : UiPalette.TEXT);
         }
 
@@ -567,9 +634,11 @@ final class DressRoom {
         }
 
         private void railButton(int id, Rect area, String label, boolean active) {
-            UiPalette.tile(g, area.x(), area.y(), area.width(), area.height(), active || isHovered(id));
+            if (active || isHovered(id)) {
+                UiPalette.tile(g, area.x(), area.y(), area.width(), area.height(), true);
+            }
             if (active) {
-                g.fill(area.x(), area.y(), area.x() + 2, area.bottom(), UiPalette.CYAN);
+                g.fill(area.x(), area.y(), area.x() + MARKER, area.bottom(), UiPalette.CYAN);
             }
             focusRing(id, area);
             int textY = area.height() >= TAB_WITH_ICON ? area.bottom() - GLYPH - 5 : area.y() + (area.height() - GLYPH) / 2;
@@ -586,26 +655,21 @@ final class DressRoom {
 
         private void header() {
             Rect search = layout.search();
-            g.fill(search.x(), search.y(), search.right(), search.bottom(), UiPalette.BACKDROP);
-            g.renderOutline(search.x(), search.y(), search.width(), search.height(), UiPalette.BORDER);
+            UiPalette.tile(g, search.x(), search.y(), search.width(), search.height(), false);
             if (all.isEmpty()) {
                 return;
             }
             Rect owned = layout.owned();
             String ratio = model.owned() + "/" + model.total();
             String label = pick(owned.width(), page.isEmpty() ? "Owned " + ratio : ratio + " on page", ratio);
-            centered(label, owned, owned.width(), owned.y() + 3, UiPalette.TEXT);
-            int barY = owned.bottom() - 5;
-            g.fill(owned.x(), barY, owned.right(), barY + 3, UiPalette.RAISED);
-            if (model.total() > 0) {
-                g.fill(owned.x(), barY, owned.x() + owned.width() * model.owned() / model.total(), barY + 3, UiPalette.GREEN);
-            }
+            int left = Math.max(owned.x(), owned.right() - font.width(label));
+            text(label, left, owned.width(), owned.y() + (owned.height() - GLYPH) / 2, UiPalette.MUTED);
         }
 
         private void chip(int id, Rect area, String label, boolean active) {
-            UiPalette.tile(g, area.x(), area.y(), area.width(), area.height(), isHovered(id));
+            UiPalette.tile(g, area.x(), area.y(), area.width(), area.height(), active || isHovered(id));
             if (active) {
-                g.renderOutline(area.x(), area.y(), area.width(), area.height(), UiPalette.CYAN);
+                g.fill(area.x(), area.bottom() - MARKER, area.right(), area.bottom(), UiPalette.CYAN);
             }
             focusRing(id, area);
             centered(label, area, area.width() - 4, area.y() + (area.height() - GLYPH) / 2, active ? UiPalette.TEXT : UiPalette.MUTED);
@@ -633,67 +697,81 @@ final class DressRoom {
         }
 
         private void card(WardrobeModel.Item item, Rect area) {
-            int slot = item.entry().slot();
+            boolean selected = model.selected() == item;
             boolean locked = item.state() == WardrobeModel.State.LOCKED;
-            UiPalette.tile(g, area.x(), area.y(), area.width(), area.height(), isHovered(slot));
-            if (item.state() == WardrobeModel.State.EQUIPPED) {
+            boolean raised = selected || isHovered(item.entry().slot());
+            UiPalette.tile(g, area.x(), area.y(), area.width(), area.height(), raised);
+            if (selected) {
                 g.renderOutline(area.x(), area.y(), area.width(), area.height(), UiPalette.CYAN);
-                check(area.right() - PAD - CHECK, area.y() + PAD, UiPalette.CYAN);
-            } else if (locked) {
-                lock(area.right() - PAD - LOCK, area.y() + PAD, UiPalette.MUTED);
             }
-            if (model.selected() == item) {
-                g.renderOutline(area.x() + 1, area.y() + 1, area.width() - 2, area.height() - 2, UiPalette.TEXT);
+            int room = textRoom(area);
+            if (category == WardrobeModel.TRAIL || category == LEVEL_UP) {
+                effect(item.entry(), area, room, locked, raised ? UiPalette.HOVER : UiPalette.RAISED);
+            } else {
+                sample(item.entry().slot(), area, room, locked);
             }
-
-            int room = Math.max(0, area.width() - 2 * PAD);
-            sample(slot, area, room, locked);
             centered(MenuPainter.clean(item.entry().name()), area, room, area.y() + 39, locked ? UiPalette.MUTED : UiPalette.TEXT);
-            int color = switch (item.state()) {
-                case EQUIPPED -> UiPalette.CYAN;
-                case OWNED -> UiPalette.GREEN;
-                case BUYABLE -> UiPalette.GOLD;
-                case LOCKED -> UiPalette.MUTED;
-            };
-            centered(status(item), area, room, area.y() + 50, color);
+            state(item, area, room, area.y() + 50);
+        }
+
+        private void state(WardrobeModel.Item item, Rect area, int room, int y) {
+            String label = status(item);
+            switch (item.state()) {
+                case OWNED -> centered(label, area, room, y, UiPalette.MUTED);
+                case BUYABLE -> centered(label, area, room, y, UiPalette.GOLD);
+                case EQUIPPED -> check(besideIcon(label, area, room, y, CHECK, UiPalette.GREEN), y, UiPalette.GREEN);
+                case LOCKED -> lock(besideIcon(label, area, room, y, LOCK, UiPalette.MUTED), y, UiPalette.MUTED);
+            }
+        }
+
+        // Centres the label together with room for an icon before it, and returns where that icon goes.
+        private int besideIcon(String label, Rect area, int room, int y, int icon, int color) {
+            int taken = icon + ICON_GAP;
+            int width = Math.min(font.width(label), Math.max(0, room - taken));
+            int left = area.x() + (area.width() - width - taken) / 2;
+            text(label, left + taken, width, y, color);
+            return left;
+        }
+
+        private void effect(MenuEntry entry, Rect area, int room, boolean locked, int background) {
+            String particle = category == WardrobeModel.TRAIL ? WardrobeModel.particle(entry) : "";
+            Rect sample = new Rect(area.x() + PAD, area.y() + 4, room, EFFECT_HEIGHT);
+            if (!particle.isEmpty() && GuiParticles.sample(g, particle, sample.x(), sample.y(), sample.width(), sample.height())) {
+                dim(sample, locked, background);
+                return;
+            }
+            Rect icon = new Rect(area.x() + (area.width() - ICON) / 2, area.y() + 8, ICON, ICON);
+            icon(entry.slot(), icon.x(), icon.y());
+            dim(icon, locked, background);
+            List<Component> lore = lore(stacks.apply(entry.slot()));
+            if (category == LEVEL_UP && lore.size() > 1) {
+                sampleLine(WardrobePreview.fit(font.getSplitter(), lore.get(1), room), area, area.y() + 27, 1, locked);
+            } else if (!particle.isEmpty()) {
+                String name = particle.substring(particle.indexOf(':') + 1).replace('_', ' ');
+                sampleLine(WardrobePreview.fit(font.getSplitter(), Component.literal(name), room), area, area.y() + 27, 1, locked);
+            }
+        }
+
+        private void dim(Rect area, boolean locked, int background) {
+            if (locked) {
+                g.fill(area.x(), area.y(), area.right(), area.bottom(), DIMMED_Z, MenuPainter.alpha(background, 0xA0));
+            }
         }
 
         private void sample(int slot, Rect area, int room, boolean locked) {
             List<Component> lore = lore(stacks.apply(slot));
-            if (category == TRAIL || category == LEVEL_UP) {
-                int left = area.x() + (area.width() - ICON) / 2;
-                int top = area.y() + 8;
-                icon(slot, left, top);
-                if (locked) {
-                    g.fill(left, top, left + ICON, top + ICON, DIMMED_Z, MenuPainter.alpha(UiPalette.RAISED, 0xA0));
-                }
-                if (category == LEVEL_UP && lore.size() > 1) {
-                    sampleLine(WardrobePreview.fit(font.getSplitter(), lore.get(1), room), area, area.y() + 27, 1, locked);
-                } else if (category == TRAIL && !lore.isEmpty()) {
-                    String particle = MenuPainter.clean(lore.getFirst().getString());
-                    String name = particle.substring(particle.lastIndexOf(':') + 1).strip().replace('_', ' ');
-                    sampleLine(WardrobePreview.fit(font.getSplitter(), Component.literal(name), room), area, area.y() + 27, 1, locked);
-                }
-                return;
-            }
             if (lore.isEmpty()) {
                 return;
             }
             Component styled = lore.getFirst();
-            int width = font.width(styled);
-            if (2 * width <= room) {
-                sampleLine(styled, area, area.y() + 16, 2, locked);
-            } else if (width <= room) {
-                sampleLine(styled, area, area.y() + 20, 1, locked);
-            } else {
-                List<FormattedText> lines = font.getSplitter().splitLines(styled, room, Style.EMPTY);
-                sampleLine(lines.getFirst(), area, area.y() + 15, 1, locked);
-                if (lines.size() > 1) {
-                    FormattedText second = lines.size() == 2 ? lines.get(1) : FormattedText.composite(
-                            font.getSplitter().headByWidth(lines.get(1), Math.max(0, room - font.width(ELLIPSIS)), Style.EMPTY),
-                            FormattedText.of(ELLIPSIS));
-                    sampleLine(second, area, area.y() + 15 + LINE, 1, locked);
-                }
+            if (!isMessage(category) && 2 * font.width(styled) <= room) {
+                sampleLine(styled, area, area.y() + 14, 2, locked);
+                return;
+            }
+            List<FormattedText> lines = wrap(font.getSplitter(), styled, room, SAMPLE_LINES);
+            int top = area.y() + SAMPLE_MIDDLE - lines.size() * LINE / 2;
+            for (int i = 0; i < lines.size(); i++) {
+                sampleLine(lines.get(i), area, top + i * LINE, 1, locked);
             }
         }
 
@@ -770,13 +848,25 @@ final class DressRoom {
             g.renderComponentTooltip(font, lines, mouseX, mouseY);
         }
 
+        // The mouse shows every message in its tooltip; the keyboard only needs one for a message its card cuts off.
+        private void focusedMessage() {
+            Rect card = layout.card(cardIndex(focus), scroll);
+            List<Component> lore = lore(stacks.apply(focus));
+            if (lore.isEmpty() || card.intersect(layout.cards()).height() <= 0) {
+                return;
+            }
+            if (font.getSplitter().splitLines(lore.getFirst(), textRoom(card), Style.EMPTY).size() > SAMPLE_LINES) {
+                g.renderComponentTooltip(font, List.of(lore.getFirst()), card.x(), card.bottom() + 2 * LINE);
+            }
+        }
+
         private boolean isHovered(int id) {
             return hovered != null && hovered.id() == id;
         }
 
         private void focusRing(int id, Rect area) {
             if (focus == id) {
-                g.renderOutline(area.x(), area.y(), area.width(), area.height(), UiPalette.TEXT);
+                g.renderOutline(area.x(), area.y(), area.width(), area.height(), UiPalette.CYAN);
             }
         }
 

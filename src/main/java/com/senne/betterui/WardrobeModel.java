@@ -10,6 +10,7 @@ import java.util.function.IntFunction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemLore;
 import org.jetbrains.annotations.Nullable;
@@ -19,11 +20,13 @@ final class WardrobeModel {
     static final int TITLE = 0;
     static final int BADGE = 1;
     static final int NAME_GRADIENT = 2;
+    static final int TRAIL = 3;
     private static final int LAST_CATEGORY = 7;
     private static final int FIRST_COSMETIC = 9;
     private static final int LAST_COSMETIC = 44;
     private static final int PREVIOUS_PAGE = 45;
     private static final int NEXT_PAGE = 53;
+    private static final String PARTICLE = "Particle:";
     private static final String PRICE = "Price: ";
     private static final String REQUIRES = "Requires level ";
     private static final String MILESTONE = "Unlocked by reaching level ";
@@ -51,6 +54,7 @@ final class WardrobeModel {
     private List<Item> items = List.of();
     private int owned;
     private int total;
+    private Optional<String> equippedTrail = Optional.empty();
     @Nullable
     private View view;
     @Nullable
@@ -62,6 +66,7 @@ final class WardrobeModel {
         total = page.size();
         List<String> terms = List.of(query.toLowerCase(Locale.ROOT).strip().split("\\s+"));
         items = page.stream().filter(item -> matches(item.entry(), terms)).toList();
+        equippedTrail = category == TRAIL ? equippedTrail(page, isOnlyPage(entries)) : Optional.empty();
 
         View next = new View(category, lore(entries, PREVIOUS_PAGE), lore(entries, NEXT_PAGE));
         Item current = selected != null && next.equals(view) ? find(selected.entry().slot()) : null;
@@ -97,6 +102,33 @@ final class WardrobeModel {
     /** The server slot to click for the selected cosmetic, or -1 when there is nothing to do. */
     int actionSlot() {
         return selected != null && selected.enabled() ? selected.entry().slot() : -1;
+    }
+
+    /** What the open trail page proves: the equipped particle, an empty id when none is worn, or nothing. */
+    Optional<String> equippedTrail() {
+        return equippedTrail;
+    }
+
+    /** The particle of the pointed trail, else of the selected one, or nothing while no trail is tried on. */
+    Optional<String> trail(int pointed) {
+        if (view == null || view.category() != TRAIL) {
+            return Optional.empty();
+        }
+        Item hovered = find(pointed);
+        return Optional.ofNullable(hovered == null ? selected : hovered).map(shown -> particle(shown.entry()));
+    }
+
+    /** The canonical particle id of a trail, or an empty string when it names none. */
+    static String particle(MenuEntry trail) {
+        return particle(trail.lore().lines().findFirst().orElse(""));
+    }
+
+    /** The canonical form of a particle id, with or without the label the server puts before it. */
+    static String particle(String line) {
+        String cleaned = MenuPainter.clean(line);
+        String id = cleaned.startsWith(PARTICLE) ? cleaned.substring(PARTICLE.length()).strip() : cleaned;
+        ResourceLocation parsed = id.isEmpty() ? null : ResourceLocation.tryParse(id);
+        return parsed == null ? "" : parsed.toString();
     }
 
     /** The open tab, or -1 while none is marked. */
@@ -140,11 +172,27 @@ final class WardrobeModel {
             style(stacks.apply(equipped.slot())).ifPresent(style -> worn.put(category, new Worn(equipped.name(), style)));
             return;
         }
-        boolean onlyPage = entries.stream().noneMatch(entry -> entry.slot() == PREVIOUS_PAGE || entry.slot() == NEXT_PAGE);
         Worn known = worn.get(category);
-        if (known != null && (onlyPage || page.stream().anyMatch(item -> item.entry().name().equals(known.name())))) {
+        if (known != null && (isOnlyPage(entries) || page.stream().anyMatch(item -> item.entry().name().equals(known.name())))) {
             worn.remove(category);
         }
+    }
+
+    // While slots still arrive the cards can belong to the previous tab, so a page only counts when it lists trails.
+    private Optional<String> equippedTrail(List<Item> page, boolean onlyPage) {
+        List<String> particles = page.stream().map(item -> particle(item.entry())).toList();
+        if (particles.isEmpty() || particles.contains("")) {
+            return Optional.empty();
+        }
+        if (page.getFirst().state() == State.EQUIPPED) {
+            return Optional.of(particles.getFirst());
+        }
+        boolean unequipped = equippedTrail.filter(known -> known.isEmpty() || particles.contains(known)).isPresent();
+        return onlyPage || unequipped ? Optional.of("") : Optional.empty();
+    }
+
+    private static boolean isOnlyPage(List<MenuEntry> entries) {
+        return entries.stream().noneMatch(entry -> entry.slot() == PREVIOUS_PAGE || entry.slot() == NEXT_PAGE);
     }
 
     // MenuEntry keeps only plain text, so the colours come from the first lore line of the item itself.

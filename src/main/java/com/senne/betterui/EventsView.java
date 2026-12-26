@@ -24,13 +24,12 @@ final class EventsView {
     private static final int HEADING = 14;
     private static final int ROW = 12;
     private static final int BUTTON = 20;
-    private static final int STAT = 17;
     private static final int ICON = 16;
     private static final int BIG_HEADER = 32;
     private static final int TYPE_ROW = 20;
 
-    private static final int MIN_WELL = 31;
-    private static final int WELL_CHROME = 19;
+    private static final int MIN_CLOCK = 31;
+    private static final int CLOCK_CHROME = 19;
     private static final int MAX_DIGIT_SCALE = 14;
     private static final int URGENT_SECONDS = 30;
     private static final int LONGEST_CLOCK = 100 * 3_600;
@@ -43,7 +42,6 @@ final class EventsView {
     private static final int MAX_RANK_SCALE = 5;
     private static final int[] STEP_PERCENT = {100, 70, 45};
     private static final int[] STEP_COLUMN = {1, 0, 2};
-    private static final int[] RANK_COLORS = {UiPalette.GOLD, UiPalette.MUTED, UiPalette.ORANGE};
     private static final int MIN_INLINE_REWARD = 180;
 
     private static final int DIGIT_WIDTH = 3;
@@ -194,10 +192,10 @@ final class EventsView {
     }
 
     private static int stageHeight(BetterUiScreen s, JsonObject events, int width) {
-        return aboveWell(events, width) + MIN_WELL + belowWell(s, events, width);
+        return aboveClock(events, width) + MIN_CLOCK + belowClock(s, events, width);
     }
 
-    private static int aboveWell(JsonObject events, int width) {
+    private static int aboveClock(JsonObject events, int width) {
         return PAD + (live(events) ? headerHeight(width) + SPACE : 0);
     }
 
@@ -205,11 +203,11 @@ final class EventsView {
         return big(width) ? BIG_HEADER : ICON;
     }
 
-    private static int belowWell(BetterUiScreen s, JsonObject events, int width) {
+    private static int belowClock(BetterUiScreen s, JsonObject events, int width) {
         int height = SPACE + BUTTON + PAD + (big(width) ? LINE + SPACE : 0);
         if (live(events)) {
             int objective = objective(s, events, width).size() * LINE;
-            height += STAT + SPACE + (objective > 0 ? objective + SPACE + (big(width) ? HEADING : 0) : 0);
+            height += ROW + SPACE + (objective > 0 ? objective + SPACE + (big(width) ? HEADING : 0) : 0);
         }
         return height;
     }
@@ -224,7 +222,6 @@ final class EventsView {
         boolean big = big(area.width());
         boolean live = live(events);
         s.card(area.x(), area.y(), area.width(), area.height());
-        s.bar(area.x(), area.y(), area.width(), 1, live ? UiPalette.CYAN : UiPalette.BORDER);
         if (live) {
             String title = HubData.string(events, "title");
             int icon = headerHeight(area.width());
@@ -234,14 +231,14 @@ final class EventsView {
             if (big) {
                 s.text("Live event", textX, titleY - LINE, inner - icon - PAD, UiPalette.CYAN);
             }
-            s.text(title, textX, titleY, inner - icon - PAD, UiPalette.TEXT);
+            HubContent.pair(s, title, UiPalette.TEXT, big ? "" : "Live", UiPalette.CYAN, textX, titleY, inner - icon - PAD);
         }
 
-        int wellY = area.y() + aboveWell(events, area.width());
-        Rect well = new Rect(x, wellY, inner, area.bottom() - belowWell(s, events, area.width()) - wellY);
-        countdown(s, events, live, well);
+        int clockY = area.y() + aboveClock(events, area.width());
+        Rect clock = new Rect(x, clockY, inner, area.bottom() - belowClock(s, events, area.width()) - clockY);
+        countdown(s, events, live, clock);
 
-        int y = well.bottom() + SPACE;
+        int y = clock.bottom() + SPACE;
         if (live) {
             List<String> objective = objective(s, events, area.width());
             if (!objective.isEmpty()) {
@@ -255,13 +252,12 @@ final class EventsView {
                 }
                 y += SPACE;
             }
-            int half = (inner - SPACE) / 2;
+            int half = inner / 2;
             OptionalDouble score = HubData.number(events, "score");
             OptionalDouble rank = HubData.number(events, "rank");
-            stat(s, "Score", score.isPresent() ? HubData.amount(score.getAsDouble()) : "-", UiPalette.TEXT, x, y, half);
-            stat(s, "Rank", rank.orElse(0) > 0 ? "#" + (int) rank.getAsDouble() : "Unranked",
-                    rank.orElse(0) > 0 ? UiPalette.GOLD : UiPalette.MUTED, x + inner - half, y, half);
-            y += STAT + SPACE;
+            stat(s, "Score", score.isPresent() ? HubData.amount(score.getAsDouble()) : "-", x, y, half);
+            stat(s, "Rank", rank.orElse(0) > 0 ? "#" + (int) rank.getAsDouble() : "Unranked", x + half, y, half);
+            y += ROW + SPACE;
         }
         if (big) {
             s.text("The BossBar button also hides event titles", x, y + 1, inner, UiPalette.MUTED);
@@ -275,37 +271,38 @@ final class EventsView {
         }
     }
 
-    private static void stat(BetterUiScreen s, String label, String value, int color, int x, int y, int width) {
-        s.fill(x, y, width, STAT, UiPalette.BACKDROP);
-        HubContent.pair(s, label, UiPalette.MUTED, value, color, x + SPACE, y + 5, width - 2 * SPACE);
+    private static void stat(BetterUiScreen s, String label, String value, int x, int y, int width) {
+        int labelWidth = s.font().width(label);
+        s.text(label, x, y + 1, labelWidth, UiPalette.MUTED);
+        s.text(value, x + labelWidth + SPACE, y + 1, width - labelWidth - 2 * SPACE, UiPalette.TEXT);
     }
 
-    private static void countdown(BetterUiScreen s, JsonObject events, boolean live, Rect well) {
-        s.fill(well.x(), well.y(), well.width(), well.height(), UiPalette.BACKDROP);
-        int x = well.x() + PAD;
-        int inner = well.width() - 2 * PAD;
+    private static void countdown(BetterUiScreen s, JsonObject events, boolean live, Rect area) {
+        int x = area.x();
+        int inner = area.width();
         OptionalDouble seconds = HubData.number(events, live ? "remaining" : "next");
         if (seconds.isEmpty()) {
-            centered(s, live ? "Time left unknown" : "No event is running", x, well.y() + (well.height() - LINE) / 2 + 1, inner, UiPalette.MUTED);
+            centered(s, live ? "Time left unknown" : "No event is running", x, area.y() + (area.height() - LINE) / 2 + 1, inner, UiPalette.MUTED);
             return;
         }
-        String caption = live ? "Time left" : "Next event in";
-        int color = !live ? UiPalette.CYAN : seconds.getAsDouble() <= URGENT_SECONDS ? UiPalette.ORANGE : UiPalette.TEXT;
+        boolean urgent = live && seconds.getAsDouble() <= URGENT_SECONDS;
+        String caption = urgent ? "Ending soon" : live ? "Time left" : "Next event in";
+        int color = urgent ? UiPalette.CYAN : UiPalette.TEXT;
         String clock = clock(seconds.getAsDouble());
         if (clock.isEmpty()) {
-            int y = well.y() + (well.height() - 2 * LINE) / 2 + 1;
+            int y = area.y() + (area.height() - 2 * LINE) / 2 + 1;
             centered(s, caption, x, y, inner, UiPalette.MUTED);
             centered(s, HubData.duration(seconds.getAsDouble()), x, y + LINE, inner, color);
             return;
         }
-        int scale = digitScale(clock, inner, well.height());
-        int y = well.y() + (well.height() - (LINE + (DIGIT_HEIGHT + 1) * scale)) / 2;
+        int scale = digitScale(clock, inner, area.height());
+        int y = area.y() + (area.height() - (LINE + (DIGIT_HEIGHT + 1) * scale)) / 2;
         centered(s, caption, x, y, inner, UiPalette.MUTED);
         digits(s, clock, x + (inner - digitUnits(clock) * scale) / 2, y + LINE + scale, scale, color);
     }
 
-    static int digitScale(String clock, int width, int wellHeight) {
-        return Math.clamp(Math.min(width / digitUnits(clock), (wellHeight - WELL_CHROME) / (DIGIT_HEIGHT + 1)), 1, MAX_DIGIT_SCALE);
+    static int digitScale(String clock, int width, int height) {
+        return Math.clamp(Math.min(width / digitUnits(clock), (height - CLOCK_CHROME) / (DIGIT_HEIGHT + 1)), 1, MAX_DIGIT_SCALE);
     }
 
     static int digitUnits(String value) {
@@ -397,12 +394,11 @@ final class EventsView {
         centered(s, HubData.string(entry, "name"), x, top - 2 * LINE + 1, width, UiPalette.TEXT);
         centered(s, HubData.string(entry, "value"), x, top - LINE, width, UiPalette.MUTED);
         s.fill(x, top, width, height, UiPalette.BACKDROP);
-        s.fill(x, top, width, 2, rankColor(index));
-        digits(s, Integer.toString(index + 1), x + (width - DIGIT_WIDTH * scale) / 2, top + 4, scale, rankColor(index));
+        digits(s, Integer.toString(index + 1), x + (width - DIGIT_WIDTH * scale) / 2, top + 3, scale, rankColor(index));
     }
 
     private static int rankColor(int index) {
-        return index < RANK_COLORS.length ? RANK_COLORS[index] : UiPalette.DISABLED;
+        return index == 0 ? UiPalette.TEXT : UiPalette.MUTED;
     }
 
     private static int typeColumns(BetterUiScreen s, List<String> types, int width) {
@@ -468,25 +464,15 @@ final class EventsView {
         s.text("Rewards", x, y, inner, UiPalette.MUTED);
         y += HEADING;
         for (JsonObject reward : rewards) {
-            String name = HubData.string(reward, "name");
             List<String> value = rewardValue(s, reward, inner - column);
-            s.text(name, x, y, column > 0 ? column - PAD : inner, rewardColor(name));
+            s.text(HubData.string(reward, "name"), x, y, column > 0 ? column - PAD : inner, UiPalette.TEXT);
             int lineY = column > 0 ? y : y + LINE;
             for (String line : value) {
-                s.text(line, x + column, lineY, inner - column, UiPalette.TEXT);
+                s.text(line, x + column, lineY, inner - column, UiPalette.MUTED);
                 lineY += LINE;
             }
             y += rewardHeight(value, column);
         }
-    }
-
-    private static int rewardColor(String name) {
-        return switch (name) {
-            case "1st place" -> UiPalette.GOLD;
-            case "2nd place" -> UiPalette.MUTED;
-            case "3rd place" -> UiPalette.ORANGE;
-            default -> UiPalette.CYAN;
-        };
     }
 
     private static List<String> wrap(BetterUiScreen s, String value, int width) {
