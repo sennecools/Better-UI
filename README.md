@@ -78,8 +78,8 @@ The chat features and the new look for shared menus do. The **U** menu does not;
 available on this server.
 
 **Why do I not see the emote and GIF picker?**
-The picker needs an address from your server. Ask the server owner for it, then follow
-[these steps](docs/configuration.md#emotes-stickers-and-gifs). GIFs and images that others post show without it.
+The picker appears on servers that offer their own emotes and GIFs. The button is to the right of the chat input. If your
+server does not have it, GIFs and images that others post still show in chat.
 
 **The game does not start. What now?**
 Check that you use Minecraft 1.21.1 with NeoForge 21.1.268 or a newer 21.1 version, and that there is only one Better-UI

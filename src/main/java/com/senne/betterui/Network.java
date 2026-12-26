@@ -55,6 +55,8 @@ public final class Network {
                         (payload, context) -> DiscordChat.tagLocal(payload.localMessageId(), payload.senderName(), payload.text()))
                 .playToClient(LinkChatMessagePayload.TYPE, LinkChatMessagePayload.STREAM_CODEC,
                         (payload, context) -> DiscordChat.link(payload.localMessageId(), payload.discordMessageId()))
+                .playToClient(ApiBasePayload.TYPE, ApiBasePayload.STREAM_CODEC,
+                        (payload, context) -> ChatConfig.setServerApiBaseUrl(payload.url()))
                 .playToServer(RequestSnapshotPayload.TYPE, RequestSnapshotPayload.STREAM_CODEC, Network::onRequest)
                 .playToServer(UiActionPayload.TYPE, UiActionPayload.STREAM_CODEC, Network::onAction);
     }
@@ -67,6 +69,13 @@ public final class Network {
         PacketDistributor.sendToPlayer(player, new OpenUiPayload(tab.id()));
         sendSnapshot(player);
         return true;
+    }
+
+    /** Tells the player's client where the bot of this server is; older clients do not know this message. */
+    static void sendApiBase(ServerPlayer player, String url) {
+        if (player.connection.hasChannel(ApiBasePayload.TYPE)) {
+            PacketDistributor.sendToPlayer(player, new ApiBasePayload(url));
+        }
     }
 
     /** Asks the server for a fresh snapshot; false when not connected or the server lacks this mod. Client only. */
@@ -257,6 +266,18 @@ public final class Network {
 
         @Override
         public Type<LinkChatMessagePayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** The address of the bot that provides the emotes, stickers and GIFs of this server. */
+    public record ApiBasePayload(String url) implements CustomPacketPayload {
+        public static final Type<ApiBasePayload> TYPE = Network.type("api_base");
+        public static final StreamCodec<ByteBuf, ApiBasePayload> STREAM_CODEC = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(ServerApi.MAX_LENGTH), ApiBasePayload::url, ApiBasePayload::new);
+
+        @Override
+        public Type<ApiBasePayload> type() {
             return TYPE;
         }
     }

@@ -1,7 +1,7 @@
 # Better-UI on a server
 
 Put the same jar in the `mods` folder of the server and restart it. The server needs Minecraft 1.21.1, NeoForge 21.1.268 or
-a newer 21.1 version, and Java 21. There is no server config.
+a newer 21.1 version, and Java 21. No other setup is needed.
 
 | Installed on | What players get |
 |---|---|
@@ -34,6 +34,22 @@ The other chest menus of SimpleEconomy and Better-Leveling, such as the inbox an
 **Classic view** and **Better view** buttons to switch a chest menu between the normal and the restyled screen.
 
 Live Discord edits and reactions in chat need Better-Discord-Link on the server.
+
+## Emotes, stickers and GIFs
+
+Players get the emote, sticker and GIF picker when the server gives them the address of a bot that provides these lists.
+Better-UI creates `config/betterui-server.json` the first time the server starts. Enter the public address there and restart
+the server:
+
+```json
+{
+  "apiBaseUrl": "https://bot.example.org"
+}
+```
+
+The address must start with `https://` and use a public domain name. Every player with Better-UI 3.2.1 or newer can see it.
+Older versions need the address in the [player's own settings](configuration.md#emotes-stickers-and-gifs), which also lists
+the addresses that the bot has to answer.
 
 ## Commands and permissions
 

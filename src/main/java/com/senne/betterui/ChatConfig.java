@@ -15,6 +15,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.fml.loading.FMLPaths;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import org.slf4j.Logger;
 
 @EventBusSubscriber(modid = "betterui", value = Dist.CLIENT)
@@ -24,6 +25,7 @@ public final class ChatConfig {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String FILE_NAME = "betterui-client.json";
     private static volatile Values values = DEFAULTS;
+    private static volatile String serverApiBaseUrl = "";
 
     /** The parts of the chat that can be switched off one by one. */
     public enum Feature {
@@ -129,15 +131,33 @@ public final class ChatConfig {
         return active(Feature.REPLY_BANNERS);
     }
 
-    /** The public origin of the bot, with an optional path but no trailing slash, or empty when there is none. */
+    /**
+     * The public origin of the bot, with an optional path but no trailing slash, or empty when there is none. The player's
+     * own setting goes before the address that the current server sent.
+     */
     public static String apiBaseUrl() {
-        return values.apiBaseUrl();
+        String own = values.apiBaseUrl();
+        return own.isEmpty() ? serverApiBaseUrl : own;
     }
 
-    /** Where the emote list is: at the API base when there is one, else at the older emotesUrl setting, which may be empty. */
+    /** Where the emote list is: the player's own API base, then the older emotesUrl setting, then the server's API base. */
     public static String emotesUrl() {
         Values current = values;
-        return current.apiBaseUrl().isEmpty() ? current.emotesUrl() : current.apiBaseUrl() + API_PATH + "emotes";
+        if (current.apiBaseUrl().isEmpty() && !current.emotesUrl().isBlank()) {
+            return current.emotesUrl();
+        }
+        String base = apiBaseUrl();
+        return base.isEmpty() ? "" : base + API_PATH + "emotes";
+    }
+
+    /** Uses the bot of the current server until the player leaves it; an address that is not public is ignored. */
+    static void setServerApiBaseUrl(String url) {
+        serverApiBaseUrl = ServerApi.normalize(url);
+    }
+
+    @SubscribeEvent
+    static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        serverApiBaseUrl = "";
     }
 
     private static boolean active(Feature feature) {

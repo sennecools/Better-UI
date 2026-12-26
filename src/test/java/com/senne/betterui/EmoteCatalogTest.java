@@ -12,6 +12,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -219,6 +221,76 @@ class EmoteCatalogTest {
             EmoteCatalog.onClientTick(null);
             assertNull(refresher.get(null));
         } finally {
+            ChatConfig.set(directory.resolve("restore.json"), original);
+        }
+    }
+
+    @Test
+    void theServerAddressIsUsedUntilThePlayerLeaves() throws Exception {
+        ChatConfig.Values original = ChatConfig.current();
+        try {
+            ChatConfig.set(directory.resolve("betterui-client.json"), ChatConfig.DEFAULTS);
+            ChatConfig.setServerApiBaseUrl("https://bot.example.org/");
+            assertEquals("https://bot.example.org", ChatConfig.apiBaseUrl());
+            assertEquals("https://bot.example.org/clanker/api/v1/emotes", ChatConfig.emotesUrl());
+
+            ChatConfig.set(directory.resolve("betterui-client.json"), ChatConfig.parse("{\"emotesUrl\":\"https://own.example.org/list\"}"));
+            assertEquals("https://own.example.org/list", ChatConfig.emotesUrl());
+            ChatConfig.set(directory.resolve("betterui-client.json"), ChatConfig.parse("{\"apiBaseUrl\":\"https://own.example.org\"}"));
+            assertEquals("https://own.example.org", ChatConfig.apiBaseUrl());
+
+            ChatConfig.set(directory.resolve("betterui-client.json"), ChatConfig.DEFAULTS);
+            ChatConfig.onLoggingOut(null);
+            assertEquals("", ChatConfig.apiBaseUrl());
+            assertEquals("", ChatConfig.emotesUrl());
+        } finally {
+            ChatConfig.onLoggingOut(null);
+            ChatConfig.set(directory.resolve("restore.json"), original);
+        }
+    }
+
+    @Test
+    void leavingAServerStopsItsRefreshAndForgetsItsEmotes() throws Exception {
+        ChatConfig.Values original = ChatConfig.current();
+        Field refresher = EmoteCatalog.class.getDeclaredField("refresher");
+        Field refreshed = EmoteCatalog.class.getDeclaredField("refreshed");
+        refresher.setAccessible(true);
+        refreshed.setAccessible(true);
+        CountDownLatch asked = new CountDownLatch(1);
+        CountDownLatch answer = new CountDownLatch(1);
+        server.createContext("/emotes", exchange -> {
+            asked.countDown();
+            try {
+                answer.await();
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            }
+            exchange.close();
+        });
+        Files.createDirectories(cache.getParent());
+        Files.writeString(cache, "[" + DANCE + "]");
+        Thread old = Thread.ofVirtual().start(() -> {
+            try {
+                refresh(Duration.ofSeconds(10));
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        try {
+            ChatConfig.set(directory.resolve("betterui-client.json"), ChatConfig.DEFAULTS);
+            assertTrue(asked.await(5, TimeUnit.SECONDS));
+            assertEquals(List.of("Dance_1"), EmoteCatalog.names());
+            refresher.set(null, old);
+            refreshed.set(null, origin() + "/emotes");
+            EmoteCatalog.onClientTick(null);
+            assertEquals(List.of(), EmoteCatalog.names());
+            assertNull(refresher.get(null));
+            assertTrue(old.join(Duration.ofSeconds(5)));
+            assertEquals(List.of(), EmoteCatalog.names());
+        } finally {
+            answer.countDown();
+            refresher.set(null, null);
+            refreshed.set(null, "");
             ChatConfig.set(directory.resolve("restore.json"), original);
         }
     }

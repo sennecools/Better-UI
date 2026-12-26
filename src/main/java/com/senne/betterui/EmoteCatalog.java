@@ -49,6 +49,7 @@ public final class EmoteCatalog {
     private static volatile Map<String, String> emotes = Map.of();
     @Nullable
     private static Thread refresher;
+    private static String refreshed = "";
 
     private EmoteCatalog() {
     }
@@ -76,14 +77,31 @@ public final class EmoteCatalog {
         refreshWhile(ChatConfig.discordEmotes());
     }
 
-    // The list is fetched once per game, but a fetch that was cut off starts over when the emotes return.
+    // The list is fetched once per source, but a fetch that was cut off starts over when the emotes return.
     private static void refreshWhile(boolean enabled) {
+        String source = ChatConfig.emotesUrl();
+        if (refresher != null && !source.equals(refreshed)) {
+            forget(refresher);
+            refresher = null;
+        }
         if (enabled && refresher == null) {
-            String source = ChatConfig.emotesUrl();
+            refreshed = source;
             refresher = source.isBlank() ? null : startRefresh(source);
         } else if (!enabled && refresher != null && refresher.isAlive()) {
             refresher.interrupt();
             refresher = null;
+        }
+    }
+
+    // Both hold the lock, so a refresh that was stopped cannot bring back the emotes of the previous server.
+    private static synchronized void forget(Thread refresh) {
+        refresh.interrupt();
+        emotes = Map.of();
+    }
+
+    private static synchronized void publish(Map<String, String> parsed) {
+        if (!Thread.currentThread().isInterrupted()) {
+            emotes = parsed;
         }
     }
 
@@ -116,7 +134,7 @@ public final class EmoteCatalog {
         for (int failures = 0; ; failures++) {
             try {
                 String json = fetch(client, request, timeout);
-                emotes = parse(json);
+                publish(parse(json));
                 writeCache(cache, json);
                 return;
             } catch (RejectedException | JsonParseException permanent) {
@@ -203,7 +221,7 @@ public final class EmoteCatalog {
             return;
         }
         try {
-            emotes = parse(Files.readString(cache));
+            publish(parse(Files.readString(cache)));
         } catch (IOException | JsonParseException invalid) {
             LOGGER.warn("Could not read the cached emote list {}", cache, invalid);
         }

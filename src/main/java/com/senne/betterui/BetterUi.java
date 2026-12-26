@@ -12,6 +12,8 @@ public final class BetterUi {
     public BetterUi(IEventBus modBus) {
         modBus.addListener(Network::register);
         NeoForge.EVENT_BUS.addListener(BetterUi::registerCommands);
+        NeoForge.EVENT_BUS.addListener(ServerApi::onServerStarting);
+        NeoForge.EVENT_BUS.addListener(ServerApi::onLoggedIn);
     }
 
     private static void registerCommands(RegisterCommandsEvent event) {
