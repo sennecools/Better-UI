@@ -15,7 +15,9 @@ final class ChatUrls {
     private static final String DISCORD_CDN = "cdn.discordapp.com";
     private static final Set<String> MEDIA_HOSTS = Set.of(DISCORD_CDN, "media.discordapp.net");
     // The leading dot keeps lookalikes such as eviltenor.com out.
-    private static final List<String> GIF_SUBDOMAINS = List.of(".tenor.com", ".giphy.com");
+    private static final List<String> GIF_SUBDOMAINS = List.of(".tenor.com", ".giphy.com", ".klipy.com");
+    private static final Set<String> PROXY_HOSTS = Set.of("images-ext-1.discordapp.net", "images-ext-2.discordapp.net");
+    private static final String PROXY_PATH = "/external/";
     private static final Pattern AVATAR_PATH = Pattern.compile("/avatars/\\d{1,20}/(a_)?[0-9a-f]{32}\\.(png|gif|webp|jpg)|/embed/avatars/[0-5]\\.png");
     private static final Pattern EMOTE_PATH = Pattern.compile("/emojis/\\d{1,20}\\.(png|gif)");
     private static final Pattern IMAGE_PATH = Pattern.compile(".+\\.(png|gif|jpe?g|webp)", Pattern.CASE_INSENSITIVE);
@@ -85,7 +87,9 @@ final class ChatUrls {
             return false;
         }
         String name = host.toLowerCase(Locale.ROOT);
-        return MEDIA_HOSTS.contains(name) || GIF_SUBDOMAINS.stream().anyMatch(name::endsWith);
+        return MEDIA_HOSTS.contains(name)
+                || GIF_SUBDOMAINS.stream().anyMatch(name::endsWith)
+                || PROXY_HOSTS.contains(name) && uri.getRawPath().startsWith(PROXY_PATH);
     }
 
     private static boolean hasDotSegment(String decodedPath) {

@@ -1,19 +1,28 @@
 package com.senne.betterui;
 
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
-/** Rejects WebP files on which the TwelveMonkeys reader would run for hours or allocate without a limit. */
+/** Finds the frames of WebP files and rejects images on which the TwelveMonkeys reader would run for hours or allocate without a limit. */
 final class ChatWebp {
     // The most that libwebp writes; the format allows 65536, for which the reader needs hundreds of megabytes.
     static final int MAX_CODE_GROUPS = 2600;
 
     private static final int FIRST_CHUNK = 12;
+    private static final int EXTENDED_HEADER = 30;
+    private static final int FRAME_HEADER = 16;
+    private static final int ANIMATED = 2;
+    private static final int TRANSPARENT = 16;
+    private static final int CLEARED = 1;
+    private static final int OPAQUE = 2;
     private static final int DIMENSION = 0x3FFF;
     private static final int LITERALS = 256;
     private static final int LENGTHS = 24;
@@ -29,62 +38,153 @@ final class ChatWebp {
         data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
     }
 
+    static boolean animated(byte[] bytes) {
+        return new ChatWebp(bytes).type(FIRST_CHUNK).equals("VP8X") && (bytes[20] & ANIMATED) != 0;
+    }
+
+    static int canvasWidth(byte[] bytes) {
+        return new ChatWebp(bytes).uint24(24) + 1;
+    }
+
+    static int canvasHeight(byte[] bytes) {
+        return new ChatWebp(bytes).uint24(27) + 1;
+    }
+
+    /** The first frames of an animation, of which the images are not checked yet. */
+    static List<Frame> frames(byte[] bytes, int limit) throws IOException {
+        ChatWebp webp = new ChatWebp(bytes);
+        List<Frame> frames = new ArrayList<>();
+        long end = webp.end();
+        long next;
+        for (long at = EXTENDED_HEADER; at < end && frames.size() < limit; at = next) {
+            next = webp.next(at, end);
+            if (webp.type((int) at).equals("ANMF")) {
+                frames.add(webp.frame((int) at + 8));
+            }
+        }
+        return frames;
+    }
+
+    /** The image of a frame as a file of its own, because the reader does not compose animations. */
+    static byte[] still(byte[] bytes, Frame frame) {
+        int length = frame.end - frame.start;
+        ByteBuffer file = ByteBuffer.allocate(EXTENDED_HEADER + length).order(ByteOrder.LITTLE_ENDIAN);
+        file.put("RIFF".getBytes(StandardCharsets.ISO_8859_1)).putInt(file.capacity() - 8);
+        file.put("WEBPVP8X".getBytes(StandardCharsets.ISO_8859_1)).putInt(10).putInt(TRANSPARENT);
+        // Each size takes three bytes, so the next one overwrites the fourth.
+        file.putInt(24, frame.part.width() - 1).putShort(27, (short) (frame.part.height() - 1));
+        return file.put(EXTENDED_HEADER, bytes, frame.start, length).array();
+    }
+
+    /** Checks a file that is not animated. */
     static void check(byte[] bytes) throws IOException {
         ChatWebp webp = new ChatWebp(bytes);
         switch (webp.type(FIRST_CHUNK)) {
             case "VP8L" -> webp.checkLossless(FIRST_CHUNK + 8);
-            case "VP8X" -> {
-                long end = Math.min(bytes.length, 8 + Integer.toUnsignedLong(webp.data.getInt(4)));
-                boolean animated = (bytes[20] & 2) != 0;
-                webp.checkChunks(30, end, webp.uint24(24) + 1, webp.uint24(27) + 1, animated);
-            }
+            case "VP8X" -> webp.checkChunks(canvasWidth(bytes), canvasHeight(bytes));
             default -> {
             }
         }
     }
 
+    /** Applies transparency that is stored without compression, which the reader leaves out. */
+    static void applyRawAlpha(byte[] bytes, BufferedImage argb) throws IOException {
+        ChatWebp webp = new ChatWebp(bytes);
+        if (!webp.type(FIRST_CHUNK).equals("VP8X")) {
+            return;
+        }
+        long end = webp.end();
+        long next;
+        for (long at = EXTENDED_HEADER; at < end; at = next) {
+            next = webp.next(at, end);
+            int body = (int) at + 8;
+            if (webp.type((int) at).equals("ALPH") && (bytes[body] & 3) == 0) {
+                webp.applyRawAlpha(body, argb);
+            }
+        }
+    }
+
+    private void applyRawAlpha(int body, BufferedImage argb) {
+        int filter = bytes[body] >> 2 & 3;
+        int width = argb.getWidth();
+        int[] above = new int[width];
+        for (int y = 0, at = body + 1; y < argb.getHeight(); y++) {
+            int[] colors = argb.getRGB(0, y, width, 1, null, 0, width);
+            int corner = 0;
+            for (int x = 0; x < width; x++, at++) {
+                int up = above[x];
+                int left = x > 0 ? above[x - 1] : up;
+                int predicted = switch (filter) {
+                    case 0 -> 0;
+                    case 1 -> left;
+                    case 2 -> y > 0 ? up : left;
+                    default -> x == 0 || y == 0 ? left : Math.clamp(left + up - corner, 0, 255);
+                };
+                corner = up;
+                above[x] = predicted + bytes[at] & 0xFF;
+                colors[x] = above[x] << 24 | colors[x] & 0xFFFFFF;
+            }
+            argb.setRGB(0, y, width, 1, colors, 0, width);
+        }
+    }
+
+    private Frame frame(int body) throws IOException {
+        int flags = bytes[body + 15];
+        ChatImage.Part part = new ChatImage.Part(2 * uint24(body), 2 * uint24(body + 3), uint24(body + 6) + 1, uint24(body + 9) + 1,
+                (flags & OPAQUE) == 0,
+                (flags & CLEARED) == 0 ? ChatImage.Disposal.KEEP : ChatImage.Disposal.CLEAR,
+                ChatImage.Part.shownMillis(uint24(body + 12)));
+        if (part.x() + part.width() > uint24(24) + 1 || part.y() + part.height() > uint24(27) + 1) {
+            throw new IOException("WebP frame lies outside the canvas");
+        }
+        return new Frame(part, body + FRAME_HEADER, body + data.getInt(body - 4));
+    }
+
     // The reader reports the container's size but allocates what the chunks inside declare, so they have to agree.
-    private void checkChunks(long at, long end, int width, int height, boolean animated) throws IOException {
+    private void checkChunks(int width, int height) throws IOException {
         Set<String> seen = new HashSet<>();
-        while (at < end) {
+        long end = end();
+        long next;
+        for (long at = EXTENDED_HEADER; at < end; at = next) {
+            next = next(at, end);
             String type = type((int) at);
             int body = (int) at + 8;
-            long length = Integer.toUnsignedLong(data.getInt(body - 4));
-            boolean valid = body + length <= end;
-            if (valid) {
-                switch (type) {
-                    case "ANMF" -> {
-                        // Only the first frame is decoded.
-                        if (animated && seen.add(type)) {
-                            checkChunks(body + 16, body + length, uint24(body + 6) + 1, uint24(body + 9) + 1, false);
-                        }
-                    }
-                    case "VP8 " -> valid = seen.add("image")
-                            && width == (data.getShort(body + 6) & DIMENSION)
-                            && height == (data.getShort(body + 8) & DIMENSION);
-                    case "VP8L" -> {
-                        valid = seen.add("image") && width == losslessWidth(body) && height == losslessHeight(body);
-                        if (valid) {
-                            checkLossless(body);
-                        }
-                    }
-                    case "ALPH" -> {
-                        valid = seen.add(type);
-                        boolean compressed = (bytes[body] & 3) == 1;
-                        if (valid && compressed) {
-                            new Lossless(body + 1).check(width, height);
-                        }
-                    }
-                    case "ICCP" -> valid = Integer.toUnsignedLong(Integer.reverseBytes(data.getInt(body))) <= length;
-                    default -> {
-                    }
-                }
-            }
+            int length = data.getInt(body - 4);
+            boolean valid = switch (type) {
+                case "VP8 " -> seen.add("image")
+                        && width == (data.getShort(body + 6) & DIMENSION)
+                        && height == (data.getShort(body + 8) & DIMENSION);
+                case "VP8L" -> seen.add("image") && width == losslessWidth(body) && height == losslessHeight(body);
+                case "ALPH" -> seen.add(type) && ((bytes[body] & 3) != 0 || length > (long) width * height);
+                case "ICCP" -> Integer.toUnsignedLong(Integer.reverseBytes(data.getInt(body))) <= length;
+                default -> true;
+            };
             if (!valid) {
-                throw new IOException("Malformed WebP " + type + " chunk");
+                throw malformed(type);
             }
-            at = body + length + (length & 1);
+            if (type.equals("VP8L")) {
+                checkLossless(body);
+            } else if (type.equals("ALPH") && (bytes[body] & 3) == 1) {
+                new Lossless(body + 1).check(width, height);
+            }
         }
+    }
+
+    private long end() {
+        return Math.min(bytes.length, 8 + Integer.toUnsignedLong(data.getInt(4)));
+    }
+
+    /** Where the chunk after this one starts, once this one is known to fit. */
+    private long next(long at, long end) throws IOException {
+        long length = Integer.toUnsignedLong(data.getInt((int) at + 4));
+        if (at + 8 + length > end) {
+            throw malformed(type((int) at));
+        }
+        return at + 8 + length + (length & 1);
+    }
+
+    private static IOException malformed(String type) {
+        return new IOException("Malformed WebP " + type + " chunk");
     }
 
     private void checkLossless(int body) throws IOException {
@@ -287,6 +387,10 @@ final class ChatWebp {
             }
             return value;
         }
+    }
+
+    /** How a frame is drawn, and where the chunks of its image are in the file. */
+    record Frame(ChatImage.Part part, int start, int end) {
     }
 
     /** A canonical Huffman code: how many symbols have each length, and the symbols in the order of their codes. */

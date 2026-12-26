@@ -12,6 +12,7 @@ class ChatUrlsTest {
     private static final String HASH = "0123456789abcdef0123456789abcdef";
     private static final String AVATAR = "https://cdn.discordapp.com/avatars/80351110224678912/" + HASH;
     private static final String EMOTE = "https://cdn.discordapp.com/emojis/41771983429993937";
+    private static final String PROXIED = "https://images-ext-1.discordapp.net/external/AbC-123_x/https/example.com/cat.webp?animated=true";
 
     @ParameterizedTest
     @ValueSource(strings = {
@@ -24,6 +25,11 @@ class ChatUrlsTest {
         "https://media.giphy.com/media/l0HlBO7eyXzSZkJri/giphy.gif",
         "https://media1.giphy.com/media/v1.Y2lkPTc5/l0HlBO7eyXzSZkJri/giphy.gif?cid=790b7611&rid=giphy.gif&ct=g",
         "https://i.giphy.com/l0HlBO7eyXzSZkJri.gif",
+        "https://static.klipy.com/ii/" + HASH + "/a8/02/rlqd4IQIW7XT3N4WvhT.webp",
+        PROXIED,
+        "https://images-ext-2.discordapp.net/external/AbC-123_x/https/example.com/cat.gif",
+        "https://images-ext-1.discordapp.net/external/AbC-123_x/%3Fv%3D2/https/example.com/cat.png?width=400&height=300",
+        "https://Images-Ext-1.DiscordApp.net/external/AbC-123_x/https/example.com/cat.gif",
         "https://CDN.DiscordApp.com/attachments/123/456/image.png",
         "HTTPS://media.tenor.com/AbC/cat.gif",
         "https://Media1.Tenor.COM/m/AbC/cat.gif"
@@ -79,6 +85,17 @@ class ChatUrlsTest {
         "https://media1.eviltenor.com/a.gif",
         "https://media1.tenor.com.evil.example/a.gif",
         "https://media1.giphy.com.evil.example/a.gif",
+        "https://klipy.com/a.webp",
+        "https://evilklipy.com/a.webp",
+        "https://static.evilklipy.com/a.webp",
+        "https://klipy.com.evil.net/a.webp",
+        "https://static.klipy.com.evil.net/a.webp",
+        "https://static.klipy.co/a.webp",
+        "https://images-ext-1.discordapp.net.evil.net/external/a/https/b.com/a.webp",
+        "https://evilimages-ext-1.discordapp.net/external/a/https/b.com/a.webp",
+        "https://sub.images-ext-1.discordapp.net/external/a/https/b.com/a.webp",
+        "https://images-ext-3.discordapp.net/external/a/https/b.com/a.webp",
+        "https://images-ext-1.discordapp.com/external/a/https/b.com/a.webp",
         "https://media1.tenor.com./a.gif",
         "https://media1.tenor.co/a.gif",
         "https://media1.tenor.net/a.gif",
@@ -125,7 +142,9 @@ class ChatUrlsTest {
         "https://user@media1.tenor.com/a.gif",
         "https://evil.example:pass@media1.giphy.com/a.gif",
         "https://media1.tenor.com@evil.example/a.gif",
-        "https://evil.example@.tenor.com/a.gif"
+        "https://evil.example@.tenor.com/a.gif",
+        "https://user@static.klipy.com/a.webp",
+        "https://user@images-ext-1.discordapp.net/external/a/https/b.com/a.webp"
     })
     void rejectsUserInfo(String url) {
         assertRejected(url);
@@ -139,7 +158,9 @@ class ChatUrlsTest {
         "https://cdn.discordapp.com:/attachments/1/2/a.png",
         "https://cdn.discordapp.com:99999/attachments/1/2/a.png",
         "https://media1.tenor.com:443/a.gif",
-        "https://media1.giphy.com:8443/a.gif"
+        "https://media1.giphy.com:8443/a.gif",
+        "https://static.klipy.com:443/a.webp",
+        "https://images-ext-1.discordapp.net:443/external/a/https/b.com/a.webp"
     })
     void rejectsExplicitPorts(String url) {
         assertRejected(url);
@@ -155,9 +176,25 @@ class ChatUrlsTest {
         "https://cdn.discordapp.com/attachments/..%2fa.png",
         "https://cdn.discordapp.com/emojis/../41771983429993937.png",
         "https://cdn.discordapp.com/avatars/80351110224678912/../" + HASH + ".png",
-        "https://media1.tenor.com/m/%2e%2e/a.gif"
+        "https://media1.tenor.com/m/%2e%2e/a.gif",
+        "https://images-ext-1.discordapp.net/external/../a.webp",
+        "https://images-ext-1.discordapp.net/external/%2e%2e/a.webp"
     })
     void rejectsPathTraversal(String url) {
+        assertRejected(url);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "https://images-ext-1.discordapp.net/a.webp",
+        "https://images-ext-1.discordapp.net/external.webp",
+        "https://images-ext-1.discordapp.net/externals/a.webp",
+        "https://images-ext-1.discordapp.net/%65xternal/a.webp",
+        "https://images-ext-1.discordapp.net//external/a.webp",
+        "https://images-ext-2.discordapp.net/attachments/1/2/a.webp",
+        "https://images-ext-2.discordapp.net/a.webp?/external/"
+    })
+    void rejectsOtherPathsOnDiscordsProxy(String url) {
         assertRejected(url);
     }
 
@@ -174,7 +211,9 @@ class ChatUrlsTest {
         "https://cdn.discordapp.com/stickers/749054660769218631.gif",
         "https://media.discordapp.net/stickers/749054660769218631.png?size=160",
         "https://media.discordapp.net/stickers/749054660769218631.gif?size=160",
-        "https://cdn.discordapp.com/attachments/123/456/photo.webp"
+        "https://cdn.discordapp.com/attachments/123/456/photo.webp",
+        "https://static.klipy.com/ii/" + HASH + "/a8/02/rlqd4IQIW7XT3N4WvhT.webp",
+        PROXIED
     })
     void recognisesImagesByTheirPath(String url) {
         assertTrue(ChatUrls.image(url));
@@ -192,6 +231,8 @@ class ChatUrlsTest {
         "https://www.tenor.com/view/cat-dance-gif-123456",
         "https://www.giphy.com/gifs/cat-l0HlBO7eyXzSZkJri",
         "https://cdn.discordapp.com/stickers/749054660769218631.json",
+        "https://static.klipy.com/ii/" + HASH + "/a8/02/Jcn9VjRQ7Ez1RI8mkmq.mp4",
+        "https://images-ext-1.discordapp.net/external/AbC-123_x/https/example.com/cat.mp4?animated=true",
         "https://eviltenor.com/cat.gif",
         "https://evil.example/stickers/749054660769218631.png",
         "https://evil.example/cat.gif"

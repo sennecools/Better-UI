@@ -40,6 +40,10 @@ class ChatImageTest {
     private static final int TO_BACKGROUND = 2;
     private static final int TO_PREVIOUS = 3;
 
+    private static final int BLENDED = 0;
+    private static final int CLEARED = 1;
+    private static final int REPLACED = 2;
+
     // Written by ImageMagick with libwebp.
     private static final byte[] WEBP_LOSSY = base64("UklGRj4AAABXRUJQVlA4IDIAAADQAQCdASoQAAwAAMASJaACdLoB+AADsAD+8ql//mXny0L5aF/zLz/7Gb9Gb9Gb+soAAA==");
     private static final byte[] WEBP_LOSSLESS = base64("UklGRiAAAABXRUJQVlA4TBQAAAAvB0ABEAcQ/Y8CBgCC8L9tIqL/IQ==");
@@ -47,6 +51,9 @@ class ChatImageTest {
     private static final byte[] WEBP_ANIMATED = base64("UklGRoQAAABXRUJQVlA4WAoAAAACAAAABQAAAwAAQU5JTQYAAAD/////AABBTk1GKAAAAAAAAAAAAAUAAAMAAGQAAAJWUDhMDwAAAC8FwAAABxDR//4HIqL/AQBBTk1GKAAAAAAAAAAAAAUAAAMAAGQAAABWUDhMDwAAAC8FwAAABxD9j/4HIqL/AQA=");
     private static final byte[] WEBP_TRANSFORMED = base64("UklGRi4AAABXRUJQVlA4TCEAAAAvD8ADALkyRPQ/doUoRPQ/QKRtU3b/qgdP5yBiArAO9R8A");
     private static final byte[] WEBP_CODE_GROUPS = base64("UklGRk4BAABXRUJQVlA4TEEBAAAvP8AHAB8QAoIi/0cTCKSwzZ7/YDxhCASS9tceIiJCR6QAhpXZ4k7xn1XjThHR/0CdgIb2X+Up90+xD8W/K9aI6H/oZHGDblgHgrGfI3hZXUsI+IQAe8p9+8B4lEjcyr1ZRBIXfDfF1ijqz9pd5ZKllMxfm6LT6itAi/b3gaaD1lCK/2vhCn6bksWxkUh6w0JrOezHdTXxmF4Geq8lV3/D7ElkqX3jlPKWkolNo7DCRvRPNVWJZjqeazBteFSu35mPeAon6UVPPH9Uj5gDO759A9fHjdJx3uw/ZQ7IEcKZ/5ffuacVJ7G2ck+oSIRrv34qEUQmH4TpNxVKeu9/Tz+1t9/2uapvRTtWyYb8TNQdnjDR+prwWKcP3WkaMyIcgiMICEAjL1WOLvJRV+e7dsR2S7Mlt6Vr4zav0fYVt8GcmgoA");
+
+    // Written by Pillow with libwebp: offsets, both ways of blending, both disposals and the delays 50, 10, 120 and 30.
+    private static final byte[] WEBP_ENCODED = base64("UklGRgQBAABXRUJQVlA4WAoAAAASAAAABwAABQAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAAcAAAUAADIAAAJWUDhMDwAAAC8HQAEABxD9j/4HIqL/AQBBTk1GKAAAAAEAAAEAAAIAAAEAAAoAAABWUDhMDwAAAC8CQAAAB9D/iP4HIqL/AQBBTk1GOAAAAAAAAAAAAAcAAAUAAHgAAAJWUDhMIAAAAC8HQAEQFzD/ISAo8n+0+Q/4gCDbpohDvOslIvrfA0h3QU5NRjgAAAABAAABAAADAAACAAAeAAACVlA4TB8AAAAvA4AAEBcQ8y8gKPJ/tPkP+EBB2gZM9/xbmOyI/sc4AA==");
 
     // Written by ImageMagick, with the disposals 0, 1, 2, 3 and 1 and the delays 5, 1, 12, 3 and 10.
     private static final byte[] GIF_ANIMATED = base64("R0lGODlhCAAGAPAAAP8AAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQABQAAACwAAAAACAAGAAACBoSPqct9BQAh+QQEAQAAACwBAAEAAgACAIAA/wAAAAACAoRRACH5BAgMAAAALAMAAgACAAIAgAAA/wAAAAIChFEAIfkEDAMAAAAsBQAFAAMAAQCAAP8AAAAAAgKECwAh+QQECgAAACwAAAAAAQABAIAAAP8AAAACAkQBADs=");
@@ -108,12 +115,129 @@ class ChatImageTest {
     }
 
     @Test
-    void animatedWebpShowsItsFirstFrame() throws IOException {
-        ChatImage.Animation image = ChatImage.decode(WEBP_ANIMATED);
+    void encodedWebpPlaysEveryFrame() throws IOException {
+        ChatImage.Animation image = ChatImage.decode(WEBP_ENCODED);
 
-        assertSize(6, 4, image);
-        assertEquals(1, image.frames().size());
-        assertEquals(BLUE, image.frames().getFirst().getRGB(3, 2));
+        assertSize(8, 6, image);
+        assertEquals(4, image.frames().size());
+        assertFrame(image, 0, "RRRRRRRR", "RRRRRRRR", "RRRRRRRR", "RRRRRRRR", "RRRRRRRR", "RRRRRRRR");
+        assertFrame(image, 1, "RRRRRRRR", "RRRRRRRR", "RRGGGRRR", "RRGGGRRR", "RRRRRRRR", "RRRRRRRR");
+        assertFrame(image, 2, "........", "........", "..BB....", "..BB....", "........", "......GG");
+        assertFrame(image, 3, "........", "........", "..BB....", "........", "....RR..", "......GG");
+        // The second frame declares 10 ms, which is slowed down.
+        int[] starts = {0, 50, 150, 270, 300};
+        for (int i = 1; i < starts.length; i++) {
+            assertEquals(i - 1, image.frameAt(starts[i] - 1));
+            assertEquals(i % 4, image.frameAt(starts[i]));
+        }
+    }
+
+    @Test
+    void webpDrawsFramesAtTheirOffsets() throws IOException {
+        ChatImage.Animation image = ChatImage.decode(new Webp(6, 5)
+                .frame(0, 0, 6, 5, BLENDED, 50, RED)
+                .frame(2, 4, 3, 1, BLENDED, 50, GREEN)
+                .frame(4, 2, 2, 3, BLENDED, 50, BLUE)
+                .bytes());
+
+        assertSize(6, 5, image);
+        assertEquals(3, image.frames().size());
+        assertFrame(image, 0, "RRRRRR", "RRRRRR", "RRRRRR", "RRRRRR", "RRRRRR");
+        assertFrame(image, 1, "RRRRRR", "RRRRRR", "RRRRRR", "RRRRRR", "RRGGGR");
+        assertFrame(image, 2, "RRRRRR", "RRRRRR", "RRRRBB", "RRRRBB", "RRGGBB");
+    }
+
+    @Test
+    void webpFramesBlendOrReplace() throws IOException {
+        ChatImage.Animation image = ChatImage.decode(new Webp(4, 1)
+                .frame(0, 0, 4, 1, BLENDED, 50, RED)
+                .frame(0, 0, 2, 1, BLENDED, 50, CLEAR)
+                .frame(0, 0, 2, 1, BLENDED, 50, 0x800000FF)
+                .frame(0, 0, 2, 1, REPLACED, 50, 0x800000FF)
+                .frame(2, 0, 2, 1, REPLACED, 50, CLEAR)
+                .bytes());
+
+        assertRow(image, 1, 0, RED, RED, RED, RED);
+        assertColor(0xFF7F0080, image.frames().get(2).getRGB(0, 0));
+        assertRow(image, 3, 0, 0x800000FF, 0x800000FF, RED, RED);
+        assertRow(image, 4, 0, 0x800000FF, 0x800000FF, CLEAR, CLEAR);
+    }
+
+    @Test
+    void webpClearsOneFrameOnly() throws IOException {
+        ChatImage.Animation image = ChatImage.decode(new Webp(6, 1)
+                .frame(0, 0, 6, 1, BLENDED, 50, RED)
+                .frame(2, 0, 2, 1, BLENDED | CLEARED, 50, GREEN)
+                .frame(4, 0, 1, 1, REPLACED | CLEARED, 50, BLUE)
+                .frame(0, 0, 1, 1, BLENDED, 50, GREEN)
+                .bytes());
+
+        assertFrame(image, 1, "RRGGRR");
+        assertFrame(image, 2, "RR..BR");
+        assertFrame(image, 3, "GR...R");
+    }
+
+    @Test
+    void webpStartsTransparentWhateverItsBackground() throws IOException {
+        ChatImage.Animation image = ChatImage.decode(new Webp(4, 1).frame(2, 0, 1, 1, BLENDED, 50, RED).bytes());
+
+        assertRow(image, 0, 0, CLEAR, CLEAR, RED, CLEAR);
+    }
+
+    @Test
+    void webpMixesLossyFramesWithAndWithoutAlpha() throws IOException {
+        ChatImage.Animation image = ChatImage.decode(new Webp(20, 16)
+                .image(0, 0, 16, 12, REPLACED, 50, chunk(WEBP_LOSSY, "VP8 "))
+                .image(4, 0, 16, 16, BLENDED, 50, join(chunk(WEBP_LOSSY_ALPHA, "ALPH"), chunk(WEBP_LOSSY_ALPHA, "VP8 ")))
+                .frame(0, 0, 2, 2, BLENDED, 50, RED)
+                .bytes());
+
+        assertEquals(CLEAR, image.frames().getFirst().getRGB(18, 14));
+        BufferedImage last = image.frames().get(2);
+        assertEquals(RED, last.getRGB(1, 1));
+        assertColor(0xFF3366CC, last.getRGB(2, 8));
+        assertColor(0xFF19B266, last.getRGB(10, 6));
+        assertColor(0x8000FF00, last.getRGB(18, 14));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2, 3})
+    void webpAppliesUncompressedAlpha(int filter) throws IOException {
+        int[][] alpha = new int[16][16];
+        byte[] stored = new byte[1 + 256];
+        stored[0] = (byte) (filter << 2);
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 16; x++) {
+                alpha[y][x] = noise(x, y) & 0xFF;
+                int left = x > 0 ? alpha[y][x - 1] : y > 0 ? alpha[y - 1][x] : 0;
+                int above = y > 0 ? alpha[y - 1][x] : left;
+                int gradient = x > 0 && y > 0 ? Math.clamp(left + above - alpha[y - 1][x - 1], 0, 255) : left;
+                stored[1 + y * 16 + x] = (byte) (alpha[y][x] - new int[]{0, left, above, gradient}[filter]);
+            }
+        }
+        byte[] image = join(chunk("ALPH", stored), chunk(WEBP_LOSSY_ALPHA, "VP8 "));
+
+        BufferedImage frame = ChatImage.decode(new Webp(16, 16).image(0, 0, 16, 16, REPLACED, 50, image).bytes()).frames().getFirst();
+
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 16; x++) {
+                assertEquals(alpha[y][x], frame.getRGB(x, y) >>> 24, x + "," + y);
+            }
+        }
+        byte[] cutOff = join(chunk("ALPH", Arrays.copyOf(stored, 256)), chunk(WEBP_LOSSY_ALPHA, "VP8 "));
+        assertRejected("Malformed WebP ALPH chunk", new Webp(16, 16).image(0, 0, 16, 16, REPLACED, 50, cutOff).bytes());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0, 100", "10, 100", "11, 11", "16, 16", "33, 33", "16777215, 16777215"})
+    void veryShortWebpDelaysAreSlowedDown(int declared, int millis) throws IOException {
+        ChatImage.Animation image = ChatImage.decode(new Webp(1, 1)
+                .frame(0, 0, 1, 1, BLENDED, declared, RED).frame(0, 0, 1, 1, BLENDED, 100, GREEN).bytes());
+
+        assertEquals(0, image.frameAt(millis - 1));
+        assertEquals(1, image.frameAt(millis));
+        assertEquals(1, image.frameAt(millis + 99));
+        assertEquals(0, image.frameAt(millis + 100));
     }
 
     @Test
@@ -179,6 +303,107 @@ class ChatImageTest {
         byte[] lossless = WEBP_ANIMATED.clone();
         ByteBuffer.wrap(lossless).putInt(indexOf(lossless, "VP8L") + 9, 0xFFFFFF0F);
         assertRejected("Malformed WebP VP8L chunk", lossless);
+    }
+
+    @Test
+    void webpChecksEveryFrame() {
+        byte[] pixel = solid(1, 1, RED);
+        assertLaterFrameRejected("Malformed WebP VP8L chunk", solid(4096, 4096, RED));
+        assertLaterFrameRejected("Malformed WebP VP8  chunk", chunk(WEBP_LOSSY, "VP8 "));
+        assertLaterFrameRejected("Malformed WebP VP8L chunk", join(pixel, pixel));
+        assertLaterFrameRejected("Malformed WebP ALPH chunk", join(chunk("ALPH", new byte[2]), chunk("ALPH", new byte[2]), pixel));
+        assertLaterFrameRejected("WebP repeats a transform", chunk(losslessHeader("1 01 1 01"), "VP8L"));
+        assertLaterFrameRejected("WebP has 2601 code groups", chunk(codeGroupsHeader("00010100", "01010000"), "VP8L"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0, 0, 5, 1", "0, 0, 1, 4", "2, 0, 3, 1", "0, 2, 1, 2", "4, 0, 1, 1", "33554430, 33554430, 1, 1", "0, 0, 16777216, 16777216"})
+    void webpFramesMustLieInsideTheCanvas(int x, int y, int width, int height) {
+        assertRejected("WebP frame lies outside the canvas", new Webp(4, 3)
+                .frame(0, 0, 4, 3, BLENDED, 50, RED)
+                .image(x, y, width, height, BLENDED, 50, solid(1, 1, GREEN))
+                .bytes());
+    }
+
+    @Test
+    void cutOffAnimatedWebpIsRejected() {
+        byte[] image = new Webp(4, 4).frame(0, 0, 4, 4, BLENDED, 50, RED).frame(0, 0, 2, 2, BLENDED, 50, GREEN).bytes();
+        int second = new String(image, StandardCharsets.ISO_8859_1).lastIndexOf("ANMF");
+        for (int length = second + 1; length < image.length; length++) {
+            byte[] cutOff = Arrays.copyOf(image, length);
+            assertThrows(IOException.class, () -> ChatImage.decode(cutOff), "Cut off at " + length);
+        }
+        assertRejected("Malformed WebP ANMF chunk", Arrays.copyOf(image, second + 30));
+        assertRejected("WebP has no frames", Arrays.copyOf(image, indexOf(image, "ANMF")));
+    }
+
+    @Test
+    void webpWithTooManyFramesShowsItsFirst() throws IOException {
+        Webp webp = new Webp(4, 1).frame(2, 0, 1, 1, BLENDED | CLEARED, 50, RED);
+        for (int i = 1; i < ChatImage.MAX_FRAMES; i++) {
+            webp.frame(0, 0, 1, 1, BLENDED, 50, GREEN);
+        }
+        assertEquals(ChatImage.MAX_FRAMES, ChatImage.decode(webp.bytes()).frames().size());
+
+        ChatImage.Animation image = ChatImage.decode(webp.frame(0, 0, 1, 1, BLENDED, 50, BLUE).bytes());
+
+        assertEquals(1, image.frames().size());
+        assertRow(image, 0, 0, CLEAR, CLEAR, RED, CLEAR);
+    }
+
+    @Test
+    void webpWithTooManyPixelsShowsItsFirstFrame() throws IOException {
+        Webp webp = new Webp(4096, 1024).frame(4094, 1022, 2, 2, BLENDED, 50, RED);
+        for (int i = 0; i < 8; i++) {
+            webp.frame(0, 0, 4096, 1024, BLENDED, 50, GREEN);
+        }
+
+        ChatImage.Animation image = ChatImage.decode(webp.bytes());
+
+        assertEquals(1, image.frames().size());
+        assertSize(4096, 1024, image);
+        assertEquals(RED, image.frames().getFirst().getRGB(4095, 1023));
+        assertEquals(CLEAR, image.frames().getFirst().getRGB(0, 0));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1024, 2", "1025, 1"})
+    void animatedWebpWithAHugeCanvasShowsItsFirstFrame(int height, int frames) throws IOException {
+        ChatImage.Animation image = ChatImage.decode(new Webp(4096, height)
+                .frame(0, 0, 4096, height, BLENDED, 50, RED).frame(0, 0, 1, 1, BLENDED, 50, GREEN).bytes());
+
+        assertEquals(frames, image.frames().size());
+        assertEquals(RED, image.frames().getFirst().getRGB(0, 0));
+    }
+
+    @Test
+    void webpOverALimitStillNeedsAGoodFirstFrame() {
+        Webp webp = new Webp(4096, 4096).image(0, 0, 1, 1, BLENDED, 50, solid(4096, 4096, RED));
+        for (int i = 0; i < 2; i++) {
+            webp.frame(0, 0, 4096, 4096, BLENDED, 50, GREEN);
+        }
+
+        assertRejected("Malformed WebP VP8L chunk", webp.bytes());
+    }
+
+    @Test
+    void largeAnimatedWebpCanvasIsRejected() {
+        assertRejected("Image is 4097x1", new Webp(4097, 1).frame(0, 0, 1, 1, BLENDED, 50, RED).bytes());
+        assertRejected("Image is 16777216x16777216", new Webp(1 << 24, 1 << 24).frame(0, 0, 1, 1, BLENDED, 50, RED).bytes());
+    }
+
+    @Test
+    @Timeout(value = 20, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void manyCodeGroupsInEveryFrameDecodeInTime() throws IOException {
+        String codeGroup = "1 0 0 0  ".repeat(5);
+        byte[] image = chunk(losslessHeader("0 0 1 000  0  1 0 1 11100100  1 0 1 01010000  1 0 0 0  1 0 0 0  1 0 0 0"
+                + codeGroup.repeat(ChatWebp.MAX_CODE_GROUPS)), "VP8L");
+        Webp webp = new Webp(1, 1);
+        for (int i = 0; i < ChatImage.MAX_FRAMES; i++) {
+            webp.image(0, 0, 1, 1, BLENDED, 50, image);
+        }
+
+        assertEquals(ChatImage.MAX_FRAMES, ChatImage.decode(webp.bytes()).frames().size());
     }
 
     @Test
@@ -444,7 +669,7 @@ class ChatImageTest {
             source.setRGB(i % 9, i / 9, i * 0x030507);
         }
         List<byte[]> images = List.of(encode(source, "png"), encode(source, "jpeg"), encode(source, "gif"),
-                WEBP_LOSSY, WEBP_LOSSLESS, WEBP_LOSSY_ALPHA, WEBP_ANIMATED, WEBP_TRANSFORMED, WEBP_CODE_GROUPS);
+                WEBP_LOSSY, WEBP_LOSSLESS, WEBP_LOSSY_ALPHA, WEBP_ANIMATED, WEBP_ENCODED, WEBP_TRANSFORMED, WEBP_CODE_GROUPS);
         for (byte[] image : images) {
             for (int i = 0; i < image.length; i++) {
                 decodeDamaged(Arrays.copyOf(image, i));
@@ -462,6 +687,10 @@ class ChatImageTest {
         } catch (IOException expected) {
             // Rejected as it should be.
         }
+    }
+
+    private static void assertLaterFrameRejected(String reason, byte[] image) {
+        assertRejected(reason, new Webp(2, 2).frame(0, 0, 2, 2, BLENDED, 50, RED).image(0, 0, 1, 1, BLENDED, 50, image).bytes());
     }
 
     private static ChatImage.Animation timed(int... hundredths) throws IOException {
@@ -579,10 +808,78 @@ class ChatImageTest {
                 .put((byte) 0x2F).putInt(0).put(stream.toByteArray()).array();
     }
 
+    /** A lossless image chunk of one color, whose pixels take no bits. */
+    private static byte[] solid(int width, int height, int argb) {
+        StringBuilder codes = new StringBuilder("0 0 0");
+        for (int shift : new int[]{8, 16, 0, 24}) {
+            codes.append("1 0 1");
+            IntStream.range(shift, shift + 8).forEach(bit -> codes.append(argb >>> bit & 1));
+        }
+        byte[] image = chunk(losslessHeader(codes + "1 0 0 0"), "VP8L");
+        ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN).putInt(9, width - 1 | height - 1 << 14);
+        return image;
+    }
+
+    /** The chunk of this type in a file, with its header and padding. */
+    private static byte[] chunk(byte[] webp, String type) {
+        int at = indexOf(webp, type);
+        int length = ByteBuffer.wrap(webp).order(ByteOrder.LITTLE_ENDIAN).getInt(at + 4);
+        return chunk(type, Arrays.copyOfRange(webp, at + 8, at + 8 + length));
+    }
+
+    private static byte[] chunk(String type, byte[] body) {
+        return ByteBuffer.allocate(8 + body.length + body.length % 2).order(ByteOrder.LITTLE_ENDIAN)
+                .put(type.getBytes(StandardCharsets.ISO_8859_1)).putInt(body.length).put(body).array();
+    }
+
+    private static byte[] join(byte[]... parts) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        for (byte[] part : parts) {
+            out.writeBytes(part);
+        }
+        return out.toByteArray();
+    }
+
     private static byte[] withChunk(byte[] webp, byte[] chunk) {
         byte[] joined = Arrays.copyOf(webp, webp.length + chunk.length);
         System.arraycopy(chunk, 0, joined, webp.length, chunk.length);
         return ByteBuffer.wrap(joined).putInt(4, Integer.reverseBytes(joined.length - 8)).array();
+    }
+
+    /** Writes animated WebPs with a white background, also ones that no encoder would write. */
+    private static final class Webp {
+        private final ByteArrayOutputStream chunks = new ByteArrayOutputStream();
+
+        Webp(int width, int height) {
+            ByteBuffer header = ByteBuffer.allocate(10).put((byte) 0x12);
+            putThreeBytes(header.position(4), width - 1, height - 1);
+            chunks.writeBytes(chunk("VP8X", header.array()));
+            chunks.writeBytes(chunk("ANIM", new byte[]{-1, -1, -1, -1, 0, 0}));
+        }
+
+        Webp frame(int x, int y, int width, int height, int flags, int millis, int argb) {
+            return image(x, y, width, height, flags, millis, solid(width, height, argb));
+        }
+
+        Webp image(int x, int y, int width, int height, int flags, int millis, byte[] image) {
+            ByteBuffer frame = ByteBuffer.allocate(16 + image.length);
+            putThreeBytes(frame, x / 2, y / 2, width - 1, height - 1, millis);
+            chunks.writeBytes(chunk("ANMF", frame.put((byte) flags).put(image).array()));
+            return this;
+        }
+
+        byte[] bytes() {
+            byte[] body = chunks.toByteArray();
+            return ByteBuffer.allocate(12 + body.length).order(ByteOrder.LITTLE_ENDIAN)
+                    .put("RIFF".getBytes(StandardCharsets.ISO_8859_1)).putInt(4 + body.length)
+                    .put("WEBP".getBytes(StandardCharsets.ISO_8859_1)).put(body).array();
+        }
+
+        private static void putThreeBytes(ByteBuffer target, int... values) {
+            for (int value : values) {
+                target.put((byte) value).put((byte) (value >> 8)).put((byte) (value >> 16));
+            }
+        }
     }
 
     /** Writes GIFs byte by byte, because ImageIO cannot write the malformed ones. */

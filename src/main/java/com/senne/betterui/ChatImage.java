@@ -25,6 +25,8 @@ final class ChatImage {
     static final int MAX_FRAMES = 512;
     // Over all frames together, which is 128 MiB of ARGB.
     static final int MAX_PIXELS = 32 << 20;
+    // The reader needs several times the memory of the frame it decodes, so a few huge frames cost more than many small ones.
+    static final int MAX_WEBP_CANVAS = 4 << 20;
     // Each scan revisits the whole image, so a few megabytes of empty scans would decode for many minutes.
     static final int MAX_JPEG_SCANS = 256;
 
@@ -49,22 +51,23 @@ final class ChatImage {
 
     private static Animation decode(byte[] bytes, ImageInputStream input) throws IOException {
         if (startsWith(bytes, GIF)) {
-            return animated(builtIn("gif"), bytes, input);
+            return animatedGif(builtIn("gif"), bytes, input);
         }
         if (startsWith(bytes, PNG)) {
-            return still(builtIn("png"), input);
+            return still(read(builtIn("png"), input));
         }
         if (startsWith(bytes, JPEG)) {
             checkJpeg(bytes);
-            return still(builtIn("jpeg"), input);
+            return still(read(builtIn("jpeg"), input));
         }
         // ImageIO only discovers plugins through the thread's class loader, which on a worker is not the mod's.
         ImageReaderSpi webp = new WebPImageReaderSpi();
         if (startsWith(bytes, RIFF) && webp.canDecodeInput(input)) {
-            ChatWebp.check(bytes);
-            try (ImageInputStream bounded = new WebpInput(bytes)) {
-                return still(webp.createReaderInstance(), bounded);
+            if (ChatWebp.animated(bytes)) {
+                return animatedWebp(webp, bytes);
             }
+            ChatWebp.check(bytes);
+            return still(webp(webp, bytes));
         }
         throw new IOException("Unsupported image format");
     }
@@ -77,67 +80,102 @@ final class ChatImage {
         return ImageIO.getImageReadersByFormatName(format).next();
     }
 
-    private static Animation still(ImageReader reader, ImageInputStream input) throws IOException {
+    private static Animation still(BufferedImage image) {
+        return new Animation(List.of(image), new int[]{Part.DEFAULT_MILLIS});
+    }
+
+    private static BufferedImage read(ImageReader reader, ImageInputStream input) throws IOException {
         try {
             reader.setInput(input, true, true);
             checkSize(reader.getWidth(0), reader.getHeight(0));
-            return new Animation(List.of(argb(reader.read(0))), new int[]{GifFrame.DEFAULT_MILLIS});
+            return argb(reader.read(0));
         } finally {
             reader.dispose();
         }
     }
 
-    private static Animation animated(ImageReader reader, byte[] bytes, ImageInputStream input) throws IOException {
+    private static BufferedImage webp(ImageReaderSpi spi, byte[] checked) throws IOException {
+        try (ImageInputStream input = new WebpInput(checked)) {
+            BufferedImage image = read(spi.createReaderInstance(), input);
+            ChatWebp.applyRawAlpha(checked, image);
+            return image;
+        }
+    }
+
+    private static Animation animatedWebp(ImageReaderSpi spi, byte[] bytes) throws IOException {
+        int width = ChatWebp.canvasWidth(bytes);
+        int height = ChatWebp.canvasHeight(bytes);
+        checkSize(width, height);
+        List<ChatWebp.Frame> frames = ChatWebp.frames(bytes, MAX_FRAMES + 1);
+        if (frames.isEmpty()) {
+            throw new IOException("WebP has no frames");
+        }
+        // Frames lie inside the canvas, so this bounds their own pixels too.
+        long canvas = (long) width * height;
+        if (frames.size() > MAX_FRAMES || canvas > MAX_WEBP_CANVAS || canvas * frames.size() > MAX_PIXELS) {
+            frames = frames.subList(0, 1);
+        }
+        List<byte[]> files = new ArrayList<>(frames.size());
+        for (ChatWebp.Frame frame : frames) {
+            byte[] file = ChatWebp.still(bytes, frame);
+            ChatWebp.check(file);
+            files.add(file);
+        }
+        return compose(frames.stream().map(ChatWebp.Frame::part).toList(), i -> webp(spi, files.get(i)), width, height);
+    }
+
+    private static Animation animatedGif(ImageReader reader, byte[] bytes, ImageInputStream input) throws IOException {
         try {
             reader.setInput(input);
             int count = reader.getNumImages(true);
             if (count < 1 || count > MAX_FRAMES) {
                 throw new IOException("GIF has " + count + " frames, allowed are 1 to " + MAX_FRAMES);
             }
-            List<GifFrame> parts = new ArrayList<>(count);
+            List<Part> parts = new ArrayList<>(count);
             long partPixels = 0;
             for (int i = 0; i < count; i++) {
-                GifFrame part = GifFrame.read(reader, i);
+                Part part = Part.ofGif(reader, i);
                 checkSize(part.width, part.height);
                 partPixels += (long) part.width * part.height;
                 parts.add(part);
             }
             // Some encoders write a logical screen that is empty or smaller than the first frame.
             ByteBuffer header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-            GifFrame first = parts.getFirst();
+            Part first = parts.getFirst();
             int width = Math.max(Short.toUnsignedInt(header.getShort(6)), first.x + first.width);
             int height = Math.max(Short.toUnsignedInt(header.getShort(8)), first.y + first.height);
             checkSize(width, height);
             checkPixels((long) width * height * count);
             // Frames may overlap or lie off screen, so a small canvas does not bound the work.
             checkPixels(partPixels);
-            return new Animation(compose(reader, parts, width, height), parts.stream().mapToInt(GifFrame::millis).toArray());
+            return compose(parts, reader::read, width, height);
         } finally {
             reader.dispose();
         }
     }
 
-    private static List<BufferedImage> compose(ImageReader reader, List<GifFrame> parts, int width, int height) throws IOException {
+    private static Animation compose(List<Part> parts, PartImages images, int width, int height) throws IOException {
         List<BufferedImage> frames = new ArrayList<>(parts.size());
         BufferedImage canvas = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         for (int i = 0; i < parts.size(); i++) {
-            GifFrame part = parts.get(i);
+            Part part = parts.get(i);
             BufferedImage shown = copy(canvas);
             Graphics2D g = shown.createGraphics();
-            g.drawImage(reader.read(i), part.x, part.y, null);
+            g.setComposite(part.blended ? AlphaComposite.SrcOver : AlphaComposite.Src);
+            g.drawImage(images.read(i), part.x, part.y, null);
             g.dispose();
             frames.add(shown);
             canvas = switch (part.disposal) {
-                case "restoreToPrevious" -> canvas;
-                case "restoreToBackgroundColor" -> without(shown, part);
-                default -> shown;
+                case KEEP -> shown;
+                case CLEAR -> without(shown, part);
+                case RESTORE -> canvas;
             };
         }
-        return frames;
+        return new Animation(frames, parts.stream().mapToInt(Part::millis).toArray());
     }
 
-    // Browsers clear to transparent instead of the background color that the format describes.
-    private static BufferedImage without(BufferedImage shown, GifFrame part) {
+    // Browsers clear to transparent instead of the background color that the formats describe.
+    private static BufferedImage without(BufferedImage shown, Part part) {
         BufferedImage cleared = copy(shown);
         Graphics2D g = cleared.createGraphics();
         g.setComposite(AlphaComposite.Clear);
@@ -206,27 +244,47 @@ final class ChatImage {
         }
     }
 
-    private record GifFrame(int x, int y, int width, int height, String disposal, int millis) {
-        static final int DEFAULT_MILLIS = 100;
+    private interface PartImages {
+        BufferedImage read(int index) throws IOException;
+    }
 
-        static GifFrame read(ImageReader reader, int index) throws IOException {
+    /** What happens to the pixels of a frame before the next one is drawn. */
+    enum Disposal {
+        KEEP, CLEAR, RESTORE
+    }
+
+    /** How one frame of an animation is drawn on the canvas; without blending it also replaces what it leaves transparent. */
+    record Part(int x, int y, int width, int height, boolean blended, Disposal disposal, int millis) {
+        private static final int DEFAULT_MILLIS = 100;
+        private static final int TOO_SHORT_MILLIS = 10;
+
+        private static Part ofGif(ImageReader reader, int index) throws IOException {
             IIOMetadataNode root = (IIOMetadataNode) reader.getImageMetadata(index).getAsTree("javax_imageio_gif_image_1.0");
             IIOMetadataNode bounds = (IIOMetadataNode) root.getElementsByTagName("ImageDescriptor").item(0);
             IIOMetadataNode control = (IIOMetadataNode) root.getElementsByTagName("GraphicControlExtension").item(0);
-            return new GifFrame(
+            return new Part(
                     number(bounds, "imageLeftPosition"), number(bounds, "imageTopPosition"),
                     number(bounds, "imageWidth"), number(bounds, "imageHeight"),
-                    control == null ? "none" : control.getAttribute("disposalMethod"),
-                    control == null ? DEFAULT_MILLIS : millis(number(control, "delayTime")));
+                    true,
+                    control == null ? Disposal.KEEP : disposal(control.getAttribute("disposalMethod")),
+                    control == null ? DEFAULT_MILLIS : shownMillis(number(control, "delayTime") * 10));
         }
 
         private static int number(IIOMetadataNode node, String attribute) {
             return Integer.parseInt(node.getAttribute(attribute));
         }
 
-        // Browsers slow down delays below 20 ms, and many GIFs rely on it by declaring none.
-        private static int millis(int hundredths) {
-            return hundredths < 2 ? DEFAULT_MILLIS : hundredths * 10;
+        private static Disposal disposal(String gifMethod) {
+            return switch (gifMethod) {
+                case "restoreToPrevious" -> Disposal.RESTORE;
+                case "restoreToBackgroundColor" -> Disposal.CLEAR;
+                default -> Disposal.KEEP;
+            };
+        }
+
+        // Browsers slow down delays up to 10 ms, and many GIFs rely on it by declaring none.
+        static int shownMillis(int declared) {
+            return declared <= TOO_SHORT_MILLIS ? DEFAULT_MILLIS : declared;
         }
     }
 

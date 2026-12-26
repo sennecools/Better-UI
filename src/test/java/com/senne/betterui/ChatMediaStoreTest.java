@@ -16,6 +16,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -61,6 +62,20 @@ class ChatMediaStoreTest {
     void downloadsUpToTheLimit() throws IOException {
         URI uri = serve(200, "image/png", UNDECLARED, ChatUrls.MAX_BYTES / CHUNK);
         assertEquals(ChatUrls.MAX_BYTES, download(uri).length);
+    }
+
+    @Test
+    void asksForEveryFormatThatDecodes() throws IOException {
+        AtomicReference<String> accepted = new AtomicReference<>();
+        server.createContext("/accept", exchange -> {
+            accepted.set(exchange.getRequestHeaders().getFirst("Accept"));
+            exchange.getResponseHeaders().set("Content-Type", "image/webp");
+            exchange.sendResponseHeaders(200, NO_BODY);
+            exchange.close();
+        });
+        download(address("/accept"));
+
+        assertEquals("image/gif, image/webp, image/png, image/jpeg", accepted.get());
     }
 
     @Test

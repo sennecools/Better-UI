@@ -87,7 +87,7 @@ final class ChatMediaStore {
     // The deadline covers the whole exchange, because HttpRequest.timeout stops at the response headers.
     byte[] download(URI uri) throws IOException {
         HttpRequest request = HttpRequest.newBuilder(uri)
-                .header("Accept", "image/gif, image/png, image/jpeg")
+                .header("Accept", "image/gif, image/webp, image/png, image/jpeg")
                 .header("User-Agent", "Better-UI")
                 .build();
         CompletableFuture<String> refused = new CompletableFuture<>();
