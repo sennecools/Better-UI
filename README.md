@@ -26,8 +26,15 @@ Better-UI works with NeoForge modpacks for Minecraft 1.21.1, such as All the Mod
    the file.
 4. Start the game, join your server and press **U**.
 
-To update, delete the old Better-UI file from the `mods` folder and put the new one there. To remove the mod, delete
-the file.
+To remove the mod, delete the file.
+
+### Update
+
+From version 3.3.0, the game tells you when a new version is out, on the title screen and in chat. Click **Update**, wait
+a moment and restart the game. The new version removes the old file the next time you start.
+
+Do you have an older version, or do you see **Download** instead of **Update**? Then update by hand: close the game,
+delete the old Better-UI file from the `mods` folder and put the new one there.
 
 ## Features
 
@@ -81,6 +88,10 @@ available on this server.
 **Why do I not see the emote and GIF picker?**
 The picker appears on servers that offer their own emotes and GIFs. The button is to the right of the chat input. If your
 server does not have it, GIFs and images that others post still show in chat.
+
+**Does the game update the mod without asking?**
+No. It only looks if there is a new version, and downloads it after you click **Update**. You can turn off this check in the
+[settings](docs/configuration.md#updates).
 
 **The game does not start. What now?**
 Check that you use Minecraft 1.21.1 with NeoForge 21.1.268 or a newer 21.1 version, and that there is only one Better-UI

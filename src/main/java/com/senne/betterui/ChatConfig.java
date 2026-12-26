@@ -27,32 +27,39 @@ public final class ChatConfig {
     private static volatile Values values = DEFAULTS;
     private static volatile String serverApiBaseUrl = "";
 
-    /** The parts of the chat that can be switched off one by one. */
+    /** The parts of the mod that can be switched off one by one. */
     public enum Feature {
         CHAT_HEADS("chatHeads"),
         RANK_BADGES("rankBadges"),
         DISCORD_EMOTES("discordEmotes"),
         INLINE_IMAGES("inlineImages"),
         CHAT_ANIMATIONS("chatAnimations"),
-        REPLY_BANNERS("replyBanners");
+        REPLY_BANNERS("replyBanners"),
+        UPDATE_CHECK("updateCheck");
 
         private final String key;
 
         Feature(String key) {
             this.key = key;
         }
+
+        /** The vanilla style turns off everything that changes the look of the game. */
+        boolean worksIn(UiStyle style) {
+            return this == UPDATE_CHECK || style != UiStyle.VANILLA;
+        }
     }
 
     /** The settings as saved, so the toggles keep their value while the vanilla style ignores them. */
     public record Values(boolean chatHeads, boolean rankBadges, String emotesUrl, UiStyle uiStyle, boolean discordEmotes,
-            boolean inlineImages, boolean chatAnimations, boolean replyBanners, String apiBaseUrl) {
+            boolean inlineImages, boolean chatAnimations, boolean replyBanners, String apiBaseUrl, boolean updateCheck) {
         public Values {
             apiBaseUrl = apiBaseUrl.strip().replaceFirst("/+$", "");
         }
 
         public Values(boolean chatHeads, boolean rankBadges, String emotesUrl, UiStyle uiStyle, boolean discordEmotes,
                 boolean inlineImages, boolean chatAnimations, boolean replyBanners) {
-            this(chatHeads, rankBadges, emotesUrl, uiStyle, discordEmotes, inlineImages, chatAnimations, replyBanners, "");
+            this(chatHeads, rankBadges, emotesUrl, uiStyle, discordEmotes, inlineImages, chatAnimations, replyBanners, "",
+                    true);
         }
 
         Values(boolean chatHeads, boolean rankBadges, String emotesUrl) {
@@ -67,6 +74,7 @@ public final class ChatConfig {
                 case INLINE_IMAGES -> inlineImages;
                 case CHAT_ANIMATIONS -> chatAnimations;
                 case REPLY_BANNERS -> replyBanners;
+                case UPDATE_CHECK -> updateCheck;
             };
         }
 
@@ -79,12 +87,13 @@ public final class ChatConfig {
                     inlineImages ^ (feature == Feature.INLINE_IMAGES),
                     chatAnimations ^ (feature == Feature.CHAT_ANIMATIONS),
                     replyBanners ^ (feature == Feature.REPLY_BANNERS),
-                    apiBaseUrl);
+                    apiBaseUrl,
+                    updateCheck ^ (feature == Feature.UPDATE_CHECK));
         }
 
         public Values withStyle(UiStyle style) {
             return new Values(chatHeads, rankBadges, emotesUrl, style, discordEmotes, inlineImages, chatAnimations, replyBanners,
-                    apiBaseUrl);
+                    apiBaseUrl, updateCheck);
         }
     }
 
@@ -131,6 +140,10 @@ public final class ChatConfig {
         return active(Feature.REPLY_BANNERS);
     }
 
+    static boolean updateCheck() {
+        return active(Feature.UPDATE_CHECK);
+    }
+
     /**
      * The public origin of the bot, with an optional path but no trailing slash, or empty when there is none. The player's
      * own setting goes before the address that the current server sent.
@@ -162,7 +175,7 @@ public final class ChatConfig {
 
     private static boolean active(Feature feature) {
         Values current = values;
-        return current.uiStyle() != UiStyle.VANILLA && current.enabled(feature);
+        return feature.worksIn(current.uiStyle()) && current.enabled(feature);
     }
 
     // Runs before EmoteCatalog, which needs the configured URL during the same event.
@@ -213,7 +226,8 @@ public final class ChatConfig {
                 toggle(root, Feature.INLINE_IMAGES),
                 toggle(root, Feature.CHAT_ANIMATIONS),
                 toggle(root, Feature.REPLY_BANNERS),
-                text(root, "apiBaseUrl", DEFAULTS.apiBaseUrl()));
+                text(root, "apiBaseUrl", DEFAULTS.apiBaseUrl()),
+                toggle(root, Feature.UPDATE_CHECK));
     }
 
     private static Path configFile() {

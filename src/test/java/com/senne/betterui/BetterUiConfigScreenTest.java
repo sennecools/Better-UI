@@ -90,6 +90,8 @@ class BetterUiConfigScreenTest {
                 feature == ChatConfig.Feature.DISCORD_EMOTES,
                 feature != ChatConfig.Feature.INLINE_IMAGES,
                 feature == ChatConfig.Feature.CHAT_ANIMATIONS,
-                feature != ChatConfig.Feature.REPLY_BANNERS);
+                feature != ChatConfig.Feature.REPLY_BANNERS,
+                "",
+                feature != ChatConfig.Feature.UPDATE_CHECK);
     }
 }

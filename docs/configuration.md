@@ -16,6 +16,7 @@ These are the default settings. You can copy them as they are:
   "inlineImages": true,
   "chatAnimations": true,
   "replyBanners": true,
+  "updateCheck": true,
   "apiBaseUrl": "",
   "emotesUrl": ""
 }
@@ -23,18 +24,38 @@ These are the default settings. You can copy them as they are:
 
 | Key | What it does |
 |---|---|
-| `uiStyle` | The look: `minecraft_plus` uses the Minecraft font, `modern` uses a smooth font, and `vanilla` keeps the classic chat, tab list and names and ignores the six switches below. The menus stay on in every style. |
+| `uiStyle` | The look: `minecraft_plus` uses the Minecraft font, `modern` uses a smooth font, and `vanilla` keeps the classic chat, tab list and names and ignores the six switches below it. The menus stay on in every style. |
 | `chatHeads` | Shows player faces beside chat messages. |
 | `rankBadges` | Shows rank and server badges with names. |
 | `discordEmotes` | Shows Discord emotes in chat and turns on the picker for emotes, stickers and GIFs. |
 | `inlineImages` | Shows linked GIFs and images in chat. |
 | `chatAnimations` | Lets new messages slide and fade in. |
 | `replyBanners` | Shows the quoted message above a reply. |
+| `updateCheck` | Looks for a new version of Better-UI and tells you about it. Works in every style. |
 | `apiBaseUrl` | The web address of the bot that provides the emotes, stickers and GIFs. Leave it empty to use the bot of the server you play on. |
 | `emotesUrl` | Older setting with the full address of an emote list only. It is used only while `apiBaseUrl` is empty. Leave it empty. |
 
 Close the game before you edit the file, because the game reads it only at startup. The switches must be `true` or `false`
 without quotes. If the file contains a mistake, the game uses the default settings and writes a warning to `logs/latest.log`.
+
+### Updates
+
+Better-UI looks for a new version when you start the game, at most once every 6 hours. It also looks when you join a server
+that has a newer version than you. You then see a message on the title screen, and one in chat after you join a world:
+
+- **Update** downloads the new version to your `mods` folder. Restart the game to use it. The old file is removed the next
+  time you start. If it stays, for example because Windows still uses it or you gave it another name, you can leave it
+  there: the game starts the newest one.
+- **Later** hides the message for one day.
+- **Download** takes the place of **Update** when the game cannot write to the `mods` folder, or when the mod is not a
+  normal file in it. It opens the download page.
+
+Nothing is downloaded before you click. The file always comes from the
+[releases of Better-UI on GitHub](https://github.com/sennecools/Better-UI/releases). A server cannot change that. The game
+compares the file with the checksum that GitHub gives for it, and does not install it when it is different. GitHub gets no
+information about you or your game, except the internet address that every website sees.
+
+Turn off **Update Check** in the settings, or set `updateCheck` to `false`, if you do not want this.
 
 ### Emotes, stickers and GIFs
 
@@ -57,6 +78,6 @@ always use another bot, change the `apiBaseUrl` line in the file to its public a
 When both addresses are empty and the server sends none, Better-UI does not request any of these lists. With only `emotesUrl` set, it requests the
 emotes but no stickers or GIFs.
 
-Chat can still load pictures from other sites: Discord, Tenor and Giphy for images, avatars and emotes, and `mc-heads.net`
+Chat can still load pictures from other sites: Discord, Tenor, Giphy and Klipy for images, avatars and emotes, and `mc-heads.net`
 for the face of a player whose skin your game does not know. Turn off `inlineImages`, `discordEmotes` and `chatHeads`, or
 use the `vanilla` style, if you do not want that.

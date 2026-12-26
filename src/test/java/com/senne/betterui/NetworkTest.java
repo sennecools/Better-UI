@@ -13,14 +13,18 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.neoforged.neoforge.network.connection.ConnectionType;
+import net.neoforged.neoforge.network.registration.NetworkRegistry;
+import net.neoforged.neoforge.network.registration.PayloadRegistration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -33,6 +37,7 @@ class NetworkTest {
     private static final int MAX_TAB = 32;
     private static final int MAX_ACTION = 64;
     private static final int MAX_ARG = 256;
+    private static final int MAX_VERSION = 64;
     private static final int MAX_JSON = 262_144;
     private static final int MAX_CONTENT = 4_096;
     private static final int MAX_REACTIONS = 20;
@@ -61,6 +66,32 @@ class NetworkTest {
     void apiBaseRoundTripsUpToTheLimit() {
         assertRoundTrip(Network.ApiBasePayload.STREAM_CODEC, new Network.ApiBasePayload("https://bot.example.org"));
         assertRoundTrip(Network.ApiBasePayload.STREAM_CODEC, new Network.ApiBasePayload("x".repeat(ServerSettings.MAX_LENGTH)));
+    }
+
+    @Test
+    void serverVersionRoundTripsUpToTheLimit() {
+        assertRoundTrip(Network.ServerVersionPayload.STREAM_CODEC, new Network.ServerVersionPayload("3.3.0"));
+        assertRoundTrip(Network.ServerVersionPayload.STREAM_CODEC, new Network.ServerVersionPayload("9".repeat(MAX_VERSION)));
+        assertEncodeRejected(Network.ServerVersionPayload.STREAM_CODEC, new Network.ServerVersionPayload("9".repeat(MAX_VERSION + 1)));
+    }
+
+    // A payload that is not optional would keep out everybody with another version of the mod, or without it.
+    @Test
+    void everyPayloadIsOptionalAndKeepsItsProtocolVersion() throws ReflectiveOperationException {
+        Field field = NetworkRegistry.class.getDeclaredField("PAYLOAD_REGISTRATIONS");
+        field.setAccessible(true);
+        Map<?, ?> phases = (Map<?, ?>) field.get(null);
+        List<PayloadRegistration<?>> ours = phases.values().stream()
+                .flatMap(phase -> ((Map<?, ?>) phase).values().stream())
+                .<PayloadRegistration<?>>map(PayloadRegistration.class::cast)
+                .filter(registration -> registration.id().getNamespace().equals(BetterUi.MOD_ID))
+                .toList();
+
+        assertTrue(ours.stream().anyMatch(registration -> registration.type().equals(Network.ServerVersionPayload.TYPE)));
+        ours.forEach(registration -> {
+            assertTrue(registration.optional(), registration.id().toString());
+            assertEquals("v1", registration.version(), registration.id().toString());
+        });
     }
 
     @Test
@@ -231,6 +262,7 @@ class NetworkTest {
                 new Network.RequestSnapshotPayload("overview"),
                 new Network.SnapshotPayload("{}"),
                 new Network.UiActionPayload("rtp", ""),
+                new Network.ServerVersionPayload("3.3.0"),
                 new Network.DiscordEditPayload(MESSAGE_ID, Component.empty()),
                 new Network.DiscordReactionsPayload(MESSAGE_ID, List.of(), List.of()));
         Set<Object> ids = payloads.stream().map(payload -> payload.type().id()).collect(Collectors.toSet());
@@ -245,6 +277,7 @@ class NetworkTest {
                 Network.RequestSnapshotPayload.STREAM_CODEC,
                 Network.SnapshotPayload.STREAM_CODEC,
                 Network.UiActionPayload.STREAM_CODEC,
+                Network.ServerVersionPayload.STREAM_CODEC,
                 Network.DiscordEditPayload.STREAM_CODEC,
                 Network.DiscordReactionsPayload.STREAM_CODEC);
     }

@@ -9,13 +9,12 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
-/** Tells players without the mod in their own game where to get it, when the server wants that. */
+/** Tells players without the mod, or with a version that cannot update itself, where to get it, when the server wants that. */
 final class ModReminder {
     static final String DISMISS = "dismiss";
     static final Duration DISMISSED = Duration.ofDays(7);
     // A player who ignores the message sees it at most once a day, however often they rejoin or respawn.
     static final Duration IGNORED = Duration.ofDays(1);
-    static final String DOWNLOAD = "https://github.com/sennecools/Better-UI/releases/latest";
     // One minute, so that the message is not lost while a large modpack still loads in.
     private static final int DELAY_TICKS = 60 * 20;
     private static final String NEXT = "betterui_reminder_after";
@@ -31,14 +30,21 @@ final class ModReminder {
     }
 
     static void remind(ServerPlayer player, long now) {
-        if (player.connection.hasChannel(Network.OpenUiPayload.TYPE) || now < saved(player).getLong(NEXT)) {
+        boolean installed = player.connection.hasChannel(Network.OpenUiPayload.TYPE);
+        boolean current = player.connection.hasChannel(Network.ServerVersionPayload.TYPE);
+        if (current || now < saved(player).getLong(NEXT)) {
             return;
         }
         pause(player, now, IGNORED);
+        String title = installed ? "Your Better-UI is out of date.\n" : "Better-UI is not installed in your game yet.\n";
+        String reason = installed
+                ? "Download the new version once. After that, Better-UI can update itself.\n"
+                : "This optional mod gives you a better menu, chat and GIFs on this server.\n";
         player.sendSystemMessage(Component.empty()
-                .append(Component.literal("Better-UI is not installed in your game yet.\n").withStyle(ChatFormatting.AQUA))
-                .append("This optional mod gives you a better menu, chat and GIFs on this server.\n")
-                .append(UiCommand.button("Download", DOWNLOAD, new ClickEvent(ClickEvent.Action.OPEN_URL, DOWNLOAD)))
+                .append(Component.literal(title).withStyle(ChatFormatting.AQUA))
+                .append(reason)
+                .append(UiCommand.button("Download", GitHubReleases.PAGE,
+                        new ClickEvent(ClickEvent.Action.OPEN_URL, GitHubReleases.PAGE)))
                 .append(UiCommand.button("Dismiss", "Hide this message for " + DISMISSED.toDays() + " days",
                         new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/ui " + DISMISS))));
     }

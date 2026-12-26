@@ -18,7 +18,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import org.slf4j.Logger;
 
-/** What a dedicated server offers its players: the address of its bot, and a reminder for those without the mod. */
+/** What a dedicated server offers its players: the address of its bot, and a reminder for those without the current mod. */
 final class ServerSettings {
     static final int MAX_LENGTH = 256;
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -48,8 +48,12 @@ final class ServerSettings {
     }
 
     static void onLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        Network.sendVersion(player, BetterUi.version());
         String address = values.apiBaseUrl();
-        if (!address.isEmpty() && event.getEntity() instanceof ServerPlayer player) {
+        if (!address.isEmpty()) {
             Network.sendApiBase(player, address);
         }
     }

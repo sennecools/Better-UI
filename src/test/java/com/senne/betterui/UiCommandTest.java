@@ -81,16 +81,15 @@ class UiCommandTest {
     void remindsOnlyPlayersWithoutTheModAndRespectsTheirChoice() {
         long now = 1_800_000_000_000L;
         long day = ModReminder.IGNORED.toMillis();
+        connection.channels = Set.of(Network.OpenUiPayload.TYPE, Network.ServerVersionPayload.TYPE);
         ModReminder.remind(player, now);
         assertTrue(player.chat.isEmpty());
 
         connection.channels = Set.of();
         ModReminder.remind(player, now);
         assertEquals(1, player.chat.size());
-        List<ClickEvent> clicks = player.chat.getFirst().toFlatList().stream()
-                .map(part -> part.getStyle().getClickEvent()).filter(java.util.Objects::nonNull).toList();
-        assertEquals(List.of(new ClickEvent(ClickEvent.Action.OPEN_URL, ModReminder.DOWNLOAD),
-                new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/ui dismiss")), clicks);
+        assertTrue(player.chat.getFirst().getString().startsWith("Better-UI is not installed in your game yet."));
+        assertReminderButtons(player.chat.getFirst());
         ModReminder.remind(player, now + day - 1);
         assertEquals(1, player.chat.size());
         ModReminder.remind(player, now + day);
@@ -102,6 +101,37 @@ class UiCommandTest {
         assertEquals(3, player.chat.size());
         ModReminder.remind(player, now + 8 * day);
         assertEquals(4, player.chat.size());
+    }
+
+    @Test
+    void tellsPlayersWithAModThatCannotUpdateItselfThatItIsOutOfDate() {
+        long now = 1_800_000_000_000L;
+        ModReminder.remind(player, now);
+        assertEquals(1, player.chat.size());
+        assertTrue(player.chat.getFirst().getString().startsWith("Your Better-UI is out of date."));
+        assertReminderButtons(player.chat.getFirst());
+        ModReminder.remind(player, now + ModReminder.IGNORED.toMillis() - 1);
+        assertEquals(1, player.chat.size());
+        ModReminder.dismiss(player, now);
+        ModReminder.remind(player, now + ModReminder.DISMISSED.toMillis() - 1);
+        assertEquals(2, player.chat.size());
+    }
+
+    private static void assertReminderButtons(Component message) {
+        List<ClickEvent> clicks = message.toFlatList().stream()
+                .map(part -> part.getStyle().getClickEvent()).filter(java.util.Objects::nonNull).toList();
+        assertEquals(List.of(new ClickEvent(ClickEvent.Action.OPEN_URL, "https://github.com/sennecools/Better-UI/releases/latest"),
+                new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/ui dismiss")), clicks);
+    }
+
+    @Test
+    void sendsTheServerVersionOnlyToClientsThatKnowIt() {
+        Network.sendVersion(player, "3.3.0");
+        assertTrue(connection.sent.isEmpty());
+
+        connection.channels = Set.of(Network.ServerVersionPayload.TYPE);
+        Network.sendVersion(player, "3.3.0");
+        assertEquals(List.of(new Network.ServerVersionPayload("3.3.0")), connection.sent);
     }
 
     @Test

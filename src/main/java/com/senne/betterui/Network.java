@@ -27,6 +27,7 @@ public final class Network {
     private static final int MAX_TAB_LENGTH = 32;
     private static final int MAX_ACTION_LENGTH = 64;
     private static final int MAX_ARG_LENGTH = 256;
+    private static final int MAX_VERSION_LENGTH = 64;
     // UTF-8 needs at most 3 bytes per char, which keeps a snapshot under the 1 MiB custom payload limit.
     private static final int MAX_JSON_LENGTH = 262_144;
     // Discord allows 4000 characters in a message and 20 different reactions on it.
@@ -57,6 +58,8 @@ public final class Network {
                         (payload, context) -> DiscordChat.link(payload.localMessageId(), payload.discordMessageId()))
                 .playToClient(ApiBasePayload.TYPE, ApiBasePayload.STREAM_CODEC,
                         (payload, context) -> ChatConfig.setServerApiBaseUrl(payload.url()))
+                .playToClient(ServerVersionPayload.TYPE, ServerVersionPayload.STREAM_CODEC,
+                        (payload, context) -> Updates.onServerVersion(payload.version()))
                 .playToServer(RequestSnapshotPayload.TYPE, RequestSnapshotPayload.STREAM_CODEC, Network::onRequest)
                 .playToServer(UiActionPayload.TYPE, UiActionPayload.STREAM_CODEC, Network::onAction);
     }
@@ -75,6 +78,13 @@ public final class Network {
     static void sendApiBase(ServerPlayer player, String url) {
         if (player.connection.hasChannel(ApiBasePayload.TYPE)) {
             PacketDistributor.sendToPlayer(player, new ApiBasePayload(url));
+        }
+    }
+
+    /** Tells the player's client which version the server runs; clients before 3.3.0 do not know this message. */
+    static void sendVersion(ServerPlayer player, String version) {
+        if (player.connection.hasChannel(ServerVersionPayload.TYPE)) {
+            PacketDistributor.sendToPlayer(player, new ServerVersionPayload(version));
         }
     }
 
@@ -278,6 +288,18 @@ public final class Network {
 
         @Override
         public Type<ApiBasePayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** The version of this mod on the server, which only makes the client look for an update sooner. */
+    public record ServerVersionPayload(String version) implements CustomPacketPayload {
+        public static final Type<ServerVersionPayload> TYPE = Network.type("server_version");
+        public static final StreamCodec<ByteBuf, ServerVersionPayload> STREAM_CODEC = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(MAX_VERSION_LENGTH), ServerVersionPayload::version, ServerVersionPayload::new);
+
+        @Override
+        public Type<ServerVersionPayload> type() {
             return TYPE;
         }
     }

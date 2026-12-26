@@ -1,6 +1,7 @@
 package com.senne.betterui;
 
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
@@ -15,6 +16,10 @@ public final class BetterUi {
         NeoForge.EVENT_BUS.addListener(ServerSettings::onServerStarting);
         NeoForge.EVENT_BUS.addListener(ServerSettings::onLoggedIn);
         NeoForge.EVENT_BUS.addListener(ModReminder::onPlayerTick);
+    }
+
+    static String version() {
+        return ModList.get().getModContainerById(MOD_ID).orElseThrow().getModInfo().getVersion().toString();
     }
 
     private static void registerCommands(RegisterCommandsEvent event) {

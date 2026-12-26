@@ -129,7 +129,7 @@ final class BetterUiConfigScreen extends Screen {
     }
 
     private void updateRows() {
-        rows.forEach(row -> row.active = ChatConfig.overridesEnabled());
+        rows.forEach(row -> row.active = row.feature.worksIn(ChatConfig.uiStyle()));
     }
 
     @Override
@@ -302,7 +302,7 @@ final class BetterUiConfigScreen extends Screen {
         }
 
         private boolean on() {
-            return ChatConfig.overridesEnabled() && state.values().enabled(feature);
+            return feature.worksIn(ChatConfig.uiStyle()) && state.values().enabled(feature);
         }
 
         @Override

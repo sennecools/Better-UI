@@ -52,11 +52,18 @@ The address must start with `https://` and use a public domain name. Every playe
 Older versions need the address in the [player's own settings](configuration.md#emotes-stickers-and-gifs), which also lists
 the addresses that the bot has to answer.
 
-## Remind players to install the mod
+## Remind players to install or update the mod
 
 Set `downloadReminder` to `true` in the same file and restart the server. Players without Better-UI then get a chat message
 one minute after they join, with a **Download** link and a **Dismiss** button. **Dismiss** hides the message for 7 days.
 Players who ignore it see it at most once a day. The reminder is off by default and needs Better-UI 3.2.2 on the server.
+
+With Better-UI 3.3.0 on the server, players with a version before 3.3.0 get the same message, but it says that their
+Better-UI is out of date. Players with 3.3.0 or newer do not need it, because their game
+[updates the mod itself](configuration.md#updates). The server only tells them which version it has, so that they hear about
+a new version as soon as you use it. That also works when `downloadReminder` is off.
+
+An update of the server itself is still done by hand: put the new jar in the `mods` folder, delete the old one and restart.
 
 ## Commands and permissions
 
@@ -65,6 +72,7 @@ Players who ignore it see it at most once a day. The reminder is off by default 
 | `/ui` | Opens the menu, or shows a summary in chat if your game does not have the mod | Server | Every player |
 | `/ui <tab>` | Opens one tab: `overview`, `today`, `events`, `progress`, `limits` or `lagwatch` | Server | Every player |
 | `/ui dismiss` | Hides the download reminder for 7 days, when the server uses it | Server | Every player |
+| `/ui update` | Opens the update screen, where you can install a new version | Your game | Every player |
 | `/ui showcase chat` | Prints example chat messages that only you can see | Your game | Every player |
 | `/ui showcase tab on` | Adds example players to your own tab list | Your game | Every player |
 | `/ui showcase tab off` | Removes those example players | Your game | Every player |
