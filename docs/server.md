@@ -43,7 +43,8 @@ the server:
 
 ```json
 {
-  "apiBaseUrl": "https://bot.example.org"
+  "apiBaseUrl": "https://bot.example.org",
+  "downloadReminder": false
 }
 ```
 
@@ -51,12 +52,19 @@ The address must start with `https://` and use a public domain name. Every playe
 Older versions need the address in the [player's own settings](configuration.md#emotes-stickers-and-gifs), which also lists
 the addresses that the bot has to answer.
 
+## Remind players to install the mod
+
+Set `downloadReminder` to `true` in the same file and restart the server. Players without Better-UI then get a chat message
+one minute after they join, with a **Download** link and a **Dismiss** button. **Dismiss** hides the message for 7 days.
+Players who ignore it see it at most once a day. The reminder is off by default and needs Better-UI 3.2.2 on the server.
+
 ## Commands and permissions
 
 | Command | What it does | Needs the mod on | Who can use it |
 |---|---|---|---|
 | `/ui` | Opens the menu, or shows a summary in chat if your game does not have the mod | Server | Every player |
 | `/ui <tab>` | Opens one tab: `overview`, `today`, `events`, `progress`, `limits` or `lagwatch` | Server | Every player |
+| `/ui dismiss` | Hides the download reminder for 7 days, when the server uses it | Server | Every player |
 | `/ui showcase chat` | Prints example chat messages that only you can see | Your game | Every player |
 | `/ui showcase tab on` | Adds example players to your own tab list | Your game | Every player |
 | `/ui showcase tab off` | Removes those example players | Your game | Every player |

@@ -78,6 +78,33 @@ class UiCommandTest {
     }
 
     @Test
+    void remindsOnlyPlayersWithoutTheModAndRespectsTheirChoice() {
+        long now = 1_800_000_000_000L;
+        long day = ModReminder.IGNORED.toMillis();
+        ModReminder.remind(player, now);
+        assertTrue(player.chat.isEmpty());
+
+        connection.channels = Set.of();
+        ModReminder.remind(player, now);
+        assertEquals(1, player.chat.size());
+        List<ClickEvent> clicks = player.chat.getFirst().toFlatList().stream()
+                .map(part -> part.getStyle().getClickEvent()).filter(java.util.Objects::nonNull).toList();
+        assertEquals(List.of(new ClickEvent(ClickEvent.Action.OPEN_URL, ModReminder.DOWNLOAD),
+                new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/ui dismiss")), clicks);
+        ModReminder.remind(player, now + day - 1);
+        assertEquals(1, player.chat.size());
+        ModReminder.remind(player, now + day);
+        assertEquals(2, player.chat.size());
+
+        assertEquals(1, ModReminder.dismiss(player, now + day));
+        assertEquals("You will not see this message for 7 days.", player.chat.getLast().getString());
+        ModReminder.remind(player, now + 8 * day - 1);
+        assertEquals(3, player.chat.size());
+        ModReminder.remind(player, now + 8 * day);
+        assertEquals(4, player.chat.size());
+    }
+
+    @Test
     void registersOnlyTheUiRoot() {
         assertEquals(List.of("ui"), dispatcher.getRoot().getChildren().stream().map(node -> node.getName()).toList());
     }
@@ -119,7 +146,7 @@ class UiCommandTest {
 
     @ParameterizedTest
     @CsvSource({
-            "'ui ', 'events,lagwatch,limits,overview,progress,today'",
+            "'ui ', 'dismiss,events,lagwatch,limits,overview,progress,today'",
             "'ui l', 'lagwatch,limits'",
             "'ui LI', 'limits'",
             "'ui t', 'today'",

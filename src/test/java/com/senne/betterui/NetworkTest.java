@@ -60,7 +60,7 @@ class NetworkTest {
     @Test
     void apiBaseRoundTripsUpToTheLimit() {
         assertRoundTrip(Network.ApiBasePayload.STREAM_CODEC, new Network.ApiBasePayload("https://bot.example.org"));
-        assertRoundTrip(Network.ApiBasePayload.STREAM_CODEC, new Network.ApiBasePayload("x".repeat(ServerApi.MAX_LENGTH)));
+        assertRoundTrip(Network.ApiBasePayload.STREAM_CODEC, new Network.ApiBasePayload("x".repeat(ServerSettings.MAX_LENGTH)));
     }
 
     @Test

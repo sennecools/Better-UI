@@ -152,7 +152,7 @@ public final class ChatConfig {
 
     /** Uses the bot of the current server until the player leaves it; an address that is not public is ignored. */
     static void setServerApiBaseUrl(String url) {
-        serverApiBaseUrl = ServerApi.normalize(url);
+        serverApiBaseUrl = ServerSettings.normalize(url);
     }
 
     @SubscribeEvent

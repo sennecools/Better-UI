@@ -274,7 +274,7 @@ public final class Network {
     public record ApiBasePayload(String url) implements CustomPacketPayload {
         public static final Type<ApiBasePayload> TYPE = Network.type("api_base");
         public static final StreamCodec<ByteBuf, ApiBasePayload> STREAM_CODEC = StreamCodec.composite(
-                ByteBufCodecs.stringUtf8(ServerApi.MAX_LENGTH), ApiBasePayload::url, ApiBasePayload::new);
+                ByteBufCodecs.stringUtf8(ServerSettings.MAX_LENGTH), ApiBasePayload::url, ApiBasePayload::new);
 
         @Override
         public Type<ApiBasePayload> type() {

@@ -11,7 +11,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-class ServerApiTest {
+class ServerSettingsTest {
     @TempDir
     Path directory;
 
@@ -22,7 +22,7 @@ class ServerApiTest {
             "https://example.org:8443/mybot//, https://example.org:8443/mybot"
     })
     void acceptsAPublicHttpsAddress(String url, String expected) {
-        assertEquals(expected, ServerApi.normalize(url));
+        assertEquals(expected, ServerSettings.normalize(url));
     }
 
     @ParameterizedTest
@@ -33,31 +33,40 @@ class ServerApiTest {
             "https://bot.example.org#x", "https://bot example.org"
     })
     void ignoresEverythingElse(String url) {
-        assertEquals("", ServerApi.normalize(url));
+        assertEquals("", ServerSettings.normalize(url));
     }
 
     @Test
     void ignoresAnAddressOverTheLimit() {
-        assertEquals("", ServerApi.normalize("https://example.org/" + "x".repeat(ServerApi.MAX_LENGTH)));
+        assertEquals("", ServerSettings.normalize("https://example.org/" + "x".repeat(ServerSettings.MAX_LENGTH)));
     }
 
     @Test
-    void createsAnEmptyFileThatLoadsAgain() throws IOException {
+    void createsADefaultFileThatLoadsAgain() throws IOException {
         Path file = directory.resolve("config").resolve("betterui-server.json");
-        assertEquals("", ServerApi.load(file));
+        assertEquals(ServerSettings.DEFAULTS, ServerSettings.load(file));
         String created = Files.readString(file);
-        assertEquals("", ServerApi.load(file));
+        assertEquals(ServerSettings.DEFAULTS, ServerSettings.load(file));
         assertEquals(created, Files.readString(file));
-        Files.writeString(file, created.replace("\"\"", "\"https://bot.example.org/\""));
-        assertEquals("https://bot.example.org", ServerApi.load(file));
+        Files.writeString(file, created.replace("\"\"", "\"https://bot.example.org/\"").replace("false", "true"));
+        assertEquals(new ServerSettings.Values("https://bot.example.org", true), ServerSettings.load(file));
+    }
+
+    @Test
+    void aFileFromAnOlderVersionKeepsTheReminderOff() throws IOException {
+        Path file = directory.resolve("betterui-server.json");
+        Files.writeString(file, "{\"apiBaseUrl\":\"https://bot.example.org\"}");
+        assertEquals(new ServerSettings.Values("https://bot.example.org", false), ServerSettings.load(file));
+        Files.writeString(file, "{\"apiBaseUrl\":\"http://10.0.0.1\",\"downloadReminder\":true}");
+        assertEquals(new ServerSettings.Values("", true), ServerSettings.load(file));
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "[]", "{}", "{\"apiBaseUrl\":5}", "{\"apiBaseUrl\":\"http://10.0.0.1\"}", "{"})
-    void keepsAnUnusableFileAndGivesNoAddress(String json) throws IOException {
+    @ValueSource(strings = {"", "[]", "{}", "{\"apiBaseUrl\":5}", "{\"apiBaseUrl\":[]}", "{\"downloadReminder\":\"yes\"}", "{"})
+    void anUnusableFileIsKeptAndGivesTheDefaults(String json) throws IOException {
         Path file = directory.resolve("betterui-server.json");
         Files.writeString(file, json);
-        assertEquals("", ServerApi.load(file));
+        assertEquals(ServerSettings.DEFAULTS, ServerSettings.load(file));
         assertEquals(json, Files.readString(file));
     }
 }

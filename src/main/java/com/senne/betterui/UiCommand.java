@@ -37,6 +37,10 @@ final class UiCommand {
     static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(literal("ui")
                 .executes(context -> open(context.getSource().getPlayerOrException(), Tab.OVERVIEW))
+                .then(literal(ModReminder.DISMISS)
+                        .requires(source -> ServerSettings.current().downloadReminder())
+                        .executes(context -> ModReminder.dismiss(
+                                context.getSource().getPlayerOrException(), System.currentTimeMillis())))
                 .then(argument("tab", StringArgumentType.word())
                         .suggests((context, builder) -> SharedSuggestionProvider.suggest(
                                 Arrays.stream(Tab.values()).map(Tab::id), builder))
@@ -298,7 +302,7 @@ final class UiCommand {
         return button(label, command, new ClickEvent(ClickEvent.Action.RUN_COMMAND, command));
     }
 
-    private static Component button(String label, String hover, ClickEvent click) {
+    static Component button(String label, String hover, ClickEvent click) {
         return Component.literal("[" + label + "] ").withStyle(style -> style
                 .withColor(ChatFormatting.GREEN)
                 .withClickEvent(click)

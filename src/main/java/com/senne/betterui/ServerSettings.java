@@ -4,6 +4,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import com.mojang.logging.LogUtils;
 import java.io.IOException;
 import java.net.URI;
@@ -17,57 +18,78 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import org.slf4j.Logger;
 
-/** The bot address that a dedicated server gives to its players, so that they do not have to configure it themselves. */
-final class ServerApi {
+/** What a dedicated server offers its players: the address of its bot, and a reminder for those without the mod. */
+final class ServerSettings {
     static final int MAX_LENGTH = 256;
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String FILE_NAME = "betterui-server.json";
-    private static final String KEY = "apiBaseUrl";
+    private static final String API_BASE = "apiBaseUrl";
+    private static final String REMINDER = "downloadReminder";
+    static final Values DEFAULTS = new Values("", false);
     // Clients open this address, so it has to be a public name and never an address in their own network.
     private static final Pattern PUBLIC_HOST = Pattern.compile("(?i)([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z][a-z0-9-]*[a-z0-9]");
     private static final Pattern LOCAL_HOST = Pattern.compile("(?i).*\\.(local|localhost|internal|lan|home|arpa)");
-    private static volatile String address = "";
+    private static volatile Values values = DEFAULTS;
 
-    private ServerApi() {
+    record Values(String apiBaseUrl, boolean downloadReminder) {
+    }
+
+    private ServerSettings() {
+    }
+
+    static Values current() {
+        return values;
     }
 
     static void onServerStarting(ServerStartingEvent event) {
         if (event.getServer().isDedicatedServer()) {
-            address = load(FMLPaths.CONFIGDIR.get().resolve(FILE_NAME));
+            values = load(FMLPaths.CONFIGDIR.get().resolve(FILE_NAME));
         }
     }
 
     static void onLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        String address = values.apiBaseUrl();
         if (!address.isEmpty() && event.getEntity() instanceof ServerPlayer player) {
             Network.sendApiBase(player, address);
         }
     }
 
-    static String load(Path file) {
+    static Values load(Path file) {
         try {
             if (Files.notExists(file)) {
                 Files.createDirectories(file.getParent());
-                Files.writeString(file, "{\n  \"" + KEY + "\": \"\"\n}\n");
-                return "";
+                Files.writeString(file, "{\n  \"" + API_BASE + "\": \"\",\n  \"" + REMINDER + "\": false\n}\n");
+                return DEFAULTS;
             }
-            String configured = parse(Files.readString(file));
-            String valid = normalize(configured);
-            if (valid.isEmpty() && !configured.isBlank()) {
-                LOGGER.warn("Ignoring {} in {}, it needs a public https address such as https://bot.example.org", KEY, file);
-            }
-            return valid;
+            return parse(Files.readString(file));
         } catch (IOException | JsonParseException invalid) {
-            LOGGER.warn("Could not load {}, players get no bot address from this server", file, invalid);
-            return "";
+            LOGGER.warn("Could not load {}, using the default server settings", file, invalid);
+            return DEFAULTS;
         }
     }
 
-    private static String parse(String json) {
-        JsonElement value = JsonParser.parseString(json) instanceof JsonObject root ? root.get(KEY) : null;
-        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
-            throw new JsonParseException("Expected a JSON object with the text \"" + KEY + "\"");
+    private static Values parse(String json) {
+        if (!(JsonParser.parseString(json) instanceof JsonObject root)) {
+            throw new JsonParseException("Expected a JSON object");
         }
-        return value.getAsString();
+        JsonPrimitive address = primitive(root, API_BASE, new JsonPrimitive(DEFAULTS.apiBaseUrl()));
+        JsonPrimitive reminder = primitive(root, REMINDER, new JsonPrimitive(DEFAULTS.downloadReminder()));
+        if (!address.isString() || !reminder.isBoolean()) {
+            throw new JsonParseException(API_BASE + " must be a text, and " + REMINDER + " must be true or false");
+        }
+        String valid = normalize(address.getAsString());
+        if (valid.isEmpty() && !address.getAsString().isBlank()) {
+            LOGGER.warn("Ignoring {}, it needs a public https address such as https://bot.example.org", API_BASE);
+        }
+        return new Values(valid, reminder.getAsBoolean());
+    }
+
+    private static JsonPrimitive primitive(JsonObject root, String key, JsonPrimitive fallback) {
+        JsonElement value = root.has(key) ? root.get(key) : fallback;
+        if (value instanceof JsonPrimitive primitive) {
+            return primitive;
+        }
+        throw new JsonParseException(key + " must be a single value");
     }
 
     /** The address without a slash at the end, or empty when it is not a public https address. */
