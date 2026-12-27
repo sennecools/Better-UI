@@ -2,6 +2,21 @@
 
 Notes for older versions are on the [releases page](https://github.com/sennecools/Better-UI/releases).
 
+## 3.5.0
+
+- **Clear shops.** A card shows how many items you get for the price. Every button says how many items you get and what
+  they cost in total, and why something is not possible. Selling goes step by step, with a short summary of your offer.
+- **Clear events.** The Events tab says what to do, how far you are, what everybody who reaches the goal gets and how
+  long is left. Answer word and quiz rounds there, so nobody sees your answer.
+- **Titles and badges everywhere.** Your earned badge stays visible beside your title in chat and the tab list, also
+  with a crown. Names above players show their badge, title and gradient too.
+- **Readable tab list.** In a crowded tab list, long titles get shorter before player names do.
+- **Nothing on top of the text.** Buttons of other mods, such as the sort buttons of Inventory Tweaks, no longer cover
+  Better-UI screens.
+
+The new shops, events and tab list need the newest SimpleEconomy, Better-Events and Better-TabList on the server. With
+older versions the screens keep working as before.
+
 ## 3.4.0
 
 - **Find more GIFs.** Type in the GIF picker to search, or leave the search empty to see what is trending. On
