@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import net.minecraft.client.StringSplitter;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FormattedText;
@@ -27,9 +28,13 @@ final class RankBadges {
     private static final int TEXT_PADDING = 4;
     /** The size of a modern label next to the text around it. */
     static final float LABEL_SCALE = 0.75F;
-    // Better-Leveling puts a space behind a title, and behind the crown that can stand in front of it.
-    private static final Pattern LABEL = Pattern.compile("\\[(?<rank>[A-Za-z0-9 ]+)]|(?:♛ |(?<![\\p{L}\\p{N}_]))(?<title>"
-            + Arrays.stream(Title.values()).map(Title::text).collect(Collectors.joining("|")) + ")(?= )");
+    // How far rounding can put the colors of three letters in a row out of step.
+    private static final int ROUNDING = 2;
+    private static final Map<String, Title> TITLES = Arrays.stream(Title.values())
+            .collect(Collectors.toUnmodifiableMap(title -> title.text, title -> title));
+    // Better-Leveling puts a space behind a title.
+    private static final Pattern LABEL = Pattern.compile("\\[(?<rank>[A-Za-z0-9 ]+)]|(?<![\\p{L}\\p{N}_])(?<title>"
+            + String.join("|", TITLES.keySet()) + ")(?= )");
     private static final Map<String, Rank> RANKS = new HashMap<>();
 
     static {
@@ -76,26 +81,35 @@ final class RankBadges {
 
     /** Darker takes on the wardrobe colors, which are too light to go behind white letters. */
     private enum Title {
-        MYTHIC(0xDB3B3B, 0xC07A00),
-        CHAMPION(0xC26A00, 0xA38600),
-        LEGEND(0xC83CC8, 0x5058E6),
-        VETERAN(0x0C8C9C, 0x2A7FC0),
-        ADVENTURER(0x23933A, 0x5F9414),
-        NOVICE(0x6E6E6E, 0x8A8A8A),
-        WANDERER(0x5F6F86, 0x8190A3),
-        BUILDER(0x9C5E26, 0xC07838),
-        TAMER(0x3C8A5A, 0x6A9450);
+        MYTHIC("Mythic", 0xDB3B3B, 0xC07A00),
+        CHAMPION("Champion", 0xC26A00, 0xA38600),
+        LEGEND("Legend", 0xC83CC8, 0x5058E6),
+        VETERAN("Veteran", 0x0C8C9C, 0x2A7FC0),
+        ADVENTURER("Adventurer", 0x23933A, 0x5F9414),
+        NOVICE("Novice", 0x6E6E6E, 0x8A8A8A),
+        WANDERER("Wanderer", 0x5F6F86, 0x8190A3),
+        BUILDER("Builder", 0x9C5E26, 0xC07838),
+        TAMER("Tamer", 0x3C8A5A, 0x6A9450),
+        UNBROKEN("Unbroken", 0x6C7FA8, 0x4A64D0),
+        SNACK_ENTHUSIAST("Snack Enthusiast", 0xB8651B, 0xC4742E),
+        NIGHT_OWL("Night Owl", 0x4B5BC8, 0x6A78DC),
+        PROBABLY_LOST("Probably Lost", 0x7A6A63, 0x95857D),
+        CREEPER_HUGGER("Creeper Hugger", 0x2E8B32, 0x5C9A12),
+        GRAVEL_MAGNET("Gravel Magnet", 0x5C6062, 0x868A8C),
+        PROFESSIONALLY_AFK("Professionally AFK", 0x2F7FC4, 0x9A55AA),
+        DRAGON_WHISPERER("Dragon Whisperer", 0x9A1BDB, 0xD13C98),
+        VOIDWALKER("Voidwalker", 0x6B48D8, 0x1F8A5E),
+        STARFORGED("Starforged", 0xA88418, 0xD62F59),
+        THE_ETERNAL("The Eternal", 0x9A7400, 0xB38600);
 
+        private final String text;
         private final int from;
         private final int to;
 
-        Title(int from, int to) {
+        Title(String text, int from, int to) {
+            this.text = text;
             this.from = from;
             this.to = to;
-        }
-
-        private String text() {
-            return name().charAt(0) + name().substring(1).toLowerCase(Locale.ROOT);
         }
     }
 
@@ -126,18 +140,37 @@ final class RankBadges {
     }
 
     private static @Nullable Badge title(Component text, Matcher label) {
-        List<Style> styles = styles(text, label.start("title"), label.end() + 1);
-        if (!standsOut(styles.subList(0, styles.size() - 1), styles.getLast())) {
+        Title title = TITLES.get(label.group("title"));
+        List<Style> styles = styles(text, label.start(), label.end() + 1);
+        List<Style> letters = IntStream.range(0, title.text.length()).filter(index -> title.text.charAt(index) != ' ')
+                .mapToObj(styles::get).toList();
+        // The insertion of a player's name is that name, so this is a player who is called like a title.
+        if (!standsOut(letters, styles.getLast()) || title.text.equals(letters.getFirst().getInsertion())) {
             return null;
         }
-        Title title = Title.valueOf(label.group("title").toUpperCase(Locale.ROOT));
-        return new Badge(title.name(), label.start(), label.end(), new int[] {title.from, title.to}, styles.getFirst(), null, true);
+        return new Badge(title.text.toUpperCase(Locale.ROOT), label.start(), label.end(), new int[] {title.from, title.to},
+                letters.getFirst(), null, true);
     }
 
     // A title has colors of its own, unlike the same word in a sentence.
     private static boolean standsOut(List<Style> letters, Style space) {
         return letters.stream().allMatch(style -> style.getColor() != null)
-                && (varied(letters) || !letters.getLast().getColor().equals(space.getColor()));
+                && (varied(letters) ? !runsOn(letters, space) : !letters.getLast().getColor().equals(space.getColor()));
+    }
+
+    /** Whether the space takes the next step of the gradient, which then colors a whole sentence. */
+    private static boolean runsOn(List<Style> letters, Style space) {
+        TextColor last = letters.getLast().getColor();
+        if (space.getColor() == null || space.getColor().equals(last)) {
+            return false;
+        }
+        int before = letters.get(letters.size() - 2).getColor().getValue();
+        return IntStream.of(16, 8, 0).allMatch(shift -> Math.abs(channel(space.getColor().getValue(), shift)
+                - 2 * channel(last.getValue(), shift) + channel(before, shift)) <= ROUNDING);
+    }
+
+    private static int channel(int color, int shift) {
+        return color >> shift & 0xFF;
     }
 
     static boolean modern() {

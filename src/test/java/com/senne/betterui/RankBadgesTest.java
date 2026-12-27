@@ -37,7 +37,9 @@ class RankBadgesTest {
             "Imperium", "Supremium", "Insanium", "VIP", "ATM10", "Mons", "Discord");
     private static final Set<String> LIGHT_RANKS = Set.of("Prudentium", "Tertium");
     private static final List<String> TITLES = List.of("Mythic", "Champion", "Legend", "Veteran", "Adventurer", "Novice",
-            "Wanderer", "Builder", "Tamer");
+            "Wanderer", "Builder", "Tamer", "Unbroken", "Snack Enthusiast", "Night Owl", "Probably Lost", "Creeper Hugger",
+            "Gravel Magnet", "Professionally AFK", "Dragon Whisperer", "Voidwalker", "Starforged", "The Eternal");
+    private static final List<String> ICONS = List.of("✦", "☽", "♛", "❂", "♫", "☀", "❤", "❄", "⚔", "⛏", "⚡", "☠", "☯", "🔱");
 
     @TempDir
     Path directory;
@@ -385,14 +387,25 @@ class RankBadgesTest {
         "Novice, #AAAAAA:#AAAAAA",
         "Wanderer, #C0C0C0:#C0C0C0",
         "Builder, #E0A060:#E0A060",
-        "Tamer, #7FD17F:#7FD17F"
+        "Tamer, #7FD17F:#7FD17F",
+        "Unbroken, #E0EAFC:#7F9CF5",
+        "Snack Enthusiast, #FFB86B:#FFB86B",
+        "Night Owl, #8C9EFF:#8C9EFF",
+        "Probably Lost, #D7CCC8:#D7CCC8",
+        "Creeper Hugger, #4CAF50:#B2FF59",
+        "Gravel Magnet, #9E9E9E:#E0E0E0",
+        "Professionally AFK, #90CAF9:#CE93D8",
+        "Dragon Whisperer, #B721FF:#FF6EC7",
+        "Voidwalker, #7F5AF0:#2CB67D",
+        "Starforged, #FFF6B7:#F6416C",
+        "The Eternal, #FFD700:#FFFFFF:#FFD700"
     })
     void wardrobeTitlesMatchTheWayTheServerSendsThem(String title, String colors) {
         for (boolean crown : List.of(false, true)) {
             Component text = Component.literal("<").append(worn(crown, title, colors)).append("> hi");
             Badge badge = only(text);
             assertEquals(title.toUpperCase(Locale.ROOT), badge.label());
-            assertEquals(List.of(crown ? "♛ " + title : title), slices(text.getString(), List.of(badge)));
+            assertEquals(List.of(title), slices(text.getString(), List.of(badge)));
             assertTrue(badge.title());
             assertNull(badge.icon());
             assertEquals(Integer.parseInt(colors.substring(1, 7), 16), badge.style().getColor().getValue());
@@ -406,7 +419,7 @@ class RankBadgesTest {
                 + "<gradient:#FF4F93:#7E5CFF>[Insanium]</gradient> &fEfe");
         List<Badge> badges = find(text);
         assertEquals(List.of("ATM10", "CHAMPION", "INSANIUM"), badges.stream().map(Badge::label).toList());
-        assertEquals(List.of("[ATM10]", "♛ Champion", "[Insanium]"), slices(text.getString(), badges));
+        assertEquals(List.of("[ATM10]", "Champion", "[Insanium]"), slices(text.getString(), badges));
         assertEquals(List.of(false, true, false), badges.stream().map(Badge::title).toList());
     }
 
@@ -418,10 +431,104 @@ class RankBadgesTest {
     }
 
     @Test
-    void otherWardrobeBadgesStayInFrontOfTheTitle() {
-        for (String icon : List.of("✦", "❂", "❤", "⚔")) {
-            Component text = Component.empty().append(colored(icon, 0xFF5555)).append(" ").append(worn(false, "Mythic", "#FF5555:#FFFF55"));
-            assertEquals(List.of("Mythic"), slices(text.getString(), find(text)), icon);
+    void everyWardrobeBadgeStaysTextInFrontOfTheTitle() {
+        for (String icon : ICONS) {
+            for (String title : List.of("Mythic", "The Eternal")) {
+                Component text = Component.empty().append(colored(icon, 0xFFD700)).append(" ").append(worn(false, title, "#FF5555:#FFFF55"));
+                Badge badge = only(text);
+                assertEquals(icon + " ", text.getString().substring(0, badge.start()), icon);
+                assertEquals(List.of(title), slices(text.getString(), List.of(badge)), icon);
+            }
+        }
+    }
+
+    @Test
+    void aTabRowKeepsTheRankTheCrownAndATitleOfTwoWords() {
+        Component text = ColoredText.parse("&8[ATM10] <gradient:#F6A6D8:#8F7CFF>[Owner]</gradient> ").copy()
+                .append(worn(true, "Night Owl", "#8C9EFF:#8C9EFF"));
+        assertEquals("[ATM10] [Owner] ♛ Night Owl senne1009", text.getString());
+        assertEquals(List.of("[ATM10]", "[Owner]", "Night Owl"), slices(text.getString(), find(text)));
+        assertEquals(List.of("ATM10", "OWNER", "NIGHT OWL"), find(text).stream().map(Badge::label).toList());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "[Owner] ", "[ATM10] ", "[ATM10] [Owner] ", "[ATM10] ★128 [Owner] ", "[12:34] ", "[12:34] [Owner] "})
+    void everyEarnedLabelLeavesTheSenderFindable(String front) {
+        List<String> titles = new ArrayList<>(TITLES);
+        titles.add("");
+        List<String> icons = new ArrayList<>(ICONS);
+        icons.add("");
+        for (String icon : icons) {
+            for (String title : titles) {
+                for (String behind : List.of("", "[Insanium] ")) {
+                    boolean labelled = !(icon + title + behind + front.replace("[12:34] ", "")).isEmpty();
+                    assertSender(front, earned(icon, title).append(behind), ":", labelled);
+                    assertSender(front.replaceFirst("^(\\[12:34] )?", "$1<"), earned(icon, title).append(behind), ">", true);
+                }
+            }
+        }
+    }
+
+    private static void assertSender(String front, Component labels, String behind, boolean found) {
+        String before = front + labels.getString();
+        for (String body : List.of("", " hi", " ✦ Alex: [Owner] Kai: yo", " <Alex> yo")) {
+            Component text = Component.literal(front).append(labels).append("senne1009").append(behind + body);
+            ChatTokens.Sender sender = ChatTokens.sender(text.getString(), find(text));
+            assertEquals(found ? new ChatTokens.Sender("senne1009", before.length(), false) : null, sender, text.getString());
+        }
+    }
+
+    @Test
+    void anEarnedBadgeInOtherTextIsNotASender() {
+        for (String icon : ICONS) {
+            for (String text : List.of("%s Your daily reward is ready!", "%s senne1009 joined the game", "%s Server restarts in: 5 minutes",
+                    "%ssenne1009: hey", "hello %s senne1009: hey", "senne1009 %s: hey", "%s: hey", "%s https://example.com", "%s 12:30",
+                    "hello\n%s senne1009: hey", "%s\nsenne1009: hey")) {
+                Component line = Component.literal(text.replace("%s", icon));
+                assertNull(ChatTokens.sender(line.getString(), find(line)), line.getString());
+            }
+        }
+        for (String text : List.of("★ Tip: vote today", "✧ Warning: hey", "♛ ♛", "Mythic senne1009: hey")) {
+            assertNull(ChatTokens.sender(text, find(Component.literal(text))), text);
+        }
+    }
+
+    @Test
+    void theSpaceInsideATitleNeedsNoColor() {
+        Component text = Component.empty().append(colored("Night", 0x8C9EFF)).append(" ").append(colored("Owl", 0x8C9EFF))
+                .append(" senne1009");
+        assertEquals("NIGHT OWL", only(text).label());
+    }
+
+    @Test
+    void aTeamColorBehindTheTitleDoesNotHideIt() {
+        for (String title : TITLES) {
+            Component text = colored("", 0xFF5555).append(worn(true, title, "#FFAA00:#FFFF55"));
+            assertEquals(List.of(title), slices(text.getString(), find(text)), title);
+        }
+    }
+
+    @Test
+    void aGradientOverAWholeSentenceHasNoTitles() {
+        for (String title : TITLES) {
+            for (String colors : List.of("#FF5F6D:#FFC371", "#00C9FF:#92FE9D", "#000000:#FFFFFF")) {
+                for (String sentence : List.of("Beware of the " + title + " tonight", title + " is near")) {
+                    Component text = ColoredText.parse("<gradient:" + colors + ">" + sentence + "</gradient>");
+                    assertEquals(List.of(), find(text), sentence + " " + colors);
+                }
+            }
+        }
+    }
+
+    @Test
+    void aColoredNameInASentenceIsNotATitle() {
+        for (String name : List.of("Voidwalker", "Unbroken", "Starforged", "Builder")) {
+            Component joined = Component.empty().append(ColoredText.parse("<gradient:#FF5F6D:#FFC371>" + name + "</gradient>").copy()
+                    .withStyle(style -> style.withInsertion(name))).append(" joined the game");
+            assertEquals(List.of(), find(joined), name);
+            Component other = Component.empty().append(worn(false, name, "#FF5F6D:#FFC371").withStyle(style -> style.withInsertion("senne1009")))
+                    .append(" joined the game");
+            assertEquals(List.of(name), slices(other.getString(), find(other)), name);
         }
     }
 
@@ -438,7 +545,9 @@ class RankBadgesTest {
 
     @Test
     void onlyWholeTitlesInTheirOwnCaseCount() {
-        for (String word : List.of("mythic", "MYTHIC", "Mythical", "Builders", "MasterBuilder", "Pro_Builder", "ÉLegend", "1Tamer")) {
+        for (String word : List.of("mythic", "MYTHIC", "Mythical", "Builders", "MasterBuilder", "Pro_Builder", "ÉLegend", "1Tamer",
+                "night owl", "NIGHT OWL", "NightOwl", "Night  Owl", "Night\nOwl", "Night Owls", "Midnight Owl", "Creeper", "Dragon",
+                "Eternal", "The Eternals", "Professionally Afk")) {
             assertEquals(List.of(), find(Component.empty().append(colored(word, 0xFF5555)).append(" senne1009")), word);
         }
     }
@@ -496,6 +605,15 @@ class RankBadgesTest {
             name.append(colored("♛", 0xFFD700)).append(" ");
         }
         return name.append(ColoredText.parse("<gradient:" + colors + ">" + title + "</gradient>")).append(" ").append("senne1009");
+    }
+
+    /** The equipped badge and title, each with the plain space that Better-Leveling puts behind it. */
+    private static MutableComponent earned(String icon, String title) {
+        MutableComponent out = Component.empty();
+        if (!icon.isEmpty()) {
+            out.append(colored(icon, 0xFFD700)).append(" ");
+        }
+        return title.isEmpty() ? out : out.append(ColoredText.parse("<gradient:#8C9EFF:#8C9EFF>" + title + "</gradient>")).append(" ");
     }
 
     private static MutableComponent colored(String text, int color) {

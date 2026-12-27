@@ -11,8 +11,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import net.minecraft.ChatFormatting;
 import net.minecraft.SharedConstants;
+import net.minecraft.client.GuiMessage;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.OptionInstance;
 import net.minecraft.client.Options;
@@ -40,12 +42,14 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import sun.misc.Unsafe;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -788,6 +792,46 @@ class ChatLayoutTest {
         assertEquals(cells(vanilla(message, WIDE).getFirst()), cells(line));
     }
 
+    private static Stream<String> earnedLabels() {
+        return Stream.of("&#FFFF55✦&r ", "&#26C6DA🔱&r ", MYTHIC, "&#FFD700♛&r " + MYTHIC,
+                        "&#FF5577❤&r <gradient:#8C9EFF:#8C9EFF>Night Owl</gradient>&r ")
+                .flatMap(earned -> Stream.of(earned, OWNER + "&r " + earned, earned + OWNER + "&r "))
+                .flatMap(labels -> Stream.of(labels, "&8[ATM10]&r " + labels));
+    }
+
+    @ParameterizedTest
+    @MethodSource("earnedLabels")
+    void everyEarnedLabelKeepsTheHeadTheReplyTheReactionsAndTheOwnMessage(String labels) throws Exception {
+        useConfig(BADGES);
+        show(ChatUrls.head("Ally"));
+        show(EMOTE);
+        String body = "hi ✦ Kai: [Owner] Bob: yo";
+        for (boolean vanilla : List.of(false, true)) {
+            Component line = Component.literal(vanilla ? "<" : "").append(ColoredText.parse(labels))
+                    .append(Component.literal("Ally").withStyle(name)).append(vanilla ? "> " : ": ").append(body);
+            assertHead(wrap(line, WIDE).getFirst(), line);
+            Component answer = Component.literal("  ┌─ Reply: I <3 [VIP] Bob: hey\n").append(line);
+            assertHead(wrap(answer, WIDE).get(1), answer);
+            Component liked = Component.empty().append(line).append("\n  └─ Reactions: :lul: 3");
+            List<FormattedCharSequence> lines = wrap(liked, WIDE);
+            assertHead(lines.getFirst(), liked);
+            List<ChatReply.Box> boxes = new ArrayList<>();
+            draw(assertInstanceOf(ChatLayout.class, lines.get(1)), boxes);
+            assertEquals(1, pills(boxes).size(), liked.getString());
+            GuiMessage original = new GuiMessage(0, line, null, null);
+            List<GuiMessage> messages = new ArrayList<>(List.of(original));
+            new LocalChat().tag(messages, "id", "Ally", body, 0);
+            assertNotSame(original, messages.getFirst(), line.getString());
+        }
+    }
+
+    private static void assertHead(FormattedCharSequence line, Component message) throws Exception {
+        ChatLayout layout = assertInstanceOf(ChatLayout.class, line, message.getString());
+        draw(layout);
+        assertEquals(name, layout.styleAt(SPLITTER, 0), message.getString());
+        assertEquals(name, layout.styleAt(SPLITTER, 9), message.getString());
+    }
+
     @Test
     void aTitleNeedsItsColorButNotItsBadgeToMarkASender() throws Exception {
         show(ChatUrls.head("Steve"));
@@ -804,10 +848,16 @@ class ChatLayoutTest {
         Component message = showcase().get(index);
         ChatLayout line = line(message);
         List<ChatReply.Box> boxes = new ArrayList<>();
-        int text = 10 + widths(message).stream().mapToInt(width -> width + 2).sum();
+        String crown = message.getString().contains("♛ ") ? "♛ " : "";
+        int badges = 10 + crown.length() * CHAR;
+        int text = badges + widths(message).stream().mapToInt(width -> width + 2).sum();
         String body = message.getString().substring(message.getString().indexOf('>') + 1);
-        assertEquals(sender(100 + text, player, body), draw(line, boxes));
-        assertEquals(leading(110, message), columns(boxes));
+        List<String> drawn = new ArrayList<>(sender(100 + text, player, body));
+        if (!crown.isEmpty()) {
+            drawn.addFirst("110 " + crown);
+        }
+        assertEquals(drawn, draw(line, boxes));
+        assertEquals(leading(100 + badges, message), columns(boxes));
         List<Map.Entry<String, Style>> cells = cells(vanilla(message, WIDE).getFirst());
         assertEquals(cells, cells(line));
         int first = message.getString().indexOf(player);

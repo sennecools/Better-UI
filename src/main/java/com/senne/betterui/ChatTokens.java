@@ -11,14 +11,17 @@ final class ChatTokens {
     static final String CLOCK = "^(?:\\[\\d{1,2}:\\d{2}(?::\\d{2})?(?: [AP]M)?] )?+";
     private static final String BRACKETS = "\\[[^\\]\\n]{1,64}] *";
     private static final String STAR = "[^\\s\\[\\]<>:]{0,15}[^\\s\\[\\]<>:A-Za-z] +";
+    // The badges of the wardrobe, which Better-Leveling puts in front of the title and the name.
+    private static final String EARNED = "[✦☽♛❂♫☀❤❄⚔⛏⚡☠☯🔱] +";
     private static final String PLAYER = "(?<name>\\w{2,16})";
     private static final String END = "(?=\\s|$)";
-    private static final Pattern DISCORD = Pattern.compile(CLOCK + "(?:" + ChatReply.MARKER + "[^\\n]*\\n)?"
+    private static final String START = CLOCK + "(?:" + ChatReply.MARKER + "[^\\n]*\\n)?";
+    private static final Pattern DISCORD = Pattern.compile(START
             + "\\[Discord] (?<name>\\S[^\\n]{0,63}?)(?: \\(replying to [^\\n]*?\\))?:" + END);
-    private static final Pattern VANILLA = Pattern.compile(CLOCK + "<(?:[^<>\\n]{0,128}[\\s\\]])?" + PLAYER + ">" + END);
-    // Needs a bracketed label or rank, because mods also print plain lines such as "JourneyMap: press J".
+    private static final Pattern VANILLA = Pattern.compile(START + "<(?:[^<>\\n]{0,128}[\\s\\]])?" + PLAYER + ">" + END);
+    // Needs a bracketed label, a rank or an earned badge, because mods also print plain lines such as "JourneyMap: press J".
     private static final Pattern RANKED = Pattern.compile(
-            CLOCK + BRACKETS + "(?:" + BRACKETS + "|" + STAR + ")*+" + PLAYER + ":" + END);
+            START + "(?:" + BRACKETS + "|" + EARNED + ")(?:" + BRACKETS + "|" + STAR + ")*+" + PLAYER + ":" + END);
     // Links are consumed so that nothing inside them counts as an emote.
     private static final Pattern EMOTE = Pattern.compile("https?://[^\\s<>]+"
             + "|<(?<animated>a?):(?<raw>\\w{2,32}):(?<id>\\d{1,20})>"
@@ -62,7 +65,7 @@ final class ChatTokens {
 
     /** The index of the {@code <} in front of a vanilla sender, whose {@code >} is right behind the name, or -1 for other formats. */
     static int openingBracket(String text, Sender sender) {
-        return text.charAt(sender.end()) == '>' ? text.indexOf('<') : -1;
+        return text.charAt(sender.end()) == '>' ? text.lastIndexOf('<', sender.start()) : -1;
     }
 
     /** Every {@code :name:} and raw Discord {@code <:name:id>} in order, whether or not the emote exists. */
