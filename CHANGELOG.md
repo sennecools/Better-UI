@@ -2,6 +2,14 @@
 
 Notes for older versions are on the [releases page](https://github.com/sennecools/Better-UI/releases).
 
+## 3.5.1
+
+- **Manage a listing at a glance.** See what buyers get and what they pay, and click either one to change it. Your shop
+  and your own items lie side by side: pick an amount and move stock in or out.
+- **My shop with pictures.** Every listing is a card with its item, amount, price and how many purchases are left. A
+  listing that is almost empty turns orange, and a sold out one turns red. Free places are easy to spot.
+- **No accidental clicks.** A quick double click no longer presses a button of the screen that opens next.
+
 ## 3.5.0
 
 - **Clear shops.** A card shows how many items you get for the price. Every button says how many items you get and what
