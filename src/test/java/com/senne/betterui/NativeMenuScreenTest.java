@@ -467,6 +467,188 @@ class NativeMenuScreenTest {
                 openCustom(title).area);
     }
 
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"Price: 20 coins for 16 items, 1.25 coins each|Per purchase: 16 items|Stock: 64", "Price: $5.00 each|Stock: 64"})
+    void listingOfEveryServerGetsItsOwnViewOnceItsTermsArrive(String lore) throws Exception {
+        open("Listing", 4, Map.of(10, "Buy 16 items", 27, "Back"));
+        assertNull(get("custom"), "without terms there is nothing to show but the plain cards");
+        put(4, "Oak Log", lore.split("\\|"));
+        put(10, "Buy 16 items", "Total: 20 coins");
+        screen.containerTick();
+        assertSame(get("listingView"), get("custom"));
+        assertFalse(((FlatButton) get("inventoryButton")).visible);
+        assertCellsInsideModal();
+        assertCellsApart();
+        click(10, 0);
+        assertSent(10, 0, ClickType.PICKUP);
+
+        put(4, "No longer available");
+        screen.containerTick();
+        assertNull(get("custom"));
+    }
+
+    @Test
+    void impossibleAmountOfAListingSendsNothing() throws Exception {
+        open("Listing", 4, Map.of(27, "Back"));
+        put(4, "Oak Log", "Price: 20 coins for 16 items, 1.25 coins each", "Per purchase: 16 items", "Stock: 28");
+        put(10, "Buy 32 items", "Total: 40 coins", "Unavailable: only 28 in stock");
+        screen.containerTick();
+        click(10, 0);
+        assertEquals(List.of(), sent);
+    }
+
+    @Test
+    void sellMenuOfAnOlderServerKeepsItsCardsAndItsInventory() throws Exception {
+        open("Sell an item", 4, Map.of(4, "Choose an item", 27, "Back"));
+        put(4, "Choose an item", "Click an item in your inventory");
+        carry(9);
+        screen.containerTick();
+        assertNull(get("custom"));
+        click(36, 0);
+        assertSent(36, 0, ClickType.PICKUP);
+    }
+
+    @ParameterizedTest(name = "{0}x{1} item chosen {2} inventory {3}")
+    @CsvSource({
+            "480, 270, false, true", "480, 270, true, false", "427, 240, false, true", "427, 240, true, false",
+            "640, 360, false, true", "640, 360, true, true", "960, 540, false, true", "960, 540, true, true",
+            "1920, 1080, true, true"
+    })
+    void sellViewMakesRoomForTheInventoryAndForItsSteps(int width, int height, boolean chosen, boolean inventory) throws Exception {
+        openSell(chosen, width, height);
+        assertSame(get("sellView"), get("custom"));
+        assertEquals(inventory, call("inventoryShown"));
+        assertEquals(chosen || width >= 640, cell(13) != null, "the steps need the room of the inventory");
+        assertTrue(((FlatButton) get("inventoryButton")).visible);
+        assertHeadingFits("Sell an item");
+        assertCellsInsideModal();
+        assertCellsApart();
+        assertDockApart(inventory);
+    }
+
+    @ParameterizedTest(name = "{0}x{1} button {2} shift {3}")
+    @CsvSource({
+            "480, 270, 0, false, PICKUP", "480, 270, 1, false, PICKUP", "960, 540, 0, false, PICKUP",
+            "960, 540, 1, false, PICKUP", "960, 540, 0, true, QUICK_MOVE"
+    })
+    void itemToSellIsPickedFromTheInventory(int width, int height, int button, boolean shift, ClickType type) throws Exception {
+        openSell(false, width, height);
+        if (shift) {
+            HELD_KEYS.add(InputConstants.KEY_LSHIFT);
+        }
+        click(54, button);
+        assertSent(54, button, type);
+    }
+
+    @Test
+    void emptyInventorySlotSendsNothingToTheSellMenu() throws Exception {
+        openSell(false, 960, 540);
+        click(55, 0);
+        assertEquals(List.of(), sent);
+    }
+
+    @ParameterizedTest(name = "slot {0} button {1}")
+    @CsvSource({"13, 0", "20, 0", "20, 1", "24, 0", "24, 1", "40, 0", "45, 0", "49, 0"})
+    void sellStepIsSentWithItsOwnButton(int slot, int button) throws Exception {
+        openSell(true, 960, 540);
+        click(slot, button);
+        assertSent(slot, button, ClickType.PICKUP);
+    }
+
+    @Test
+    void sellStepThatIsNotPossibleSendsNothing() throws Exception {
+        openSell(false, 960, 540);
+        for (int slot : List.of(4, 20, 49)) {
+            click(slot, 0);
+            click(slot, 1);
+        }
+        assertEquals(List.of(), sent);
+    }
+
+    @Test
+    void smallSellMenuSwitchesBetweenTheInventoryAndTheSteps() throws Exception {
+        openSell(false, 480, 270);
+        fillSell(true);
+        screen.containerTick();
+        assertEquals(false, call("inventoryShown"), "the chosen item opens the steps");
+        assertNotNull(cell(13));
+
+        press((FlatButton) get("inventoryButton"));
+        assertEquals(true, call("inventoryShown"));
+        assertNull(cell(13));
+        assertEquals(List.of(), sent);
+        HELD_KEYS.add(InputConstants.KEY_LSHIFT);
+        click(54, 0);
+        assertEquals(true, call("inventoryShown"), "a shift click picks nothing");
+
+        HELD_KEYS.clear();
+        sent.clear();
+        menu.incrementStateId();
+        screen.containerTick();
+        click(54, 0);
+        assertSent(54, 0, ClickType.PICKUP);
+        assertEquals(false, call("inventoryShown"));
+        assertNotNull(cell(13));
+    }
+
+    @Test
+    void closedInventoryLeavesTheSellViewTheWholeWidth() throws Exception {
+        openSell(true, 960, 540);
+        int beside = cell(13).width();
+        press((FlatButton) get("inventoryButton"));
+        assertEquals(false, call("inventoryShown"));
+        assertTrue(cell(13).width() > beside);
+        assertCellsInsideModal();
+    }
+
+    private void openSell(boolean chosen, int width, int height) throws Exception {
+        open("Sell an item", 6, Map.of(), width, height);
+        fillSell(chosen);
+        carry(9);
+        screen.containerTick();
+    }
+
+    // The items SimpleEconomy 2.2.0 sends before and after the player picked something to sell.
+    private void fillSell(boolean chosen) {
+        String missing = "Unavailable: choose an item first";
+        put(4, chosen ? "Oak Log" : "Choose an item", chosen ? "Click another inventory item to change" : "Click one in your inventory");
+        put(10, "-16", "Unavailable: at least 1 item");
+        put(11, "-1", "Unavailable: at least 1 item");
+        put(13, "Items per purchase: 1", "Click to type a number");
+        put(15, "+1", "Click to set 2 items");
+        put(16, "+16", "Click to set 16 items");
+        put(20, "-1 coin", chosen ? "Left: set 19 coins" : "Unavailable: no price set yet");
+        put(22, chosen ? "Price per purchase: 20 coins" : "Price per purchase: not set", "Click to type a price");
+        put(24, "+1 coin", "Left: set 21 coins", "Right: set 30 coins");
+        put(28, "-10", chosen ? "Click to set 54 items" : missing);
+        put(29, "-1", chosen ? "Click to set 63 items" : missing);
+        put(31, chosen ? "Put in stock: 64 items" : "Put in stock: 0 items", chosen ? "Click to type an amount" : missing);
+        put(33, "+1", chosen ? "Click to set 65 items" : missing);
+        put(34, "+10", chosen ? "Click to set 74 items" : missing);
+        put(35, chosen ? "All (128)" : "All (0)", chosen ? "" : missing);
+        put(40, "Category: Building", "Click to change");
+        put(45, "Back");
+        put(49, "List for sale", chosen ? "Buyers pay 20 coins and get 1 item." : "Choose an item in your inventory");
+    }
+
+    private static void carry(int inventorySlot) {
+        minecraft.player.getInventory().setItem(inventorySlot, new ItemStack(Items.OAK_LOG, 64));
+    }
+
+    @SuppressWarnings("unchecked")
+    private void assertDockApart(boolean shown) throws ReflectiveOperationException {
+        HubLayout.Rect content = ((ModalShell) get("shell")).content();
+        List<MenuLayout.Cell> dock = (List<MenuLayout.Cell>) get("dock");
+        assertEquals(shown ? 36 : 0, dock.size());
+        for (MenuLayout.Cell own : dock) {
+            assertEquals(box(own), box(own).intersect(content), () -> own + " leaves " + content);
+            for (MenuLayout.Cell cell : ((MenuLayout) get("layout")).cells()) {
+                HubLayout.Rect shared = box(cell).intersect(box(own));
+                assertTrue(shared.width() <= 0 || shared.height() <= 0, () -> own + " covers " + cell);
+            }
+        }
+    }
+
     @Test
     void clickIsDroppedOnceAnotherContainerIsOpen() throws Exception {
         open("Confirm purchase", 3, 15);
@@ -1121,6 +1303,7 @@ class NativeMenuScreenTest {
     @CsvSource({
             "Unknown chest, 3, Plain item, true",
             "Sell an item, 4, Click an item in your inventory, true",
+            "Sell an item, 6, Click to change, true",
             "Marketplace, 6, Click to view, false",
             "Wardrobe, 6, Click an item in your inventory, false"
     })

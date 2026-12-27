@@ -42,6 +42,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private static final int HEADING_SLOT = 49;
     private static final String ELLIPSIS = "...";
     private static final String SHOP_LAYOUT_TITLE = "Marketplace";
+    private static final String SELL_TITLE = "Sell an item";
+    private static final int SELL_ROWS = 6;
     private static final String TODAY_TITLE = "Today";
     private static final String WARDROBE_TITLE = "Wardrobe";
     private static final String WIDEST_PAGE = "88 / 88";
@@ -89,6 +91,11 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private final DressRoom dressRoom = new DressRoom();
     private final MenuView shopView = new ShopView();
     private final MenuView rtpView = new RtpView();
+    private final MenuView listingView = new ListingView();
+    private final SellView sellView = new SellView();
+    // Chosen again on every rebuild, because the items decide it as well as the title.
+    @Nullable
+    private MenuView custom;
     private EditBox search;
     @Nullable
     private HubLayout.Rect searchFrame;
@@ -179,14 +186,25 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     @Nullable
     private MenuView customView() {
         return switch (kind) {
-            case SHOP -> roleTitle.equals(SHOP_LAYOUT_TITLE) ? shopView : null;
+            case SHOP -> shopCustomView();
             case RTP -> rtpView;
             case ECONOMY, LEVELING, LIMITS, DAILY, GENERIC -> null;
         };
     }
 
+    // Servers up to 2.1.0 sell through a menu of four rows, which keeps its cards.
+    @Nullable
+    private MenuView shopCustomView() {
+        return switch (roleTitle) {
+            case SHOP_LAYOUT_TITLE -> shopView;
+            case ListingView.TITLE -> ListingView.supports(ordered()) ? listingView : null;
+            case SELL_TITLE -> menu.getRowCount() == SELL_ROWS ? sellView : null;
+            default -> null;
+        };
+    }
+
     private void resetCustomView() {
-        if (customView() instanceof MenuView custom) {
+        if (custom != null) {
             custom.reset();
         }
     }
@@ -278,6 +296,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
                 asksForInventory |= entry.lore().toLowerCase(Locale.ROOT).contains("inventory");
             }
         }
+        custom = customView();
         received |= menu.getStateId() != 0 || !entries.isEmpty();
         // Enter must never act on an item that took the place of the selected one.
         if (isSlot(selected) && !label(selected).equals(selectedLabel)) {
@@ -417,19 +436,29 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     }
 
     private boolean inventoryOffered() {
-        return !wardrobe() && customView() == null && (kind == MenuKind.GENERIC || asksForInventory);
+        if (custom != null) {
+            return custom == sellView;
+        }
+        return !wardrobe() && (kind == MenuKind.GENERIC || asksForInventory);
     }
 
     private boolean inventoryShown() {
-        return inventoryOffered() && (inventoryChoice == null || inventoryChoice);
+        return inventoryOffered() && (inventoryChoice == null ? inventoryShownByDefault() : inventoryChoice);
+    }
+
+    // Below a small window the inventory leaves no room for the selling steps, so it makes way once an item is chosen.
+    private boolean inventoryShownByDefault() {
+        return custom != sellView || docksBeside() || sellView.needsItem();
     }
 
     private void arrange() {
-        if (customView() instanceof MenuView custom) {
-            HubLayout.Rect content = shell.content();
-            int taken = toolbarHeight();
-            layout = custom.arrange(new HubLayout.Rect(content.x(), content.y() + taken, content.width(), content.height() - taken),
-                    ordered(), query, page);
+        if (custom != null) {
+            boolean shown = inventoryShown();
+            layout = custom.arrange(customArea(), ordered(), query, page);
+            // Only an arranged view knows whether these items still leave it without something to sell.
+            if (inventoryShown() != shown) {
+                layout = custom.arrange(customArea(), ordered(), query, page);
+            }
         } else if (wardrobe()) {
             layout = EMPTY;
             dressRoom.update(shell.content(), ordered(), this::stack, query);
@@ -444,6 +473,13 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         placeToolbar();
         placePager();
         placeSearch();
+    }
+
+    // The content below the toolbar that the inventory leaves free.
+    private HubLayout.Rect customArea() {
+        HubLayout.Rect content = shell.content();
+        return new HubLayout.Rect(content.x(), content.y() + toolbarHeight(),
+                content.width() - (shell.width() - contentWidth()), content.height() - (shell.height() - contentHeight()));
     }
 
     private void placeToolbar() {
@@ -477,7 +513,6 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
 
     // The dressing room can open or close its drawer on any input, which moves or covers the search field.
     private void placeSearch() {
-        MenuView custom = customView();
         searchFrame = custom != null ? custom.searchFrame() : wardrobe() ? dressRoom.searchArea() : null;
         search.visible = searchFrame != null && searchable() && !entries.isEmpty() && !(wardrobe() && dressRoom.drawerOpen());
         if (searchFrame != null) {
@@ -545,7 +580,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
 
     // A challenge card carries its reroll button, which is an item of its own.
     private int slotAt(MenuLayout.Cell cell, double x, double y) {
-        int inline = customView() != null || cell.slot() >= topSlots ? -1 : MenuExtras.inlineSlot(ordered(), cell, x, y);
+        int inline = custom != null || cell.slot() >= topSlots ? -1 : MenuExtras.inlineSlot(ordered(), cell, x, y);
         return inline < 0 ? cell.slot() : inline;
     }
 
@@ -583,9 +618,12 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     }
 
     private void press(int id, int button, boolean shift) {
-        MenuView custom = customView();
         if (custom == null) {
             activate(id, button, shift);
+            return;
+        }
+        if (isSlot(id) && id >= topSlots) {
+            pickFromInventory(id, button, shift);
             return;
         }
         // A packet may have replaced what the player is confirming since the last frame.
@@ -596,6 +634,14 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         arrange();
         if (entries.containsKey(slot)) {
             activate(slot, button, shift);
+        }
+    }
+
+    private void pickFromInventory(int slot, int button, boolean shift) {
+        // The server ignores shift clicks, so those must not close an inventory the player opened.
+        if (activate(slot, button, shift) && !shift) {
+            inventoryChoice = null;
+            arrange();
         }
     }
 
@@ -650,7 +696,6 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
 
     private void renderMenu(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         Font font = UiFonts.select(this.font);
-        MenuView custom = customView();
         MenuLayout.Cell pointed = selected >= 0 ? cell(selected) : cellAt(mouseX, mouseY);
         int target = pointed == null ? -1 : selected >= 0 ? selected : slotAt(pointed, mouseX, mouseY);
         hoveredSlot = isSlot(target) ? menu.getSlot(target) : null;
