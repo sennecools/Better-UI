@@ -1,23 +1,31 @@
 package com.senne.betterui;
 
+import com.google.common.collect.MapMaker;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.StringSplitter;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.Style;
+import net.minecraft.network.chat.TextColor;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.FormattedCharSink;
 import net.minecraft.util.Mth;
 import net.minecraft.util.StringDecomposer;
+import net.minecraft.world.scores.PlayerTeam;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 
@@ -27,6 +35,10 @@ public final class NameBadges {
     private static final String PLACEHOLDER = "A";
     private static final int GAP = 2;
     private static final String ELLIPSIS = "...";
+    // Four and a half blocks, enough for a rank, an earned badge and most titles in front of a name of average length.
+    private static final int NAME_TAG_ROOM = 180;
+    // Weak keys are compared by identity, unlike entities, which are equal when their ids are.
+    private static final Map<AbstractClientPlayer, NameTag> NAME_TAGS = new MapMaker().weakKeys().makeMap();
     @Nullable
     private static Split last;
 
@@ -60,6 +72,27 @@ public final class NameBadges {
         List<Piece> pieces = pieces(name);
         return pieces.isEmpty() ? font.width(name) : Mth.ceil(place(font.getSplitter(), pieces, (piece, x) -> {
         }));
+    }
+
+    /** The name to draw above a player: that of vanilla, with the title, earned badge and name gradient that the tab list shows. */
+    public static Component nameTag(Font font, AbstractClientPlayer player, Component name) {
+        NameTag tag = NAME_TAGS.computeIfAbsent(player, key -> new NameTag());
+        if (tag.tick != player.tickCount) {
+            tag.tick = player.tickCount;
+            tag.follow(tabLine(player));
+        }
+        return tag.show(font, name, player.getGameProfile().getName(), player.getTeam());
+    }
+
+    /** What the tab list shows for a player that is really in the world, so not for the stand-ins that other mods draw. */
+    private static @Nullable Component tabLine(AbstractClientPlayer player) {
+        ClientPacketListener connection = Minecraft.getInstance().getConnection();
+        if (connection == null || player.level().getEntity(player.getId()) != player) {
+            return null;
+        }
+        PlayerInfo listed = connection.getPlayerInfo(player.getUUID());
+        return listed != null && listed.getProfile().getName().equals(player.getGameProfile().getName())
+                ? listed.getTabListDisplayName() : null;
     }
 
     /** The name itself when it fits in {@code room} pixels, or else as much of it as does. */
@@ -191,6 +224,102 @@ public final class NameBadges {
         language.getVisualOrder(FormattedText.composite(marker.characters)).accept(collector);
         collector.addText();
         return collector.pieces;
+    }
+
+    /** The name above one player, which is only made again when vanilla's name, the tab list line or the settings change. */
+    static final class NameTag {
+        private int tick = -1;
+        private @Nullable Component line;
+        private Component vanilla;
+        private ChatConfig.Values config;
+        private @Nullable Split shown;
+
+        void follow(@Nullable Component current) {
+            if (line != current) {
+                line = current;
+                shown = null;
+            }
+        }
+
+        Component show(Font font, Component name, String player, @Nullable PlayerTeam team) {
+            Language language = Language.getInstance();
+            if (shown == null || shown.language != language || config != ChatConfig.current() || !name.equals(vanilla)) {
+                vanilla = name;
+                config = ChatConfig.current();
+                Component decorated = line == null || !isVanilla(name, player, team) ? name
+                        : Cosmetics.of(line, player).addTo(font, name, team == null ? 0 : TabPlaytime.cells(team.getPlayerPrefix()).size());
+                shown = new Split(decorated, language, split(decorated, language));
+            }
+            last = shown;
+            return shown.name;
+        }
+
+        /** Whether the name is what vanilla makes of the player and the team, without anything from another mod. */
+        private static boolean isVanilla(Component name, String player, @Nullable PlayerTeam team) {
+            Style events = name.getStyle();
+            return Component.literal("").append(PlayerTeam.formatNameForTeam(team, Component.literal(player)))
+                    .withStyle(style -> style.withInsertion(events.getInsertion()).withClickEvent(events.getClickEvent())
+                            .withHoverEvent(events.getHoverEvent()))
+                    .equals(name);
+        }
+    }
+
+    /** What a tab list line adds to the plain name of a player; all of it is empty when that name is not surely the end of the line. */
+    private record Cosmetics(List<TabPlaytime.Cell> badge, List<TabPlaytime.Cell> title, List<TextColor> gradient) {
+        private static final Cosmetics NONE = new Cosmetics(List.of(), List.of(), List.of());
+
+        private static Cosmetics of(Component line, String player) {
+            TabPlaytime playtime = TabPlaytime.of(line);
+            List<TabPlaytime.Cell> cells = TabPlaytime.cells(playtime == null ? line : playtime.name());
+            Component text = TabPlaytime.join(cells);
+            String shown = text.getString();
+            if (!shown.endsWith(player)) {
+                return NONE;
+            }
+            int nameStart = shown.length() - player.length();
+            String front = shown.substring(0, nameStart).stripTrailing();
+            int name = cells.size() - player.length();
+            List<RankBadges.Badge> labels = RankBadges.find(text, 0, nameStart);
+            boolean titled = !labels.isEmpty() && labels.getLast().title() && labels.getLast().end() == front.length();
+            int title = titled ? shown.codePointCount(0, labels.getLast().start()) : name;
+            int badge = earnedBadge(cells, title);
+            // Any other word there can be a part of a nickname.
+            if (badge == name && !front.isEmpty() && !front.endsWith("]")) {
+                return NONE;
+            }
+            List<TextColor> colors = cells.subList(name, cells.size()).stream().map(cell -> cell.style().getColor()).toList();
+            boolean gradient = colors.stream().allMatch(Objects::nonNull) && colors.stream().distinct().count() > 1;
+            return new Cosmetics(cells.subList(badge, title), cells.subList(title, name), gradient ? colors : List.of());
+        }
+
+        /** Where the symbol in front of {@code end} starts, which has a color of its own unlike a separator, or {@code end} without one. */
+        private static int earnedBadge(List<TabPlaytime.Cell> cells, int end) {
+            if (end < 2 || !Character.isWhitespace(cells.get(end - 1).codePoint())) {
+                return end;
+            }
+            TabPlaytime.Cell symbol = cells.get(end - 2);
+            TextColor color = symbol.style().getColor();
+            return Character.getType(symbol.codePoint()) == Character.OTHER_SYMBOL && color != null
+                    && !color.equals(cells.get(end - 1).style().getColor()) ? end - 2 : end;
+        }
+
+        /** Adds everything to vanilla's name, in which the player's own name starts at {@code start}, but no title that makes it too wide. */
+        private Component addTo(Font font, Component name, int start) {
+            if (badge.isEmpty() && title.isEmpty() && gradient.isEmpty()) {
+                return name;
+            }
+            List<TabPlaytime.Cell> cells = TabPlaytime.cells(name);
+            for (int index = 0; index < gradient.size(); index++) {
+                TabPlaytime.Cell letter = cells.get(start + index);
+                Style colored = letter.style().withColor(gradient.get(index));
+                cells.set(start + index, new TabPlaytime.Cell(letter.codePoint(), colored, letter.offset()));
+            }
+            cells.addAll(start, badge);
+            Component untitled = TabPlaytime.join(cells);
+            cells.addAll(start + badge.size(), title);
+            Component titled = TabPlaytime.join(cells);
+            return width(font, titled) <= NAME_TAG_ROOM ? titled : untitled;
+        }
     }
 
     /** Takes a line apart into its labels, the name of the player and the other text around them. */

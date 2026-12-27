@@ -8,6 +8,7 @@ import com.senne.betterui.ChatConfig;
 import com.senne.betterui.NameBadges;
 import com.senne.betterui.UiFonts;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.network.chat.Component;
@@ -28,8 +29,10 @@ abstract class EntityRendererMixin {
     @WrapOperation(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/entity/EntityRenderer;renderNameTag(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/network/chat/Component;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;IF)V"))
     private void betterui$nameTag(EntityRenderer<?> renderer, Entity entity, Component name, PoseStack pose,
             MultiBufferSource buffers, int light, float partialTick, Operation<Void> original) {
-        betterui$playerName = ChatConfig.overridesEnabled() && entity instanceof Player ? name : null;
-        original.call(renderer, entity, name, pose, buffers, light, partialTick);
+        Component shown = ChatConfig.overridesEnabled() && entity instanceof AbstractClientPlayer player
+                ? NameBadges.nameTag(renderer.getFont(), player, name) : name;
+        betterui$playerName = ChatConfig.overridesEnabled() && entity instanceof Player ? shown : null;
+        original.call(renderer, entity, shown, pose, buffers, light, partialTick);
         betterui$playerName = null;
     }
 

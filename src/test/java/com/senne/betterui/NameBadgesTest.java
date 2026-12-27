@@ -27,10 +27,13 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
+import net.minecraft.network.chat.TextColor;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.world.scores.PlayerTeam;
+import net.minecraft.world.scores.Scoreboard;
 import net.minecraft.world.scores.criteria.ObjectiveCriteria;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -63,6 +66,7 @@ class NameBadgesTest {
             .withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "/tell Ally "))
             .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("Ally")));
     private static final Style PLAYTIME = Style.EMPTY.withColor(0x123456).withItalic(true);
+    private static final Style EVENTS = PLAYER.withColor((TextColor) null);
     private static Font font;
     private static Unsafe allocator;
     private static Object originalConfig;
@@ -578,6 +582,164 @@ class NameBadgesTest {
             assertTrue(NameBadges.width(uneven, fitted) <= room, room + ": " + fitted.getString());
             assertNamed("AllyCatDog", fitted, room + ": " + fitted.getString());
         }
+    }
+
+    @Test
+    void nameTagShowsTheTitleBadgeAndGradientOfTheTabLine() throws Exception {
+        Component name = vanillaTag("Ally", null);
+        Component shown = nameTag(name, null, wardrobeLine("\u265B", "Mythic", gradient("Ally")));
+        assertEquals("\u265B Mythic Ally", shown.getString());
+        assertLayout(shown, "\u265B ", "<MYTHIC>", "+2", "Ally");
+        assertEquals(tagCells(gradient("Ally"), Style.EMPTY), lastCells(shown, 4));
+        assertEquals("\u265B Ally", nameTag(name, null, wardrobeLine("\u265B", "", Component.literal("Ally"))).getString());
+        assertEquals("Mythic Ally", nameTag(name, null, wardrobeLine("", "Mythic", Component.literal("Ally"))).getString());
+        Component plain = nameTag(name, null, wardrobeLine("\u265B", "Mythic", Component.literal("Ally").withStyle(ChatFormatting.WHITE)));
+        assertEquals(cells(name.getVisualOrderText()), lastCells(plain, 4));
+    }
+
+    @Test
+    void nameTagKeepsTheFormattingOfTheTeam() {
+        PlayerTeam team = team();
+        Component name = vanillaTag("Ally", team);
+        List<Map.Entry<String, Style>> vanilla = cells(name.getVisualOrderText());
+        Component shown = nameTag(name, team, wardrobeLine("\u265B", "Tamer", Component.literal("Ally").withStyle(ChatFormatting.WHITE)));
+        assertEquals("[Owner] \u265B Tamer Ally *", shown.getString());
+        assertEquals(vanilla.subList(0, 8), cells(shown.getVisualOrderText()).subList(0, 8));
+        assertEquals(vanilla.subList(8, 14), lastCells(shown, 6));
+        assertEquals(List.of("OWNER", "TAMER"), badges(shown).stream().map(RankBadges.Badge::label).toList());
+
+        Component colored = nameTag(name, team, wardrobeLine("", "", gradient("Ally")));
+        assertEquals(name.getString(), colored.getString());
+        assertEquals(vanilla.subList(12, 14), lastCells(colored, 2));
+        assertEquals(tagCells(gradient("Ally"), Style.EMPTY.withBold(true)), lastCells(colored, 6).subList(0, 4));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\u2726", "\u263D", "\u265B", "\u2742", "\u266B", "\u2600", "\u2764", "\u2744", "\u2694", "\u26CF", "\u26A1", "\u2620",
+            "\u262F", "\uD83D\uDD31"})
+    void nameTagKnowsEveryEarnedBadge(String badge) {
+        assertEquals(badge + " Ally", nameTag(vanillaTag("Ally", null), null, wardrobeLine(badge, "", Component.literal("Ally"))).getString());
+    }
+
+    @Test
+    void nameTagWithoutSureCosmeticsIsLeftToVanilla() {
+        Component name = vanillaTag("Ally", null);
+        assertSame(name, nameTag(name, null, null));
+        for (String line : List.of("", "Ally", "[ATM10] [Owner] Ally  12h", "[ATM10] Bob  12h", "240h", "[ATM10] \u00BB Ally  12h",
+                "\u00A77[ATM10] \u265B Mythic Ally  12h", "\u265B Ally")) {
+            assertSame(name, nameTag(name, null, Component.literal(line)), line);
+        }
+        for (String nick : List.of("Mr Bobcat", "BigAlly", "Big Ally", "Ally Cat", "Ally_", "ally")) {
+            assertSame(name, nameTag(name, null, wardrobeLine("", "", gradient(nick))), nick);
+        }
+        assertSame(name, nameTag(name, null, wardrobeLine("\u265B", "Mythic", gradient("Mr Bobcat"))));
+        assertSame(name, nameTag(name, null, wardrobeLine("\u265B", "Unheard Of", gradient("Ally"))));
+    }
+
+    @Test
+    void nameTagOfAnotherModIsLeftAlone() {
+        PlayerTeam team = team();
+        Component line = wardrobeLine("\u265B", "Mythic", gradient("Ally"));
+        MutableComponent prefixed = Component.literal("").append("* ").append(vanillaTag("Ally", null));
+        MutableComponent renamed = Component.literal("").append(Component.literal("Boss")).withStyle(EVENTS);
+        MutableComponent styled = Component.literal("").append(Component.literal("Ally").withStyle(ChatFormatting.RED)).withStyle(EVENTS);
+        MutableComponent recolored = vanillaTag("Ally", null).withStyle(ChatFormatting.RED);
+        for (Component name : List.of(Component.literal("Ally"), prefixed, renamed, styled, recolored, vanillaTag("Ally", team))) {
+            assertSame(name, nameTag(name, null, line), name.toString());
+        }
+        assertSame(renamed, nameTag(renamed, team, line));
+    }
+
+    @Test
+    void tooWideNameTagGivesUpOnlyItsTitle() {
+        String player = "SixteenLetters16";
+        PlayerTeam team = team();
+        Component name = vanillaTag(player, team);
+        Component shown = nameTag(player, name, team, wardrobeLine("\u265B", "Professionally AFK", gradient(player)));
+        assertEquals("[Owner] \u265B " + player + " *", shown.getString());
+        assertEquals(tagCells(gradient(player), Style.EMPTY.withBold(true)), lastCells(shown, player.length() + 2).subList(0, player.length()));
+        assertEquals("\u265B Professionally AFK Ally",
+                nameTag(vanillaTag("Ally", null), null, wardrobeLine("\u265B", "Professionally AFK", gradient("Ally"))).getString());
+    }
+
+    @Test
+    void nameTagIsMadeAgainOnlyWhenSomethingChanged() throws Exception {
+        NameBadges.NameTag tag = new NameBadges.NameTag();
+        Component line = wardrobeLine("\u265B", "Mythic", gradient("Ally"));
+        tag.follow(line);
+        Component shown = tag.show(font, vanillaTag("Ally", null), "Ally", null);
+        tag.follow(line);
+        assertSame(shown, tag.show(font, vanillaTag("Ally", null), "Ally", null));
+
+        tag.follow(wardrobeLine("", "Champion", Component.literal("Ally")));
+        assertEquals("Champion Ally", tag.show(font, vanillaTag("Ally", null), "Ally", null).getString());
+        PlayerTeam team = team();
+        assertEquals("[Owner] Champion Ally *", tag.show(font, vanillaTag("Ally", team), "Ally", team).getString());
+        tag.follow(null);
+        assertEquals("Ally", tag.show(font, vanillaTag("Ally", null), "Ally", null).getString());
+
+        tag.follow(line);
+        shown = tag.show(font, vanillaTag("Ally", null), "Ally", null);
+        assertLayout(shown, "\u265B ", "<MYTHIC>", "+2", "Ally");
+        useConfig(NO_BADGES);
+        assertVanilla(tag.show(font, vanillaTag("Ally", null), "Ally", null));
+    }
+
+    private static Component nameTag(Component name, PlayerTeam team, Component line) {
+        return nameTag("Ally", name, team, line);
+    }
+
+    private static Component nameTag(String player, Component name, PlayerTeam team, Component line) {
+        NameBadges.NameTag tag = new NameBadges.NameTag();
+        tag.follow(line);
+        return tag.show(font, name, player, team);
+    }
+
+    /** The name as Player.getDisplayName makes it. */
+    private static MutableComponent vanillaTag(String player, PlayerTeam team) {
+        return Component.literal("").append(PlayerTeam.formatNameForTeam(team, Component.literal(player))).withStyle(EVENTS.withInsertion(player));
+    }
+
+    private static PlayerTeam team() {
+        PlayerTeam team = new PlayerTeam(new Scoreboard(), "owner");
+        team.setPlayerPrefix(Component.literal("[Owner] ").withStyle(ChatFormatting.RED));
+        team.setPlayerSuffix(Component.literal(" *").withStyle(ChatFormatting.GRAY));
+        team.setColor(ChatFormatting.BOLD);
+        return team;
+    }
+
+    /** A row of Better-TabList, with an unstyled space behind the badge and the title. */
+    private static Component wardrobeLine(String badge, String title, Component name) {
+        MutableComponent line = Component.empty()
+                .append(Component.literal("[ATM10] ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(Component.literal("[Owner] ").withStyle(ChatFormatting.RED));
+        if (!badge.isEmpty()) {
+            line.append(Component.literal(badge).withColor(0xFFD700)).append(" ");
+        }
+        if (!title.isEmpty()) {
+            line.append(Component.literal(title).withColor(0xE0A060)).append(" ");
+        }
+        return line.append(name).append(Component.literal("  12h").withStyle(ChatFormatting.GRAY));
+    }
+
+    private static MutableComponent gradient(String text) {
+        MutableComponent name = Component.empty();
+        for (int index = 0; index < text.length(); index++) {
+            name.append(Component.literal(text.substring(index, index + 1)).withColor(0x2193B0 + index));
+        }
+        return name;
+    }
+
+    /** The letters with the colors that they have and the other formatting of a name tag. */
+    private static List<Map.Entry<String, Style>> tagCells(Component letters, Style formatting) {
+        String player = letters.getString();
+        return cells(letters.getVisualOrderText()).stream().map(cell -> Map.entry(cell.getKey(),
+                formatting.applyTo(EVENTS.withInsertion(player)).withColor(cell.getValue().getColor()))).toList();
+    }
+
+    private static List<Map.Entry<String, Style>> lastCells(Component name, int count) {
+        List<Map.Entry<String, Style>> cells = cells(name.getVisualOrderText());
+        return cells.subList(cells.size() - count, cells.size());
     }
 
     private static void assertNamed(String player, Component fitted, String message) {
