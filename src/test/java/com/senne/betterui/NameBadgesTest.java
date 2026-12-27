@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.IntUnaryOperator;
 import java.util.function.ToDoubleFunction;
 import java.util.stream.Collectors;
 import net.minecraft.ChatFormatting;
@@ -633,7 +634,42 @@ class NameBadgesTest {
             assertSame(name, nameTag(name, null, wardrobeLine("", "", gradient(nick))), nick);
         }
         assertSame(name, nameTag(name, null, wardrobeLine("\u265B", "Mythic", gradient("Mr Bobcat"))));
-        assertSame(name, nameTag(name, null, wardrobeLine("\u265B", "Unheard Of", gradient("Ally"))));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Unheard Of", "Professionally A\u2026", "Myth\u2026"})
+    void nameTagKeepsTheBadgeAndGradientBesideATitleThatItDoesNotKnow(String title) {
+        Component name = vanillaTag("Ally", null);
+        Component shown = nameTag(name, null, wardrobeLine("\u265B", title, gradient("Ally")));
+        assertEquals("\u265B Ally", shown.getString());
+        assertEquals(tagCells(gradient("Ally"), Style.EMPTY), lastCells(shown, 4));
+        Component colored = nameTag(name, null, wardrobeLine("", title, gradient("Ally")));
+        assertEquals("Ally", colored.getString());
+        assertEquals(tagCells(gradient("Ally"), Style.EMPTY), lastCells(colored, 4));
+        assertSame(name, nameTag(name, null, wardrobeLine("", title, Component.literal("Ally").withStyle(ChatFormatting.WHITE))));
+    }
+
+    @Test
+    void nameTagOfAnAwayPlayerIsLeftToVanilla() {
+        Component name = vanillaTag("Ally", null);
+        for (String cosmetics : List.of("\u265B ", "Mythic ", "\u265B Unheard Of ", "\u265B Professionally A\u2026 ")) {
+            Component line = Component.literal("\u00A77[ATM10] [Owner] " + cosmetics + "Ally  12h");
+            assertSame(name, nameTag(name, null, line), cosmetics);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Mr Ally", "\u265B Ally", "Mythic Ally", "\u265B Mythic Ally", "Unheard Of Ally", "Professionally A\u2026 Ally"})
+    void nicknameNeverPassesForATitleOrBadge(String nick) {
+        Component name = vanillaTag("Ally", null);
+        List<Component> nicks = List.of(gradient(nick), letters(nick, index -> index % 2 == 0 ? 0xFF5555 : 0x55FFFF),
+                Component.literal(nick).withStyle(ChatFormatting.WHITE), Component.literal(nick));
+        for (Component styled : nicks) {
+            for (String title : List.of("", "Mythic", "Unheard Of", "Professionally A\u2026")) {
+                assertSame(name, nameTag(name, null, wardrobeLine("", title, styled)), title);
+                assertSame(name, nameTag(name, null, wardrobeLine("\u265B", title, styled)), title);
+            }
+        }
     }
 
     @Test
@@ -723,9 +759,13 @@ class NameBadgesTest {
     }
 
     private static MutableComponent gradient(String text) {
+        return letters(text, index -> 0x2193B0 + index);
+    }
+
+    private static MutableComponent letters(String text, IntUnaryOperator color) {
         MutableComponent name = Component.empty();
         for (int index = 0; index < text.length(); index++) {
-            name.append(Component.literal(text.substring(index, index + 1)).withColor(0x2193B0 + index));
+            name.append(Component.literal(text.substring(index, index + 1)).withColor(color.applyAsInt(index)));
         }
         return name;
     }

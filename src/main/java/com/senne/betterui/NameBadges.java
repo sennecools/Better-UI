@@ -279,28 +279,46 @@ public final class NameBadges {
             int nameStart = shown.length() - player.length();
             String front = shown.substring(0, nameStart).stripTrailing();
             int name = cells.size() - player.length();
-            List<RankBadges.Badge> labels = RankBadges.find(text, 0, nameStart);
-            boolean titled = !labels.isEmpty() && labels.getLast().title() && labels.getLast().end() == front.length();
-            int title = titled ? shown.codePointCount(0, labels.getLast().start()) : name;
-            int badge = earnedBadge(cells, title);
+            boolean labelled = behindLabel(cells, name);
             // Any other word there can be a part of a nickname.
-            if (badge == name && !front.isEmpty() && !front.endsWith("]")) {
+            if (!labelled && !front.isEmpty() && !front.endsWith("]")) {
                 return NONE;
             }
+            List<RankBadges.Badge> labels = RankBadges.find(text, 0, nameStart);
+            boolean titled = labelled && !labels.isEmpty() && labels.getLast().title() && labels.getLast().end() == front.length();
+            int title = name;
+            if (titled) {
+                title = shown.codePointCount(0, labels.getLast().start());
+            } else if (labelled && earnedBadge(cells, name) == name) {
+                title = otherLabel(cells, name);
+            }
+            int badge = earnedBadge(cells, title);
             List<TextColor> colors = cells.subList(name, cells.size()).stream().map(cell -> cell.style().getColor()).toList();
             boolean gradient = colors.stream().allMatch(Objects::nonNull) && colors.stream().distinct().count() > 1;
-            return new Cosmetics(cells.subList(badge, title), cells.subList(title, name), gradient ? colors : List.of());
+            return new Cosmetics(cells.subList(badge, title), titled ? cells.subList(title, name) : List.of(), gradient ? colors : List.of());
         }
 
-        /** Where the symbol in front of {@code end} starts, which has a color of its own unlike a separator, or {@code end} without one. */
+        /** Whether a colored label ends in front of {@code end} with the uncolored space of Better-TabList, which no nickname has inside it. */
+        private static boolean behindLabel(List<TabPlaytime.Cell> cells, int end) {
+            return end > 1 && Character.isWhitespace(cells.get(end - 1).codePoint()) && !colored(cells, end - 1) && colored(cells, end - 2);
+        }
+
+        private static boolean colored(List<TabPlaytime.Cell> cells, int index) {
+            return cells.get(index).style().getColor() != null;
+        }
+
+        /** Where the symbol in front of {@code end} starts, or {@code end} without one. */
         private static int earnedBadge(List<TabPlaytime.Cell> cells, int end) {
-            if (end < 2 || !Character.isWhitespace(cells.get(end - 1).codePoint())) {
-                return end;
+            return behindLabel(cells, end) && Character.getType(cells.get(end - 2).codePoint()) == Character.OTHER_SYMBOL ? end - 2 : end;
+        }
+
+        /** Where the colored text in front of {@code end} starts, which can be a shortened or unknown title, so it is never shown. */
+        private static int otherLabel(List<TabPlaytime.Cell> cells, int end) {
+            int start = end - 1;
+            while (start > 0 && colored(cells, start - 1)) {
+                start--;
             }
-            TabPlaytime.Cell symbol = cells.get(end - 2);
-            TextColor color = symbol.style().getColor();
-            return Character.getType(symbol.codePoint()) == Character.OTHER_SYMBOL && color != null
-                    && !color.equals(cells.get(end - 1).style().getColor()) ? end - 2 : end;
+            return start;
         }
 
         /** Adds everything to vanilla's name, in which the player's own name starts at {@code start}, but no title that makes it too wide. */
