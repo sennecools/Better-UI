@@ -47,6 +47,7 @@ import sun.misc.Unsafe;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NameBadgesTest {
@@ -138,7 +139,7 @@ class NameBadgesTest {
     @Test
     void titleIsABadgeInANameWithoutBrackets() throws Exception {
         assertLayout(title("").append("Ally"), "<CHAMPION>", "+2", "Ally");
-        assertLayout(title("\u265B ").append("Ally"), "<CHAMPION>", "+2", "Ally");
+        assertLayout(title("\u265B ").append("Ally"), "\u265B ", "<CHAMPION>", "+2", "Ally");
         assertLayout(title("").append("[Insanium] Ally"), "<CHAMPION>", "+2", "<INSANIUM>", "+2", "Ally");
     }
 
@@ -417,8 +418,177 @@ class NameBadgesTest {
         columns.setScoreWidth(18);
         assertNull(columns.row(font, null, 100, 300));
         columns = new TabPlaytime.Columns(null);
-        width(columns, List.of("Ally  7h", "Ally Cat"));
-        assertEquals(Integer.MAX_VALUE, row(columns, "Ally Cat", 110).nameEnd());
+        width(columns, List.of("Ally Cat"));
+        assertNull(row(columns, "Ally Cat", 100 + 8 * CHAR + 13));
+    }
+
+    @Test
+    void nameWithoutPlaytimeEndsInFrontOfThePingBars() {
+        for (List<String> lines : List.of(List.of("Ally  7h", "Ally Cat"), List.of("Ally Cat"))) {
+            TabPlaytime.Columns columns = new TabPlaytime.Columns(null);
+            int right = 100 + width(columns, lines) + 13;
+            assertEquals(right - 1 - 13, row(columns, "Ally Cat", right - 1).nameEnd(), lines.toString());
+        }
+    }
+
+    @Test
+    void squeezedScoreWithoutPlaytimesStaysInFrontOfThePingBars() {
+        TabPlaytime.Columns columns = new TabPlaytime.Columns(ObjectiveCriteria.RenderType.INTEGER);
+        width(columns, List.of("Ally Cat Dog"));
+        columns.setScoreWidth(18);
+        assertEquals(new TabPlaytime.Row(170, 186, 170, 188), row(columns, "Ally Cat Dog", 200));
+        columns = new TabPlaytime.Columns(ObjectiveCriteria.RenderType.HEARTS);
+        width(columns, List.of("Ally Cat Dog"));
+        assertEquals(new TabPlaytime.Row(144, 186, 144, 188), row(columns, "Ally Cat Dog", 200));
+    }
+
+    // Follows the column width of PlayerTabOverlay.render, with nine pixels for the head.
+    @ParameterizedTest
+    @CsvSource({"1, 320", "2, 320", "3, 427", "4, 640", "4, 427"})
+    void everyRowKeepsItsNameAndNeverReachesTheScoreOrThePingBars(int listColumns, int screen) throws Exception {
+        List<ObjectiveCriteria.RenderType> types = new ArrayList<>(List.of(ObjectiveCriteria.RenderType.values()));
+        types.add(null);
+        for (ChatConfig.Values config : List.of(BADGES, NO_BADGES)) {
+            useConfig(config);
+            for (ObjectiveCriteria.RenderType type : types) {
+                for (String playtime : List.of("", "  7h", "  2048h")) {
+                    assertRowsFit(listColumns, screen, type, playtime);
+                }
+            }
+        }
+    }
+
+    private static void assertRowsFit(int listColumns, int screen, ObjectiveCriteria.RenderType type, String playtime) {
+        List<Component> lines = List.of(tabLine("Al", playtime), tabLine("Senne", playtime), tabLine("SixteenLetters16", ""));
+        TabPlaytime.Columns columns = new TabPlaytime.Columns(type);
+        int score = type == null ? 0 : type == ObjectiveCriteria.RenderType.HEARTS ? 90 : 3 * CHAR;
+        int widest = lines.stream().mapToInt(line -> columns.add(font, line)).max().orElseThrow();
+        columns.setScoreWidth(score);
+        int column = Math.min(listColumns * (9 + widest + score + 13), screen - 50) / listColumns;
+        int right = 100 + column - 9;
+        for (Component line : lines) {
+            TabPlaytime split = TabPlaytime.of(line);
+            Component name = split == null ? line : split.name();
+            String player = name.getString().substring(name.getString().lastIndexOf(' ') + 1);
+            TabPlaytime.Row row = columns.row(font, split, 100, right);
+            Component fitted = row == null ? name : NameBadges.fit(font, name, player, row.nameEnd() - 100);
+            String at = fitted.getString() + " in " + column + " pixels";
+            int end = 100 + NameBadges.width(font, fitted);
+            int limit = right - 13 - score;
+            if (row != null) {
+                limit = score > 0 ? row.scoreX() : split == null ? right - 13 : row.hoursX() - 3;
+                assertTrue(row.scoreEnd() <= (split == null ? right - 12 : row.hoursX() - 3), at);
+            }
+            assertTrue(end <= limit, at);
+            assertNamed(player, fitted, at);
+        }
+    }
+
+    private static Component tabLine(String player, String playtime) {
+        return Component.empty().append("[ATM10] [Owner] ").append(title("\u265B ")).append(player).append(playtime);
+    }
+
+    @Test
+    void fittingNameIsNotTouched() {
+        Component name = tabLine("Ally", "");
+        assertSame(name, NameBadges.fit(font, name, "Ally", NameBadges.width(font, name)));
+    }
+
+    @Test
+    void tightNameGivesUpItsTitleThenTheCrownThenItsRanksAndIsCutLast() throws Exception {
+        Component name = tabLine("AllyCatDog", "");
+        String[][] steps = {
+                {"<ATM10>", "+2", "<OWNER>", "+2", "\u265B ", "<CHAMPION>", "+2", "AllyCatDog"},
+                {"<ATM10>", "+2", "<OWNER>", "+2", "\u265B AllyCatDog"},
+                {"<ATM10>", "+2", "<OWNER>", "+2", "AllyCatDog"},
+                {"<OWNER>", "+2", "AllyCatDog"}};
+        int room = NameBadges.width(font, name);
+        for (String[] step : steps) {
+            Component fitted = NameBadges.fit(font, name, "AllyCatDog", room);
+            assertLayout(fitted, step);
+            room = NameBadges.width(font, fitted) - 1;
+        }
+        assertFit("AllyCatDog", name, "AllyCatDog", room);
+        assertFit("AllyCatDog", name, "AllyCatDog", 10 * CHAR);
+        assertFit("AllyCa...", name, "AllyCatDog", 10 * CHAR - 1);
+        assertFit("A...", name, "AllyCatDog", 4 * CHAR);
+        assertFit("All", name, "AllyCatDog", 4 * CHAR - 1);
+        assertFit("A", name, "AllyCatDog", CHAR);
+    }
+
+    @Test
+    void labelsWithoutBadgesMakeRoomInTheSameOrder() throws Exception {
+        useConfig(NO_BADGES);
+        Component name = tabLine("Ally", "");
+        assertFit("[ATM10] [Owner] \u265B Ally", name, "Ally", NameBadges.width(font, name) - 1);
+        assertFit("[ATM10] [Owner] Ally", name, "Ally", 21 * CHAR);
+        assertFit("[Owner] Ally", name, "Ally", 19 * CHAR);
+        assertFit("Ally", name, "Ally", 11 * CHAR);
+    }
+
+    @Test
+    void unknownTitleMakesWayForThePlayer() {
+        Component name = Component.empty().append(Component.literal("Cool Guy").withStyle(ChatFormatting.GOLD)).append(" Ally AFK");
+        assertFit("Ally AFK", name, "Ally", 16 * CHAR);
+        assertFit("Ally...", name, "Ally", 7 * CHAR);
+        assertFit("Cool Guy...", name, "Bob", 11 * CHAR);
+    }
+
+    @Test
+    void nicknameIsTheTextBehindTheLastLabel() {
+        assertFit("Mr Bobcat", tabLine("Mr Bobcat", ""), "Ally", 9 * CHAR);
+        assertFit("Mr...", tabLine("Mr Bobcat", ""), "Ally", 6 * CHAR);
+        assertFit("xXB...", tabLine("xXBobXx", ""), "Bob", 7 * CHAR - 1);
+        assertFit("Ally", Component.literal("Ally [Owner]"), "Bob", 4 * CHAR);
+    }
+
+    @Test
+    void cutNameKeepsTheStyleOfEveryLetter() {
+        MutableComponent name = Component.empty().append("[Owner] ");
+        String nick = "Rainbow";
+        for (int index = 0; index < nick.length(); index++) {
+            name.append(Component.literal(nick.substring(index, index + 1)).withStyle(PLAYER.withColor(0x100000 + index)));
+        }
+        List<Map.Entry<String, Style>> expected = new ArrayList<>(cells(name.getVisualOrderText()).subList(8, 11));
+        for (int dot = 0; dot < 3; dot++) {
+            expected.add(Map.entry(".", expected.get(2).getValue()));
+        }
+        assertEquals(expected, cells(NameBadges.fit(font, name, "Ally", 6 * CHAR).getVisualOrderText()));
+    }
+
+    @Test
+    void legacyColorInFrontOfTheNameSurvivesTheTitleItStandsBehind() {
+        Component name = Component.literal("\u00A76Cool \u00A7cAllyCatDog");
+        Component red = Component.literal("\u00A7cAlly...");
+        assertEquals(cells(red.getVisualOrderText()), cells(NameBadges.fit(font, name, "AllyCatDog", 7 * CHAR).getVisualOrderText()));
+    }
+
+    @Test
+    void cutNeverSplitsACharacterOrTurnsTheNameAround() {
+        assertFit("\uD83D\uDE00...", Component.literal("\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00"), "Ally", 4 * CHAR);
+        assertFit("\u05D0\u05D1...", Component.literal("\u05D0\u05D1\u05D2\u05D3\u05D4\u05D5"), "Ally", 5 * CHAR);
+    }
+
+    @Test
+    void cutNameFitsInAFontWithUnevenLetters() {
+        Font uneven = font(UNEVEN);
+        Component name = tabLine("AllyCatDog", "");
+        for (int room = 5; room <= NameBadges.width(uneven, name); room++) {
+            Component fitted = NameBadges.fit(uneven, name, "AllyCatDog", room);
+            assertTrue(NameBadges.width(uneven, fitted) <= room, room + ": " + fitted.getString());
+            assertNamed("AllyCatDog", fitted, room + ": " + fitted.getString());
+        }
+    }
+
+    private static void assertNamed(String player, Component fitted, String message) {
+        String start = fitted.getString().replace("...", "");
+        assertTrue(start.endsWith(player) || !start.isEmpty() && player.startsWith(start), message);
+    }
+
+    private static void assertFit(String expected, Component name, String player, int room) {
+        Component fitted = NameBadges.fit(font, name, player, room);
+        assertEquals(expected, fitted.getString());
+        assertTrue(NameBadges.width(font, fitted) <= room, expected);
     }
 
     private static int width(TabPlaytime.Columns columns, List<String> lines) {

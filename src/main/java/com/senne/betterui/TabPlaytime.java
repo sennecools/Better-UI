@@ -24,7 +24,7 @@ public record TabPlaytime(Component name, Component space, Component hours) {
     private static final int PING_WIDTH = 11;
     private static final int MISSING_ROOM = PING_WIDTH + 2 * GAP - PING_ROOM;
 
-    private record Cell(int codePoint, Style style, int offset) {
+    record Cell(int codePoint, Style style, int offset) {
     }
 
     public static @Nullable TabPlaytime of(Component line) {
@@ -42,7 +42,7 @@ public record TabPlaytime(Component name, Component space, Component hours) {
     }
 
     // Resolves legacy color codes like the font does.
-    private static List<Cell> cells(Component line) {
+    static List<Cell> cells(Component line) {
         List<Cell> cells = new ArrayList<>();
         int[] end = {0};
         line.visit((style, part) -> {
@@ -67,9 +67,17 @@ public record TabPlaytime(Component name, Component space, Component hours) {
         return start;
     }
 
-    private static Component join(List<Cell> cells) {
+    static Component join(List<Cell> cells) {
         MutableComponent text = Component.empty();
-        cells.forEach(cell -> text.append(Component.literal(Character.toString(cell.codePoint)).setStyle(cell.style)));
+        StringBuilder run = new StringBuilder();
+        for (int index = 0; index < cells.size(); index++) {
+            Cell cell = cells.get(index);
+            run.appendCodePoint(cell.codePoint);
+            if (index + 1 == cells.size() || !cells.get(index + 1).style.equals(cell.style)) {
+                text.append(Component.literal(run.toString()).setStyle(cell.style));
+                run.setLength(0);
+            }
+        }
         return text;
     }
 
@@ -109,21 +117,22 @@ public record TabPlaytime(Component name, Component space, Component hours) {
             scoreWidth = width;
         }
 
-        /** Places a row between the start of its name and the end of its column, or returns null when no line has a playtime. */
+        /** Places a row between the start of its name and the end of its column, or returns null when vanilla has room for all of it. */
         public @Nullable Row row(Font font, @Nullable TabPlaytime playtime, int nameX, int right) {
-            if (hours == 0) {
+            int widest = names - MISSING_ROOM;
+            if (hours == 0 && nameX + widest + scoreWidth + PING_ROOM <= right) {
                 return null;
             }
             int end = right - PING_WIDTH - GAP;
             int hoursX = playtime == null ? end : end - UiFonts.select(font).width(playtime.hours);
-            int scoreEnd = end - hours - GAP;
+            int scoreEnd = hours == 0 ? right - PING_WIDTH - 1 : end - hours - GAP;
             int scoreX = scoreEnd - scoreWidth;
             if (hearts) {
                 // Vanilla shrinks hearts to their space, so in a squeezed column the name can keep up to half of it.
-                scoreX = Math.max(scoreX, Math.min(nameX + names - MISSING_ROOM, (nameX + scoreEnd) / 2));
+                scoreX = Math.max(scoreX, Math.min(nameX + widest, (nameX + scoreEnd) / 2));
             }
-            int hoursLimit = playtime == null ? Integer.MAX_VALUE : hoursX - GAP;
-            return new Row(scoreWidth > 0 ? scoreX : hoursLimit, hoursX, scoreX, scoreEnd);
+            int nameEnd = playtime == null ? right - PING_ROOM : hoursX - GAP;
+            return new Row(scoreWidth > 0 ? scoreX : nameEnd, hoursX, scoreX, scoreEnd);
         }
     }
 }

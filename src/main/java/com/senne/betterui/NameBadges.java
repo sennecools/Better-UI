@@ -1,6 +1,7 @@
 package com.senne.betterui;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,6 +26,7 @@ public final class NameBadges {
     // A letter, because the bidirectional algorithm has to treat a badge like the Latin label it stands for.
     private static final String PLACEHOLDER = "A";
     private static final int GAP = 2;
+    private static final String ELLIPSIS = "...";
     @Nullable
     private static Split last;
 
@@ -34,6 +36,15 @@ public final class NameBadges {
 
     /** The pieces of a name in visual order, which like vanilla's own visual order only depend on the language. */
     private record Split(Component name, Language language, List<Piece> pieces) {
+    }
+
+    /** What a name that is too wide loses, from first to last; the player's own name is only shortened. */
+    private enum Keep {
+        TITLE, TEXT, RANK, NAME
+    }
+
+    /** A label with the whitespace behind it, or a stretch of text. */
+    private record Part(List<TabPlaytime.Cell> cells, Keep keep, int width) {
     }
 
     @FunctionalInterface
@@ -49,6 +60,50 @@ public final class NameBadges {
         List<Piece> pieces = pieces(name);
         return pieces.isEmpty() ? font.width(name) : Mth.ceil(place(font.getSplitter(), pieces, (piece, x) -> {
         }));
+    }
+
+    /** The name itself when it fits in {@code room} pixels, or else as much of it as does. */
+    public static Component fit(Font original, Component name, String player, int room) {
+        if (width(original, name) <= Math.max(0, room)) {
+            return name;
+        }
+        StringSplitter splitter = UiFonts.select(original).getSplitter();
+        List<Part> parts = new Dissector(splitter, TabPlaytime.cells(name)).parts(player);
+        int width = parts.stream().mapToInt(Part::width).sum();
+        for (Part part : parts.stream().sorted(Comparator.comparing(Part::keep)).toList()) {
+            if (width <= room || part.keep == Keep.NAME) {
+                break;
+            }
+            parts.remove(part);
+            width -= part.width;
+        }
+        List<TabPlaytime.Cell> kept = parts.stream().flatMap(part -> part.cells.stream()).toList();
+        return TabPlaytime.join(width <= room ? kept : shorten(splitter, kept, room));
+    }
+
+    /** Ends the text in an ellipsis with the style of the letter in front of it, or in a letter when there is no room for both. */
+    private static List<TabPlaytime.Cell> shorten(StringSplitter splitter, List<TabPlaytime.Cell> cells, int room) {
+        float end = 0;
+        int whole = 0;
+        int letters = 0;
+        int withEllipsis = 0;
+        for (int index = 0; index < cells.size(); index++) {
+            TabPlaytime.Cell cell = cells.get(index);
+            end += splitter.stringWidth(FormattedText.of(Character.toString(cell.codePoint()), cell.style()));
+            if (Character.isWhitespace(cell.codePoint())) {
+                continue;
+            }
+            letters = index + 1;
+            whole = end <= room ? letters : whole;
+            withEllipsis = end + splitter.stringWidth(FormattedText.of(ELLIPSIS, cell.style())) <= room ? letters : withEllipsis;
+        }
+        if (whole == letters || withEllipsis == 0) {
+            return cells.subList(0, whole);
+        }
+        List<TabPlaytime.Cell> shortened = new ArrayList<>(cells.subList(0, withEllipsis));
+        TabPlaytime.Cell last = shortened.getLast();
+        ELLIPSIS.codePoints().forEach(dot -> shortened.add(new TabPlaytime.Cell(dot, last.style(), last.offset())));
+        return shortened;
     }
 
     /** Draws the name like {@link GuiGraphics#drawString}, or returns false when it has no badges. */
@@ -136,6 +191,71 @@ public final class NameBadges {
         language.getVisualOrder(FormattedText.composite(marker.characters)).accept(collector);
         collector.addText();
         return collector.pieces;
+    }
+
+    /** Takes a line apart into its labels, the name of the player and the other text around them. */
+    private static final class Dissector {
+        private final StringSplitter splitter;
+        private final List<TabPlaytime.Cell> cells;
+        // Without legacy color codes, so every cell is one code point of it.
+        private final Component text;
+        private final String line;
+        private final List<Part> parts = new ArrayList<>();
+
+        private Dissector(StringSplitter splitter, List<TabPlaytime.Cell> cells) {
+            this.splitter = splitter;
+            this.cells = cells;
+            text = TabPlaytime.join(cells);
+            line = text.getString();
+        }
+
+        private List<Part> parts(String player) {
+            int name = nameStart(player);
+            int end = 0;
+            for (RankBadges.Badge badge : RankBadges.find(text, 0, line.length())) {
+                addText(end, badge.start(), name);
+                end = badge.end();
+                while (end < line.length() && Character.isWhitespace(line.charAt(end))) {
+                    end++;
+                }
+                add(badge.start(), end, badge.title() ? Keep.TITLE : Keep.RANK, badge);
+            }
+            addText(end, line.length(), name);
+            List<Keep> keeps = parts.stream().map(Part::keep).toList();
+            if (!keeps.contains(Keep.NAME)) {
+                // A nickname, which the server puts behind the labels.
+                int last = keeps.contains(Keep.TEXT) ? keeps.lastIndexOf(Keep.TEXT) : keeps.size() - 1;
+                parts.set(last, new Part(parts.get(last).cells, Keep.NAME, parts.get(last).width));
+            }
+            return parts;
+        }
+
+        /** Where the name of the player starts as a word of its own, or -1. */
+        private int nameStart(String player) {
+            int start = line.lastIndexOf(player);
+            while (start > 0 && (Character.isLetterOrDigit(line.charAt(start - 1)) || line.charAt(start - 1) == '_')) {
+                start = line.lastIndexOf(player, start - 1);
+            }
+            return start;
+        }
+
+        private void addText(int from, int to, int name) {
+            boolean named = from <= name && name < to;
+            add(from, named ? name : to, Keep.TEXT, null);
+            if (named) {
+                add(name, to, Keep.NAME, null);
+            }
+        }
+
+        private void add(int from, int to, Keep keep, @Nullable RankBadges.Badge badge) {
+            if (from == to) {
+                return;
+            }
+            List<TabPlaytime.Cell> part = cells.subList(line.codePointCount(0, from), line.codePointCount(0, to));
+            boolean drawn = badge != null && ChatConfig.rankBadges();
+            parts.add(new Part(part, keep, drawn ? RankBadges.width(splitter, badge) + GAP
+                    : Mth.ceil(splitter.stringWidth(TabPlaytime.join(part)))));
+        }
     }
 
     /** Collects the pieces in visual order, with a fixed gap behind every badge in place of any whitespace there. */

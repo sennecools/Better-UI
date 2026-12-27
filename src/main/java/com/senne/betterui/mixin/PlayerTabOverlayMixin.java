@@ -4,6 +4,7 @@ import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import com.llamalad7.mixinextras.sugar.Share;
 import com.llamalad7.mixinextras.sugar.ref.LocalIntRef;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
@@ -41,9 +42,6 @@ abstract class PlayerTabOverlayMixin {
     private static final int betterui$VANILLA_ROW = 0x20FFFFFF;
     @Unique
     private static final int betterui$CORNER = 2;
-    // How far modern glyphs and their shadows can reach above and below their line.
-    @Unique
-    private static final int betterui$OVERHANG = 2;
     @Shadow
     @Nullable
     private Component header;
@@ -128,7 +126,7 @@ abstract class PlayerTabOverlayMixin {
 
     @WrapOperation(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/GuiGraphics;drawString(Lnet/minecraft/client/gui/Font;Lnet/minecraft/network/chat/Component;III)I"))
     private int betterui$draw(GuiGraphics graphics, Font font, Component line, int x, int y, int color, Operation<Integer> original,
-            @Share("columns") LocalRef<TabPlaytime.Columns> columns, @Share("rowEnd") LocalIntRef rowEnd,
+            @Local PlayerInfo player, @Share("columns") LocalRef<TabPlaytime.Columns> columns, @Share("rowEnd") LocalIntRef rowEnd,
             @Share("row") LocalRef<TabPlaytime.Row> placed) {
         if (columns.get() == null) {
             return original.call(graphics, font, line, x, y, color);
@@ -137,22 +135,16 @@ abstract class PlayerTabOverlayMixin {
         Component name = playtime == null ? line : playtime.name();
         TabPlaytime.Row row = columns.get().row(font, playtime, x, rowEnd.get());
         placed.set(row);
-        int end = x + NameBadges.width(font, name);
-        boolean cut = row != null && end > row.nameEnd();
-        if (cut) {
-            int overhang = ChatConfig.modern() ? betterui$OVERHANG : 0;
-            graphics.enableScissor(x, y - overhang, Math.max(x, row.nameEnd()), y + font.lineHeight + overhang);
+        if (row != null) {
+            name = NameBadges.fit(font, name, player.getProfile().getName(), row.nameEnd() - x);
         }
         if (!NameBadges.draw(graphics, font, name, x, y, color)) {
             original.call(graphics, font, name, x, y, color);
         }
-        if (cut) {
-            graphics.disableScissor();
-        }
         if (playtime != null) {
             graphics.drawString(font, playtime.hours(), row.hoursX(), y, color);
         }
-        return end;
+        return x + NameBadges.width(font, name);
     }
 
     @ModifyArg(method = "render", index = 3, at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/components/PlayerTabOverlay;renderTablistScore(Lnet/minecraft/world/scores/Objective;ILnet/minecraft/client/gui/components/PlayerTabOverlay$ScoreDisplayEntry;IILjava/util/UUID;Lnet/minecraft/client/gui/GuiGraphics;)V"))
