@@ -208,6 +208,11 @@ class ShopViewTest {
         assertEquals(before.slot(), view.selected().slot());
         assertFalse(view.confirming());
         assertEquals(-1, view.press(ShopView.ACTION, 0, false));
+
+        arm(List.of(bundle("20 coins", 16, "1.25 coins", "64")));
+        view.arrange(LARGE, List.of(bundle("20 coins", 8, "2.50 coins", "64")), "", 0);
+        assertFalse(view.confirming(), "The same price now buys fewer items");
+        assertEquals(-1, view.press(ShopView.ACTION, 0, false));
     }
 
     @Test
@@ -219,6 +224,29 @@ class ShopViewTest {
         assertFalse(canvas.shows("Buy"));
         assertEquals(0, view.press(ShopView.ACTION, 0, false));
         assertFalse(view.confirming());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"660, 350, 12, '12 left, needs 16'", "364, 152, 12, Only 12 left", "244, 150, 12, Sold out",
+            "660, 350, 0, Out of stock", "364, 152, 0, Out of stock", "244, 150, 0, Sold out"})
+    void stockBelowOnePurchaseIsSoldOut(int width, int height, String stock, String shown) {
+        MenuLayout layout = view.arrange(new Rect(0, 0, width, height), List.of(bundle("20 coins", 16, "1.25 coins", stock)), "", 0);
+        Canvas canvas = draw(-1);
+        assertEquals(UiPalette.RED, canvas.color(shown));
+        assertTrue(canvas.shows("View"));
+        assertFalse(canvas.shows("Buy"));
+        List<Text> card = canvas.on(rect(cell(layout, 0)));
+        assertEquals(List.of(UiPalette.DISABLED, UiPalette.DISABLED),
+                card.stream().filter(text -> !text.value().equals("✓")).map(Text::color).toList(), card.toString());
+        assertEquals(0, view.press(ShopView.ACTION, 0, false));
+        assertFalse(view.confirming());
+    }
+
+    @Test
+    void stockForExactlyOnePurchaseCanBeBought() {
+        arm(List.of(bundle("20 coins", 16, "1.25 coins", "16")));
+        assertTrue(draw(-1).shows("Confirm"));
+        assertEquals(0, view.press(ShopView.ACTION, 0, false));
     }
 
     @Test
@@ -270,21 +298,25 @@ class ShopViewTest {
                 "Price: 1 soul each\nStock: 9\nPrice: 1,250.50 coins each\nStock: Unlimited\nBuys at: 3 coins\nShop: Ally's (best) (Ally)\nFeatured\nClick to view",
                 MenuKind.Role.CARD));
         assertNotNull(offer);
-        assertEquals("1,250.50 coins", offer.price());
-        assertEquals("Unlimited", offer.stock());
-        assertEquals("3 coins", offer.buysAt());
+        assertEquals("1,250.50 coins", offer.terms().price());
+        assertEquals("Unlimited", offer.terms().stock());
         assertEquals("Ally's (best)", offer.shop());
         assertEquals("Ally", offer.seller());
         assertTrue(offer.featured());
-        assertEquals(List.of("Price: 1 soul each", "Stock: 9"), offer.description());
+        assertEquals(List.of("Price: 1 soul each", "Stock: 9"), offer.terms().itemLore());
         assertNull(ShopView.Offer.of(new MenuEntry(13, "No listings found", "", MenuKind.Role.CARD)));
+        assertNull(ShopView.Offer.of(new MenuEntry(0, "Diamond", "Price: 20 coins each\nPer purchase: 16 items\nStock: 28", MenuKind.Role.CARD)));
     }
 
     @ParameterizedTest
     @CsvSource({"660, 350", "524, 218", "364, 172", "364, 152", "300, 150", "244, 150", "244, 130"})
     void drawingStaysInsideTheArea(int width, int height) {
-        Rect area = new Rect(37, 21, width, height);
-        List<MenuEntry> entries = market(36);
+        drawsInside(new Rect(37, 21, width, height), market(36));
+        drawsInside(new Rect(37, 21, width, height), bundles());
+    }
+
+    private void drawsInside(Rect area, List<MenuEntry> entries) {
+        int width = area.width();
         view.arrange(area, entries, "", 0);
         view.press(ShopView.ACTION, 0, false);
         view.arrange(area, entries, "", 0);
@@ -320,6 +352,55 @@ class ShopViewTest {
         Canvas canvas = draw(-1);
         assertTrue(canvas.shows("Confirm"));
         assertTrue(canvas.shows("$12,345.50"));
+
+        view.arrange(new Rect(0, 0, 244, 130), List.of(bundle("12,345.50 coins", 1000, "about 12.35 coins", "5000")), "", 0);
+        view.press(ShopView.ACTION, 0, false);
+        canvas = draw(-1);
+        assertTrue(canvas.shows("Confirm"));
+        assertTrue(canvas.shows("12,345.50"), "The currency goes before a digit does");
+        assertTrue(canvas.shows("Get 1000x"));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = ';', value = {
+            "660; 350; 20 coins; 16; 1.25 coins; You get/16x/Price/20 coins/Per item/1.25 coins/Stock/28/Seller/Ally",
+            "642; 342; 20 coins; 16; 1.25 coins; You get/16x/Price/20 coins/Per item/1.25 coins/Stock/28/Seller/Ally",
+            "524; 218; 20 coins; 16; 1.25 coins; You get/16x/Price/20 coins/Per item/1.25 coins/Stock/28/Seller/Ally",
+            "364; 152; 20 coins; 16; 1.25 coins; You get/16x/Price/20 coins/1.25 coins each/Stock/28/Seller/Ally",
+            "300; 150; 20 coins; 16; 1.25 coins; You get/16x/20 coins/1.25 each/Stock/28",
+            "244; 130; 20 coins; 16; 1.25 coins; You get/16x/20 coins/Stock/28",
+            "660; 350; $10.00; 3; about $3.33; You get/3x/Price/$10.00/Per item/about $3.33/Stock/28",
+            "364; 152; 10 coins; 3; about 3.33 coins; You get/3x/Price/10 coins/about 3.33 each/Stock/28",
+            "300; 150; 10 coins; 3; about 3.33 coins; You get/3x/10 coins/~3.33 each/Stock/28",
+            "300; 150; 0.01 coins; 28; under 0.01 coins; You get/28x/0.01 coins/<0.01 each/Stock/28",
+            "300; 150; 90,000 coins; 3; 30,000.55 coins; You get/3x/90,000/Stock/28"})
+    void sidePanelNamesTheAmountThePriceAndTheStock(int width, int height, String price, long size, String perItem, String expected) {
+        List<MenuEntry> entries = new ArrayList<>(market(0));
+        entries.add(bundle(price, size, perItem, "28"));
+        view.arrange(new Rect(0, 0, width, height), entries, "", 0);
+        Canvas canvas = draw(-1);
+        List<String> values = List.of(expected.split("/"));
+        assertEquals("Oak Log", canvas.texts.getFirst().value());
+        assertEquals(values, canvas.texts.subList(1, 1 + values.size()).stream().map(Text::value).toList());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Price: $20.00 each\nPer purchase: 1 item\nStock: 28", "Price: $20.00 each\nStock: 28"})
+    void aSingleItemHasNoCountOnItsCardAndNoSeparatePricePerItem(String lore) {
+        count = 28;
+        MenuLayout layout = view.arrange(LARGE, List.of(new MenuEntry(0, "Oak Log", lore, role(0))), "", 0);
+        Canvas canvas = draw(-1);
+        assertEquals(List.of("Oak Log", "You get", "1x", "Price", "$20.00", "Stock", "28"),
+                canvas.texts.subList(0, 7).stream().map(Text::value).toList());
+        assertFalse(canvas.shows("Per item"));
+        assertEquals(List.of("$20.00", "✓"), canvas.on(rect(cell(layout, 0))).stream().map(Text::value).toList());
+    }
+
+    @Test
+    void buybackOfABundleStaysPerItem() {
+        MenuEntry entry = bundle("20 coins", 16, "1.25 coins", "28");
+        view.arrange(LARGE, List.of(new MenuEntry(0, entry.name(), entry.lore() + "\nBuys at: 1 coin per item", role(0))), "", 0);
+        assertTrue(draw(-1).shows("1 coin each"));
     }
 
     @Test
@@ -348,18 +429,31 @@ class ShopViewTest {
 
     @ParameterizedTest
     @CsvSource({"660, 350", "524, 218", "364, 152", "244, 130"})
-    void stackCountsStayClearOfThePriceAndTheMarks(int width, int height) {
-        count = 64;
-        MenuLayout layout = view.arrange(new Rect(37, 21, width, height), market(36), "", 0);
+    void amountsStayClearOfThePriceAndTheMarks(int width, int height) {
+        count = 28;
+        MenuLayout layout = view.arrange(new Rect(37, 21, width, height), bundles(), "", 0);
         Canvas canvas = draw(-1);
         assertTrue(canvas.decorations.stream().allMatch(""::equals), "The vanilla count covers the price");
         for (Cell cell : layout.cells().stream().filter(placed -> placed.slot() < 36).toList()) {
             Rect card = rect(cell);
-            List<Text> texts = canvas.texts.stream().filter(text -> card.contains(text.area().x(), text.area().y())).toList();
-            assertEquals(1, texts.stream().filter(text -> text.value().equals("64")).count(), "One count on " + cell);
+            List<Text> texts = canvas.on(card);
+            assertEquals(1, texts.stream().filter(text -> text.value().equals("x64")).count(), "One amount on " + cell);
+            assertTrue(texts.stream().noneMatch(text -> text.value().contains("28")), "The icon count is never drawn");
             assertEquals(1, texts.stream().filter(text -> text.color() == UiPalette.GOLD).count(), "One price on " + cell);
             assertApart(card, texts.stream().map(Text::area).toList());
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"660, 350, 128, x128", "244, 130, 10000, x10000", "660, 350, 100000, x100000", "244, 130, 100000, x..."})
+    void anAmountIsNeverCutToASmallerNumber(int width, int height, long size, String shown) {
+        List<MenuEntry> entries = new ArrayList<>(market(0));
+        entries.add(bundle("20 coins", size, "under 0.01 coins", "Unlimited"));
+        MenuLayout layout = view.arrange(new Rect(0, 0, width, height), entries, "", 0);
+        Canvas canvas = draw(-1);
+        assertEquals(1, canvas.on(rect(cell(layout, 0))).stream().filter(text -> text.value().equals(shown)).count());
+        assertTrue(canvas.joined().contains(size + "x"), "The panel has the whole amount");
+        assertTrue(canvas.shows("Unlimited"));
     }
 
     @Test
@@ -439,6 +533,21 @@ class ShopViewTest {
                 + "\nBuys at: $1.00\nShop: Ally's Wares (Ally)\nFeatured\nClick to view", role(slot));
     }
 
+    private static List<MenuEntry> bundles() {
+        List<MenuEntry> entries = new ArrayList<>();
+        for (MenuEntry entry : market(36)) {
+            entries.add(entry.role() != MenuKind.Role.CARD ? entry : new MenuEntry(entry.slot(), entry.name(),
+                    "Price: $1,234,567.89 for 64 items, about $19,290.12 each\nPer purchase: 64 items\nStock: 640"
+                            + "\nBuys at: $1.00 per item\nShop: Ally's Wares (Ally)\nFeatured\nClick to view", entry.role()));
+        }
+        return entries;
+    }
+
+    private static MenuEntry bundle(String price, long size, String perItem, String stock) {
+        return new MenuEntry(0, "Oak Log", "Price: " + price + " for " + size + " items, " + perItem + " each\nPer purchase: " + size
+                + " items\nStock: " + stock + "\nShop: Ally's Wares (Ally)\nClick to view", role(0));
+    }
+
     private static MenuEntry control(int slot) {
         return new MenuEntry(slot, CONTROLS.get(slot), slot == 37 ? "Current: Building Blocks" : "", role(slot));
     }
@@ -513,6 +622,10 @@ class ShopViewTest {
         private boolean showsOnlyOn(String value, Rect card) {
             List<Rect> areas = texts.stream().filter(text -> text.value().equals(value)).map(Text::area).toList();
             return areas.size() == 1 && areas.getFirst().equals(areas.getFirst().intersect(card));
+        }
+
+        private List<Text> on(Rect card) {
+            return texts.stream().filter(text -> card.contains(text.area().x(), text.area().y())).toList();
         }
 
         private String joined() {

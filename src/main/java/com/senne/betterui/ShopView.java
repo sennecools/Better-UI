@@ -61,40 +61,30 @@ final class ShopView implements MenuView {
     private static final int GLYPH = 8;
     private static final int ICON = 16;
     private static final int DETAIL_SCALE = 3;
-    private static final int DETAIL_LINES = 4;
+    private static final int DETAIL_LINES = 6;
+    // The name, the amount, both prices and the stock.
+    private static final int BUNDLE_LINES = 5;
     private static final int MAX_NAME_LINES = 3;
     private static final String ELLIPSIS = "...";
+    private static final List<String> NEXT_STEP = List.of("Next: choose how many", "Next: how many", "How many?");
     private static final String FEATURED = "★";
     private static final String SELECTED = "✓";
     // Above the item icons and below the tooltips.
     private static final int MARK_Z = 200;
     private static final Pattern UNIT = Pattern.compile(" \\D+$");
 
-    record Offer(MenuEntry entry, List<String> description, String price, String stock, String buysAt, String shop, String seller,
-            boolean featured) {
-        private static final Pattern PRICE = Pattern.compile("Price: (.+) each");
+    record Offer(MenuEntry entry, ShopTerms terms, String shop, String seller) {
         private static final Pattern SHOP = Pattern.compile("(.*) \\((.*)\\)");
 
         @Nullable
         static Offer of(MenuEntry entry) {
-            List<String> lore = entry.lore().lines().map(MenuPainter::clean).filter(line -> !line.isEmpty()).toList();
-            // The item's own lore comes first and may contain a price line too.
-            for (int i = lore.size() - 1; i >= 0; i--) {
-                Matcher price = PRICE.matcher(lore.get(i));
-                if (price.matches()) {
-                    List<String> facts = lore.subList(i + 1, lore.size());
-                    Matcher shop = SHOP.matcher(fact(facts, "Shop: "));
-                    boolean owned = shop.matches();
-                    return new Offer(entry, List.copyOf(lore.subList(0, i)), price.group(1), fact(facts, "Stock: "), fact(facts, "Buys at: "),
-                            owned ? shop.group(1) : fact(facts, "Shop: "), owned ? shop.group(2) : "", facts.contains("Featured"));
-                }
+            ShopTerms terms = ShopTerms.of(entry.lore());
+            if (terms == null) {
+                return null;
             }
-            return null;
-        }
-
-        private static String fact(List<String> facts, String prefix) {
-            return facts.stream().filter(line -> line.startsWith(prefix)).findFirst()
-                    .map(line -> line.substring(prefix.length())).orElse("");
+            String line = terms.fact("Shop: ");
+            Matcher shop = SHOP.matcher(line);
+            return shop.matches() ? new Offer(entry, terms, shop.group(1), shop.group(2)) : new Offer(entry, terms, line, "");
         }
 
         int slot() {
@@ -105,15 +95,15 @@ final class ShopView implements MenuView {
             return MenuPainter.clean(entry.name());
         }
 
-        boolean soldOut() {
-            return stock.equals("0");
+        boolean featured() {
+            return terms.facts().contains("Featured");
         }
     }
 
-    // An exact amount gives up its label before it is cut off.
-    private record Fact(String label, String value, int color, boolean exact) {
-        Fact(String label, String value, int color) {
-            this(label, value, color, false);
+    // The shorter forms go without the label, longest first, so a number keeps all its digits as long as one of them fits.
+    private record Fact(String label, String value, int color, List<String> shorter) {
+        Fact(String label, String value, int color, String... shorter) {
+            this(label, value, color, List.of(shorter));
         }
     }
 
@@ -229,7 +219,7 @@ final class ShopView implements MenuView {
         if (selected == null) {
             return NONE;
         }
-        if (armed == null && !selected.soldOut()) {
+        if (armed == null && !selected.terms().soldOut()) {
             armed = selected;
             return NONE;
         }
@@ -432,7 +422,7 @@ final class ShopView implements MenuView {
                 return;
             }
             int y = cell.y() + (cell.height() - GLYPH) / 2;
-            pair(new Fact("Balance", amount, UiPalette.GOLD, true), cell.x() + 5, y, cell.width() - 10);
+            pair(new Fact("Balance", amount, UiPalette.GOLD, amount), cell.x() + 5, y, cell.width() - 10);
         }
 
         private void card(Offer offer, Cell cell) {
@@ -444,12 +434,11 @@ final class ShopView implements MenuView {
             int scale = cell.height() >= LARGE_CARD ? 2 : 1;
             int size = ICON * scale;
             int top = cell.y() + (cell.height() - size - GLYPH) / 2;
-            ItemStack stack = stacks.apply(offer.slot());
-            item(stack, cell.x() + (cell.width() - size) / 2, top, scale);
+            item(stacks.apply(offer.slot()), cell.x() + (cell.width() - size) / 2, top, scale);
             int room = cell.width() - 4;
-            String amount = UNIT.matcher(offer.price()).replaceFirst("");
-            String price = font.width(offer.price()) <= room ? offer.price() : fit(amount, room);
-            centered(price, cell.x() + 2, top + size, room, offer.soldOut() ? UiPalette.DISABLED : UiPalette.GOLD);
+            ShopTerms terms = offer.terms();
+            String price = longest(List.of(terms.price(), number(terms.price())), room);
+            centered(price, cell.x() + 2, top + size, room, terms.soldOut() ? UiPalette.DISABLED : UiPalette.GOLD);
             g.pose().pushPose();
             g.pose().translate(0, 0, MARK_Z);
             if (offer.featured()) {
@@ -458,9 +447,10 @@ final class ShopView implements MenuView {
             if (current) {
                 text(SELECTED, cell.x() + cell.width() - 3 - font.width(SELECTED), cell.y() + 1, UiPalette.CYAN);
             }
-            if (stack.getCount() > 1) {
-                String count = Integer.toString(stack.getCount());
-                g.drawString(font, count, cell.x() + cell.width() - 3 - font.width(count), top + size - GLYPH, UiPalette.TEXT, true);
+            if (terms.bundleSize() > 1) {
+                String count = longest(List.of("x" + terms.bundleSize(), "x" + ELLIPSIS), cell.width() - 6);
+                g.drawString(font, count, cell.x() + cell.width() - 3 - font.width(count), top + size - GLYPH,
+                        terms.soldOut() ? UiPalette.DISABLED : UiPalette.TEXT, true);
             }
             g.pose().popPose();
         }
@@ -486,8 +476,9 @@ final class ShopView implements MenuView {
             y += size + GAP;
 
             int bottom = layout.cells().getLast().y() - 4;
-            List<Fact> facts = facts(selected);
-            int nameLines = Math.clamp((bottom - y) / LINE - facts.size(), 1, MAX_NAME_LINES);
+            int lines = (bottom - y) / LINE;
+            List<Fact> facts = facts(selected, room, lines >= BUNDLE_LINES);
+            int nameLines = Math.clamp(lines - facts.size(), 1, MAX_NAME_LINES);
             for (String line : wrap(selected.name(), room, nameLines)) {
                 centered(line, left, y, room, UiPalette.TEXT);
                 y += LINE;
@@ -502,10 +493,10 @@ final class ShopView implements MenuView {
             }
             if (confirming() && y + GLYPH <= bottom) {
                 bottom -= LINE;
-                centered(fit("Next: amount", room), left, bottom + LINE - GLYPH, room, UiPalette.MUTED);
+                centered(longest(NEXT_STEP, room), left, bottom + LINE - GLYPH, room, UiPalette.MUTED);
             }
             y += detail.height() < SHORT ? 0 : padding;
-            for (String line : selected.description()) {
+            for (String line : selected.terms().itemLore()) {
                 for (String part : wrap(line, room, MAX_NAME_LINES)) {
                     if (y + GLYPH > bottom) {
                         return;
@@ -516,19 +507,46 @@ final class ShopView implements MenuView {
             }
         }
 
-        private List<Fact> facts(Offer offer) {
+        private List<Fact> facts(Offer offer, int room, boolean roomForPerItem) {
+            ShopTerms terms = offer.terms();
+            String amount = terms.bundleSize() + "x";
             List<Fact> facts = new ArrayList<>();
-            facts.add(new Fact("Price", offer.price(), UiPalette.GOLD, true));
-            facts.add(offer.soldOut() ? new Fact("Stock", "Out of stock", UiPalette.RED) : new Fact("Stock", offer.stock(), UiPalette.TEXT));
+            facts.add(new Fact("You get", amount, UiPalette.TEXT, "Get " + amount, amount));
+            facts.add(new Fact("Price", terms.price(), UiPalette.GOLD, terms.price(), number(terms.price())));
+            String perItem = number(terms.perItem()) + " each";
+            String brief = perItem.replace("about ", "~").replace("under ", "<");
+            // Half a price per item would look like a second price.
+            if (!terms.perItem().isEmpty() && roomForPerItem && font.width(brief) <= room) {
+                facts.add(new Fact("Per item", terms.perItem(), UiPalette.TEXT, terms.perItem() + " each", perItem, brief));
+            }
+            facts.add(stock(terms));
             facts.add(new Fact("Seller", offer.seller(), UiPalette.TEXT));
             facts.add(new Fact("Shop", offer.shop(), UiPalette.TEXT));
-            facts.add(new Fact("Buys at", offer.buysAt(), UiPalette.GOLD));
+            String buysAt = terms.fact("Buys at: ").replace(" per item", " each");
+            facts.add(new Fact("Buys at", buysAt, UiPalette.GOLD, "Buys " + buysAt, "Buys " + number(buysAt) + " each"));
             facts.removeIf(fact -> fact.value().isEmpty());
             return facts;
         }
 
+        private static Fact stock(ShopTerms terms) {
+            String stock = terms.stock();
+            if (!terms.soldOut()) {
+                return new Fact("Stock", stock, UiPalette.TEXT, stock.equals("Unlimited") ? stock : stock + " left");
+            }
+            String none = "Out of stock";
+            if (stock.equals("0")) {
+                return new Fact("Stock", none, UiPalette.RED, none, "Sold out");
+            }
+            String rest = stock + " left, needs " + terms.bundleSize();
+            return new Fact("Stock", rest, UiPalette.RED, rest, "Only " + stock + " left", "Sold out");
+        }
+
+        private static String number(String money) {
+            return UNIT.matcher(money).replaceFirst("");
+        }
+
         private void action(Cell cell) {
-            boolean primary = !selected.soldOut();
+            boolean primary = !selected.terms().soldOut();
             button(g, new Rect(cell.x(), cell.y(), cell.width(), cell.height()), primary, cell.slot() == pointed);
             String label = !primary ? "View" : confirming() ? "Confirm" : "Buy";
             centered(label, cell.x(), cell.y() + (cell.height() - GLYPH) / 2, cell.width(), primary ? UiPalette.BACKDROP : UiPalette.TEXT);
@@ -545,8 +563,9 @@ final class ShopView implements MenuView {
 
         private void pair(Fact fact, int left, int y, int room) {
             int labelWidth = font.width(fact.label()) + GAP;
-            boolean labelled = labelWidth + font.width(fact.value()) <= room || !fact.exact() && room - labelWidth >= room / 2;
-            String value = fit(fact.value(), labelled ? room - labelWidth : room);
+            boolean labelled = labelWidth + font.width(fact.value()) <= room || fact.shorter().isEmpty() && room - labelWidth >= room / 2;
+            String value = labelled ? fit(fact.value(), room - labelWidth)
+                    : longest(fact.shorter().isEmpty() ? List.of(fact.value()) : fact.shorter(), room);
             if (labelled) {
                 text(fact.label(), left, y, UiPalette.MUTED);
             }
@@ -571,6 +590,10 @@ final class ShopView implements MenuView {
         private void centered(String value, int left, int top, int room, int color) {
             String fitted = fit(value, room);
             text(fitted, left + (room - font.width(fitted)) / 2, top, color);
+        }
+
+        private String longest(List<String> forms, int room) {
+            return forms.stream().filter(form -> font.width(form) <= room).findFirst().orElseGet(() -> fit(forms.getLast(), room));
         }
 
         private String fit(String value, int room) {
