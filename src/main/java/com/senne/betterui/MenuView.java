@@ -10,6 +10,8 @@ import org.jetbrains.annotations.Nullable;
 // Cells carry a real container slot or a view-local id from FIRST_VIRTUAL up; the first cell under the pointer wins.
 interface MenuView {
     int FIRST_VIRTUAL = 1000;
+    /** An answer of {@link #press}: do what Escape does. */
+    int LEAVE = -2;
 
     MenuLayout arrange(HubLayout.Rect area, List<MenuEntry> entries, String query, int page);
 
@@ -21,4 +23,19 @@ interface MenuView {
     int press(int slot, int button, boolean shift);
 
     void reset();
+
+    /** Whether the view draws its own title, so the menu leaves out the usual heading. */
+    default boolean ownHeading() {
+        return false;
+    }
+
+    /** Whether the arrow keys stop at this cell. */
+    default boolean focusable(int id) {
+        return true;
+    }
+
+    /** What the narrator says about a cell, also the tooltip of a view-local id. Empty keeps the usual label. */
+    default List<String> describe(int id, IntFunction<ItemStack> stacks) {
+        return List.of();
+    }
 }
