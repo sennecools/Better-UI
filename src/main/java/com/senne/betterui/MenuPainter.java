@@ -59,7 +59,7 @@ final class MenuPainter {
         String name = cleaned.isEmpty() ? clean(stack.getHoverName().getString()) : cleaned;
         // A barrier is what the limits menu shows for a group without a block of its own.
         boolean icon = showIcon(kind, entry) && !(kind == MenuKind.LIMITS && stack.is(Items.BARRIER));
-        new Painter(g, font, kind, name, Details.parse(entry.lore()), cell, stack, icon, hovered,
+        new Painter(g, font, kind, name, Details.parse(entry.lore()), cell, stack, icon, !hidesCount(kind, entry), hovered,
                 MenuExtras.reserved(kind, entries, cell)).draw(entry.role());
     }
 
@@ -72,7 +72,7 @@ final class MenuPainter {
             for (MenuLayout.Cell cell : cells) {
                 if (cell.slot() == entry.slot()) {
                     new Painter(g, font, MenuKind.LEVELING, clean(entry.name()), Details.parse(entry.lore()), cell,
-                            ItemStack.EMPTY, false, false, 0).summary(entry.slot());
+                            ItemStack.EMPTY, false, true, false, 0).summary(entry.slot());
                 }
             }
         }
@@ -94,6 +94,16 @@ final class MenuPainter {
             case LEVELING, DAILY -> false;
             case GENERIC -> !MenuLabels.isNavigation(name);
         };
+    }
+
+    /** Whether the item count is the stock of an older server, which reads as the number of items per purchase. */
+    static boolean hidesCount(MenuKind kind, MenuEntry entry) {
+        if (kind != MenuKind.SHOP || entry.role() != MenuKind.Role.CARD) {
+            return false;
+        }
+        List<String> lore = entry.lore().lines().map(MenuPainter::clean).toList();
+        return lore.stream().anyMatch(line -> line.startsWith("Stock: "))
+                && lore.stream().noneMatch(line -> line.startsWith("Per purchase: "));
     }
 
     static List<String> toggleLabels(String label) {
@@ -389,6 +399,7 @@ final class MenuPainter {
         private final Details details;
         private final ItemStack stack;
         private final boolean icon;
+        private final boolean count;
         private final boolean hovered;
         private final boolean blocked;
         private final int x;
@@ -399,8 +410,8 @@ final class MenuPainter {
         private final int right;
         private final int bottom;
 
-        Painter(GuiGraphics g, Font font, MenuKind kind, String name, Details details, MenuLayout.Cell cell, ItemStack stack, boolean icon, boolean hovered,
-                int reserved) {
+        Painter(GuiGraphics g, Font font, MenuKind kind, String name, Details details, MenuLayout.Cell cell, ItemStack stack, boolean icon,
+                boolean count, boolean hovered, int reserved) {
             this.g = g;
             this.font = UiFonts.select(font);
             this.kind = kind;
@@ -408,6 +419,7 @@ final class MenuPainter {
             this.details = details;
             this.stack = stack;
             this.icon = icon;
+            this.count = count;
             this.hovered = hovered;
             this.blocked = details.status() != null && details.status().tone() == Tone.BAD;
             this.x = cell.x();
@@ -955,7 +967,7 @@ final class MenuPainter {
             g.pose().translate(left, top, -150F * (scale - 1));
             g.pose().scale(scale, scale, scale);
             g.renderItem(stack, 0, 0);
-            g.renderItemDecorations(font, stack, 0, 0);
+            g.renderItemDecorations(font, stack, 0, 0, count ? null : "");
             g.pose().popPose();
         }
 

@@ -52,6 +52,16 @@ class MenuPainterTest {
     }
 
     @Test
+    void stockIsNotShownAsTheItemCount() {
+        assertTrue(MenuPainter.hidesCount(MenuKind.SHOP, card(0, "Arrow", "Price: $5 each", "Stock: 16", "Click to view")));
+        assertFalse(MenuPainter.hidesCount(MenuKind.SHOP,
+                card(0, "Arrow", "Price: $80 for 16 items", "Per purchase: 16 items", "Stock: 64")));
+        assertFalse(MenuPainter.hidesCount(MenuKind.SHOP, card(0, "Arrow", "Pays: $5 each", "Wanted: 3 of 9")));
+        assertFalse(MenuPainter.hidesCount(MenuKind.ECONOMY, card(0, "Arrow", "Stock: 16")));
+        assertFalse(MenuPainter.hidesCount(MenuKind.GENERIC, card(0, "Arrow", "Stock: 16")));
+    }
+
+    @Test
     void actionsAreTextOnly() {
         assertFalse(MenuPainter.showIcon(MenuKind.SHOP, card(10, "Buy 16", "Total: $80")));
         assertFalse(MenuPainter.showIcon(MenuKind.SHOP, card(24, "Feature listing", "Price: $500", "Lasts 1d")));
