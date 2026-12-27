@@ -658,7 +658,7 @@ class ChatImageTest {
     void otherFormatsAreRejected() throws IOException {
         assertRejected("Unsupported image format", new byte[0]);
         assertRejected("Unsupported image format", "<html>not found</html>".getBytes(StandardCharsets.UTF_8));
-        assertRejected("Unsupported image format", encode(filled(2, 2, 0), "bmp"));
+        assertRejected("Unsupported image format", encode(filled(2, 2, 0), "tiff"));
     }
 
     @Test

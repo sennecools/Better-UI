@@ -21,9 +21,12 @@ enum ExpressionTab {
     static final String FAVORITES = "Favorites";
     static final String TRENDING = "Trending";
     static final String RESULTS = "Search Results";
+    static final String BUILT_IN = "Built-in GIFs (search limit reached)";
+    private static final String LIMITED = "Too many searches, try again soon";
+    private static final String KLIPY_PROMPT = "Search KLIPY";
 
     final String label;
-    final String prompt;
+    private final String prompt;
 
     ExpressionTab(String label, String prompt) {
         this.label = label;
@@ -73,10 +76,23 @@ enum ExpressionTab {
         public String image() {
             return gif.previewUrl();
         }
+
+        boolean sendable() {
+            return !gif.url().isEmpty();
+        }
+
+        boolean keepable() {
+            return sendable() && !gif.previewUrl().isEmpty();
+        }
     }
 
     ExpressionTab step(int step) {
         return values()[Math.floorMod(ordinal() + step, values().length)];
+    }
+
+    /** What the empty search box says; Klipy requires its own text while it supplies the GIFs. */
+    String prompt(String query) {
+        return this == GIFS && ExpressionCatalog.gifs(query).klipy() ? KLIPY_PROMPT : prompt;
     }
 
     /** What to show now; ask again every frame, because polling is what loads the stickers and GIFs. */
@@ -105,7 +121,8 @@ enum ExpressionTab {
                 .filter(Objects::nonNull)
                 .limit(columns)
                 .toList(), Sticker::new);
-        return withFrequent(query, used, new Section(SERVER, found, note(found, result, "stickers", empty)));
+        String note = found.isEmpty() ? note(result, "stickers", empty) : null;
+        return withFrequent(query, used, new Section(SERVER, found, note));
     }
 
     static List<Section> gifs(String query, Result<ExpressionCatalog.Gif> result, List<ExpressionCatalog.Gif> favorites) {
@@ -114,9 +131,22 @@ enum ExpressionTab {
         if (!kept.isEmpty()) {
             sections.add(new Section(FAVORITES, kept, null));
         }
-        List<Item> found = items(result.items(), Gif::new);
-        sections.add(new Section(query.isBlank() ? TRENDING : RESULTS, found, note(found, result, "GIFs", "No GIFs found")));
+        String title = result.limited() && !result.klipy() ? BUILT_IN : query.isBlank() ? TRENDING : RESULTS;
+        sections.add(new Section(title, items(result.items(), Gif::new), gifNote(result)));
         return sections;
+    }
+
+    @Nullable
+    private static String gifNote(Result<ExpressionCatalog.Gif> result) {
+        boolean empty = result.items().isEmpty();
+        if (!result.limited()) {
+            return empty ? note(result, "GIFs", "No GIFs found") : note(result, "more GIFs", null);
+        }
+        if (result.klipy()) {
+            return LIMITED;
+        }
+        // The title above the built-in GIFs already says why they are there.
+        return !empty ? null : result.loading() ? "Loading built-in GIFs..." : LIMITED;
     }
 
     // A search leaves the frequent ones out, since they would only repeat the matches.
@@ -125,11 +155,8 @@ enum ExpressionTab {
     }
 
     @Nullable
-    private static String note(List<Item> found, Result<?> result, String kind, String empty) {
-        if (!found.isEmpty()) {
-            return null;
-        }
-        return result.loading() ? "Loading " + kind + "..." : result.failed() ? "Could not load " + kind : empty;
+    private static String note(Result<?> result, String kind, @Nullable String complete) {
+        return result.loading() ? "Loading " + kind + "..." : result.failed() ? "Could not load " + kind : complete;
     }
 
     private static <T> List<Item> items(List<T> values, Function<T, Item> item) {

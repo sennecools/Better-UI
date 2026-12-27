@@ -27,7 +27,7 @@ final class ExpressionGrid {
         this.height = height;
     }
 
-    /** The {@code note} explains why a section has no items. */
+    /** The {@code note} explains why a section has no items, or no more of them yet. */
     record Section(String title, List<ExpressionTab.Item> items, @Nullable String note) {
     }
 
@@ -35,7 +35,8 @@ final class ExpressionGrid {
     record Shape(int columns, int gap, ToIntFunction<ExpressionTab.Item> height) {
     }
 
-    record Heading(String title, @Nullable String note, int y) {
+    /** The note goes below the items, at {@code noteY}. */
+    record Heading(String title, int y, @Nullable String note, int noteY) {
     }
 
     /** The bounds are in the content, and {@code reveal} is the top to scroll to, which includes the heading for a first row. */
@@ -66,7 +67,6 @@ final class ExpressionGrid {
         int y = 0;
         int firstRow = 0;
         for (Section section : sections) {
-            newHeadings.add(new Heading(section.title(), section.note(), y));
             int[] bottoms = new int[shape.columns()];
             Arrays.fill(bottoms, y + HEADING);
             for (int index = 0; index < section.items().size(); index++) {
@@ -79,6 +79,7 @@ final class ExpressionGrid {
                 bottoms[column] = bounds.bottom() + shape.gap();
             }
             int bottom = Arrays.stream(bottoms).max().orElseThrow() - (section.items().isEmpty() ? 0 : shape.gap());
+            newHeadings.add(new Heading(section.title(), y, section.note(), bottom));
             y = bottom + (section.note() == null ? 0 : HEADING) + SECTION_GAP;
             firstRow += (section.items().size() + shape.columns() - 1) / shape.columns();
         }
@@ -224,6 +225,11 @@ final class ExpressionGrid {
 
     private static int middle(Cell cell) {
         return cell.bounds().y() + cell.bounds().height() / 2;
+    }
+
+    /** Whether less than one more view of items is left below the visible part. */
+    boolean nearEnd() {
+        return maxScroll() - scroll <= height;
     }
 
     private int maxScroll() {

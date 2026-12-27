@@ -73,10 +73,23 @@ always use another bot, change the `apiBaseUrl` line in the file to its public a
 |---|---|
 | Emotes | `<apiBaseUrl>/clanker/api/v1/emotes` |
 | Stickers | `<apiBaseUrl>/clanker/api/v1/stickers` |
-| GIFs | `<apiBaseUrl>/clanker/api/v1/gifs?limit=24&q=<search>` |
+| GIF provider | `<apiBaseUrl>/clanker/api/v1/gifs/source` |
+| GIFs of the bot itself | `<apiBaseUrl>/clanker/api/v1/gifs?limit=24&q=<search>` |
 
 When both addresses are empty and the server sends none, Better-UI does not request any of these lists. With only `emotesUrl` set, it requests the
 emotes but no stickers or GIFs.
+
+From version 3.4.0, the picker can show GIFs from [Klipy](https://klipy.com). The bot then answers the GIF provider address
+with `{"provider":"klipy","appKey":"<key>"}`. Every player's game receives this key, so use a Klipy app key and not a secret.
+
+- **With a key,** your game asks `https://api.klipy.com` directly for trending GIFs and for what you type in the search box.
+  A server or bot cannot change that address. Klipy gets the key and your search text, but not your player name or another
+  ID of you. It does see your internet address, like every website.
+- **Without a key,** or when Klipy does not answer, the picker shows the GIFs of the bot itself. A bot without a key answers
+  `{"provider":null}`, and an older bot that does not know the address works too. This list has one page, so scrolling down
+  does not load more.
+
+Better-UI keeps pictures from Klipy in memory only and does not store them on your disk.
 
 Chat can still load pictures from other sites: Discord, Tenor, Giphy and Klipy for images, avatars and emotes, and `mc-heads.net`
 for the face of a player whose skin your game does not know. Turn off `inlineImages`, `discordEmotes` and `chatHeads`, or

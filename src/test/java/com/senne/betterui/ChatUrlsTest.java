@@ -1,10 +1,13 @@
 package com.senne.betterui;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -13,6 +16,11 @@ class ChatUrlsTest {
     private static final String AVATAR = "https://cdn.discordapp.com/avatars/80351110224678912/" + HASH;
     private static final String EMOTE = "https://cdn.discordapp.com/emojis/41771983429993937";
     private static final String PROXIED = "https://images-ext-1.discordapp.net/external/AbC-123_x/https/example.com/cat.webp?animated=true";
+    private static final String CDN = "https://cdn.discordapp.com";
+    private static final String PROXY = "https://media.discordapp.net";
+    private static final String FILE = "/attachments/1187654321098765432/1298765432109876543/";
+    private static final String SIGNATURE = "ex=6a3f1b2c&is=6a3dc9ac&hm=" + HASH + HASH;
+    private static final String WEBP = "format=webp";
 
     @ParameterizedTest
     @ValueSource(strings = {
@@ -222,7 +230,9 @@ class ChatUrlsTest {
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {
-        "https://cdn.discordapp.com/attachments/123/456/clip.mp4",
+        "https://cdn.discordapp.com/attachments/123/456/clip.mkv",
+        "https://cdn.discordapp.com/attachments/123/456/song.mp3",
+        "https://cdn.discordapp.com/attachments/123/456/drawing.svg",
         "https://cdn.discordapp.com/attachments/123/456/notes.txt?name=cat.gif",
         "https://cdn.discordapp.com/attachments/123/456/cat.gif.zip",
         "https://cdn.discordapp.com/attachments/123/456/gif",
@@ -239,6 +249,333 @@ class ChatUrlsTest {
     })
     void leavesOtherLinksAlone(String url) {
         assertFalse(ChatUrls.image(url));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"png", "apng", "gif", "jpg", "jpeg", "jfif", "webp", "bmp", "tif", "tiff", "avif", "heic", "heif", "PNG", "HeiC"})
+    void acceptsEveryPictureFormatAsAnAttachment(String extension) {
+        for (String host : new String[] {CDN, PROXY}) {
+            String url = host + FILE + "photo." + extension + "?" + SIGNATURE;
+            assertTrue(ChatUrls.image(url), url);
+            assertFalse(ChatUrls.video(url), url);
+            assertTrue(ChatUrls.copy(url).startsWith(PROXY + FILE + "photo." + extension + "?" + SIGNATURE + "&" + WEBP), url);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"mp4", "m4v", "webm", "mov", "MP4", "MoV"})
+    void acceptsVideoAttachmentsForTheirStill(String extension) {
+        for (String host : new String[] {CDN, PROXY}) {
+            String url = host + FILE + "clip." + extension + "?" + SIGNATURE;
+            assertTrue(ChatUrls.image(url), url);
+            assertTrue(ChatUrls.video(url), url);
+            assertEquals(PROXY + FILE + "clip." + extension + "?" + SIGNATURE + "&" + WEBP, ChatUrls.copy(url));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"apng", "jfif", "bmp", "tif", "tiff", "avif", "heic", "heif", "mp4", "m4v", "webm", "mov"})
+    void keepsTheNewFormatsToDiscordAttachments(String extension) {
+        for (String url : new String[] {
+            CDN + "/a." + extension,
+            CDN + "/attachments/a." + extension,
+            CDN + "/attachments/1/a." + extension,
+            CDN + "/attachments/x/2/a." + extension,
+            CDN + "/attachments/1/x/a." + extension,
+            CDN + "/attachments/1/2/3/a." + extension,
+            CDN + "/attachments/1/2/." + extension,
+            CDN + "/attachments/123456789012345678901/2/a." + extension,
+            CDN + "/ATTACHMENTS/1/2/a." + extension,
+            CDN + "/%61ttachments/1/2/a." + extension,
+            CDN + "//attachments/1/2/a." + extension,
+            CDN + "/x/attachments/1/2/a." + extension,
+            CDN + "/attachments/1/2/a%2fb." + extension,
+            CDN + "/attachments/1/2/a%5Cb." + extension,
+            CDN + "/attachments/1/2/a%00." + extension,
+            CDN + "/attachments/1/2/a%0a." + extension,
+            CDN + "/attachments/1/2/a." + extension + "/",
+            CDN + "/attachments/1/2/a." + extension + ".exe",
+            CDN + "/attachments/1/2/a?b=/attachments/1/2/a." + extension,
+            CDN + "/attachments/1/2/a#." + extension,
+            CDN + "/emojis/41771983429993937." + extension,
+            "https://media.tenor.com/attachments/1/2/a." + extension,
+            "https://media.giphy.com/attachments/1/2/a." + extension,
+            "https://static.klipy.com/attachments/1/2/a." + extension,
+            "https://images-ext-1.discordapp.net/external/a/https/cdn.discordapp.com/attachments/1/2/a." + extension
+        }) {
+            assertFalse(ChatUrls.image(url), url);
+            assertFalse(ChatUrls.video(url), url);
+            assertNull(ChatUrls.copy(url), url);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"png", "apng", "gif"})
+    void drawsStickersFromBothDiscordHosts(String extension) {
+        for (String host : new String[] {CDN, PROXY}) {
+            String url = host + "/stickers/749054660769218631." + extension;
+            assertTrue(ChatUrls.image(url), url);
+            assertTrue(ChatUrls.image(url + "?size=160"), url);
+            assertFalse(ChatUrls.video(url), url);
+            assertNull(ChatUrls.copy(url), url);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        CDN + "/stickers/wave.apng",
+        CDN + "/stickers/.apng",
+        CDN + "/stickers/1/2.apng",
+        CDN + "/x/stickers/1.apng",
+        CDN + "/stickers/1.apng.exe",
+        PROXY + "/stickers/749054660769218631.json",
+        "https://media.tenor.com/stickers/1.apng",
+        "https://evil.example/stickers/1.apng"
+    })
+    void leavesOtherStickerPathsAlone(String url) {
+        assertFalse(ChatUrls.image(url));
+    }
+
+    @Test
+    void asksForASmallCopyOfALargeSignedScreenshot() {
+        String file = "/attachments/1187654321098765432/1298765432109876543/Screenshot_2026-12-27_5120x1440.png";
+        assertEquals("https://media.discordapp.net" + file + "?" + SIGNATURE + "&format=webp&width=512&height=144&animated=true",
+                ChatUrls.copy("https://cdn.discordapp.com" + file + "?" + SIGNATURE + "&width=5120&height=1440"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "png, true", "apng, true", "gif, true", "webp, true", "avif, true", "GIF, true",
+        "jpg, false", "jpeg, false", "jfif, false", "bmp, false", "tif, false", "tiff, false", "heic, false", "heif, false",
+        "mp4, false", "m4v, false", "webm, false", "mov, false"
+    })
+    void asksForAnAnimatedCopyOnlyWhereTheFormatCanMove(String extension, boolean animated) {
+        assertEquals(PROXY + FILE + "a." + extension + "?" + SIGNATURE + "&" + WEBP + (animated ? "&animated=true" : ""),
+                ChatUrls.copy(CDN + FILE + "a." + extension + "?" + SIGNATURE));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        SIGNATURE,
+        SIGNATURE + "&",
+        SIGNATURE + "&=&format=webp&quality=lossless",
+        SIGNATURE + "&format=png&format=jpeg&animated=false",
+        "size=4096&" + SIGNATURE + "&size=4096",
+        SIGNATURE + "&%66ormat=png&%77idth=9999",
+        SIGNATURE + "&ex=ffffffff&is=0&hm=0",
+        "ex=&ex=../x&hm=zz&" + SIGNATURE,
+        "&&" + SIGNATURE + "&url=https://evil.example/a.png",
+        SIGNATURE + "#&format=png"
+    })
+    void keepsOnlyTheSignatureOfTheOriginalQuery(String query) {
+        String url = CDN + FILE + "a.jpg?" + query;
+        assertEquals(PROXY + FILE + "a.jpg?" + SIGNATURE + "&" + WEBP, ChatUrls.copy(url));
+        assertEquals(PROXY + FILE + "a.jpg?" + SIGNATURE + "&" + WEBP, ChatUrls.unsizedCopy(url));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "5120, 1440, 512, 144",
+        "1440, 5120, 144, 512",
+        "3840, 2160, 512, 288",
+        "1920, 1080, 512, 288",
+        "1366, 768, 512, 288",
+        "1000, 333, 512, 170",
+        "4096, 4096, 512, 512",
+        "513, 513, 512, 512",
+        "513, 1, 512, 1",
+        "99999, 99999, 512, 512",
+        "99999, 1, 512, 1",
+        "1, 99999, 1, 512",
+        "10000, 9, 512, 1",
+        "512, 512, 512, 512",
+        "512, 1, 512, 1",
+        "511, 300, 511, 300",
+        "64, 32, 64, 32",
+        "1, 1, 1, 1"
+    })
+    void sizesTheCopyInProportionAndNeverLargerThanTheOriginal(int width, int height, int copyWidth, int copyHeight) {
+        for (String host : new String[] {CDN, PROXY}) {
+            for (String name : new String[] {"a.jpg", "a.mp4"}) {
+                String url = host + FILE + name + "?" + SIGNATURE + "&width=" + width + "&height=" + height;
+                assertEquals(new ChatUrls.Dimensions(width, height), ChatUrls.dimensions(url));
+                assertEquals(PROXY + FILE + name + "?" + SIGNATURE + "&" + WEBP + "&width=" + copyWidth + "&height=" + copyHeight, ChatUrls.copy(url));
+                assertEquals(PROXY + FILE + name + "?" + SIGNATURE + "&" + WEBP, ChatUrls.unsizedCopy(url));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "width=800&height=400&" + SIGNATURE,
+        "height=400&" + SIGNATURE + "&width=800",
+        SIGNATURE + "&&width=800&height=400&",
+        SIGNATURE + "&=&format=png&quality=lossless&width=800&height=400&animated=false",
+        SIGNATURE + "&width=800&height=400&%77idth=9&maxwidth=9&Width=9"
+    })
+    void readsTheSizeAnywhereInTheQuery(String query) {
+        String url = CDN + FILE + "a.gif?" + query;
+        assertEquals(new ChatUrls.Dimensions(800, 400), ChatUrls.dimensions(url));
+        assertEquals(PROXY + FILE + "a.gif?" + SIGNATURE + "&" + WEBP + "&width=512&height=256&animated=true", ChatUrls.copy(url));
+        assertEquals(PROXY + FILE + "a.gif?" + SIGNATURE + "&" + WEBP + "&animated=true", ChatUrls.unsizedCopy(url));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "",
+        "&width=800",
+        "&height=400",
+        "&width=&height=400",
+        "&width=800&height=",
+        "&width&height",
+        "&width=0&height=400",
+        "&width=800&height=0",
+        "&width=0&height=0",
+        "&width=-800&height=400",
+        "&width=+800&height=400",
+        "&width=0800&height=400",
+        "&width=800.5&height=400",
+        "&width=8e2&height=400",
+        "&width=0x320&height=400",
+        "&width=800px&height=400",
+        "&width=%38%30%30&height=400",
+        "&width=100000&height=400",
+        "&width=800&height=2147483648",
+        "&width=99999999999999999999999999&height=400",
+        "&width=800&width=800&height=400",
+        "&width=800&height=400&height=1",
+        "&width=800&height=400&width=",
+        "&width=x&width=800&height=400",
+        "&%77idth=800&height=400",
+        "&WIDTH=800&HEIGHT=400",
+        "#&width=800&height=400"
+    })
+    void leavesOutASizeThatIsNotClear(String size) {
+        String url = CDN + FILE + "a.png?" + SIGNATURE + size;
+        String unsized = PROXY + FILE + "a.png?" + SIGNATURE + "&" + WEBP + "&animated=true";
+        assertNull(ChatUrls.dimensions(url));
+        assertEquals(unsized, ChatUrls.copy(url));
+        assertEquals(unsized, ChatUrls.unsizedCopy(url));
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {
+        CDN + FILE + "notes.txt?width=800&height=400",
+        CDN + "/stickers/749054660769218631.png?width=800&height=400",
+        CDN + "/embed/avatars/0.png?width=800&height=400",
+        "https://images-ext-1.discordapp.net/external/AbC-123_x/https/example.com/cat.png?width=800&height=400",
+        "https://media.tenor.com/AbC-123_x/cat.gif?width=800&height=400",
+        "http://cdn.discordapp.com/attachments/1/2/a.png?width=800&height=400",
+        "https://user@cdn.discordapp.com/attachments/1/2/a.png?width=800&height=400",
+        "https://cdn.discordapp.com.evil.example/attachments/1/2/a.png?width=800&height=400",
+        "https://evil.example/attachments/1/2/a.png?width=800&height=400"
+    })
+    void readsNoSizeFromAnythingElse(String url) {
+        assertNull(ChatUrls.dimensions(url));
+        assertNull(ChatUrls.copy(url));
+        assertNull(ChatUrls.unsizedCopy(url));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "?", "?size=400", "#ex=1"})
+    void copiesAnUnsignedAttachmentWithoutASignature(String suffix) {
+        assertEquals(PROXY + FILE + "a.jpg?" + WEBP, ChatUrls.copy(CDN + FILE + "a.jpg" + suffix));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"my%20base%20%231.jpg", "caf%C3%A9.jpg", "100%25.jpg", "a+b&c=d.jpg", "a%3Fformat=png.jpg", "cat.gif.jpg", "photo.JPG"})
+    void keepsTheRawFileNameInTheCopy(String name) {
+        assertEquals(PROXY + FILE + name + "?" + SIGNATURE + "&" + WEBP, ChatUrls.copy(CDN + FILE + name + "?" + SIGNATURE));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"a.png", "a.jpg", "a.mp4", "a.png?width=5120&height=1440", "a.mp4?width=99999&height=1"})
+    void copyIsItselfAllowedAndStable(String file) {
+        String url = "https://CDN.DiscordApp.com" + FILE + file + (file.contains("?") ? "&" : "?") + SIGNATURE;
+        String copy = ChatUrls.copy(url);
+        assertTrue(ChatUrls.media(copy));
+        assertEquals(copy, ChatUrls.copy(copy));
+        assertEquals(ChatUrls.unsizedCopy(url), ChatUrls.unsizedCopy(copy));
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {
+        CDN + FILE + "notes.txt",
+        CDN + FILE + "notes.txt?name=cat.png",
+        CDN + FILE + "cat.png.zip",
+        CDN + FILE + "png",
+        CDN + "/emojis/41771983429993937.png",
+        CDN + "/stickers/749054660769218631.gif",
+        CDN + "/embed/avatars/0.png",
+        CDN + "/attachments/1/2/%2e%2e/a.png",
+        CDN + "/attachments/1/2/..%2fa.png",
+        CDN + "/attachments/1/2/a%2Fb.png",
+        PROXIED,
+        "https://media.tenor.com/AbC-123_x/cat-dance.gif",
+        "https://static.klipy.com/attachments/1/2/a.png",
+        "https://images-ext-1.discordapp.net/attachments/1/2/a.png",
+        "http://cdn.discordapp.com/attachments/1/2/a.png",
+        "https://cdn.discordapp.com:443/attachments/1/2/a.png",
+        "https://user@cdn.discordapp.com/attachments/1/2/a.png",
+        "https://cdn.discordapp.com@evil.example/attachments/1/2/a.png",
+        "https://cdn.discordapp.com.evil.example/attachments/1/2/a.png",
+        "https://cdn.discordapp.com./attachments/1/2/a.png",
+        "https://media.discordapp.com/attachments/1/2/a.png",
+        "https://cdn.discordapp.net/attachments/1/2/a.png",
+        "https://evilmedia.discordapp.net/attachments/1/2/a.png",
+        "https://sub.media.discordapp.net/attachments/1/2/a.png",
+        "https://evil.example/attachments/1/2/a.png?u=https://cdn.discordapp.com/attachments/1/2/a.png"
+    })
+    void makesNoCopyOfAnythingElse(String url) {
+        assertNull(ChatUrls.copy(url));
+        assertNull(ChatUrls.unsizedCopy(url));
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {
+        CDN + FILE + "clip.mp4.png",
+        CDN + FILE + "cat.gif?name=clip.mp4",
+        CDN + FILE + "mp4",
+        "http://cdn.discordapp.com/attachments/1/2/clip.mp4",
+        "https://user@cdn.discordapp.com/attachments/1/2/clip.mp4",
+        "https://cdn.discordapp.com.evil.example/attachments/1/2/clip.mp4",
+        "https://media1.tenor.com/m/AbC-123_x/cat-dance.mp4",
+        "https://images-ext-1.discordapp.net/external/AbC-123_x/https/example.com/cat.mp4"
+    })
+    void rejectsOtherLinksAsVideos(String url) {
+        assertFalse(ChatUrls.video(url));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "https://static.klipy.com/ii/" + HASH + "/a8/02/rlqd4IQIW7XT3N4WvhT.webp",
+        "https://Static.KLIPY.com/ii/a.gif",
+        "https://media.klipy.com/a.gif?x=1"
+    })
+    void recognisesKlipy(String url) {
+        assertTrue(ChatUrls.klipy(url));
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {
+        "https://klipy.com/a.gif",
+        "https://evilklipy.com/a.gif",
+        "https://static.evilklipy.com/a.gif",
+        "https://static.klipy.com.evil.example/a.gif",
+        "https://static.klipy.com@evil.example/a.gif",
+        "https://user@static.klipy.com/a.gif",
+        "https://static.klipy.com:443/a.gif",
+        "http://static.klipy.com/a.gif",
+        "https://media.tenor.com/static.klipy.com/a.gif",
+        "https://images-ext-1.discordapp.net/external/a/https/static.klipy.com/a.gif",
+        CDN + FILE + "static.klipy.com.gif"
+    })
+    void rejectsOtherLinksAsKlipy(String url) {
+        assertFalse(ChatUrls.klipy(url));
     }
 
     @ParameterizedTest
@@ -348,5 +685,11 @@ class ChatUrlsTest {
         assertFalse(ChatUrls.media(url), "media");
         assertFalse(ChatUrls.emote(url), "emote");
         assertFalse(ChatUrls.avatar(url), "avatar");
+        assertFalse(ChatUrls.image(url), "image");
+        assertFalse(ChatUrls.video(url), "video");
+        assertFalse(ChatUrls.klipy(url), "klipy");
+        assertNull(ChatUrls.copy(url), "copy");
+        assertNull(ChatUrls.unsizedCopy(url), "unsized copy");
+        assertNull(ChatUrls.dimensions(url), "dimensions");
     }
 }

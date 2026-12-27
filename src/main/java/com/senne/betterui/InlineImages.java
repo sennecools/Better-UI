@@ -29,9 +29,11 @@ import org.jetbrains.annotations.Nullable;
 final class InlineImages {
     static final int MAX_PER_MESSAGE = 4;
     // More than the 100 messages the chat keeps can show.
-    private static final int MAX_SIZES = 512;
+    private static final int MAX_SLOTS = 512;
     private static final char FORMAT = ChatFormatting.PREFIX_CODE;
-    private static final Map<String, Size> SIZES = new LinkedHashMap<>();
+    private static final Slot LOADING = new Slot(null, true);
+    private static final Slot FAILED = new Slot(null, false);
+    private static final Map<String, Slot> SLOTS = new LinkedHashMap<>();
     private static boolean stale;
     private static ChatConfig.Values laidOut = ChatConfig.current();
 
@@ -39,6 +41,19 @@ final class InlineImages {
     }
 
     record Size(int width, int height) {
+    }
+
+    /** The place of an image in the chat: its size once known, and whether it keeps the lines its placeholder took. */
+    record Slot(@Nullable Size size, boolean reserved) {
+        boolean failed() {
+            return equals(FAILED);
+        }
+
+        List<InlineImageLine> lines(String url, int maxWidth, int lineHeight) {
+            return reserved
+                    ? InlineImageLine.reserved(url, size, maxWidth, lineHeight)
+                    : InlineImageLine.lines(url, size, maxWidth, lineHeight);
+        }
     }
 
     /** An image and what it takes the place of: a link that may be empty when it has to stay, and one space or -1. */
@@ -107,27 +122,52 @@ final class InlineImages {
 
     @Nullable
     static Size size(String url) {
-        return SIZES.get(url);
+        Slot slot = SLOTS.get(url);
+        return slot == null ? null : slot.size;
     }
 
-    /** Loads an image whose link is on screen. */
+    /** What to lay out for an image now; a failed one stays a link until it has loaded after all. */
+    static Slot slot(String url) {
+        if (size(url) == null) {
+            settle(url);
+        }
+        return SLOTS.get(url);
+    }
+
+    /** Tries an image that failed again while its link is on screen. */
     static void request(String url) {
         // Lines from before the setting changed still ask until the next tick.
-        if (!ChatConfig.inlineImages()) {
-            return;
+        if (ChatConfig.inlineImages() && ChatMedia.get(url) != null) {
+            replace(url);
         }
-        ChatMedia.Frame frame = ChatMedia.get(url);
-        if (frame != null) {
-            learn(url, new Size(frame.width(), frame.height()));
-        }
+    }
+
+    /** Lays the chat out again for an image that is no longer what its line on screen shows. */
+    static void replace(String url) {
+        settle(url);
+        stale = true;
     }
 
     static void learn(String url, Size size) {
-        if (SIZES.put(url, size) == null) {
-            stale = true;
+        Slot slot = SLOTS.get(url);
+        keep(url, new Slot(size, slot != null && slot.reserved));
+    }
+
+    private static void settle(String url) {
+        switch (ChatMedia.state(url)) {
+            case READY -> {
+                ChatMedia.Frame frame = ChatMedia.get(url);
+                learn(url, new Size(frame.width(), frame.height()));
+            }
+            case FAILED -> keep(url, FAILED);
+            case MISSING, LOADING -> keep(url, SLOTS.getOrDefault(url, LOADING));
         }
-        if (SIZES.size() > MAX_SIZES) {
-            SIZES.remove(SIZES.keySet().iterator().next());
+    }
+
+    private static void keep(String url, Slot slot) {
+        SLOTS.put(url, slot);
+        if (SLOTS.size() > MAX_SLOTS) {
+            SLOTS.remove(SLOTS.keySet().iterator().next());
         }
     }
 
@@ -148,7 +188,7 @@ final class InlineImages {
 
     @SubscribeEvent
     static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
-        SIZES.clear();
+        SLOTS.clear();
         stale = false;
     }
 

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.GuiMessage;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -153,6 +154,24 @@ class DiscordBridgeTest {
     }
 
     @Test
+    void aLinkSwapReachesTheClientWithoutAnEditedLabel() {
+        String gif = "https://media.tenor.com/abc/cat-dance.gif";
+        DiscordBridge.sendChat(player, ID, line(), BODY);
+        List<GuiMessage> chat = new ArrayList<>(List.of(new GuiMessage(1, player.chat.getFirst(), null, null)));
+        DiscordBridge.sendEdit(player, ID, body(gif));
+
+        Network.DiscordEditPayload payload = (Network.DiscordEditPayload) connection.sent.getFirst();
+        assertEquals(body(gif).getSiblings(), payload.content().getSiblings());
+        assertTrue(DiscordChat.edit(chat, payload.messageId(), payload.content()));
+        assertEquals("[Discord] Ally: see " + gif + " [image.png]", chat.getFirst().content().getString());
+
+        DiscordBridge.sendEdit(player, ID, Component.literal("real edit"));
+        payload = (Network.DiscordEditPayload) connection.sent.getLast();
+        assertTrue(DiscordChat.edit(chat, payload.messageId(), payload.content()));
+        assertEquals("[Discord] Ally: real edit (edited) [image.png]", chat.getFirst().content().getString());
+    }
+
+    @Test
     void reactionsSendOnePayloadAndNoChat() {
         DiscordBridge.sendReactions(player, ID, List.of("👍", ":party:"), List.of(3, 1));
         DiscordBridge.sendReactions(player, ID, List.of(), List.of());
@@ -230,16 +249,19 @@ class DiscordBridgeTest {
 
     // The shape Better Discord Link builds: prefix, author, separator, linkified body and one attachment.
     private static Component line() {
-        Component body = Component.empty()
-                .append(Component.literal("see ").withStyle(ChatFormatting.WHITE))
-                .append(Component.literal("https://example.org").withStyle(style -> style.withColor(ChatFormatting.AQUA)
-                        .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, "https://example.org"))));
         return Component.empty()
                 .append(Component.literal("[Discord] ").withStyle(ChatFormatting.BLUE))
                 .append(Component.literal("Ally"))
                 .append(Component.literal(": ").withStyle(ChatFormatting.GRAY))
-                .append(body)
+                .append(body("https://example.org"))
                 .append(Component.literal(" [image.png]").withStyle(ChatFormatting.DARK_GRAY));
+    }
+
+    private static MutableComponent body(String url) {
+        return Component.empty()
+                .append(Component.literal("see ").withStyle(ChatFormatting.WHITE))
+                .append(Component.literal(url).withStyle(style -> style.withColor(ChatFormatting.AQUA)
+                        .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, url))));
     }
 
     private void assertNothingSent() {

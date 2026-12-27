@@ -98,6 +98,7 @@ final class EmotePicker {
     // Remembered here because a preview that is out of view can be evicted, which must not move the others.
     private final Map<String, Float> gifRatios = new HashMap<>();
     private ExpressionTab tab = ExpressionTab.EMOJI;
+    private String prompt = "";
     private Font font;
     private EditBox search;
     private boolean enabled;
@@ -305,7 +306,17 @@ final class EmotePicker {
             case STICKERS -> new ExpressionGrid.Shape(Math.max(1, width / (sticker + GAP)), 0, item -> sticker + GAP);
             case GIFS -> new ExpressionGrid.Shape(GIF_COLUMNS, GAP, this::gifHeight);
         };
-        grid.show(tab.sections(search.getValue(), shape.columns()), shape);
+        String query = search.getValue();
+        grid.show(tab.sections(query, shape.columns()), shape);
+        prompt = tab.prompt(query);
+    }
+
+    // Only moving down asks for more, because searches are limited and a short page is always near its end.
+    private void loadMore() {
+        refresh();
+        if (tab == ExpressionTab.GIFS && grid.nearEnd()) {
+            ExpressionCatalog.moreGifs(search.getValue());
+        }
     }
 
     private int gifHeight(ExpressionTab.Item gif) {
@@ -337,7 +348,7 @@ final class EmotePicker {
 
     private boolean pick() {
         ExpressionTab.Item item = grid.selectedItem();
-        if (item == null || !fits(item)) {
+        if (item == null || problem(item) != null) {
             return false;
         }
         close();
@@ -360,14 +371,23 @@ final class EmotePicker {
         screen.handleChatInput(url, false);
     }
 
-    private boolean fits(ExpressionTab.Item item) {
-        // The catalog only offers links that fit in a message of their own.
-        return !(item instanceof ExpressionTab.Emoji emoji) || fits(input, emoji.name());
+    /** Why an item cannot be picked, or null when it can. */
+    @Nullable
+    private String problem(ExpressionTab.Item item) {
+        return switch (item) {
+            case ExpressionTab.Emoji emoji -> fits(input, emoji.name()) ? null : "The message is too long";
+            case ExpressionTab.Gif gif -> gif.sendable() ? null : "This GIF cannot be sent";
+            // The catalog only offers stickers with a link that fits in a message of its own.
+            case ExpressionTab.Sticker picked -> null;
+        };
     }
 
     private void scrolled(double x, double y, double delta) {
         grid.scroll(-delta * SCROLL);
         point(x, y);
+        if (delta < 0) {
+            loadMore();
+        }
     }
 
     private void point(double x, double y) {
@@ -421,8 +441,9 @@ final class EmotePicker {
         }
         if (button == InputConstants.MOUSE_BUTTON_LEFT) {
             pick();
-        } else if (button == InputConstants.MOUSE_BUTTON_RIGHT && pointed instanceof ExpressionTab.Gif(ExpressionCatalog.Gif gif)) {
-            ExpressionFavorites.toggle(gif);
+        } else if (button == InputConstants.MOUSE_BUTTON_RIGHT && pointed instanceof ExpressionTab.Gif picked
+                && (picked.keepable() || ExpressionFavorites.isFavorite(picked.gif().id()))) {
+            ExpressionFavorites.toggle(picked.gif());
             refresh();
         }
     }
@@ -467,6 +488,9 @@ final class EmotePicker {
             }
         }
         pointed = null;
+        if (key == InputConstants.KEY_RIGHT || key == InputConstants.KEY_DOWN || key == InputConstants.KEY_PAGEDOWN) {
+            loadMore();
+        }
         return true;
     }
 
@@ -507,7 +531,7 @@ final class EmotePicker {
             drawTab(g, font, each, tabAt(mouseX, mouseY) == each);
         }
         g.fill(searchBar.x(), searchBar.y(), searchBar.right(), searchBar.bottom(), MenuPainter.RAISED);
-        search.setSuggestion(search.getValue().isEmpty() ? clip(font, tab.prompt, search.getInnerWidth()) : null);
+        search.setSuggestion(search.getValue().isEmpty() ? clip(font, prompt, search.getInnerWidth()) : null);
         search.render(g, mouseX, mouseY, partialTick);
         drawPattern(g, MAGNIFIER, searchBar.right() - 5 - MAGNIFIER.length, searchBar.y() + 5, MUTED);
         g.enableScissor(viewport.x(), viewport.y(), viewport.right(), viewport.bottom());
@@ -561,7 +585,7 @@ final class EmotePicker {
             }
             g.drawString(font, clip(font, heading.title(), viewport.width()), viewport.x(), origin + heading.y() + 2, MUTED, false);
             if (heading.note() != null) {
-                int y = origin + heading.y() + ExpressionGrid.HEADING + 2;
+                int y = origin + heading.noteY() + 2;
                 g.drawString(font, clip(font, heading.note(), viewport.width()), viewport.x(), y, MenuPainter.DISABLED, false);
             }
         }
@@ -591,11 +615,15 @@ final class EmotePicker {
 
     private void drawGif(GuiGraphics g, Font font, ExpressionTab.Gif item, HubLayout.Rect area) {
         ChatMedia.Frame frame = ChatMedia.get(item.image());
-        if (frame == null) {
-            drawCentered(g, font, item.label(), area, MenuPainter.DISABLED);
-        } else {
+        if (frame != null) {
             gifRatios.put(item.image(), (float) frame.height() / frame.width());
             drawFrame(g, frame, area, area.width(), area.height());
+        }
+        if (!item.sendable()) {
+            g.fill(area.x(), area.y(), area.right(), area.bottom(), ModalShell.DIM);
+            drawCentered(g, font, "Unavailable", area, MenuPainter.TEXT);
+        } else if (frame == null) {
+            drawCentered(g, font, item.label(), area, MenuPainter.DISABLED);
         }
         if (ExpressionFavorites.isFavorite(item.gif().id())) {
             int size = STAR.length + 4;
@@ -638,14 +666,15 @@ final class EmotePicker {
         drawImage(g, item.image(), new HubLayout.Rect(footer.x() + inset, footer.y() + inset, PREVIEW, PREVIEW), PREVIEW);
         int x = footer.x() + inset + PREVIEW + PADDING;
         int width = footer.right() - PADDING - x;
-        boolean fits = fits(item);
+        String problem = problem(item);
         g.drawString(font, clip(font, item.label(), width), x, footer.y() + 4, MenuPainter.TEXT, false);
-        g.drawString(font, clip(font, fits ? origin(item) : "The message is too long", width), x, footer.y() + 14, fits ? MUTED : RED, false);
+        g.drawString(font, clip(font, problem == null ? origin(item) : problem, width), x, footer.y() + 14, problem == null ? MUTED : RED, false);
     }
 
     private static String origin(ExpressionTab.Item item) {
-        if (item instanceof ExpressionTab.Gif(ExpressionCatalog.Gif gif)) {
-            return ExpressionFavorites.isFavorite(gif.id()) ? "Right-click to unfavorite" : "Right-click to favorite";
+        if (item instanceof ExpressionTab.Gif picked) {
+            return ExpressionFavorites.isFavorite(picked.gif().id()) ? "Right-click to unfavorite"
+                    : picked.keepable() ? "Right-click to favorite" : "No preview available";
         }
         return "from " + ExpressionTab.SERVER;
     }

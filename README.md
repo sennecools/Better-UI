@@ -56,8 +56,8 @@ opens with commands, such as `/today` and `/dailies`, get the same look.
 
 - Player faces next to messages
 - Rank badges in chat, in the player list and above players
-- GIFs and images in the chat itself
-- A picker for GIFs, stickers and emotes, on servers that offer it
+- GIFs and images in the chat itself, and a still picture for many Discord videos
+- A picker for GIFs, stickers and emotes, with GIF search and trending GIFs, on servers that offer it
 - Discord messages with emotes, replies and reactions
 
 ![Chat with player faces, rank badges, emotes and a GIF, next to the GIF picker](docs/screenshots/chat.png)

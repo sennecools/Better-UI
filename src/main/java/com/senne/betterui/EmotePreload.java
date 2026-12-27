@@ -14,11 +14,11 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 /** Loads the emotes of the catalog a few at a time, so the picker opens with its pictures ready. */
 @EventBusSubscriber(modid = "betterui", value = Dist.CLIENT)
 final class EmotePreload {
-    // Half of the loader threads, which leaves the others to the images on screen.
+    // Also the number of loader threads that only preload, apart from those for the images on screen.
     static final int MAX_LOADING = 2;
     // In a row, because offline every emote fails while a deleted one fails alone.
     static final int MAX_FAILURES = 3;
-    private static final EmotePreload INSTANCE = new EmotePreload(ChatMedia::state, ChatMedia::get);
+    private static final EmotePreload INSTANCE = new EmotePreload(ChatMedia::state, ChatMedia::preload);
 
     private final Function<String, ChatMedia.State> state;
     private final Consumer<String> loader;

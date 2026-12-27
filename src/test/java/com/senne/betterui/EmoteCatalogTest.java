@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -20,6 +21,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -92,6 +95,30 @@ class EmoteCatalogTest {
         assertEquals(Duration.ofSeconds(5), EmoteCatalog.retryDelay(Duration.ofSeconds(5), 0));
         assertEquals(Duration.ofSeconds(20), EmoteCatalog.retryDelay(Duration.ofSeconds(5), 2));
         assertEquals(Duration.ofMinutes(5), EmoteCatalog.retryDelay(Duration.ofSeconds(5), Integer.MAX_VALUE));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {302, 400, 401, 403, 404})
+    void aRefusalTellsItsStatus(int status) {
+        serveStatus(status);
+        EmoteCatalog.RejectedException refused = assertThrows(EmoteCatalog.RejectedException.class, this::fetch);
+        assertEquals(status, refused.status());
+        assertEquals("The server answered with HTTP " + status, refused.getMessage());
+    }
+
+    @Test
+    void tooManyRequestsAreToldApartFromABusyServer() {
+        serveStatus(429);
+        assertThrows(EmoteCatalog.RateLimitedException.class, this::fetch);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {425, 500, 503})
+    void aBusyServerIsNeitherRefusingNorLimiting(int status) {
+        serveStatus(status);
+        IOException busy = assertThrows(IOException.class, this::fetch);
+        assertEquals(IOException.class, busy.getClass());
+        assertEquals("The server answered with HTTP " + status, busy.getMessage());
     }
 
     @Test
@@ -309,6 +336,19 @@ class EmoteCatalogTest {
             exchange.getResponseBody().write(body);
             exchange.close();
         });
+    }
+
+    private void serveStatus(int status) {
+        server.createContext("/emotes", exchange -> {
+            exchange.sendResponseHeaders(status, -1);
+            exchange.close();
+        });
+    }
+
+    private String fetch() throws IOException, InterruptedException {
+        Duration timeout = Duration.ofSeconds(5);
+        URI uri = URI.create(origin() + "/emotes");
+        return EmoteCatalog.fetch(EmoteCatalog.client(timeout), EmoteCatalog.request(uri, timeout), timeout);
     }
 
     private void refreshConfigured(String config) throws InterruptedException {

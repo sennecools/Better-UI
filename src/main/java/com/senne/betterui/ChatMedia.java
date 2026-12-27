@@ -40,6 +40,7 @@ public final class ChatMedia {
     private static final long MAX_MEMORY = 256L * 1024 * 1024;
     private static final int MAX_ENTRIES = 512;
     private static final int MAX_PENDING = 64;
+    private static final int MAX_PRELOADING = EmotePreload.MAX_LOADING;
     private static final int MAX_UNPUBLISHED = 2;
     private static final int MAX_SIDE = 512;
     // The picker draws emotes at 16 pixels, which is 64 at GUI scale 4.
@@ -53,17 +54,47 @@ public final class ChatMedia {
     private static final int THREADS = 4;
     private static final long FIRST_RETRY_MILLIS = 30_000;
     private static final int MAX_RETRY_DOUBLINGS = 6;
-    private static final ExecutorService LOADERS =
-            Executors.newFixedThreadPool(THREADS, Thread.ofPlatform().daemon().name("Better-UI media ", 0).factory());
-    private static final Object DECODING = new Object();
-    // Held from before decoding until published, so results cannot pile up while the client does not tick.
-    private static final Semaphore UNPUBLISHED = new Semaphore(MAX_UNPUBLISHED);
     // Minecraft's own task queue is emptied without running anything on disconnect.
-    private static final Queue<Loaded> LOADED = new ArrayBlockingQueue<>(MAX_PENDING);
+    private static final Queue<Loaded> LOADED = new ArrayBlockingQueue<>(MAX_PENDING + MAX_PRELOADING);
     // Ordered by last use. This and the fields below belong to the render thread.
     private static final LinkedHashMap<String, Entry> ENTRIES = new LinkedHashMap<>(16, 0.75F, true);
     private static long memory;
     private static int pending;
+    private static int preloading;
+
+    /** Where an image loads: emotes preload apart from what is on screen, so that neither waits for the other. */
+    enum Lane {
+        SCREEN("media", THREADS), PRELOAD("preload", MAX_PRELOADING);
+
+        final ExecutorService workers;
+        // Held from before decoding until published, so results cannot pile up while the client does not tick.
+        private final Semaphore unpublished = new Semaphore(MAX_UNPUBLISHED);
+        private final Object decoding = new Object();
+
+        Lane(String name, int threads) {
+            workers = Executors.newFixedThreadPool(threads, Thread.ofPlatform().daemon().name("Better-UI " + name + " ", 0).factory());
+        }
+
+        /** A decoder that waits for its turn in this lane; {@link #published} must follow every image it returns. */
+        <T> ChatMediaStore.Decoder<T> limited(ChatMediaStore.Decoder<T> decoder) {
+            return bytes -> {
+                unpublished.acquireUninterruptibly();
+                try {
+                    // One at a time, since a small file can decode to many megabytes.
+                    synchronized (decoding) {
+                        return decoder.decode(bytes);
+                    }
+                } catch (Throwable failed) {
+                    unpublished.release();
+                    throw failed;
+                }
+            };
+        }
+
+        void published() {
+            unpublished.release();
+        }
+    }
 
     // Created on the first load, because an HTTP client starts its own thread.
     private static final class Store {
@@ -89,7 +120,7 @@ public final class ChatMedia {
         MISSING, LOADING, READY, FAILED
     }
 
-    private record Loaded(Entry entry, @Nullable Decoded decoded) {
+    private record Loaded(Entry entry, Lane lane, @Nullable Decoded decoded) {
     }
 
     /** Frames ready to upload, in native memory that must be closed. */
@@ -128,9 +159,19 @@ public final class ChatMedia {
         entry.usedAt = Util.getMillis();
         if (entry.frame == null && !entry.loading && pending < MAX_PENDING && entry.usedAt >= entry.retryAt) {
             ENTRIES.put(url, entry);
-            start(entry);
+            start(entry, Lane.SCREEN);
         }
         return entry.frame;
+    }
+
+    /** Loads an emote that is not on screen yet. */
+    static void preload(String url) {
+        RenderSystem.assertOnRenderThread();
+        if (canPreload() && ChatUrls.emote(url) && !ENTRIES.containsKey(url)) {
+            Entry entry = new Entry(url);
+            ENTRIES.put(url, entry);
+            start(entry, Lane.PRELOAD);
+        }
     }
 
     static State state(String url) {
@@ -145,7 +186,7 @@ public final class ChatMedia {
     }
 
     static boolean canPreload() {
-        return pending < MAX_PENDING && memory < MAX_PRELOAD_MEMORY && ENTRIES.size() < MAX_PRELOAD_ENTRIES;
+        return preloading < MAX_PRELOADING && memory < MAX_PRELOAD_MEMORY && ENTRIES.size() < MAX_PRELOAD_ENTRIES;
     }
 
     // Emotes stay, since they belong to the catalog and not to the server that was left.
@@ -164,66 +205,49 @@ public final class ChatMedia {
     @SubscribeEvent
     static void onClientTick(ClientTickEvent.Post event) {
         for (Loaded loaded = LOADED.poll(); loaded != null; loaded = LOADED.poll()) {
-            publish(loaded.entry, loaded.decoded);
+            publish(loaded);
         }
     }
 
-    private static void start(Entry entry) {
+    private static void start(Entry entry, Lane lane) {
         entry.loading = true;
-        pending++;
-        LOADERS.execute(() -> {
+        count(lane, 1);
+        lane.workers.execute(() -> {
             Decoded decoded = null;
-            URI uri = URI.create(entry.url);
             try {
-                decoded = load(uri);
+                decoded = Store.INSTANCE.load(entry.url, lane.limited(bytes -> decode(entry.url, bytes)));
             } catch (IOException | RuntimeException failed) {
+                URI uri = URI.create(entry.url);
                 // Leaves out the query, which holds the signature of a Discord attachment.
                 LOGGER.warn("Could not load chat image {}{}: {}", uri.getHost(), uri.getRawPath(), failed.toString());
             } finally {
-                // Never full, because pending counts every load until it is published.
-                LOADED.add(new Loaded(entry, decoded));
+                // Never full, because every load is counted until it is published.
+                LOADED.add(new Loaded(entry, lane, decoded));
             }
         });
     }
 
-    private static Decoded load(URI uri) throws IOException {
-        String url = uri.toString();
-        byte[] cached = Store.INSTANCE.read(url);
-        if (cached != null) {
-            try {
-                return decode(url, cached);
-            } catch (IOException corrupt) {
-                LOGGER.warn("Downloading a corrupt cached chat image again: {}", corrupt.toString());
-            }
+    private static void count(Lane lane, int change) {
+        if (lane == Lane.PRELOAD) {
+            preloading += change;
+        } else {
+            pending += change;
         }
-        byte[] downloaded = Store.INSTANCE.download(uri);
-        Decoded decoded = decode(url, downloaded);
-        try {
-            Store.INSTANCE.write(url, downloaded);
-        } catch (IOException | RuntimeException unwritable) {
-            LOGGER.warn("Could not cache a chat image on disk", unwritable);
-        }
-        return decoded;
     }
 
     private static Decoded decode(String url, byte[] bytes) throws IOException {
-        UNPUBLISHED.acquireUninterruptibly();
+        ChatImage.Animation animation = ChatImage.decode(bytes);
+        BufferedImage first = animation.frames().getFirst();
+        double scale = scale(first.getWidth(), first.getHeight(), animation.frames().size(),
+                ChatUrls.emote(url) ? MAX_EMOTE_SIDE : MAX_SIDE);
         List<NativeImage> frames = new ArrayList<>();
         try {
-            // One at a time, since a small file can decode to many megabytes.
-            synchronized (DECODING) {
-                ChatImage.Animation animation = ChatImage.decode(bytes);
-                BufferedImage first = animation.frames().getFirst();
-                double scale = scale(first.getWidth(), first.getHeight(), animation.frames().size(),
-                        ChatUrls.emote(url) ? MAX_EMOTE_SIDE : MAX_SIDE);
-                for (BufferedImage frame : animation.frames()) {
-                    frames.add(scaled(frame, scale));
-                }
-                return new Decoded(frames, animation.timing());
+            for (BufferedImage frame : animation.frames()) {
+                frames.add(scaled(frame, scale));
             }
+            return new Decoded(frames, animation.timing());
         } catch (Throwable failed) {
             frames.forEach(NativeImage::close);
-            UNPUBLISHED.release();
             throw failed;
         }
     }
@@ -286,8 +310,10 @@ public final class ChatMedia {
         return (sum + count / 2) / count;
     }
 
-    private static void publish(Entry entry, @Nullable Decoded decoded) {
-        pending--;
+    private static void publish(Loaded loaded) {
+        Entry entry = loaded.entry;
+        Decoded decoded = loaded.decoded;
+        count(loaded.lane, -1);
         entry.loading = false;
         boolean wanted = ENTRIES.get(entry.url) == entry;
         if (wanted && decoded != null && makeRoom(decoded.memory())) {
@@ -301,7 +327,7 @@ public final class ChatMedia {
             }
         }
         if (decoded != null) {
-            UNPUBLISHED.release();
+            loaded.lane.published();
         }
         if (ENTRIES.size() > MAX_ENTRIES) {
             release(ENTRIES.pollFirstEntry().getValue());

@@ -26,7 +26,7 @@ final class ChatImage {
     // Over all frames together, which is 128 MiB of ARGB.
     static final int MAX_PIXELS = 32 << 20;
     // The reader needs several times the memory of the frame it decodes, so a few huge frames cost more than many small ones.
-    static final int MAX_WEBP_CANVAS = 4 << 20;
+    static final int MAX_ANIMATED_CANVAS = 4 << 20;
     // Each scan revisits the whole image, so a few megabytes of empty scans would decode for many minutes.
     static final int MAX_JPEG_SCANS = 256;
 
@@ -34,6 +34,7 @@ final class ChatImage {
     private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G'};
     private static final byte[] JPEG = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF};
     private static final byte[] RIFF = {'R', 'I', 'F', 'F'};
+    private static final byte[] BMP = {'B', 'M'};
 
     private ChatImage() {
     }
@@ -54,11 +55,14 @@ final class ChatImage {
             return animatedGif(builtIn("gif"), bytes, input);
         }
         if (startsWith(bytes, PNG)) {
-            return still(read(builtIn("png"), input));
+            return ChatApng.animated(bytes) ? animatedPng(bytes) : still(read(builtIn("png"), input));
         }
         if (startsWith(bytes, JPEG)) {
             checkJpeg(bytes);
             return still(read(builtIn("jpeg"), input));
+        }
+        if (startsWith(bytes, BMP)) {
+            return still(ChatBmp.decode(bytes));
         }
         // ImageIO only discovers plugins through the thread's class loader, which on a worker is not the mod's.
         ImageReaderSpi webp = new WebPImageReaderSpi();
@@ -94,6 +98,26 @@ final class ChatImage {
         }
     }
 
+    // APNG and WebP frames lie inside the canvas, so this bounds the individual frame buffers, too.
+    private static boolean firstFrameOnly(int width, int height, int count) {
+        long canvas = (long) width * height;
+        return count > MAX_FRAMES || canvas > MAX_ANIMATED_CANVAS || canvas * count > MAX_PIXELS;
+    }
+
+    private static Animation animatedPng(byte[] bytes) throws IOException {
+        ChatApng png = new ChatApng(bytes, MAX_FRAMES + 1);
+        List<ChatApng.Frame> all = png.frames();
+        boolean tooLarge = firstFrameOnly(png.width(), png.height(), all.size());
+        List<ChatApng.Frame> frames = tooLarge ? all.subList(0, 1) : all;
+        return compose(frames.stream().map(ChatApng.Frame::part).toList(), i -> png(png.still(frames.get(i))), png.width(), png.height());
+    }
+
+    private static BufferedImage png(byte[] file) throws IOException {
+        try (ImageInputStream input = new MemoryCacheImageInputStream(new ByteArrayInputStream(file))) {
+            return read(builtIn("png"), input);
+        }
+    }
+
     private static BufferedImage webp(ImageReaderSpi spi, byte[] checked) throws IOException {
         try (ImageInputStream input = new WebpInput(checked)) {
             BufferedImage image = read(spi.createReaderInstance(), input);
@@ -110,9 +134,7 @@ final class ChatImage {
         if (frames.isEmpty()) {
             throw new IOException("WebP has no frames");
         }
-        // Frames lie inside the canvas, so this bounds their own pixels too.
-        long canvas = (long) width * height;
-        if (frames.size() > MAX_FRAMES || canvas > MAX_WEBP_CANVAS || canvas * frames.size() > MAX_PIXELS) {
+        if (firstFrameOnly(width, height, frames.size())) {
             frames = frames.subList(0, 1);
         }
         List<byte[]> files = new ArrayList<>(frames.size());
@@ -185,7 +207,27 @@ final class ChatImage {
     }
 
     private static BufferedImage argb(BufferedImage image) {
-        return image.getType() == BufferedImage.TYPE_INT_ARGB ? image : copy(image);
+        if (image.getType() == BufferedImage.TYPE_INT_ARGB) {
+            return image;
+        }
+        return image.getRaster().getNumBands() == 2 ? grayWithAlpha(image) : copy(image);
+    }
+
+    // Java2D takes these samples for linear light and would draw them too bright.
+    private static BufferedImage grayWithAlpha(BufferedImage image) {
+        int width = image.getWidth();
+        int extraBits = image.getSampleModel().getSampleSize(0) - 8;
+        BufferedImage argb = new BufferedImage(width, image.getHeight(), BufferedImage.TYPE_INT_ARGB);
+        int[] samples = new int[2 * width];
+        int[] colors = new int[width];
+        for (int y = 0; y < image.getHeight(); y++) {
+            image.getRaster().getPixels(0, y, width, 1, samples);
+            for (int x = 0; x < width; x++) {
+                colors[x] = samples[2 * x + 1] >> extraBits << 24 | (samples[2 * x] >> extraBits) * 0x010101;
+            }
+            argb.getRaster().setDataElements(0, y, width, 1, colors);
+        }
+        return argb;
     }
 
     private static BufferedImage copy(BufferedImage image) {
@@ -197,7 +239,7 @@ final class ChatImage {
         return copy;
     }
 
-    private static void checkSize(int width, int height) throws IOException {
+    static void checkSize(int width, int height) throws IOException {
         if (width < 1 || height < 1 || width > MAX_DIMENSION || height > MAX_DIMENSION) {
             throw new IOException("Image is " + width + "x" + height + ", allowed is up to " + MAX_DIMENSION + "x" + MAX_DIMENSION);
         }

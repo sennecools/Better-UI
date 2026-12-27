@@ -59,6 +59,18 @@ class EmotePreloadTest {
     }
 
     @Test
+    void continuesWhereItPausedOnceThereIsRoomAgain() {
+        List<String> catalog = catalog(4);
+        preload.tick(catalog, true);
+        states.put("0", ChatMedia.State.READY);
+        states.put("1", ChatMedia.State.READY);
+        preload.tick(catalog, false);
+        assertEquals(List.of("0", "1"), loads);
+        preload.tick(catalog, true);
+        assertEquals(catalog, loads);
+    }
+
+    @Test
     void stopsWhenNothingLoadsUntilTheNextServer() {
         List<String> catalog = catalog(20);
         finishAll(catalog, ChatMedia.State.FAILED);

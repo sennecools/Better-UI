@@ -6,6 +6,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.UnaryOperator;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import net.minecraft.ChatFormatting;
 import net.minecraft.SharedConstants;
@@ -24,6 +26,7 @@ import net.minecraft.util.FormattedCharSequence;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -38,6 +41,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DiscordChatTest {
     private static final String ID = "1318000000000000123";
     private static final String URL = "https://example.com/page";
+    private static final String PAGE = "https://tenor.com/view/cat-dance-123";
+    private static final String GIF = "https://media.tenor.com/abc/cat-dance.gif";
+    private static final String OTHER_PAGE = "https://klipy.com/gifs/dog-456";
+    private static final String OTHER_GIF = "https://static.klipy.com/def/dog.gif";
+    private static final String SAID = "look " + PAGE + " wp";
+    private static final String SWAPPED = "look " + GIF + " wp";
+    private static final Pattern WEB = Pattern.compile("https://\\S+");
     private static final MessageSignature SIGNATURE = new MessageSignature(new byte[MessageSignature.BYTES]);
     private static final GuiMessageTag TAG = GuiMessageTag.chatNotSecure();
     private static final Style PLAYER = Style.EMPTY.withInsertion("Ally")
@@ -106,6 +116,95 @@ class DiscordChatTest {
         assertTrue(DiscordChat.edit(chat, ID, white("two")));
         assertTrue(DiscordChat.edit(chat, ID, white("three")));
         assertEquals("[Discord] Ally: three (edited) [cat.png]", text(chat));
+    }
+
+    @ParameterizedTest
+    @MethodSource("transforms")
+    void aLinkSwapFromDiscordIsNotShownAsAnEdit(UnaryOperator<Component> transform) {
+        Component before = transform.apply(reply(ID, body(SAID)));
+        List<GuiMessage> chat = chat(before);
+        assertTrue(DiscordChat.edit(chat, ID, body(SWAPPED)));
+        assertSwapped(before, chat.getFirst().content(), PAGE, GIF);
+    }
+
+    static Stream<Arguments> linkSwaps() {
+        return Stream.of(
+                Arguments.of(PAGE, GIF),
+                Arguments.of("look " + PAGE, "look " + GIF),
+                Arguments.of(PAGE + " wp", GIF + " wp"),
+                Arguments.of(PAGE + " and " + OTHER_PAGE, GIF + " and " + OTHER_PAGE),
+                Arguments.of(PAGE + " and " + OTHER_PAGE, PAGE + " and " + OTHER_GIF),
+                Arguments.of(PAGE + " and " + OTHER_PAGE, GIF + " and " + OTHER_GIF));
+    }
+
+    @ParameterizedTest
+    @MethodSource("linkSwaps")
+    void anyOfTheLinksMayBeSwapped(String before, String after) {
+        List<GuiMessage> chat = chat(discord(ID, body(before)));
+        assertTrue(DiscordChat.edit(chat, ID, body(after)));
+        assertEquals("[Discord] Ally: " + after + " [cat.png]", text(chat));
+
+        linkedLine(ally(before), before);
+        assertTrue(DiscordChat.edit(received, ID, body(after)));
+        assertEquals("<Ally> " + after, text(received));
+    }
+
+    static Stream<Component> realEdits() {
+        return Stream.of(
+                body("see " + GIF + " wp"),
+                body("look " + GIF + " gg"),
+                body("Look " + GIF + " wp"),
+                body("look " + GIF),
+                body(GIF),
+                body("look wp"),
+                body("look cat wp"),
+                body("look " + PAGE + " " + GIF + " wp"),
+                body("look wp " + GIF),
+                body("something else"),
+                Component.empty());
+    }
+
+    static Stream<Component> deceptiveEdits() {
+        ClickEvent elsewhere = new ClickEvent(ClickEvent.Action.OPEN_URL, "https://evil.example/cat.gif");
+        return Stream.of(
+                around(link(GIF, elsewhere)),
+                around(link(GIF, new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/pay Bob 100"))),
+                around(link(GIF, new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, GIF))),
+                around(link(GIF, new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, GIF))),
+                around(link("click here", new ClickEvent(ClickEvent.Action.OPEN_URL, GIF))),
+                Component.empty().append(link("look ", elsewhere)).append(link(GIF)).append(white(" wp")),
+                Component.empty().append(white("look ")).append(link(GIF)).append(link(" wp", elsewhere)));
+    }
+
+    @ParameterizedTest
+    @MethodSource({"realEdits", "deceptiveEdits"})
+    void anEditFromDiscordThatChangesMoreThanLinksIsLabelled(Component content) {
+        List<GuiMessage> chat = chat(discord(ID, body(SAID)));
+        assertTrue(DiscordChat.edit(chat, ID, content));
+        assertEquals("[Discord] Ally: " + content.getString() + " (edited) [cat.png]", text(chat));
+    }
+
+    @Test
+    void aRealEditAfterALinkSwapIsLabelled() {
+        List<GuiMessage> chat = chat(discord(ID, body(SAID)));
+        assertTrue(DiscordChat.edit(chat, ID, body(SWAPPED)));
+        GuiMessage swapped = chat.getFirst();
+        assertFalse(DiscordChat.edit(chat, ID, body(SWAPPED)));
+        assertSame(swapped, chat.getFirst());
+        assertTrue(DiscordChat.edit(chat, ID, body("see " + GIF)));
+        assertEquals("[Discord] Ally: see " + GIF + " (edited) [cat.png]", text(chat));
+    }
+
+    @Test
+    void aLinkSwapKeepsTheLabelOfAnEarlierRealEdit() {
+        List<GuiMessage> chat = chat(discord(ID, white("old")));
+        assertTrue(DiscordChat.edit(chat, ID, body(SAID)));
+        Component edited = chat.getFirst().content();
+        assertTrue(DiscordChat.edit(chat, ID, body(SWAPPED)));
+        assertEquals("[Discord] Ally: " + SWAPPED + " (edited) [cat.png]", text(chat));
+        assertSwapped(edited, chat.getFirst().content(), PAGE, GIF);
+        assertTrue(DiscordChat.edit(chat, ID, body("look " + OTHER_GIF + " wp")));
+        assertEquals("[Discord] Ally: look " + OTHER_GIF + " wp (edited) [cat.png]", text(chat));
     }
 
     @Test
@@ -360,6 +459,115 @@ class DiscordChatTest {
         }
     }
 
+    static Stream<Component> linesWithALink() {
+        Component name = Component.literal("Ally").withStyle(PLAYER);
+        Component styled = Component.empty().append(Component.literal("look ").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD))
+                .append(link(PAGE)).append(Component.literal(" wp").withStyle(ChatFormatting.ITALIC));
+        Component clickableRank = Component.literal("[VIP] ").withStyle(LINK);
+        return Stream.concat(
+                Stream.of(said(name, SAID), Component.translatable("chat.type.text", name, styled))
+                        .flatMap(line -> transforms().map(change -> change.apply(line))),
+                Stream.of(said("Ally", SAID),
+                        Component.literal("<Ally> " + SAID),
+                        Component.literal("[12:34] Ally: " + SAID),
+                        Component.literal("[VIP] Ally » " + SAID),
+                        Component.empty().append(clickableRank).append(name).append(": ").append(styled)));
+    }
+
+    @ParameterizedTest
+    @MethodSource("linesWithALink")
+    void aLinkSwapInAMinecraftLineKeepsEverythingElse(Component line) {
+        linkedLine(line, SAID);
+        react(ID, 1);
+        Component before = received.getFirst().content();
+        assertTrue(DiscordChat.edit(received, ID, body(SWAPPED)));
+        GuiMessage swapped = received.getFirst();
+        assertSwapped(before, swapped.content(), PAGE, GIF);
+        assertEquals(tick, swapped.addedTime());
+        assertSame(SIGNATURE, swapped.signature());
+        assertSame(TAG, swapped.tag());
+
+        assertFalse(DiscordChat.edit(received, ID, body(SWAPPED)));
+        assertFalse(DiscordChat.edit(received, ID, body("see " + GIF + " wp")));
+        assertSame(swapped, received.getFirst());
+        assertTrue(react(ID, 2));
+        assertEquals(line.getString().replace(PAGE, GIF) + "\nReactions: :lul: 2", text(received));
+    }
+
+    @ParameterizedTest
+    @MethodSource({"realEdits", "deceptiveEdits"})
+    void aMinecraftLineRefusesEveryOtherEdit(Component content) {
+        linkedLine(ally(SAID), SAID);
+        GuiMessage before = received.getFirst();
+        assertFalse(DiscordChat.edit(received, ID, content));
+        assertSame(before, received.getFirst());
+    }
+
+    @Test
+    void theLineTagLinkSwapAndReactionsMayComeInAnyOrder() {
+        List<Runnable> packets = List.of(() -> arrive(ally(SAID)), () -> tag("a", SAID), () -> local.link(received, "a", ID),
+                () -> local.edit(received, ID, body(SWAPPED)), () -> react(ID, 1));
+        for (List<Runnable> order : permutations(packets)) {
+            local.clear();
+            received.clear();
+            order.forEach(Runnable::run);
+            assertEquals("<Ally> " + SWAPPED + "\nReactions: :lul: 1", text(received));
+        }
+    }
+
+    @Test
+    void anEarlySwapIsShownOnceTheLineIsLinked() {
+        Component line = ally(SAID);
+        arrive(line);
+        tag("a", SAID);
+        assertFalse(local.edit(received, ID, body(SWAPPED)));
+        assertEquals("<Ally> " + SAID, text(received));
+        assertTrue(local.link(received, "a", ID));
+        assertSwapped(line, received.getFirst().content(), PAGE, GIF);
+    }
+
+    @ParameterizedTest
+    @MethodSource({"realEdits", "deceptiveEdits"})
+    void anEarlyEditThatIsNotALinkSwapIsRefusedToo(Component content) {
+        arrive(ally(SAID));
+        tag("a", SAID);
+        assertFalse(local.edit(received, ID, content));
+        assertFalse(local.link(received, "a", ID));
+        assertEquals(runs(ally(SAID)), runs(received.getFirst().content()));
+    }
+
+    @Test
+    void clearingForgetsAnEarlySwap() {
+        local.edit(received, ID, body(SWAPPED));
+        local.clear();
+        linkedLine(ally(SAID), SAID);
+        assertEquals("<Ally> " + SAID, text(received));
+    }
+
+    @Test
+    void aMinecraftLineWithoutALinkRefusesOne() {
+        linkedLine(ally("gg wp"), "gg wp");
+        GuiMessage before = received.getFirst();
+        for (String content : List.of(GIF, "gg wp " + GIF, "gg " + GIF)) {
+            assertFalse(DiscordChat.edit(received, ID, body(content)));
+            assertSame(before, received.getFirst());
+        }
+    }
+
+    @Test
+    void aLinkSwapOnlyReachesTheMinecraftLineOfThatMessage() {
+        linkedLine(ally(SAID), SAID);
+        arrive(ally(SAID));
+        tag("b", SAID);
+        arrive(ally(SAID));
+        List<GuiMessage> before = List.copyOf(received);
+        assertFalse(DiscordChat.edit(received, "404", body(SWAPPED)));
+        assertTrue(DiscordChat.edit(received, ID, body(SWAPPED)));
+        assertSame(before.get(0), received.get(0));
+        assertSame(before.get(1), received.get(1));
+        assertEquals("<Ally> " + SWAPPED, received.get(2).content().getString());
+    }
+
     static Stream<Component> otherLines() {
         Component name = Component.literal("Ally").withStyle(PLAYER);
         Component bob = Component.literal("Bob").withStyle(style -> style.withInsertion("Bob"));
@@ -568,6 +776,12 @@ class DiscordChatTest {
         assertEquals(List.of("<Ally> hi\nReactions: :lul: 2", "<Ally> gg"), shown());
     }
 
+    private void linkedLine(Component line, String text) {
+        arrive(line);
+        tag("a", text);
+        local.link(received, "a", ID);
+    }
+
     private void arrive(Component line) {
         received.addFirst(local.arrive(new GuiMessage(tick, line, SIGNATURE, TAG)));
     }
@@ -620,6 +834,52 @@ class DiscordChatTest {
                 .append(Component.literal(": ").withStyle(ChatFormatting.GRAY))
                 .append(body.copy().withStyle(style -> style.withInsertion(DiscordChat.MARKER + id)))
                 .append(" ").append(Component.literal("[cat.png]").withStyle(FILE));
+    }
+
+    // Like Better-Discord-Link, which sends every link as a part of its own that opens exactly what it shows.
+    private static MutableComponent body(String text) {
+        MutableComponent body = Component.empty();
+        Matcher links = WEB.matcher(text);
+        int end = 0;
+        while (links.find()) {
+            if (links.start() > end) {
+                body.append(white(text.substring(end, links.start())));
+            }
+            body.append(link(links.group()));
+            end = links.end();
+        }
+        return end < text.length() ? body.append(white(text.substring(end))) : body;
+    }
+
+    private static MutableComponent around(Component link) {
+        return Component.empty().append(white("look ")).append(link).append(white(" wp"));
+    }
+
+    private static MutableComponent link(String url) {
+        return link(url, new ClickEvent(ClickEvent.Action.OPEN_URL, url));
+    }
+
+    private static MutableComponent link(String text, ClickEvent click) {
+        return Component.literal(text).withStyle(LINK.withClickEvent(click));
+    }
+
+    /** Only the link differs, and the new one opens exactly what it shows. */
+    private static void assertSwapped(Component before, Component after, String from, String to) {
+        assertEquals(before.getString().replace(from, to), after.getString());
+        int start = before.getString().indexOf(from);
+        List<Run> old = characters(before);
+        List<Run> now = characters(after);
+        assertEquals(old.subList(0, start), now.subList(0, start));
+        assertEquals(old.subList(start + from.length(), old.size()), now.subList(start + to.length(), now.size()));
+        ClickEvent opens = new ClickEvent(ClickEvent.Action.OPEN_URL, to);
+        now.subList(start, start + to.length()).forEach(character -> assertEquals(opens, character.style.getClickEvent()));
+    }
+
+    // Character by character, because a swap may split the parts of a message differently.
+    private static List<Run> characters(Component message) {
+        return runs(message).stream()
+                .flatMap(run -> run.text.chars().mapToObj(character -> new Run(String.valueOf((char) character), run.style)))
+                .toList();
     }
 
     private static MutableComponent white(String text) {

@@ -7,6 +7,7 @@ import java.util.BitSet;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -50,7 +51,7 @@ public final class ChatLayout implements ChatLine {
     private final IntList codePoints = new IntArrayList();
     private final List<Style> styles = new ArrayList<>();
     private final List<Inline> inlines = new ArrayList<>();
-    // Images this line still shows as a link.
+    // Images that failed, which this line shows as a link.
     private final Set<String> waiting = new HashSet<>();
     // Hit tests follow the last drawn frame, because only drawing tells whether the head is available.
     private boolean headShown;
@@ -129,7 +130,7 @@ public final class ChatLayout implements ChatLine {
     }
 
     private ChatLayout(FormattedCharSequence line, Component message, @Nullable ChatTokens.Sender sender, Style senderStyle,
-            Map<String, Mark> marks, Set<String> unknown) {
+            Map<String, Mark> marks, Set<String> failed) {
         this.message = message;
         this.sender = sender;
         StringBuilder text = new StringBuilder();
@@ -138,7 +139,7 @@ public final class ChatLayout implements ChatLine {
             Mark mark = marks.get(style.getInsertion());
             Style original = mark == null ? style : mark.style;
             int literal = mark != null && mark.codePoint == ' ' ? ' ' : codePoint;
-            if (original.getClickEvent() != null && unknown.contains(original.getClickEvent().getValue())) {
+            if (original.getClickEvent() != null && failed.contains(original.getClickEvent().getValue())) {
                 waiting.add(original.getClickEvent().getValue());
             }
             marked.add(mark);
@@ -216,13 +217,16 @@ public final class ChatLayout implements ChatLine {
         if (head == null && spans.isEmpty() && links.isEmpty() && images.isEmpty()) {
             return decorate(vanilla.apply(message), message, null, Style.EMPTY, new IdentityHashMap<>(), Set.of());
         }
-        Set<String> unknown = new HashSet<>();
+        Set<String> failed = new HashSet<>();
         List<InlineImages.Image> shown = new ArrayList<>();
+        Map<String, InlineImages.Slot> slots = new LinkedHashMap<>();
         for (InlineImages.Image image : images) {
-            if (InlineImages.size(image.url()) == null) {
-                unknown.add(image.url());
+            InlineImages.Slot slot = InlineImages.slot(image.url());
+            if (slot.failed()) {
+                failed.add(image.url());
             } else {
                 shown.add(image);
+                slots.put(image.url(), slot);
             }
         }
         Restyler restyler = new Restyler(head, sender, spans, banner, links, shown, colors, splitter);
@@ -230,11 +234,10 @@ public final class ChatLayout implements ChatLine {
         FormattedText restyled = restyler.finish();
         List<FormattedCharSequence> lines =
                 restyler.marks.isEmpty() ? vanilla.apply(restyled) : split(restyled, maxWidth, splitter, restyler.marks);
-        List<FormattedCharSequence> decorated = decorate(lines, message, sender, restyler.senderStyle, restyler.marks, unknown);
+        List<FormattedCharSequence> decorated = decorate(lines, message, sender, restyler.senderStyle, restyler.marks, failed);
         if (!shown.isEmpty()) {
             decorated.removeIf(ChatLayout::isBlank);
-            shown.stream().map(InlineImages.Image::url).distinct().forEach(url ->
-                    decorated.addAll(InlineImageLine.lines(url, InlineImages.size(url), maxWidth, lineHeight)));
+            slots.forEach((url, slot) -> decorated.addAll(slot.lines(url, maxWidth, lineHeight)));
         }
         return decorated;
     }
@@ -348,10 +351,10 @@ public final class ChatLayout implements ChatLine {
     }
 
     private static List<FormattedCharSequence> decorate(List<FormattedCharSequence> lines, Component message,
-            @Nullable ChatTokens.Sender sender, Style senderStyle, Map<String, Mark> marks, Set<String> unknown) {
+            @Nullable ChatTokens.Sender sender, Style senderStyle, Map<String, Mark> marks, Set<String> failed) {
         List<FormattedCharSequence> decorated = new ArrayList<>(lines.size());
         for (FormattedCharSequence line : lines) {
-            ChatLayout layout = new ChatLayout(line, message, sender, senderStyle, marks, unknown);
+            ChatLayout layout = new ChatLayout(line, message, sender, senderStyle, marks, failed);
             decorated.add(marks.isEmpty() && layout.inlines.isEmpty() && layout.waiting.isEmpty() ? line : layout);
         }
         return decorated;

@@ -40,7 +40,7 @@ public final class DiscordBridge {
         return true;
     }
 
-    /** Replaces the body of a message sent by {@link #sendChat}; does nothing for a client that cannot update it. */
+    /** Replaces the body of a message sent by {@link #sendChat}, or swaps links in a line linked by {@link #sendLink}, if the client can. */
     public static void sendEdit(ServerPlayer player, String discordMessageId, Component newContent) {
         if (supportsUpdates(player)) {
             send(player, () -> new Network.DiscordEditPayload(discordMessageId, mark(newContent, discordMessageId)));

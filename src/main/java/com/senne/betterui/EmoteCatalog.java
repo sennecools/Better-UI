@@ -167,11 +167,12 @@ public final class EmoteCatalog {
                 : HttpResponse.BodySubscribers.replacing(new byte[0]));
         try {
             HttpResponse<byte[]> response = pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
-            if (response.statusCode() == 200) {
+            int status = response.statusCode();
+            if (status == 200) {
                 return new String(response.body(), StandardCharsets.UTF_8);
             }
-            String message = "The server answered with HTTP " + response.statusCode();
-            throw isTransient(response.statusCode()) ? new IOException(message) : new RejectedException(message);
+            throw status == 429 ? new RateLimitedException()
+                    : isTransient(status) ? new IOException(answered(status)) : new RejectedException(status);
         } catch (TimeoutException stalled) {
             throw new IOException("No complete response within " + timeout.toSeconds() + "s", stalled);
         } catch (ExecutionException failed) {
@@ -182,6 +183,10 @@ public final class EmoteCatalog {
         } finally {
             pending.cancel(true);
         }
+    }
+
+    private static String answered(int status) {
+        return "The server answered with HTTP " + status;
     }
 
     static boolean isTransient(int status) {
@@ -238,9 +243,28 @@ public final class EmoteCatalog {
         }
     }
 
+    static final class RateLimitedException extends IOException {
+        RateLimitedException() {
+            super(answered(429));
+        }
+    }
+
     static final class RejectedException extends IOException {
+        private final int status;
+
+        RejectedException(int status) {
+            super(answered(status));
+            this.status = status;
+        }
+
         RejectedException(String message) {
             super(message);
+            this.status = 0;
+        }
+
+        /** The HTTP status, or 0 when something else in the answer was refused. */
+        int status() {
+            return status;
         }
     }
 

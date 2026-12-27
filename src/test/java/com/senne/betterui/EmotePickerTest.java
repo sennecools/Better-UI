@@ -3,6 +3,7 @@ package com.senne.betterui;
 import com.mojang.blaze3d.platform.InputConstants;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.net.URI;
 import java.util.ArrayList;
@@ -10,6 +11,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.Minecraft;
@@ -53,6 +55,8 @@ class EmotePickerTest {
     private static final String API_BASE = "https://bot.example.org";
     private static final String STICKERS_URL = API_BASE + "/clanker/api/v1/stickers";
     private static final String GIFS_URL = API_BASE + "/clanker/api/v1/gifs?limit=24&q=";
+    private static final String SOURCE_URL = API_BASE + "/clanker/api/v1/gifs/source";
+    private static final String KLIPY_HOST = "api.klipy.com";
     private static Object originalConfig;
     private static Object originalMinecraft;
     private static Object originalEmotes;
@@ -62,6 +66,7 @@ class EmotePickerTest {
     private final List<String> sent = new ArrayList<>();
     private final List<URI> requests = new ArrayList<>();
     private long now;
+    private boolean klipy;
     private ChatScreen screen;
     private EditBox input;
 
@@ -97,11 +102,23 @@ class EmotePickerTest {
     @BeforeEach
     void openChat() throws Exception {
         field(ExpressionFavorites.class, "store").set(null, ExpressionFavorites.Store.inMemory());
-        restoreCatalog(catalogState(new ExpressionCatalog(this::answer, Runnable::run, () -> now)));
-        // The first poll starts a request and the next one, by the picker, sees its answer.
-        ExpressionCatalog.stickers();
-        ExpressionCatalog.gifs("");
+        loadCatalog();
         openChat(WIDTH, HEIGHT);
+    }
+
+    // Every poll starts a request or sees the answer to the previous one: the source, then the lists.
+    private void loadCatalog() throws Exception {
+        restoreCatalog(catalogState(new ExpressionCatalog(this::answer, Runnable::run, () -> now)));
+        for (int poll = 0; poll < 4; poll++) {
+            ExpressionCatalog.stickers();
+            ExpressionCatalog.gifs("");
+        }
+    }
+
+    private void useKlipy() throws Exception {
+        klipy = true;
+        requests.clear();
+        loadCatalog();
     }
 
     private void openChat(int width, int height) {
@@ -459,6 +476,150 @@ class EmotePickerTest {
     }
 
     @Test
+    void scrollingNearTheEndLoadsMoreGifsAndStaysPut() throws Exception {
+        useKlipy();
+        search("many");
+        frames(4);
+        assertEquals(24, shown().cells().size());
+        assertEquals(List.of("1"), pages("many"), "Nothing more is needed at the top");
+
+        for (int step = 0; step < 100 && pages("many").size() < 2; step++) {
+            scroll(CELL_X, CELL_Y);
+        }
+        int scroll = shown().scroll();
+        ExpressionTab.Item selected = shown().selectedItem();
+        assertTrue(scroll > 0);
+        assertEquals(24, shown().cells().size());
+        frames(4);
+        assertEquals(48, shown().cells().size());
+        assertEquals(scroll, shown().scroll());
+        assertEquals(selected, shown().selectedItem());
+        assertEquals(List.of("1", "2"), pages("many"));
+
+        scrollToTheEnd();
+        frames(8);
+        assertEquals(48, shown().cells().size());
+        assertNull(shown().headings().getLast().note());
+        assertEquals(List.of("1", "2"), pages("many"), "The second page was the last one");
+    }
+
+    @Test
+    void aShortPageLoadsNoMoreUntilThePlayerMovesDown() throws Exception {
+        useKlipy();
+        search("short");
+        frames(8);
+        assertEquals(2, shown().cells().size());
+        assertTrue(shown().nearEnd());
+        clickTab(ExpressionTab.EMOJI);
+        clickTab(ExpressionTab.GIFS);
+        click(CELL_X, CELL_Y, 1);
+        press(InputConstants.KEY_UP);
+        scroll(CELL_X, CELL_Y, 1);
+        frames(8);
+        assertEquals(List.of("1"), pages("short"));
+
+        scroll(CELL_X, CELL_Y);
+        frames(8);
+        assertEquals(List.of("1", "2"), pages("short"), "One page for one step down");
+        press(InputConstants.KEY_DOWN);
+        frames(8);
+        assertEquals(List.of("1", "2", "3"), pages("short"));
+    }
+
+    @Test
+    void theBuiltInListHasNoPages() throws Exception {
+        search("fox");
+        frames(4);
+        scrollToTheEnd();
+        frames(4);
+        assertEquals(1, requests.stream().filter(uri -> uri.toString().startsWith(GIFS_URL + "fox")).count());
+        assertEquals(1, shown().cells().size());
+        assertNull(shown().headings().getLast().note());
+    }
+
+    @Test
+    void tooManySearchesKeepTheLoadedGifsAndSaySo() throws Exception {
+        useKlipy();
+        search("busy");
+        frames(4);
+        assertEquals(24, shown().cells().size());
+        scrollToTheEnd();
+        int scroll = shown().scroll();
+        frames(8);
+        assertEquals(24, shown().cells().size());
+        assertEquals("Too many searches, try again soon", shown().headings().getLast().note());
+        assertEquals(scroll, shown().scroll());
+        assertEquals(List.of("1", "2"), pages("busy"), "Not asked again in every frame");
+    }
+
+    @Test
+    void tooManySearchesShowTheBuiltInGifsWhenThereIsNothingElse() throws Exception {
+        useKlipy();
+        search("full");
+        frames(6);
+        assertEquals(List.of("cat", "dog"), labels());
+        assertEquals(List.of("Built-in GIFs (search limit reached)"), shownTitles());
+        assertNull(shown().headings().getLast().note());
+        assertEquals("Find the perfect GIF", prompt());
+
+        scrollToTheEnd();
+        clickTab(ExpressionTab.EMOJI);
+        clickTab(ExpressionTab.GIFS);
+        frames(6);
+        assertEquals(List.of("1"), pages("full"), "Not asked again while Klipy is busy");
+
+        type('x');
+        now += ExpressionCatalog.DEBOUNCE.toNanos();
+        frames(6);
+        assertEquals(List.of("cat", "dog"), labels());
+        assertEquals(List.of("Built-in GIFs (search limit reached)"), shownTitles());
+        assertEquals(List.of(), pages("fullx"), "Other searches wait too");
+    }
+
+    @Test
+    void favoritesDoNotChangeTheResults() throws Exception {
+        useKlipy();
+        search("many");
+        frames(4);
+        List<String> results = labels();
+        assertTrue(click(CELL_X, CELL_Y, 1));
+        frames(1);
+        assertEquals(List.of("Favorites", "Search Results"), shownTitles());
+        assertEquals("many-1-0", labels().getFirst());
+        assertEquals(results, labels().subList(1, labels().size()));
+    }
+
+    @Test
+    void aGifThatCannotBeSentIsShownButDoesNothing() throws Exception {
+        useKlipy();
+        search("gone");
+        frames(4);
+        assertEquals(List.of("gone"), labels());
+        assertTrue(click(CELL_X, CELL_Y));
+        assertTrue(press(InputConstants.KEY_RETURN));
+        assertTrue(click(CELL_X, CELL_Y, 1));
+        assertTrue(EmotePicker.isOpen());
+        assertEquals(List.of(), sent);
+        assertEquals(List.of(), ExpressionFavorites.gifs());
+    }
+
+    @Test
+    void theSearchNamesKlipyOnlyWhileItSuppliesTheGifs() throws Exception {
+        click(TOGGLE_X, TOGGLE_Y);
+        clickTab(ExpressionTab.GIFS);
+        frames(4);
+        assertEquals("Find the perfect GIF", prompt());
+
+        useKlipy();
+        frames(4);
+        assertEquals("Search KLIPY", prompt());
+        clickTab(ExpressionTab.STICKERS);
+        assertEquals("Find the perfect sticker", prompt());
+        clickTab(ExpressionTab.EMOJI);
+        assertEquals("Find the perfect emoji", prompt());
+    }
+
+    @Test
     void rightClickKeepsAGifAsFavorite() {
         click(TOGGLE_X, TOGGLE_Y);
         clickTab(ExpressionTab.GIFS);
@@ -552,6 +713,48 @@ class EmotePickerTest {
         assertEquals("Loading GIFs...", note(ExpressionTab.gifs("", result(true, false), List.of())));
         assertEquals("Could not load GIFs", note(ExpressionTab.gifs("", result(false, true), List.of(gif("cat")))));
         assertEquals("No GIFs found", note(ExpressionTab.gifs("x", result(false, false), List.of())));
+        assertEquals("No GIFs found", note(ExpressionTab.gifs("cat", result(false, false), List.of(gif("cat")))));
+    }
+
+    @Test
+    void laterPagesSayWhatTheyAreDoing() {
+        assertEquals("Loading more GIFs...", note(ExpressionTab.gifs("", result(true, false, gif("cat")), List.of())));
+        assertEquals("Could not load more GIFs", note(ExpressionTab.gifs("x", result(false, true, gif("cat")), List.of())));
+        assertNull(note(ExpressionTab.gifs("x", result(false, false, gif("cat")), List.of())));
+    }
+
+    @Test
+    void aRateLimitIsNotCalledAFailure() {
+        String limited = "Too many searches, try again soon";
+        assertEquals(limited, note(ExpressionTab.gifs("", new ExpressionCatalog.Result<>(List.of(), false, false, true, true), List.of())));
+        assertEquals(limited, note(ExpressionTab.gifs("x", new ExpressionCatalog.Result<>(List.of(gif("cat")), true, false, true, true), List.of())));
+        assertEquals(limited, note(ExpressionTab.gifs("x", new ExpressionCatalog.Result<>(List.of(gif("cat")), false, true, true, true), List.of())));
+    }
+
+    @Test
+    void theBuiltInGifsSayWhyTheyReplaceTheSearch() {
+        List<ExpressionGrid.Section> shown = ExpressionTab.gifs("cat",
+                new ExpressionCatalog.Result<>(List.of(gif("dog")), false, false, true, false), List.of(gif("cat")));
+        assertEquals(List.of("Favorites", "Built-in GIFs (search limit reached)"), titles(shown));
+        assertEquals(gifs("dog"), shown.getLast().items());
+        assertNull(note(shown));
+        assertEquals("Loading built-in GIFs...",
+                note(ExpressionTab.gifs("", new ExpressionCatalog.Result<>(List.of(), true, false, true, false), List.of())));
+        assertEquals("Too many searches, try again soon",
+                note(ExpressionTab.gifs("", new ExpressionCatalog.Result<>(List.of(), false, false, true, false), List.of())));
+        assertEquals("Too many searches, try again soon",
+                note(ExpressionTab.gifs("", new ExpressionCatalog.Result<>(List.of(), false, true, true, false), List.of())));
+    }
+
+    @Test
+    void onlyGifsWithAPreviewAndALinkCanBeKept() {
+        ExpressionTab.Gif complete = new ExpressionTab.Gif(gif("cat"));
+        ExpressionTab.Gif unseen = new ExpressionTab.Gif(new ExpressionCatalog.Gif("a", "a", "", GIF.formatted("a")));
+        ExpressionTab.Gif unsendable = new ExpressionTab.Gif(new ExpressionCatalog.Gif("b", "b", GIF.formatted("b"), ""));
+        assertTrue(complete.sendable() && complete.keepable());
+        assertTrue(unseen.sendable());
+        assertFalse(unseen.keepable());
+        assertFalse(unsendable.sendable() || unsendable.keepable());
     }
 
     @Test
@@ -609,13 +812,130 @@ class EmotePickerTest {
         assertEquals(0, grid.selected());
     }
 
+    @Test
+    void theGridKnowsWhenItsEndIsNear() {
+        ExpressionGrid grid = new ExpressionGrid(100, 60);
+        ExpressionGrid.Shape shape = new ExpressionGrid.Shape(5, 0, item -> 20);
+        String[] names = IntStream.range(0, 100).mapToObj(index -> "g" + index).toArray(String[]::new);
+        grid.show(List.of(new ExpressionGrid.Section("Trending", gifs("a"), null)), shape);
+        assertTrue(grid.nearEnd(), "Everything fits");
+
+        grid.show(List.of(new ExpressionGrid.Section("Trending", gifs(Arrays.copyOf(names, 50)), null)), shape);
+        assertFalse(grid.nearEnd());
+        grid.scroll(213 - 60 - 61);
+        assertFalse(grid.nearEnd());
+        grid.scroll(1);
+        assertTrue(grid.nearEnd());
+
+        grid.scroll(1000);
+        grid.show(List.of(new ExpressionGrid.Section("Trending", gifs(names), null)), shape);
+        assertEquals(213 - 60, grid.scroll(), "More items do not move the ones in view");
+        assertFalse(grid.nearEnd());
+    }
+
+    @Test
+    void aNoteGoesBelowTheItems() {
+        ExpressionGrid grid = new ExpressionGrid(100, 60);
+        grid.show(List.of(
+                new ExpressionGrid.Section("Favorites", gifs("a", "b", "c"), null),
+                new ExpressionGrid.Section("Trending", gifs("d", "e", "f"), "Loading more GIFs...")),
+                new ExpressionGrid.Shape(2, 4, item -> 30));
+        ExpressionGrid.Heading trending = grid.headings().getLast();
+        assertEquals(13 + 30 + 4 + 30 + 5, trending.y());
+        assertEquals(grid.cells().getLast().bounds().bottom(), trending.noteY());
+        grid.scroll(1000);
+        assertEquals(trending.noteY() + ExpressionGrid.HEADING - 60, grid.scroll(), "The note can be scrolled into view");
+
+        grid.show(List.of(new ExpressionGrid.Section("Trending", List.of(), "No GIFs found")), new ExpressionGrid.Shape(2, 4, item -> 30));
+        assertEquals(ExpressionGrid.HEADING, grid.headings().getFirst().noteY());
+    }
+
+    private void search(String query) {
+        click(TOGGLE_X, TOGGLE_Y);
+        clickTab(ExpressionTab.GIFS);
+        query.chars().forEach(character -> type((char) character));
+        now += ExpressionCatalog.DEBOUNCE.toNanos();
+    }
+
+    private void scrollToTheEnd() {
+        for (int step = 0; step < 100; step++) {
+            scroll(CELL_X, CELL_Y);
+        }
+    }
+
+    // What the picker does in every frame before it draws.
+    private static void frames(int count) throws Exception {
+        Method refresh = EmotePicker.class.getDeclaredMethod("refresh");
+        refresh.setAccessible(true);
+        for (int frame = 0; frame < count; frame++) {
+            refresh.invoke(field(EmotePicker.class, "current").get(null));
+        }
+    }
+
+    private static ExpressionGrid shown() throws Exception {
+        return (ExpressionGrid) field(EmotePicker.class, "grid").get(field(EmotePicker.class, "current").get(null));
+    }
+
+    private static List<String> labels() throws Exception {
+        return shown().cells().stream().map(cell -> cell.item().label()).toList();
+    }
+
+    private static List<String> shownTitles() throws Exception {
+        return shown().headings().stream().map(ExpressionGrid.Heading::title).toList();
+    }
+
+    private static String prompt() throws Exception {
+        return (String) field(EmotePicker.class, "prompt").get(field(EmotePicker.class, "current").get(null));
+    }
+
+    private List<String> pages(String query) {
+        return requests.stream()
+                .filter(uri -> KLIPY_HOST.equals(uri.getHost()) && parameter(uri, "q", "").equals(query))
+                .map(uri -> parameter(uri, "page", ""))
+                .toList();
+    }
+
+    private static String parameter(URI uri, String name, String missing) {
+        return Arrays.stream(uri.getQuery().split("&"))
+                .filter(parameter -> parameter.startsWith(name + "="))
+                .map(parameter -> parameter.substring(name.length() + 1))
+                .findFirst()
+                .orElse(missing);
+    }
+
     private String answer(URI uri) throws IOException {
         requests.add(uri);
         if (uri.toString().equals(STICKERS_URL)) {
             return "[" + sticker("1", "yes") + "," + sticker("2", "nope") + "," + sticker("3", "long" + "x".repeat(250)) + "]";
         }
-        return uri.toString().equals(GIFS_URL + "fox") ? "[" + json(gif("fox")) + "]"
+        if (uri.toString().equals(SOURCE_URL)) {
+            return klipy ? "{\"provider\":\"klipy\",\"appKey\":\"test-key\"}" : "{\"provider\":null}";
+        }
+        if (KLIPY_HOST.equals(uri.getHost())) {
+            return klipyAnswer(parameter(uri, "q", ""), Integer.parseInt(parameter(uri, "page", "1")));
+        }
+        return parameter(uri, "q", "").equals("fox") ? "[" + json(gif("fox")) + "]"
                 : "[" + json(gif("cat")) + "," + json(gif("dog")) + "]";
+    }
+
+    private static String klipyAnswer(String query, int page) throws IOException {
+        if (query.equals("full") || query.equals("busy") && page > 1) {
+            throw new EmoteCatalog.RateLimitedException();
+        }
+        String name = query.isEmpty() ? "trending" : query;
+        String items = query.equals("gone") ? klipyGif(1, "gone", "https://example.com/gone")
+                : IntStream.range(0, query.equals("short") ? 2 : 24)
+                        .mapToObj(index -> klipyGif(page * 100 + index, name + "-" + page + "-" + index,
+                                "https://static.klipy.com/ii/" + name + "-" + page + "-" + index))
+                        .collect(Collectors.joining(","));
+        return "{\"result\":true,\"data\":{\"data\":[%s],\"current_page\":%d,\"per_page\":24,\"has_next\":%b}}"
+                .formatted(items, page, query.equals("short") || page == 1 && !query.equals("gone"));
+    }
+
+    private static String klipyGif(int id, String title, String url) {
+        String file = "{\"url\":\"%s\",\"width\":200,\"height\":120,\"size\":1000}";
+        return "{\"id\":%d,\"slug\":\"%s\",\"title\":\"%s\",\"file\":{\"sm\":{\"webp\":%s},\"md\":{\"gif\":%s}}}"
+                .formatted(id, title, title, file.formatted(url + ".webp"), file.formatted(url + ".gif"));
     }
 
     private static String sticker(String id, String name) {
@@ -635,8 +955,9 @@ class EmotePickerTest {
         return Arrays.stream(names).<ExpressionTab.Item>map(name -> new ExpressionTab.Gif(gif(name))).toList();
     }
 
-    private static <T> ExpressionCatalog.Result<T> result(boolean loading, boolean failed) {
-        return new ExpressionCatalog.Result<>(List.of(), loading, failed);
+    @SafeVarargs
+    private static <T> ExpressionCatalog.Result<T> result(boolean loading, boolean failed, T... items) {
+        return new ExpressionCatalog.Result<>(List.of(items), loading, failed);
     }
 
     private static String note(List<ExpressionGrid.Section> sections) {
@@ -705,7 +1026,11 @@ class EmotePickerTest {
     }
 
     private boolean scroll(double x, double y) {
-        ScreenEvent.MouseScrolled.Pre event = new ScreenEvent.MouseScrolled.Pre(screen, x, y, 0, -1);
+        return scroll(x, y, -1);
+    }
+
+    private boolean scroll(double x, double y, double delta) {
+        ScreenEvent.MouseScrolled.Pre event = new ScreenEvent.MouseScrolled.Pre(screen, x, y, 0, delta);
         EmotePicker.onMouseScrolled(event);
         return event.isCanceled();
     }

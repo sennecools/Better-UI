@@ -55,7 +55,7 @@ final class ChatPreview {
         }
         GuiGraphics g = event.getGuiGraphics();
         Card card = Card.place(g.guiWidth(), g.guiHeight(), event.getMouseX(), event.getMouseY(), frame.width(), frame.height());
-        draw(g, card, frame, ease((now - shownAt) / FADE_MILLIS));
+        draw(g, card, frame, ChatUrls.video(url), ease((now - shownAt) / FADE_MILLIS));
     }
 
     @SubscribeEvent
@@ -81,7 +81,7 @@ final class ChatPreview {
         return 1 - left * left * left;
     }
 
-    private static void draw(GuiGraphics g, Card card, ChatMedia.Frame frame, float shade) {
+    private static void draw(GuiGraphics g, Card card, ChatMedia.Frame frame, boolean video, float shade) {
         int alpha = Math.round(255 * shade);
         int right = card.x + card.width;
         int bottom = card.y + card.height;
@@ -89,7 +89,12 @@ final class ChatPreview {
         g.pose().translate(0, (1 - shade) * RISE, DEPTH);
         g.fill(card.x, card.y, right, bottom, MenuPainter.alpha(BACKGROUND, alpha));
         g.renderOutline(card.x, card.y, card.width, card.height, MenuPainter.alpha(MenuPainter.BORDER, alpha));
-        frame.draw(g, card.x + FRAME, card.y + FRAME, card.width - 2 * FRAME, card.height - 2 * FRAME, alpha);
+        int width = card.width - 2 * FRAME;
+        int height = card.height - 2 * FRAME;
+        frame.draw(g, card.x + FRAME, card.y + FRAME, width, height, alpha);
+        if (video) {
+            InlineImageLine.drawPlayMark(g, card.x + FRAME, card.y + FRAME, width, height, 0, height, alpha);
+        }
         g.pose().popPose();
     }
 

@@ -1,5 +1,6 @@
 package com.senne.betterui;
 
+import com.mojang.logging.LogUtils;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -26,18 +27,27 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
 
 /** Downloads encoded images and keeps the most recently used ones on disk; every method blocks. */
 final class ChatMediaStore {
+    private static final Logger LOGGER = LogUtils.getLogger();
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    // Discord's proxy puts the original address, after its query if it has one, in the path.
+    private static final Pattern PROXIED_KLIPY = Pattern.compile(
+            "https://images-ext-[12]\\.discordapp\\.net/external/[^?#]+/https?/(?:[^/?#]+\\.)?klipy\\.com(?::\\d+)?/.*", Pattern.CASE_INSENSITIVE);
     private final HttpClient client = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NEVER)
             .connectTimeout(CONNECT_TIMEOUT)
@@ -50,11 +60,79 @@ final class ChatMediaStore {
     private record Stored(Path path, long bytes, FileTime used) {
     }
 
+    /** Turns the bytes of a file into an image, or throws when they are not one. */
+    interface Decoder<T> {
+        T decode(byte[] bytes) throws IOException;
+    }
+
+    interface Source {
+        byte[] download(URI uri) throws IOException;
+    }
+
     ChatMediaStore(Path folder, long maxBytes, int maxFiles, Duration timeout) {
         this.folder = folder;
         this.maxBytes = maxBytes;
         this.maxFiles = maxFiles;
         this.timeout = timeout;
+    }
+
+    <T> T load(String url, Decoder<T> decoder) throws IOException {
+        return load(url, downloads(), decoder);
+    }
+
+    /** The image from disk, or else from the first address that works: Discord's small copy, its full-size copy, the original. */
+    <T> T load(String url, Source source, Decoder<T> decoder) throws IOException {
+        if (memoryOnly(url)) {
+            // Better-UI 3.3.0 also kept these on disk.
+            discard(url);
+            return decoder.decode(source.download(URI.create(url)));
+        }
+        try {
+            byte[] stored = read(url);
+            if (stored != null) {
+                return decoder.decode(stored);
+            }
+        } catch (IOException | RuntimeException unusable) {
+            LOGGER.warn("Downloading a chat image again, because the stored one is unusable: {}", unusable.toString());
+        }
+        Iterator<String> addresses = Stream.of(ChatUrls.copy(url), ChatUrls.unsizedCopy(url), url)
+                .filter(Objects::nonNull).distinct().iterator();
+        while (true) {
+            try {
+                return fetch(url, addresses.next(), source, decoder);
+            } catch (IOException | RuntimeException failed) {
+                if (!addresses.hasNext()) {
+                    throw failed;
+                }
+                // Leaves out the query, which holds the signature.
+                LOGGER.warn("Trying the next address of chat image {}: {}", URI.create(url).getRawPath(), failed.toString());
+            }
+        }
+    }
+
+    /** Klipy does not allow copies of its media on disk, also when they come through Discord's proxy. */
+    static boolean memoryOnly(String url) {
+        return ChatUrls.klipy(url) || PROXIED_KLIPY.matcher(url).matches();
+    }
+
+    // Only stores what decodes, and always under the original URL.
+    private <T> T fetch(String url, String from, Source source, Decoder<T> decoder) throws IOException {
+        byte[] bytes = source.download(URI.create(from));
+        T decoded = decoder.decode(bytes);
+        try {
+            write(url, bytes);
+        } catch (IOException | RuntimeException unwritable) {
+            LOGGER.warn("Could not cache a chat image on disk", unwritable);
+        }
+        return decoded;
+    }
+
+    private void discard(String url) {
+        try {
+            Files.deleteIfExists(file(url));
+        } catch (IOException undeletable) {
+            LOGGER.warn("Could not delete a stored chat image", undeletable);
+        }
     }
 
     @Nullable
@@ -84,16 +162,24 @@ final class ChatMediaStore {
         trim();
     }
 
-    // The deadline covers the whole exchange, because HttpRequest.timeout stops at the response headers.
-    byte[] download(URI uri) throws IOException {
+    // Both Discord previews and the original share one deadline, including the response bodies.
+    Source downloads() {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        return uri -> download(uri, deadline);
+    }
+
+    private byte[] download(URI uri, long deadline) throws IOException {
+        if (deadline - System.nanoTime() <= 0) {
+            throw new IOException("No time left to try another image");
+        }
         HttpRequest request = HttpRequest.newBuilder(uri)
-                .header("Accept", "image/gif, image/webp, image/png, image/jpeg")
+                .header("Accept", "image/gif, image/webp, image/apng, image/png, image/jpeg, image/bmp")
                 .header("User-Agent", "Better-UI")
                 .build();
         CompletableFuture<String> refused = new CompletableFuture<>();
         CompletableFuture<HttpResponse<byte[]>> response = client.sendAsync(request, info -> new CappedBody(refusal(info), refused));
         try {
-            return response.get(timeout.toMillis(), TimeUnit.MILLISECONDS).body();
+            return response.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS).body();
         } catch (TimeoutException slow) {
             throw new IOException("Took longer than " + timeout.toSeconds() + " seconds", slow);
         } catch (ExecutionException failed) {

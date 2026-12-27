@@ -1,5 +1,6 @@
 package com.senne.betterui;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -268,16 +269,17 @@ class ChatLayoutTest {
 
     @ParameterizedTest
     @ValueSource(ints = {60, 150, 320, WIDE})
-    void aWrappedSignedGifIsFoundWithItsWholeQuery(int width) {
+    void aWrappedSignedGifIsFoundWithItsWholeQuery(int width) throws Exception {
         Component plain = Component.literal("<Steve> " + GIF);
         Component linked = discord("").append(Component.literal(GIF).withStyle(BODY.withClickEvent(open(GIF))));
         for (Component message : List.of(plain, linked)) {
-            assertEquals(GIF, linkText(wrap(message, width), GIF));
+            assertEquals(GIF, linkText(wrapFailed(message, width, GIF), GIF));
+            forgetImages();
             InlineImages.learn(GIF, new InlineImages.Size(100, 50));
             List<FormattedCharSequence> lines = wrap(message, width);
             assertEquals("", linkText(lines, GIF));
             assertEquals(open(GIF), imageLines(lines).getFirst().styleAt(SPLITTER, 0).getClickEvent());
-            InlineImages.onLoggingOut(null);
+            forgetImages();
         }
     }
 
@@ -318,13 +320,114 @@ class ChatLayoutTest {
         assertEquals(6, imageLines(lines).size());
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {60, 150, 320, WIDE})
+    void aLoadingImageIsAPlaceholderThatOpensTheOriginal(int width) throws Exception {
+        for (boolean loading : List.of(false, true)) {
+            if (loading) {
+                load(GIF, true, 0);
+            }
+            List<FormattedCharSequence> lines = wrap(discord("hi " + GIF), width);
+            List<InlineImageLine> placeholder = imageLines(lines);
+            assertFalse(placeholder.isEmpty());
+            assertEquals("", linkText(lines, GIF));
+            for (InlineImageLine line : placeholder) {
+                int right = line.width(SPLITTER);
+                assertTrue(right > 0 && right <= width, "width " + right);
+                assertEquals(open(GIF), line.styleAt(SPLITTER, 0).getClickEvent());
+                assertEquals(open(GIF), line.styleAt(SPLITTER, right - 1).getClickEvent());
+                assertNull(line.styleAt(SPLITTER, right));
+            }
+            drawAll(lines);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"10, 5", "100, 50", "512, 288", "288, 512", "512, 1", "1, 512"})
+    void anImageThatArrivesKeepsTheLinesOfItsPlaceholder(int width, int height) throws Exception {
+        Component message = discord("hi " + IMAGE);
+        List<FormattedCharSequence> loading = wrap(message, 320);
+        assertFalse(imageLines(loading).isEmpty());
+        drawAll(loading);
+        show(IMAGE, width, height);
+        drawAll(loading);
+        List<FormattedCharSequence> ready = wrap(message, 320);
+        assertEquals(texts(loading), texts(ready));
+        assertEquals(imageLines(loading).size(), imageLines(ready).size());
+        assertEquals(new InlineImages.Size(width, height), InlineImages.size(IMAGE));
+        assertEquals(open(IMAGE), imageLines(ready).getFirst().styleAt(SPLITTER, 0).getClickEvent());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            // original size, size of the loaded copy, chat width, size in the chat
+            "5120, 1440, 512, 144, 320, 180, 51",
+            "5120, 1440, 512, 144, 100, 100, 28",
+            "1440, 5120, 144, 512, 320, 15, 52",
+            "1920, 1080, 512, 288, 320, 92, 52",
+            "40, 20, 40, 20, 320, 40, 20"
+    })
+    void aPlaceholderHasTheProportionsInItsUrl(int width, int height, int copyWidth, int copyHeight, int chatWidth,
+            int shownWidth, int shownHeight) throws Exception {
+        String url = GIF + "width=" + width + "&height=" + height;
+        Component message = discord("hi " + url);
+        List<FormattedCharSequence> loading = wrap(message, chatWidth);
+        assertPicture(loading, url, shownWidth, shownHeight);
+        drawAll(loading);
+        show(url, copyWidth, copyHeight);
+        drawAll(loading);
+        List<FormattedCharSequence> ready = wrap(message, chatWidth);
+        assertPicture(ready, url, shownWidth, shownHeight);
+        assertEquals(texts(loading), texts(ready));
+        assertEquals(imageLines(loading).size(), imageLines(ready).size());
+        assertEquals(new InlineImages.Size(copyWidth, copyHeight), InlineImages.size(url));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"width=5120", "height=1440", "width=0&height=1440", "width=-5120&height=1440", "width=wide&height=1440"})
+    void aPlaceholderIgnoresProportionsThatMakeNoSense(String hint) {
+        InlineImageLine usual = imageLines(wrap(discord(GIF), 320)).getLast();
+        assertPicture(wrap(discord(GIF + hint), 320), GIF + hint, usual.width(SPLITTER), usual.to());
+    }
+
     @Test
-    void anImageOfUnknownSizeStaysALink() throws Exception {
-        ChatLayout line = line(discord(IMAGE));
-        assertEquals("[Discord] Ally: " + IMAGE, text(line));
-        assertEquals(open(IMAGE), line.styleAt(SPLITTER, 16 * CHAR).getClickEvent());
-        draw(line);
-        assertNull(InlineImages.size(IMAGE));
+    void anImageThatFailedIsAReadableLinkAgain() throws Exception {
+        Component message = discord("look " + IMAGE + " now");
+        assertFalse(imageLines(wrap(message, WIDE)).isEmpty());
+        List<FormattedCharSequence> lines = wrapFailed(message, WIDE, IMAGE);
+        assertEquals(List.of("[Discord] Ally: look " + IMAGE + " now"), texts(lines));
+        ChatLayout line = assertInstanceOf(ChatLayout.class, lines.getFirst());
+        assertEquals(open(IMAGE), line.styleAt(SPLITTER, 21 * CHAR).getClickEvent());
+        assertEquals(open(IMAGE), line.styleAt(SPLITTER, (21 + IMAGE.length()) * CHAR - 1).getClickEvent());
+    }
+
+    @Test
+    void aFailedImageStaysALinkWhileItIsTriedAgain() throws Exception {
+        Component message = discord(IMAGE);
+        List<FormattedCharSequence> failed = wrapFailed(message, WIDE, IMAGE);
+        load(IMAGE, true, 1);
+        drawAll(failed);
+        assertEquals(List.of("[Discord] Ally: " + IMAGE), texts(wrap(message, WIDE)));
+    }
+
+    @Test
+    void aFailedImageThatLoadsLaterIsShown() throws Exception {
+        Component message = discord(IMAGE);
+        List<FormattedCharSequence> failed = wrapFailed(message, WIDE, IMAGE);
+        assertTrue(imageLines(failed).isEmpty());
+        show(IMAGE, 100, 50);
+        drawAll(failed);
+        List<FormattedCharSequence> lines = wrap(message, WIDE);
+        assertFalse(imageLines(lines).isEmpty());
+        assertEquals("", linkText(lines, IMAGE));
+    }
+
+    @Test
+    void oneFailedImageLeavesTheOthersInPlace() throws Exception {
+        List<FormattedCharSequence> lines = wrapFailed(discord(IMAGE + " " + GIF), WIDE * 2, IMAGE);
+        assertEquals("[Discord] Ally: " + IMAGE, text(lines.getFirst()).stripTrailing());
+        assertFalse(imageLines(lines).isEmpty());
+        assertTrue(imageLines(lines).stream().allMatch(line -> open(GIF).equals(line.styleAt(SPLITTER, 0).getClickEvent())));
     }
 
     @Test
@@ -424,9 +527,10 @@ class ChatLayoutTest {
     }
 
     @Test
-    void theBodyOfAReplyKeepsItsLinksAndImages() {
+    void theBodyOfAReplyKeepsItsLinksAndImages() throws Exception {
         InlineImages.learn(IMAGE, new InlineImages.Size(100, 50));
-        List<FormattedCharSequence> lines = wrap(reply("↳ ", "Bob: " + IMAGE, "look " + IMAGE + " and " + GIF), WIDE * 2);
+        List<FormattedCharSequence> lines =
+                wrapFailed(reply("↳ ", "Bob: " + IMAGE, "look " + IMAGE + " and " + GIF), WIDE * 2, GIF);
         assertEquals(List.of("↳ Bob: " + IMAGE, "[Discord] Ally: look and " + GIF), texts(lines.subList(0, 2)));
         assertEquals(open(GIF), assertInstanceOf(ChatLayout.class, lines.get(1)).styleAt(SPLITTER, 25 * CHAR).getClickEvent());
         assertEquals(6, imageLines(lines).size());
@@ -1089,6 +1193,15 @@ class ChatLayoutTest {
         return lines.stream().filter(InlineImageLine.class::isInstance).map(InlineImageLine.class::cast).toList();
     }
 
+    private static void assertPicture(List<FormattedCharSequence> lines, String url, int width, int height) {
+        List<InlineImageLine> image = imageLines(lines);
+        assertFalse(image.isEmpty());
+        assertTrue(image.stream().allMatch(line -> line.width(SPLITTER) == width), "width " + image.getFirst().width(SPLITTER));
+        assertEquals(height, image.getLast().to());
+        assertEquals(open(url), image.getFirst().styleAt(SPLITTER, 0).getClickEvent());
+        assertEquals("", linkText(lines, url));
+    }
+
     private static String linkText(List<FormattedCharSequence> lines, String url) {
         StringBuilder linked = new StringBuilder();
         lines.forEach(line -> line.accept((index, style, codePoint) -> {
@@ -1110,6 +1223,13 @@ class ChatLayoutTest {
         return ChatLayout.wrap(message, width, 9, SPLITTER, true, text -> vanilla(text, width));
     }
 
+    /** The lines after an image failed and the chat that showed it was laid out again. */
+    private static List<FormattedCharSequence> wrapFailed(Component message, int width, String url) throws Exception {
+        load(url, false, 1);
+        drawAll(wrap(message, width));
+        return wrap(message, width);
+    }
+
     // Same as ComponentRenderUtils.wrapComponents, which needs a running client for its options.
     private static List<FormattedCharSequence> vanilla(FormattedText message, int width) {
         List<FormattedCharSequence> lines = new ArrayList<>();
@@ -1125,14 +1245,28 @@ class ChatLayoutTest {
     }
 
     private static List<String> draw(ChatLayout line, List<ChatReply.Box> boxes) throws Exception {
-        Canvas canvas = (Canvas) allocator.allocateInstance(Canvas.class);
-        canvas.boxes = boxes;
-        canvas.pose = new PoseStack();
+        Canvas canvas = canvas(boxes);
         List<String> drawn = new ArrayList<>();
         int end = line.draw(canvas, FONT, 100, 0, 255, (text, x) ->
                 drawn.add((int) canvas.pose.last().pose().transformPosition(x, 0, 0, new Vector3f()).x + " " + text(text)));
         drawn.add("end " + end);
         return drawn;
+    }
+
+    private static Canvas canvas(List<ChatReply.Box> boxes) throws Exception {
+        Canvas canvas = (Canvas) allocator.allocateInstance(Canvas.class);
+        canvas.boxes = boxes;
+        canvas.pose = new PoseStack();
+        return canvas;
+    }
+
+    private static void drawAll(List<FormattedCharSequence> lines) throws Exception {
+        Canvas canvas = canvas(new ArrayList<>());
+        for (FormattedCharSequence line : lines) {
+            if (line instanceof ChatLine own) {
+                own.draw(canvas, FONT, 100, 0, 255, (text, x) -> { });
+            }
+        }
     }
 
     private static List<String> texts(List<FormattedCharSequence> lines) {
@@ -1154,16 +1288,37 @@ class ChatLayoutTest {
         return cells;
     }
 
-    // A closed frame is laid out like any other but skips the GPU when drawn.
     private static void show(String url) throws Exception {
+        show(url, 16, 16);
+    }
+
+    // A closed frame is laid out like any other but skips the GPU when drawn.
+    private static void show(String url, int width, int height) throws Exception {
+        NativeImage pixels = (NativeImage) allocator.allocateInstance(NativeImage.class);
+        field(NativeImage.class, "width").set(pixels, width);
+        field(NativeImage.class, "height").set(pixels, height);
+        Constructor<?> decoded = Class.forName("com.senne.betterui.ChatMedia$Decoded").getDeclaredConstructors()[0];
+        decoded.setAccessible(true);
         Object frame = allocator.allocateInstance(ChatMedia.Frame.class);
+        field(ChatMedia.Frame.class, "decoded").set(frame, decoded.newInstance(List.of(pixels), null));
         field(ChatMedia.Frame.class, "closed").set(frame, true);
-        Class<?> type = Class.forName("com.senne.betterui.ChatMedia$Entry");
-        Constructor<?> constructor = type.getDeclaredConstructor(String.class);
+        Object entry = entry(url);
+        field(entry.getClass(), "frame").set(entry, frame);
+    }
+
+    private static void load(String url, boolean loading, int failures) throws Exception {
+        Object entry = entry(url);
+        field(entry.getClass(), "loading").set(entry, loading);
+        field(entry.getClass(), "failures").set(entry, failures);
+        field(entry.getClass(), "retryAt").set(entry, Long.MAX_VALUE);
+    }
+
+    private static Object entry(String url) throws Exception {
+        Constructor<?> constructor = Class.forName("com.senne.betterui.ChatMedia$Entry").getDeclaredConstructor(String.class);
         constructor.setAccessible(true);
         Object entry = constructor.newInstance(url);
-        field(type, "frame").set(entry, frame);
         images().put(url, entry);
+        return entry;
     }
 
     @SuppressWarnings("unchecked")
