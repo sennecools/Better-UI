@@ -101,12 +101,16 @@ class NoticeStateTest {
     }
 
     @Test
-    void theTopSwitchLeavesTheKindsToTheServer() {
-        NoticeState quiet = MUTED.withQuiet(true);
+    void theTopSwitchTurnsEveryKindOffAndOnlyTheServerKnowsWhatComesBack() {
+        NoticeState before = new NoticeState(false, Map.of(NoticeKind.EVENT_BAR, false, NoticeKind.UI_UPDATES, true));
+        NoticeState quiet = new NoticeState(true, Map.of(NoticeKind.EVENT_BAR, false, NoticeKind.UI_UPDATES, false));
+        assertEquals(before, before.withQuiet(false));
+        assertEquals(quiet, before.withQuiet(true));
 
-        assertTrue(quiet.quiet());
-        assertEquals(MUTED.kinds(), quiet.kinds());
-        assertEquals(MUTED, quiet.withQuiet(false));
+        NoticeState exception = quiet.with(NoticeKind.EVENT_BAR, true);
+        assertEquals(exception, exception.withQuiet(true), "a repeat keeps the exception");
+        assertEquals(exception.kinds(), exception.withQuiet(false).kinds());
+        assertFalse(exception.withQuiet(false).quiet());
     }
 
     @Test

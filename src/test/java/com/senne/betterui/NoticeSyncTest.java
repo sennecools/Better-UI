@@ -1,6 +1,7 @@
 package com.senne.betterui;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -173,13 +175,13 @@ class NoticeSyncTest {
     }
 
     @Test
-    void theTopSwitchTakesTheRowsFromTheServerAndAllowsAnException() {
-        NoticeSync sync = open();
-        sync.choose(null, true);
-        assertEquals(KNOWN.withQuiet(true), sync.shown());
-
+    void theTopSwitchTurnsTheRowsOffAtOnceAndAllowsAnException() {
         NoticeState quiet = new NoticeState(true, Map.of(
                 NoticeKind.EVENT_BAR, false, NoticeKind.LEVEL_GAINS, false, NoticeKind.SHOP_SALES, false));
+        NoticeSync sync = open();
+        sync.choose(null, true);
+        assertEquals(quiet, sync.shown());
+
         sync.update(quiet);
         assertEquals(quiet, sync.shown());
 
@@ -187,6 +189,71 @@ class NoticeSyncTest {
         assertEquals(quiet.with(NoticeKind.SHOP_SALES, true), sync.shown());
         tick(sync, NoticeSync.PACE_TICKS);
         assertEquals(List.of("notices_quiet on", "notice shop.sales on"), server.messages);
+    }
+
+    // Found in the real game: the row still showed on, so this click turned it off.
+    @Test
+    void aRowClickedRightAfterTheTopSwitchBecomesAnException() {
+        BusyServer busy = new BusyServer(0, 10);
+        NoticeSync sync = busy.open();
+        click(sync, NoticeKind.EVENT_BAR);
+        click(sync, NoticeKind.SHOP_SALES);
+        click(sync, null);
+        click(sync, NoticeKind.EVENT_POPUP);
+        assertTrue(sync.shown().on(NoticeKind.EVENT_POPUP));
+
+        for (int tick = 0; tick < 100; tick++) {
+            busy.tick(sync, true);
+        }
+
+        assertEquals(new NoticeChoice(true, Map.of("event.bar", false, "shop.sales", false), Set.of("event.popup")), busy.choice);
+        assertEquals(busy.state(), sync.shown());
+    }
+
+    @ParameterizedTest(name = "the server hangs for {0} ticks")
+    @ValueSource(ints = {0, 200})
+    void clicksInOneTickMeanTheSameAsClicksThatWaitForTheServer(int hang) {
+        BusyServer patient = new BusyServer(0, 10);
+        NoticeSync slow = patient.open();
+        BusyServer hurried = new BusyServer(hang, 10);
+        NoticeSync quick = hurried.open();
+        List<NoticeKind> clicks = Arrays.asList(
+                NoticeKind.EVENT_BAR, NoticeKind.SHOP_SALES, null, NoticeKind.EVENT_POPUP, NoticeKind.SHOP_SALES,
+                null, NoticeKind.EVENT_BAR, NoticeKind.LEVEL_GAINS, null, null, NoticeKind.LEVEL_GAINS, null, NoticeKind.EVENT_POPUP,
+                null, NoticeKind.EVENT_BAR, NoticeKind.EVENT_BAR, null, NoticeKind.INBOX_ITEMS);
+        for (NoticeKind kind : clicks) {
+            click(slow, kind);
+            for (int tick = 0; tick < 20; tick++) {
+                patient.tick(slow, true);
+            }
+            assertEquals(patient.state(), slow.shown());
+            click(quick, kind);
+            assertEquals(slow.shown(), quick.shown(), "the page shows something else than the server will say, after " + kind);
+        }
+
+        for (int tick = 0; tick < 1000; tick++) {
+            hurried.tick(quick, false);
+            assertEquals(slow.shown(), quick.shown(), "a switch flips while the clicks go out");
+        }
+
+        assertEquals(patient.choice, hurried.choice);
+        assertEquals(hurried.state(), quick.shown());
+    }
+
+    @Test
+    void anEarlierChoiceThatWasNeverSeenComesFromTheServer() {
+        NoticeSync sync = open();
+        NoticeState quiet = KNOWN.withQuiet(true);
+        NoticeSync late = new NoticeSync(server);
+        late.update(quiet);
+        late.choose(null, false);
+        assertEquals(quiet.withQuiet(false), late.shown());
+        late.update(KNOWN);
+        assertEquals(KNOWN, late.shown());
+
+        sync.update(quiet);
+        sync.choose(null, false);
+        assertEquals(KNOWN, sync.shown(), "this page saw it before the top switch went on");
     }
 
     @ParameterizedTest(name = "the server hangs for {0} ticks, and has room for {1} messages")
@@ -384,6 +451,11 @@ class NoticeSyncTest {
         for (int i = 1; i < slow.sentAt.size(); i++) {
             assertTrue(slow.sentAt.get(i) - slow.sentAt.get(i - 1) >= NoticeSync.PACE_TICKS, "faster than the server allows");
         }
+    }
+
+    // As the page does: a click turns around what the switch shows; no kind is the top switch.
+    private static void click(NoticeSync sync, NoticeKind kind) {
+        sync.choose(kind, !(kind == null ? sync.shown().quiet() : sync.shown().on(kind)));
     }
 
     // Past the first answer, so the next click leaves at once.

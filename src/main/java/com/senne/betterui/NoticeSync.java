@@ -31,8 +31,11 @@ final class NoticeSync {
             }
         }
 
-        NoticeState applyTo(NoticeState state) {
-            return kind == null ? state.withQuiet(on) : state.with(kind, on);
+        NoticeState applyTo(NoticeState state, @Nullable NoticeState earlier) {
+            if (kind != null) {
+                return state.with(kind, on);
+            }
+            return !on && earlier != null ? earlier : state.withQuiet(on);
         }
 
         boolean isIn(NoticeState state) {
@@ -44,6 +47,9 @@ final class NoticeSync {
     private final Deque<Choice> waiting = new ArrayDeque<>();
     @Nullable
     private NoticeState known;
+    // The last answer without the top switch, which is what comes back when it goes off.
+    @Nullable
+    private NoticeState earlier;
     private NoticeState shown;
     private boolean reachable;
     private boolean asked;
@@ -114,6 +120,9 @@ final class NoticeSync {
 
     void update(NoticeState answer) {
         known = answer;
+        if (!answer.quiet()) {
+            earlier = answer;
+        }
         asked = false;
         silent = false;
         if (sent && waiting.getFirst().isIn(answer)) {
@@ -184,7 +193,14 @@ final class NoticeSync {
     }
 
     private void refresh() {
-        shown = known == null ? NoticeState.NONE : known;
-        waiting.forEach(choice -> shown = choice.applyTo(shown));
+        NoticeState state = known == null ? NoticeState.NONE : known;
+        NoticeState back = earlier;
+        for (Choice choice : waiting) {
+            if (!state.quiet()) {
+                back = state;
+            }
+            state = choice.applyTo(state, back);
+        }
+        shown = state;
     }
 }

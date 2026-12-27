@@ -45,8 +45,10 @@ record NoticeState(boolean quiet, Map<NoticeKind, Boolean> kinds) {
         return new NoticeState(quiet, next);
     }
 
-    /** Leaves the kinds as they are, because only the server knows the earlier choice. */
+    /** Turning it on turns every kind off, as on the server; turning it off leaves them, because the earlier choice is not in here. */
     NoticeState withQuiet(boolean next) {
-        return new NoticeState(next, kinds);
+        Map<NoticeKind, Boolean> after = new EnumMap<>(NoticeKind.class);
+        kinds.forEach((kind, on) -> after.put(kind, on && (quiet || !next)));
+        return new NoticeState(next, after);
     }
 }
