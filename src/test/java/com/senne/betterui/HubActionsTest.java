@@ -217,10 +217,11 @@ class HubActionsTest {
         Actions.notice(player, "event.bar off", asked -> Map.of("event.popup", true));
         assertTrue(player.getPersistentData().isEmpty());
 
-        Actions.notice(player, "event.bar off", asked -> Map.of(BAR, true));
         Actions.notice(player, "event.not_known_yet off", asked -> Map.of("event.not_known_yet", true));
+        assertTrue(player.getPersistentData().isEmpty(), "this version has no switch for it");
+
+        Actions.notice(player, "event.bar off", asked -> Map.of(BAR, true));
         assertFalse(Notices.wants(player, BAR, true));
-        assertFalse(Notices.wants(player, "event.not_known_yet", true));
         assertTrue(Notices.wants(player, "event.popup", true));
     }
 

@@ -26,17 +26,7 @@ final class NoticeScreen extends Screen {
     private static final int SCROLL_STEP = 24;
 
     private final Screen parent;
-    private final NoticeSync sync = new NoticeSync(new NoticeSync.Server() {
-        @Override
-        public boolean request() {
-            return Network.request(Tab.OVERVIEW);
-        }
-
-        @Override
-        public void send(String action, String arg) {
-            Network.action(action, arg);
-        }
-    }, ClientUi.notices());
+    private final NoticeSync sync = ClientUi.noticeSync();
     private final List<NoticeRow> rows = new ArrayList<>();
     private Page page;
     private List<FormattedCharSequence> text;
@@ -112,21 +102,18 @@ final class NoticeScreen extends Screen {
     NoticeScreen(Screen parent) {
         super(text("title"));
         this.parent = parent;
+        sync.open();
     }
 
-    void update(NoticeState answer) {
-        sync.update(answer);
-        rebuildWhenChanged();
-    }
-
+    // While this page is open, ClientUi leaves this to the page.
     @Override
     public void tick() {
-        sync.tick();
+        sync.tick(true);
         rebuildWhenChanged();
     }
 
-    // Only for another page, because the rows must keep the keyboard focus while switches change.
-    private void rebuildWhenChanged() {
+    /** Only for another page, because the rows must keep the keyboard focus while switches change. */
+    void rebuildWhenChanged() {
         if (!page.equals(currentPage())) {
             rebuildWidgets();
         }
@@ -174,11 +161,6 @@ final class NoticeScreen extends Screen {
     @Override
     public void onClose() {
         minecraft.setScreen(parent);
-    }
-
-    @Override
-    public void removed() {
-        sync.flush();
     }
 
     // A paused world does not answer.

@@ -287,14 +287,29 @@ class NoticeScreenTest {
     }
 
     @Test
-    void closingSendsTheClicksThatStillWait() throws Exception {
+    void closingSendsTheClicksThatStillWaitOneByOne() throws Exception {
         NoticeScreen screen = opened(960, 540);
         click(screen, row(screen, NoticeKind.EVENT_POPUP));
         click(screen, row(screen, NoticeKind.EVENT_BAR));
-        assertEquals(List.of(), SENT);
+        for (int i = 0; i < NoticeSync.PACE_TICKS; i++) {
+            ClientUi.sendNotices(null);
+        }
+        assertEquals(List.of(), SENT, "the open page does this itself");
 
         screen.removed();
+        minecraft.screen = null;
+        assertEquals(List.of(), SENT);
+        for (int i = 0; i < NoticeSync.PACE_TICKS; i++) {
+            ClientUi.sendNotices(null);
+        }
+        assertEquals(List.of("notice event.popup off"), SENT);
 
+        answer(ALL_ON.with(NoticeKind.EVENT_POPUP, false));
+        assertFalse(isOn(row(open(960, 540), NoticeKind.EVENT_BAR)), "opening again lost a click");
+        minecraft.screen = null;
+        for (int i = 0; i < NoticeSync.PACE_TICKS; i++) {
+            ClientUi.sendNotices(null);
+        }
         assertEquals(List.of("notice event.popup off", "notice event.bar off"), SENT);
     }
 

@@ -2,9 +2,10 @@ package com.senne.betterui;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.Iterator;
 import org.jetbrains.annotations.Nullable;
 
-/** Shows a click at once and sends the clicks one by one, so late, stale or refused messages never leave a switch wrong. */
+/** Shows a click at once and sends the clicks one by one, also after the page closed; one of these belongs to one connection. */
 final class NoticeSync {
     // The server takes four messages a second, and drops what is more without an answer.
     static final int PACE_TICKS = 5;
@@ -48,15 +49,24 @@ final class NoticeSync {
     private boolean asked;
     // Whether the first waiting choice is on its way.
     private boolean sent;
-    private int attempts;
+    // Whether the server answered since then, but without that choice.
+    private boolean refused;
+    private int failures;
     private int ticksSinceMessage;
     private boolean silent;
 
-    NoticeSync(Server server, @Nullable NoticeState known) {
+    NoticeSync(Server server) {
         this.server = server;
-        this.known = known;
-        ask();
         refresh();
+    }
+
+    /** A page opens; it needs no question while choices still wait, because each of those brings an answer. */
+    void open() {
+        silent = false;
+        failures = 0;
+        if (waiting.isEmpty()) {
+            ask();
+        }
     }
 
     /** The last answer with every waiting click on top of it. */
@@ -78,56 +88,73 @@ final class NoticeSync {
     }
 
     void choose(@Nullable NoticeKind kind, boolean on) {
-        Choice last = waiting.peekLast();
-        // A choice that is already on its way stays, so its answer is still recognized.
-        if (last != null && last.kind() == kind && !(sent && waiting.size() == 1)) {
-            waiting.removeLast();
+        if (kind != null) {
+            dropOlderChoice(kind);
         }
         waiting.addLast(new Choice(kind, on));
         refresh();
         sendNext();
     }
 
+    // Never looks past the top switch, because the same row means something else on each side of it.
+    private void dropOlderChoice(NoticeKind kind) {
+        Iterator<Choice> newestFirst = waiting.descendingIterator();
+        for (int left = waiting.size(); left > 0; left--) {
+            Choice older = newestFirst.next();
+            // A choice that is already on its way stays, so its answer is still recognized.
+            if (older.kind() == null || sent && left == 1) {
+                return;
+            }
+            if (older.kind() == kind) {
+                newestFirst.remove();
+                return;
+            }
+        }
+    }
+
     void update(NoticeState answer) {
         known = answer;
         asked = false;
         silent = false;
-        // An answer without the change was already under way before the server took it.
         if (sent && waiting.getFirst().isIn(answer)) {
-            waiting.removeFirst();
-            sent = false;
-            attempts = 0;
+            finishFirst();
+        } else {
+            // Often this answer was only under way before the server took the choice.
+            refused = sent;
         }
         refresh();
     }
 
-    void tick() {
+    /** Call this once a tick for as long as the connection lasts; visible while the page is open and can show the silence. */
+    void tick(boolean visible) {
         ticksSinceMessage++;
         sendNext();
         if (!(sent || asked) || ticksSinceMessage < ANSWER_TICKS) {
             return;
         }
-        if (sent && attempts < MAX_ATTEMPTS) {
-            sendFirst();
-            return;
-        }
-        waiting.clear();
-        sent = false;
-        attempts = 0;
-        silent = true;
-        refresh();
-        ask();
-    }
-
-    /** Sends everything that still waits, because nobody will tick this any more. */
-    void flush() {
         if (sent) {
-            waiting.removeFirst();
+            // Nobody sees a closed page give up, so there only a refusal counts and silence never loses a choice.
+            failures = visible || refused ? failures + 1 : 0;
+            if (failures < MAX_ATTEMPTS) {
+                sendFirst();
+                return;
+            }
+            if (refused) {
+                finishFirst();
+                refresh();
+                return;
+            }
         }
-        waiting.forEach(choice -> choice.send(server));
-        waiting.clear();
-        sent = false;
-        attempts = 0;
+        if (visible) {
+            waiting.clear();
+            sent = false;
+            failures = 0;
+            silent = true;
+            refresh();
+            ask();
+        } else {
+            asked = false;
+        }
     }
 
     private void sendNext() {
@@ -139,8 +166,15 @@ final class NoticeSync {
     private void sendFirst() {
         waiting.getFirst().send(server);
         sent = true;
-        attempts++;
+        refused = false;
         ticksSinceMessage = 0;
+    }
+
+    private void finishFirst() {
+        waiting.removeFirst();
+        sent = false;
+        refused = false;
+        failures = 0;
     }
 
     private void ask() {

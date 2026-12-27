@@ -16,6 +16,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import sun.misc.Unsafe;
 
@@ -31,6 +32,7 @@ class NoticesTest {
     private static final String LIMITS = "com.betterlimits.mc.NoticePreferences";
     private static final String UPDATES = "ui.updates";
     private static final String BAR = "event.bar";
+    private static final String UNKNOWN = "event.not_known_yet";
     private static final String SAVED = "betterui_notices";
     private static final LagData.ClassSource NO_MODS = classes(Map.of());
 
@@ -164,6 +166,66 @@ class NoticesTest {
         assertTrue(Notices.wants(player, id, true));
     }
 
+    @ParameterizedTest
+    @EnumSource(NoticeKind.class)
+    void everyKnownKindFollowsTheChoiceAndQuiet(NoticeKind kind) {
+        Notices.set(player, kind.id(), false);
+        assertFalse(Notices.wants(player, kind.id(), true));
+        Notices.set(player, kind.id(), true);
+        assertTrue(Notices.wants(player, kind.id(), false));
+
+        Notices.setQuiet(player, true);
+        assertFalse(Notices.wants(player, kind.id(), true));
+        Notices.set(player, kind.id(), true);
+        assertTrue(Notices.wants(player, kind.id(), false));
+    }
+
+    @Test
+    void aKindOfANewerModFollowsItsFallbackEvenWhenQuiet() {
+        Notices.set(player, UNKNOWN, false);
+        assertTrue(player.getPersistentData().isEmpty());
+        assertFallback();
+
+        Notices.setQuiet(player, true);
+        CompoundTag before = player.getPersistentData().copy();
+        assertFallback();
+        Notices.set(player, UNKNOWN, true);
+        assertEquals(before, player.getPersistentData());
+        assertFallback();
+    }
+
+    @Test
+    void aChoiceOfANewerVersionHasNoEffectHereButIsKeptForLater() {
+        NoticeChoice newer = NoticeChoice.DEFAULT.with(UNKNOWN, false).with(BAR, false);
+        save(newer);
+        assertFallback();
+        Notices.set(player, BAR, true);
+        assertEquals(newer.with(BAR, true), saved());
+
+        NoticeChoice quiet = newer.withQuiet(true).with(UNKNOWN, true);
+        save(quiet);
+        assertFallback();
+        Notices.set(player, BAR, true);
+        assertEquals(quiet.with(BAR, true), saved());
+        Notices.setQuiet(player, false);
+        assertEquals(newer, saved());
+    }
+
+    private void assertFallback() {
+        assertTrue(Notices.wants(player, UNKNOWN, true));
+        assertFalse(Notices.wants(player, UNKNOWN, false));
+    }
+
+    private void save(NoticeChoice choice) {
+        CompoundTag persisted = new CompoundTag();
+        persisted.put(SAVED, choice.save());
+        player.getPersistentData().put(Player.PERSISTED_NBT_TAG, persisted);
+    }
+
+    private NoticeChoice saved() {
+        return NoticeChoice.load(player.getPersistentData().getCompound(Player.PERSISTED_NBT_TAG).getCompound(SAVED));
+    }
+
     @Test
     void brokenPlayerDataCountsAsNoChoiceAndIsReplaced() {
         CompoundTag persisted = new CompoundTag();
@@ -198,11 +260,19 @@ class NoticesTest {
     }
 
     @Test
-    void aKindThatOnlyANewerPageKnowsIsPassedOn() {
-        OddNotices.answer = Map.of("event.not_known_yet", false);
+    void anOlderModOffersOnlyTheKindsThatItObeys() {
+        Notices.set(player, BAR, false);
+        OddNotices.answer = Map.of("event.popup", true);
 
-        assertEquals(Map.of(UPDATES, true, "event.not_known_yet", false),
-                Notices.kinds(player, classes(Map.of(EVENTS, OddNotices.class))));
+        assertEquals(Map.of(UPDATES, true, "event.popup", true), Notices.kinds(player, classes(Map.of(EVENTS, OddNotices.class))));
+        assertFalse(Notices.wants(player, BAR, true), "the choice stays for when the mod is updated");
+    }
+
+    @Test
+    void aNewerModOffersOnlyTheKindsThatAreKnownHere() {
+        OddNotices.answer = Map.of(UNKNOWN, false, "future.unavailable", true, BAR, false);
+
+        assertEquals(Map.of(UPDATES, true, BAR, false), Notices.kinds(player, classes(Map.of(EVENTS, OddNotices.class))));
     }
 
     @Test
@@ -225,12 +295,11 @@ class NoticesTest {
     @Test
     void oneModCannotSendAnEndlessList() {
         Map<String, Boolean> endless = IntStream.range(0, 500).boxed().collect(Collectors.toMap(NoticesTest::kind, i -> false));
+        endless.put("shop.sales", false);
         OddNotices.answer = endless;
 
-        Map<String, Boolean> kinds = Notices.kinds(player, classes(Map.of(ECONOMY, OddNotices.class)));
-
-        assertEquals(NoticeChoice.MAX_KINDS, kinds.size());
-        assertTrue(kinds.get(UPDATES));
+        assertEquals(Map.of(UPDATES, true, "shop.sales", false),
+                Notices.kinds(player, classes(Map.of(ECONOMY, OddNotices.class))));
     }
 
     @Test

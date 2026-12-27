@@ -30,14 +30,16 @@ public final class Notices {
     private Notices() {
     }
 
-    /** Whether the player wants this kind; the fallback counts until they choose. */
+    /** Whether the player wants this kind; the fallback counts until they choose, and always for a kind without a switch here. */
     public static boolean wants(ServerPlayer player, String kind, boolean fallback) {
-        return choice(player).wants(kind, fallback);
+        return NoticeKind.find(kind) == null ? fallback : choice(player).wants(kind, fallback);
     }
 
-    /** Saves a choice for this kind; an id that is not valid is ignored. */
+    /** Saves a choice for this kind; a kind that this version does not know is ignored. */
     public static void set(ServerPlayer player, String kind, boolean on) {
-        change(player, choice -> choice.with(kind, on));
+        if (NoticeKind.find(kind) != null) {
+            change(player, choice -> choice.with(kind, on));
+        }
     }
 
     /** Turns all kinds off for now, or brings the earlier choice back. */
@@ -45,7 +47,7 @@ public final class Notices {
         change(player, choice -> choice.withQuiet(quiet));
     }
 
-    /** Every kind that this server can send, with whether this player gets it now. */
+    /** Every known kind that this server can send, with whether this player gets it now. */
     static Map<String, Boolean> kinds(ServerPlayer player) {
         return kinds(player, LIVE);
     }
@@ -72,8 +74,7 @@ public final class Notices {
     }
 
     private static void add(Map<String, Boolean> kinds, Object kind, Object on) {
-        if (kinds.size() < NoticeChoice.MAX_KINDS && kind instanceof String id && NoticeChoice.isKind(id)
-                && on instanceof Boolean state) {
+        if (kind instanceof String id && NoticeKind.find(id) != null && on instanceof Boolean state) {
             kinds.putIfAbsent(id, state);
         }
     }

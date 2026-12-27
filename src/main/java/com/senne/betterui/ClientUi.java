@@ -50,9 +50,19 @@ public final class ClientUi {
     private static final Set<ChestMenu> CLASSIC = Collections.newSetFromMap(new WeakHashMap<>());
     private static final MenuCursor CURSOR = new MenuCursor();
     private static HeaderStats header = HeaderStats.EMPTY;
-    // Null until the current server has sent a snapshot.
-    @Nullable
-    private static NoticeState notices;
+    private static final NoticeSync.Server NOTICE_SERVER = new NoticeSync.Server() {
+        @Override
+        public boolean request() {
+            return Network.request(Tab.OVERVIEW);
+        }
+
+        @Override
+        public void send(String action, String arg) {
+            Network.action(action, arg);
+        }
+    };
+    // Belongs to the connection and not to the page, so choices that still wait are sent after the page closed.
+    private static NoticeSync noticeSync = new NoticeSync(NOTICE_SERVER);
     // The left menu that stays on screen until the server opens the requested one.
     @Nullable
     private static Screen leaving;
@@ -92,9 +102,14 @@ public final class ClientUi {
         return header;
     }
 
+    /** Null until the current server has sent a snapshot; with the choices that it did not confirm yet. */
     @Nullable
     static NoticeState notices() {
-        return notices;
+        return noticeSync.answered() ? noticeSync.shown() : null;
+    }
+
+    static NoticeSync noticeSync() {
+        return noticeSync;
     }
 
     static void requestHeader() {
@@ -106,17 +121,19 @@ public final class ClientUi {
         try {
             header = HeaderStats.parse(json);
             answer = NoticeState.parse(JsonParser.parseString(json).getAsJsonObject());
-            notices = answer;
         } catch (JsonParseException | IllegalStateException invalid) {
             LOGGER.warn("Could not read the server snapshot", invalid);
             header = HeaderStats.EMPTY;
+        }
+        if (answer != null) {
+            noticeSync.update(answer);
         }
         EquippedTrail.snapshot(header.trailsEnabled(), header.trailParticle());
         Screen open = Minecraft.getInstance().screen;
         if (open instanceof BetterUiScreen screen) {
             screen.update(json);
-        } else if (answer != null && open instanceof NoticeScreen screen) {
-            screen.update(answer);
+        } else if (open instanceof NoticeScreen screen) {
+            screen.rebuildWhenChanged();
         }
     }
 
@@ -142,6 +159,14 @@ public final class ClientUi {
         }
     }
 
+    // An open page ticks the choices itself.
+    @SubscribeEvent
+    static void sendNotices(ClientTickEvent.Post event) {
+        if (!(Minecraft.getInstance().screen instanceof NoticeScreen)) {
+            noticeSync.tick(false);
+        }
+    }
+
     @SubscribeEvent
     static void closeUnansweredMenu(ClientTickEvent.Post event) {
         Minecraft minecraft = Minecraft.getInstance();
@@ -159,7 +184,7 @@ public final class ClientUi {
     @SubscribeEvent
     static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         header = HeaderStats.EMPTY;
-        notices = null;
+        noticeSync = new NoticeSync(NOTICE_SERVER);
         EquippedTrail.clear();
         CURSOR.forget();
     }

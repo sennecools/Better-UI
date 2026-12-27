@@ -1,15 +1,22 @@
 package com.senne.betterui;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NoticeSyncTest {
@@ -20,7 +27,10 @@ class NoticeSyncTest {
 
     @Test
     void openingAsksOnceAndShowsWhatIsAlreadyKnown() {
-        NoticeSync sync = new NoticeSync(server, KNOWN);
+        NoticeSync sync = new NoticeSync(server);
+        sync.update(KNOWN);
+        assertEquals(List.of(), server.messages, "only a page asks");
+        sync.open();
 
         assertEquals(KNOWN, sync.shown());
         assertTrue(sync.answered());
@@ -130,7 +140,8 @@ class NoticeSyncTest {
 
     @Test
     void aServerThatStaysSilentIsAskedAgain() {
-        NoticeSync sync = new NoticeSync(server, null);
+        NoticeSync sync = new NoticeSync(server);
+        sync.open();
         assertEquals(NoticeState.NONE, sync.shown());
 
         tick(sync, NoticeSync.ANSWER_TICKS - 1);
@@ -151,7 +162,8 @@ class NoticeSyncTest {
     @Test
     void withoutAServerNothingIsAwaited() {
         server.reachable = false;
-        NoticeSync sync = new NoticeSync(server, null);
+        NoticeSync sync = new NoticeSync(server);
+        sync.open();
 
         tick(sync, 500);
 
@@ -177,24 +189,179 @@ class NoticeSyncTest {
         assertEquals(List.of("notices_quiet on", "notice shop.sales on"), server.messages);
     }
 
+    @ParameterizedTest(name = "the server hangs for {0} ticks, and has room for {1} messages")
+    @CsvSource({"0, 10", "0, -12", "100, 10", "400, 10", "1000, 10", "1000, -230"})
+    void closingWhileManyChoicesWaitLosesNone(int hang, int room) {
+        BusyServer busy = new BusyServer(hang, room);
+        NoticeSync sync = busy.open();
+        NoticeChoice wanted = NoticeChoice.DEFAULT;
+        List<NoticeKind> clicks = new ArrayList<>(List.of(NoticeKind.values()));
+        clicks.addAll(clicks.subList(0, 3));
+        for (NoticeKind kind : clicks) {
+            boolean on = !sync.shown().on(kind);
+            sync.choose(kind, on);
+            wanted = wanted.with(kind.id(), on);
+            busy.tick(sync, true);
+        }
+        NoticeState shown = sync.shown();
+        long waiting = clicks.stream().distinct().filter(kind -> shown.on(kind) != busy.state().on(kind)).count();
+        assertTrue(waiting > 10, "more than the server takes at once, but only " + waiting);
+
+        for (int tick = 0; tick < 3000; tick++) {
+            assertEquals(shown, sync.shown(), "a page that opens again shows every choice");
+            busy.tick(sync, false);
+        }
+
+        assertEquals(wanted, busy.choice);
+        assertEquals(shown, busy.state());
+        assertEquals(room < 0 || hang == 1000, busy.refused > 0);
+        int messages = busy.messages;
+        for (int tick = 0; tick < 500; tick++) {
+            busy.tick(sync, false);
+        }
+        assertEquals(messages, busy.messages, "nothing is left to send");
+    }
+
     @Test
-    void closingSendsWhatStillWaitsAndNothingTwice() {
+    void onlyTheLastChoiceOfARowCountsButNeverAcrossTheTopSwitch() {
+        BusyServer busy = new BusyServer(200, 10);
+        NoticeSync sync = busy.open();
+        List<String> clicks = List.of(
+                "notice event.bar off", "notice level.gains off", "notice event.bar on",
+                "notices_quiet on", "notice shop.sales on", "notice event.bar on", "notice shop.sales off",
+                "notices_quiet off", "notice event.bar off",
+                "notices_quiet on", "notices_quiet off", "notices_quiet on", "notice shop.sales on");
+        NoticeChoice wanted = NoticeChoice.DEFAULT;
+        for (String click : clicks) {
+            String[] parts = click.split(" ");
+            sync.choose(parts.length == 2 ? null : NoticeKind.find(parts[1]), click.endsWith(" on"));
+            wanted = BusyServer.apply(wanted, click);
+        }
+
+        for (int tick = 0; tick < 1000; tick++) {
+            busy.tick(sync, false);
+        }
+
+        assertEquals(List.of(
+                "notice level.gains off", "notice event.bar on",
+                "notices_quiet on", "notice event.bar on", "notice shop.sales off",
+                "notices_quiet off", "notice event.bar off",
+                "notices_quiet on", "notices_quiet off", "notices_quiet on", "notice shop.sales on"), busy.taken);
+        assertEquals(new NoticeChoice(true, Map.of("level.gains", false, "event.bar", false), Set.of("shop.sales")), wanted);
+        assertEquals(wanted, busy.choice);
+        assertEquals(busy.state(), sync.shown());
+    }
+
+    @Test
+    void openingAgainShowsTheChoicesThatStillWaitAndAsksNothing() {
+        NoticeSync sync = open();
+        sync.choose(NoticeKind.EVENT_BAR, false);
+        sync.choose(NoticeKind.LEVEL_GAINS, false);
+        NoticeState wanted = sync.shown();
+        tickClosed(sync, 20);
+
+        sync.open();
+        assertEquals(wanted, sync.shown());
+        assertTrue(sync.reachable());
+        assertEquals(List.of("notice event.bar off"), server.messages);
+
+        sync.update(KNOWN.with(NoticeKind.EVENT_BAR, false));
+        assertEquals(wanted, sync.shown());
+        tick(sync, 1);
+        assertEquals(List.of("notice event.bar off", "notice level.gains off"), server.messages);
+    }
+
+    @Test
+    void onlyAnOpenPageGivesUpOnASilentServer() {
         NoticeSync sync = open();
         sync.choose(NoticeKind.EVENT_BAR, false);
         sync.choose(NoticeKind.SHOP_SALES, false);
-        sync.choose(null, true);
+        NoticeState wanted = sync.shown();
 
-        sync.flush();
-        sync.flush();
+        tickClosed(sync, 30 * NoticeSync.ANSWER_TICKS);
+        assertEquals(wanted, sync.shown());
+        assertEquals(Collections.nCopies(31, "notice event.bar off"), server.messages);
 
-        assertEquals(List.of("notice event.bar off", "notice shop.sales off", "notices_quiet on"), server.messages);
+        sync.open();
+        tick(sync, NoticeSync.MAX_ATTEMPTS * NoticeSync.ANSWER_TICKS - 1);
+        assertEquals(wanted, sync.shown(), "the page starts to count when it opens");
+        assertFalse(sync.silent());
+        tick(sync, 1);
+        assertEquals(KNOWN, sync.shown());
+        assertTrue(sync.silent());
+    }
+
+    @Test
+    void aChoiceThatTheServerKeepsRefusingDoesNotBlockTheNextOne() {
+        NoticeSync sync = open();
+        sync.choose(NoticeKind.EVENT_BAR, false);
+        sync.choose(NoticeKind.SHOP_SALES, false);
+
+        for (int attempt = 0; attempt < NoticeSync.MAX_ATTEMPTS; attempt++) {
+            sync.update(KNOWN);
+            tickClosed(sync, NoticeSync.ANSWER_TICKS);
+        }
+        assertEquals(KNOWN.with(NoticeKind.SHOP_SALES, false), sync.shown());
+        tickClosed(sync, 1);
+
+        assertEquals(List.of("notice event.bar off", "notice event.bar off", "notice event.bar off", "notice shop.sales off"),
+                server.messages);
+    }
+
+    @Test
+    void aClosedPageAsksNothing() {
+        NoticeSync sync = new NoticeSync(server);
+        sync.open();
+        tickClosed(sync, 500);
+        assertEquals(List.of("request"), server.messages);
+
+        sync.open();
+        assertEquals(List.of("request", "request"), server.messages);
+    }
+
+    @Nested
+    class InTheClient {
+        private static final String UPDATES_ON = "{\"notices\":{\"quiet\":false,\"kinds\":{\"ui.updates\":true}}}";
+
+        @BeforeAll
+        static void startClient() throws Exception {
+            NativeMenuScreenTest.startClient();
+        }
+
+        @AfterEach
+        void leaveServer() {
+            ClientUi.onLoggingOut(null);
+        }
+
+        @AfterAll
+        static void stopClient() throws Exception {
+            NativeMenuScreenTest.stopClient();
+        }
+
+        @Test
+        void theUpdateMessageFollowsAWaitingChoiceUntilThePlayerLeaves() {
+            ClientUi.snapshot(UPDATES_ON);
+            assertTrue(ClientUi.notices().on(NoticeKind.UI_UPDATES));
+
+            ClientUi.noticeSync().choose(NoticeKind.UI_UPDATES, false);
+            assertFalse(ClientUi.notices().on(NoticeKind.UI_UPDATES));
+            ClientUi.snapshot(UPDATES_ON);
+            assertFalse(ClientUi.notices().on(NoticeKind.UI_UPDATES), "an older answer hid the choice");
+
+            ClientUi.onLoggingOut(null);
+            assertNull(ClientUi.notices());
+            ClientUi.snapshot(UPDATES_ON);
+            assertTrue(ClientUi.notices().on(NoticeKind.UI_UPDATES), "the choice reached the next server");
+        }
     }
 
     @ParameterizedTest(name = "answers after {0} ticks, every {1}th message lost")
     @CsvSource({"0, 0", "1, 0", "7, 0", "45, 0", "70, 0", "1, 2", "7, 3"})
     void manyClicksEndWithTheSameStateOnBothSides(int delay, int lost) {
         SlowServer slow = new SlowServer(delay, lost);
-        NoticeSync sync = new NoticeSync(slow, slow.state);
+        NoticeSync sync = new NoticeSync(slow);
+        sync.update(slow.state);
+        sync.open();
         List<NoticeKind> kinds = List.copyOf(slow.state.kinds().keySet());
         NoticeState wanted = slow.state;
         for (int click = 0; click < 30; click++) {
@@ -221,7 +388,8 @@ class NoticeSyncTest {
 
     // Past the first answer, so the next click leaves at once.
     private NoticeSync open() {
-        NoticeSync sync = new NoticeSync(server, KNOWN);
+        NoticeSync sync = new NoticeSync(server);
+        sync.open();
         sync.update(KNOWN);
         tick(sync, NoticeSync.PACE_TICKS);
         server.messages.clear();
@@ -230,7 +398,13 @@ class NoticeSyncTest {
 
     private static void tick(NoticeSync sync, int count) {
         for (int i = 0; i < count; i++) {
-            sync.tick();
+            sync.tick(true);
+        }
+    }
+
+    private static void tickClosed(NoticeSync sync, int count) {
+        for (int i = 0; i < count; i++) {
+            sync.tick(false);
         }
     }
 
@@ -305,7 +479,87 @@ class NoticeSyncTest {
             while (!travelling.isEmpty() && travelling.getFirst().due() <= now) {
                 sync.update(travelling.removeFirst().state());
             }
-            sync.tick();
+            sync.tick(true);
+        }
+    }
+
+    /** Hangs at first, then takes messages in order with the limit and the rules of the real server. */
+    private static final class BusyServer implements NoticeSync.Server {
+        private static final double BURST = 10;
+        private static final double PER_TICK = 4 / 20.0;
+
+        private final List<String> arrived = new ArrayList<>();
+        // Without the repeats of the same message.
+        private final List<String> taken = new ArrayList<>();
+        private NoticeChoice choice = NoticeChoice.DEFAULT;
+        private int hang;
+        private double room;
+        private int messages;
+        private int refused;
+
+        private BusyServer(int hang, double room) {
+            this.hang = hang;
+            this.room = room;
+        }
+
+        private NoticeSync open() {
+            NoticeSync sync = new NoticeSync(this);
+            sync.update(state());
+            sync.open();
+            return sync;
+        }
+
+        @Override
+        public boolean request() {
+            messages++;
+            arrived.add("request");
+            return true;
+        }
+
+        @Override
+        public void send(String action, String arg) {
+            messages++;
+            arrived.add(action + ' ' + arg);
+        }
+
+        private void tick(NoticeSync sync, boolean visible) {
+            room = Math.min(BURST, room + PER_TICK);
+            if (hang > 0) {
+                hang--;
+            } else {
+                arrived.forEach(message -> take(sync, message));
+                arrived.clear();
+            }
+            sync.tick(visible);
+        }
+
+        private void take(NoticeSync sync, String message) {
+            if (room < 1) {
+                refused++;
+                return;
+            }
+            room--;
+            if (!message.equals("request")) {
+                choice = apply(choice, message);
+                if (taken.isEmpty() || !taken.getLast().equals(message)) {
+                    taken.add(message);
+                }
+            }
+            sync.update(state());
+        }
+
+        private static NoticeChoice apply(NoticeChoice choice, String message) {
+            String[] parts = message.split(" ");
+            boolean on = message.endsWith(" on");
+            return parts.length == 2 ? choice.withQuiet(on) : choice.with(parts[1], on);
+        }
+
+        private NoticeState state() {
+            Map<NoticeKind, Boolean> kinds = new EnumMap<>(NoticeKind.class);
+            for (NoticeKind kind : NoticeKind.values()) {
+                kinds.put(kind, choice.wants(kind.id(), true));
+            }
+            return new NoticeState(choice.quiet(), kinds);
         }
     }
 }
