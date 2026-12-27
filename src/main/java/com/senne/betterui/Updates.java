@@ -3,6 +3,7 @@ package com.senne.betterui;
 import com.mojang.logging.LogUtils;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import net.minecraft.ChatFormatting;
@@ -32,6 +33,9 @@ final class Updates {
     private static final Logger LOGGER = LogUtils.getLogger();
     // Ten seconds, so that the message stays below the messages that a server sends on joining.
     private static final int CHAT_DELAY_TICKS = 10 * 20;
+    // The message is not urgent, so a slow server gets half a minute to say whether the player wants it.
+    static final int ANSWER_TICKS = 30 * 20;
+    private static final ChatGate CHAT_GATE = new ChatGate();
     private static final Status NOT_STARTED = new Status(Phase.NOT_STARTED, 0, Component.empty());
     // Not the lock of the memory itself, so that a slow disk never holds up a button.
     private static final Object SAVING = new Object();
@@ -52,6 +56,25 @@ final class Updates {
     }
 
     record Status(Phase phase, float progress, Component text) {
+    }
+
+    /** Holds the chat message back while the player turned it off on this server; one that cannot answer never does. */
+    static final class ChatGate {
+        private int waited;
+
+        void reset() {
+            waited = 0;
+        }
+
+        boolean isOpen(@Nullable NoticeState notices, BooleanSupplier ask) {
+            if (notices != null) {
+                return notices.on(NoticeKind.UI_UPDATES);
+            }
+            if (waited == 0 && !ask.getAsBoolean()) {
+                return true;
+            }
+            return ++waited > ANSWER_TICKS;
+        }
     }
 
     private Updates() {
@@ -228,6 +251,7 @@ final class Updates {
     @SubscribeEvent
     static void onLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
         joined = true;
+        CHAT_GATE.reset();
     }
 
     @SubscribeEvent
@@ -237,7 +261,8 @@ final class Updates {
             return;
         }
         ModVersion offer = offer();
-        if (offer != null) {
+        // Asks only when there is something to tell, so most logins cost the server nothing.
+        if (offer != null && CHAT_GATE.isOpen(ClientUi.notices(), () -> Network.request(Tab.OVERVIEW))) {
             toldInChat = true;
             minecraft.player.displayClientMessage(chatMessage(offer, canInstall()), false);
         }

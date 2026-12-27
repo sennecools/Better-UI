@@ -8,9 +8,14 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
+import net.minecraft.SharedConstants;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.server.level.ServerPlayer;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -20,9 +25,19 @@ import org.junit.jupiter.params.provider.ValueSource;
 import static com.mojang.brigadier.builder.LiteralArgumentBuilder.literal;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HubActionsTest {
+    private static final String BAR = "event.bar";
+    private static final String UPDATES = "ui.updates";
+
+    @BeforeAll
+    static void bootstrap() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
+
     @ParameterizedTest
     @CsvSource({
         "shop, simpleeconomy, shops",
@@ -119,6 +134,133 @@ class HubActionsTest {
         List<HubContent.Action> actions = hubActions(snapshot);
         assertEquals(3, actions.size());
         assertTrue(actions.stream().noneMatch(HubContent.Action::enabled));
+    }
+
+    @Test
+    void theBossBarButtonFollowsTheChosenEventBar() throws Exception {
+        ServerPlayer player = NoticesTest.player();
+        assertEquals("Event BossBar [ON]", bossBarLabel(player));
+
+        Notices.set(player, "event.popup", false);
+        assertEquals("Event BossBar [ON]", bossBarLabel(player));
+        Notices.set(player, BAR, false);
+        assertEquals("Event BossBar [OFF]", bossBarLabel(player));
+        Notices.set(player, BAR, true);
+        assertEquals("Event BossBar [ON]", bossBarLabel(player));
+
+        Notices.setQuiet(player, true);
+        assertEquals("Event BossBar [OFF]", bossBarLabel(player));
+        Notices.set(player, BAR, true);
+        assertEquals("Event BossBar [ON]", bossBarLabel(player));
+    }
+
+    // Asks for the kinds the way Better-Events 1.2.0 answers.
+    private static String bossBarLabel(ServerPlayer player) {
+        JsonObject snapshot = snapshot();
+        Bridge.addToggle(snapshot, "events", "bossbar",
+                asked -> Actions.eventDisplayHidden(asked, Map.of(BAR, Notices.wants(asked, BAR, true))), player);
+        return HubContent.toggleBossBar(HubData.section(snapshot, "events")).label();
+    }
+
+    @Test
+    void withoutTheKindTheOlderBetterEventsIsAskedAndAMissingOneIsHarmless() throws Exception {
+        ServerPlayer player = NoticesTest.player();
+        Notices.set(player, BAR, false);
+
+        assertThrows(ClassNotFoundException.class, () -> Actions.eventDisplayHidden(player, Map.of()));
+        assertThrows(ClassNotFoundException.class, () -> Actions.eventDisplayHidden(player));
+        JsonObject snapshot = snapshot();
+        Bridge.addToggle(snapshot, "events", "bossbar", Actions::eventDisplayHidden, player);
+        assertEquals("Event BossBar", HubContent.toggleBossBar(HubData.section(snapshot, "events")).label());
+    }
+
+    @Test
+    void aNoticeChoiceIsSavedAndCanBeRepeated() throws Exception {
+        ServerPlayer player = NoticesTest.player();
+
+        Actions.run(player, "notice", UPDATES + " off");
+        Actions.run(player, "notice", UPDATES + " off");
+        assertFalse(Notices.wants(player, UPDATES, true));
+
+        Actions.run(player, "notice", UPDATES + " on");
+        assertTrue(Notices.wants(player, UPDATES, false));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", " ", "off", " off", "ui.updates", "ui.updates ", "ui.updates  off", " ui.updates off",
+        "ui.updates off ", "ui.updates off\n", "ui.updates\toff", "ui.updates OFF", "ui.updates false", "off ui.updates",
+        "ui.updates off ui.updates off", "UI.UPDATES off", "ui.updates.more off", "ui.unknown off", "event.bar off"})
+    void aMalformedChoiceOrAnUnknownKindSavesNothing(String arg) throws Exception {
+        ServerPlayer player = NoticesTest.player();
+
+        Actions.run(player, "notice", arg);
+
+        assertTrue(player.getPersistentData().isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {33, 252, 100_000})
+    void anOversizedKindSavesNothing(int length) throws Exception {
+        ServerPlayer player = NoticesTest.player();
+        String kind = "event." + "x".repeat(length - 6);
+
+        Actions.run(player, "notice", kind + " off");
+        Actions.notice(player, kind + " off", asked -> Map.of(kind, true));
+
+        assertTrue(player.getPersistentData().isEmpty());
+    }
+
+    @Test
+    void onlyAKindThatTheServerSendsCanBeChosen() throws Exception {
+        ServerPlayer player = NoticesTest.player();
+
+        Actions.notice(player, "event.bar off", asked -> Map.of("event.popup", true));
+        assertTrue(player.getPersistentData().isEmpty());
+
+        Actions.notice(player, "event.bar off", asked -> Map.of(BAR, true));
+        Actions.notice(player, "event.not_known_yet off", asked -> Map.of("event.not_known_yet", true));
+        assertFalse(Notices.wants(player, BAR, true));
+        assertFalse(Notices.wants(player, "event.not_known_yet", true));
+        assertTrue(Notices.wants(player, "event.popup", true));
+    }
+
+    @Test
+    void quietIsOneActionAndGivesTheEarlierChoiceBack() throws Exception {
+        ServerPlayer player = NoticesTest.player();
+
+        Actions.run(player, "notices_quiet", "on");
+        assertFalse(Notices.wants(player, UPDATES, true));
+        assertFalse(Notices.wants(player, BAR, true));
+
+        Actions.run(player, "notice", UPDATES + " on");
+        Actions.run(player, "notices_quiet", "on");
+        assertTrue(Notices.wants(player, UPDATES, true), "a repeat keeps the exception");
+
+        Actions.run(player, "notices_quiet", "off");
+        assertTrue(Notices.wants(player, BAR, true));
+        assertFalse(Notices.wants(player, UPDATES, false), "the exception was not saved as a choice");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "ON", "true", "1", "on ", " on", "on\n", "on off", "onononononononononononononononononon"})
+    void aMalformedQuietModeChangesNothing(String arg) throws Exception {
+        ServerPlayer player = NoticesTest.player();
+        Actions.run(player, "notices_quiet", arg);
+        assertTrue(player.getPersistentData().isEmpty());
+
+        Notices.setQuiet(player, true);
+        Actions.run(player, "notices_quiet", arg);
+        assertFalse(Notices.wants(player, UPDATES, true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "notices", "Notice", "notice ", "quiet"})
+    void anUnknownActionChangesNothing(String action) throws Exception {
+        ServerPlayer player = NoticesTest.player();
+
+        Actions.run(player, action, UPDATES + " off");
+
+        assertTrue(player.getPersistentData().isEmpty());
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.senne.betterui;
 
 import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.logging.LogUtils;
 import java.util.Collections;
@@ -49,6 +50,9 @@ public final class ClientUi {
     private static final Set<ChestMenu> CLASSIC = Collections.newSetFromMap(new WeakHashMap<>());
     private static final MenuCursor CURSOR = new MenuCursor();
     private static HeaderStats header = HeaderStats.EMPTY;
+    // Null until the current server has sent a snapshot.
+    @Nullable
+    private static NoticeState notices;
     // The left menu that stays on screen until the server opens the requested one.
     @Nullable
     private static Screen leaving;
@@ -88,20 +92,31 @@ public final class ClientUi {
         return header;
     }
 
+    @Nullable
+    static NoticeState notices() {
+        return notices;
+    }
+
     static void requestHeader() {
         Network.request(Tab.OVERVIEW);
     }
 
     public static void snapshot(String json) {
+        NoticeState answer = null;
         try {
             header = HeaderStats.parse(json);
+            answer = NoticeState.parse(JsonParser.parseString(json).getAsJsonObject());
+            notices = answer;
         } catch (JsonParseException | IllegalStateException invalid) {
-            LOGGER.warn("Could not read the coins and level from the server snapshot", invalid);
+            LOGGER.warn("Could not read the server snapshot", invalid);
             header = HeaderStats.EMPTY;
         }
         EquippedTrail.snapshot(header.trailsEnabled(), header.trailParticle());
-        if (Minecraft.getInstance().screen instanceof BetterUiScreen screen) {
+        Screen open = Minecraft.getInstance().screen;
+        if (open instanceof BetterUiScreen screen) {
             screen.update(json);
+        } else if (answer != null && open instanceof NoticeScreen screen) {
+            screen.update(answer);
         }
     }
 
@@ -144,6 +159,7 @@ public final class ClientUi {
     @SubscribeEvent
     static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         header = HeaderStats.EMPTY;
+        notices = null;
         EquippedTrail.clear();
         CURSOR.forget();
     }
@@ -186,7 +202,7 @@ public final class ClientUi {
 
     static boolean isOurs(@Nullable Screen screen) {
         return screen instanceof BetterUiScreen || screen instanceof NativeMenuScreen || screen instanceof TextPromptScreen
-                || screen instanceof BetterUiConfigScreen;
+                || screen instanceof BetterUiConfigScreen || screen instanceof NoticeScreen;
     }
 
     private static MenuKind detect(ContainerScreen screen) {

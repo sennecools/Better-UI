@@ -25,6 +25,7 @@ final class Bridge {
         add(snapshot, "rtp", RtpData::read, player);
         add(snapshot, "lagwatch", LagData::read, player);
         add(snapshot, "rank", RankData::read, player);
+        add(snapshot, "notices", Notices::read, player);
         addToggle(snapshot, "events", "bossbar", Actions::eventDisplayHidden, player);
         addToggle(snapshot, "lagwatch", "overlay", Actions::overlayOff, player);
         return snapshot;

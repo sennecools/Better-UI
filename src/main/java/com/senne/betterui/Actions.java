@@ -4,8 +4,11 @@ import com.mojang.logging.LogUtils;
 import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
@@ -26,6 +29,7 @@ final class Actions {
     // Eight digits cover every world coordinate and always fit an int.
     private static final Pattern SPOT =
             Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+ -?\\d{1,8} -?\\d{1,8} -?\\d{1,8}");
+    private static final Pattern NOTICE = Pattern.compile("(\\S+) (on|off)");
 
     enum Menu {
         SHOP("Shop", ECONOMY, "shops"),
@@ -94,6 +98,8 @@ final class Actions {
             case "today_claim" -> command(player, Menu.DAILY_REWARD.mod(), Menu.DAILY_REWARD.command());
             case "today_track" -> attempt(player, LEVELING, () -> DailyActions.track(player, arg));
             case "today_reroll" -> attempt(player, LEVELING, () -> DailyActions.reroll(player, arg));
+            case "notice" -> notice(player, arg, Notices::kinds);
+            case "notices_quiet" -> noticesQuiet(player, arg);
             default -> LOGGER.debug("Ignored unknown Better-UI action from {}", player.getUUID());
         }
     }
@@ -120,6 +126,24 @@ final class Actions {
     /** Exactly "dimension x y z" with a namespaced dimension. */
     static boolean isSpot(String arg) {
         return SPOT.matcher(arg).matches();
+    }
+
+    /** Takes exactly "kind on" or "kind off", and only for a kind that this server can send. */
+    static void notice(ServerPlayer player, String arg, Function<ServerPlayer, Map<String, Boolean>> kinds) {
+        Matcher choice = NOTICE.matcher(arg);
+        if (choice.matches() && kinds.apply(player).containsKey(choice.group(1))) {
+            Notices.set(player, choice.group(1), choice.group(2).equals("on"));
+        } else {
+            LOGGER.debug("Ignored an unknown notice choice from {}", player.getUUID());
+        }
+    }
+
+    private static void noticesQuiet(ServerPlayer player, String arg) {
+        switch (arg) {
+            case "on" -> Notices.setQuiet(player, true);
+            case "off" -> Notices.setQuiet(player, false);
+            default -> LOGGER.debug("Ignored an unknown quiet mode from {}", player.getUUID());
+        }
     }
 
     private static void attempt(ServerPlayer player, String mod, Step step) {
@@ -172,6 +196,15 @@ final class Actions {
     }
 
     static boolean eventDisplayHidden(ServerPlayer player) throws ReflectiveOperationException {
+        return eventDisplayHidden(player, Notices.kinds(player));
+    }
+
+    static boolean eventDisplayHidden(ServerPlayer player, Map<String, Boolean> kinds) throws ReflectiveOperationException {
+        Boolean bar = kinds.get(NoticeKind.EVENT_BAR.id());
+        if (bar != null) {
+            return !bar;
+        }
+        // Better-Events before 1.2.0 has no notice kinds and keeps this choice itself.
         Object controller = Class.forName("com.betterevents.BetterEvents").getMethod("controller").invoke(null);
         // Without a controller the command itself reports that events are not ready.
         if (controller == null) {

@@ -53,6 +53,9 @@ class UiCommandTest {
             {"events":{"title":"Mining"},"leveling":{"level":3,"streak":2},"economy":{"balance":"$5"},
              "limits":{"groups":[]},"rtp":{},"lagwatch":{"tps":20}}""";
 
+    // No other mod is installed here, so only the notice of Better-UI itself is left.
+    private static final String FRESH_SNAPSHOT = "{\"notices\":{\"quiet\":false,\"kinds\":{\"ui.updates\":true}}}";
+
     private CommandDispatcher<CommandSourceStack> dispatcher;
     private TestPlayer player;
     private TestConnection connection;
@@ -150,6 +153,15 @@ class UiCommandTest {
     void opensTheRequestedTab(Tab tab) throws CommandSyntaxException {
         assertEquals(1, run("ui " + tab.id()));
         assertOpened(tab);
+    }
+
+    @Test
+    void thePacketHoldsTheChoiceOfThePlayer() throws CommandSyntaxException {
+        Notices.set(player, "ui.updates", false);
+
+        assertEquals(1, run("ui"));
+
+        assertEquals(new Network.SnapshotPayload(FRESH_SNAPSHOT.replace("true", "false")), connection.sent.getLast());
     }
 
     @ParameterizedTest
@@ -553,7 +565,7 @@ class UiCommandTest {
     }
 
     private void assertOpened(Tab tab) {
-        assertEquals(List.of(new Network.OpenUiPayload(tab.id()), new Network.SnapshotPayload("{}")), connection.sent);
+        assertEquals(List.of(new Network.OpenUiPayload(tab.id()), new Network.SnapshotPayload(FRESH_SNAPSHOT)), connection.sent);
         assertTrue(player.chat.isEmpty());
     }
 

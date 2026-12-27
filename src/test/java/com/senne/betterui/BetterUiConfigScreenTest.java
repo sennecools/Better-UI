@@ -3,8 +3,11 @@ package com.senne.betterui;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BetterUiConfigScreenTest {
     private static final ChatConfig.Values MIXED = new ChatConfig.Values(
@@ -71,6 +74,28 @@ class BetterUiConfigScreenTest {
         assertEquals(expected, state.values());
         assertEquals(3, saved.size());
         assertEquals(expected, saved.getLast());
+    }
+
+    @ParameterizedTest(name = "{0}x{1}")
+    @CsvSource({"320, 240, 15", "427, 240, 15", "480, 270, 18", "640, 360, 28", "960, 540, 28", "1920, 1080, 28"})
+    void theNotificationsComeFirstAndEveryRowFits(int width, int height, int rowHeight) {
+        BetterUiConfigScreen.Layout layout = BetterUiConfigScreen.Layout.of(width, height);
+        List<HubLayout.Rect> rows = new ArrayList<>(List.of(layout.notices()));
+        for (ChatConfig.Feature feature : ChatConfig.Feature.values()) {
+            rows.add(layout.feature(feature));
+        }
+
+        int top = layout.rows().y();
+        for (HubLayout.Rect row : rows) {
+            assertEquals(new HubLayout.Rect(layout.rows().x(), top, layout.rows().width(), rowHeight), row);
+            top = row.bottom();
+        }
+        assertEquals(layout.rows().bottom(), top);
+        assertTrue(layout.styles().bottom() < layout.rows().y());
+        assertTrue(layout.rows().bottom() < layout.done().y());
+        assertTrue(layout.done().bottom() < layout.panel().bottom());
+        HubLayout.Rect screen = new HubLayout.Rect(0, 0, width, height);
+        assertEquals(layout.panel(), layout.panel().intersect(screen));
     }
 
     private BetterUiConfigScreen.State state(ChatConfig.Values initial) {
