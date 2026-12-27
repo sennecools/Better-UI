@@ -43,6 +43,10 @@ final class MenuPainter {
             "(?:Price|Pays): .+ each|(?:Stock|Sold|Shop|Owner|Buyer|Buying|Selling): .+|Click another inventory item to change");
     private static final Pattern TRADED = Pattern.compile("(?:Buying|Selling): (\\d+)\\b.*");
     private static final Pattern REST = Pattern.compile("((Sold out): \\d+ left), .+");
+    private static final Pattern OFFER = Pattern.compile("(.+?)(?: for (\\d+) items(?:, .+)?| each)");
+    private static final Pattern UNIT = Pattern.compile(" \\D+$");
+    private static final Pattern PER_PURCHASE = Pattern.compile("Per purchase: (\\d+) items?");
+    private static final Pattern STOCK = Pattern.compile("Stock: (\\d+)");
 
     private MenuPainter() {
     }
@@ -122,6 +126,30 @@ final class MenuPainter {
             return List.of(status, rest.group(1), rest.group(2));
         }
         return status.equals("Out of stock") ? List.of(status, "Sold out") : List.of(status);
+    }
+
+    /** Shorter texts for a line on a shop card, from most to least complete, each with whole numbers. */
+    static List<String> shorter(String line) {
+        Matcher amount = PER_PURCHASE.matcher(line);
+        if (amount.matches()) {
+            return List.of("Per purchase: " + amount.group(1), amount.group(1) + " per sale");
+        }
+        Matcher stock = STOCK.matcher(line);
+        if (stock.matches()) {
+            return List.of(stock.group(1) + " left");
+        }
+        if (line.equals("Stock: Unlimited")) {
+            return List.of("Unlimited", "No limit");
+        }
+        Matcher offer = OFFER.matcher(line);
+        if (!offer.matches()) {
+            return List.of();
+        }
+        String price = offer.group(1);
+        String number = UNIT.matcher(price).replaceFirst("");
+        String count = offer.group(2);
+        return count == null ? List.of(price, number) : List.of(price + " for " + count + " items", price + " for " + count,
+                price + " / " + count + "x", number + " / " + count + "x", price, number);
     }
 
     static List<String> toggleLabels(String label) {
@@ -615,8 +643,12 @@ final class MenuPainter {
             if (selected) {
                 marker(UiPalette.CYAN);
             }
+            // A shop button such as "Items per purchase: 16" means nothing without its words.
+            List<String> title = kind == MenuKind.SHOP
+                    ? wrap(MenuLabels.button(name, details.notes()).getFirst(), w - 8, Math.max(1, (h - 2) / LINE)) : List.of(label(w - 8));
+            int color = disabled() ? UiPalette.DISABLED : lit ? UiPalette.CYAN : UiPalette.TEXT;
             List<Line> lines = new ArrayList<>();
-            lines.add(new Line(label(w - 8), disabled() ? UiPalette.DISABLED : lit ? UiPalette.CYAN : UiPalette.TEXT));
+            title.forEach(part -> lines.add(new Line(part, color)));
             if (!details.price().isEmpty()) {
                 lines.add(price());
             } else if (!details.action().isEmpty()) {
@@ -1069,7 +1101,25 @@ final class MenuPainter {
                 return value;
             }
             int room = maxWidth - font.width(ELLIPSIS);
+            if (kind == MenuKind.SHOP) {
+                return shorter(value).stream().filter(text -> font.width(text) <= maxWidth).findFirst()
+                        .orElseGet(() -> room < 0 ? "" : wholeWords(value, maxWidth, room));
+            }
             return room < 0 ? "" : font.plainSubstrByWidth(value, room).stripTrailing() + ELLIPSIS;
+        }
+
+        /** Cuts between words, and inside one only when it holds no number. */
+        private String wholeWords(String value, int maxWidth, int room) {
+            String cut = font.plainSubstrByWidth(value, room);
+            int end = value.charAt(cut.length()) == ' ' ? cut.length() : cut.lastIndexOf(' ');
+            if (end > 0) {
+                return cut.substring(0, end).stripTrailing() + ELLIPSIS;
+            }
+            String first = value.split(" ", 2)[0];
+            if (font.width(first) <= maxWidth && !first.endsWith(":")) {
+                return first;
+            }
+            return first.chars().anyMatch(Character::isDigit) ? ELLIPSIS : cut + ELLIPSIS;
         }
 
         private List<String> wrap(String value, int maxWidth, int maxLines) {

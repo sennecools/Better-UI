@@ -169,6 +169,73 @@ class MenuPainterTest {
         assertFalse(draw(stocked, new ItemStack(Items.ARROW, 16), 140, 52, false).paints(UiPalette.RED));
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            88  | 36 | Items per purchase: 16
+            88  | 36 | Items per purchase: 1000000
+            119 | 52 | Items per purchase: 16
+            140 | 52 | Items per purchase: 2304
+            88  | 52 | Price per purchase: 1,250.50 coins
+            100 | 44 | Put in stock: 2304 items
+            """)
+    void aShopButtonKeepsTheWordsBesideItsNumber(int width, int height, String name) {
+        Canvas canvas = draw(card(18, name, "Now: 20 coins for 16 items"), new ItemStack(Items.HOPPER), width, height, false);
+        assertEquals(name, canvas.words(UiPalette.TEXT));
+        assertTrue(List.of("", "20 coins for 16 items", "20 coins for 16", "20 coins / 16x").contains(canvas.words(UiPalette.GOLD)),
+                canvas.texts.toString());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            140 | 52 | 20 coins for 16 items | Per purchase: 16
+            128 | 52 | 20 coins for 16       | Per purchase: 16
+            119 | 52 | 20 coins for 16       | Per purchase: 16
+            100 | 52 | 20 coins for 16       | 16 per sale
+            96  | 52 | 20 coins / 16x        | 16 per sale
+            88  | 52 | 20 / 16x              | 16 per sale
+            """)
+    void aListingCardShowsTheWholeOffer(int width, int height, String offer, String amount) {
+        Canvas canvas = draw(card(0, "Steak", BUNDLE + "Stock: 64", "Sold: 0", "Click to manage"), new ItemStack(Items.COOKED_BEEF, 16),
+                width, height, false);
+        assertEquals(offer, canvas.words(UiPalette.GOLD));
+        assertTrue(canvas.values().contains(amount), canvas.texts.toString());
+        assertTrue(canvas.values().contains(width == 88 ? "64 left" : "Stock: 64"), canvas.texts.toString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"20 coins for 16 items, 1.25 coins each", "1,234,567.89 coins for 2304 items, about 535.84 coins each",
+            "$80 for 128 items, under $0.01 each", "1,234,567.89 coins each"})
+    void noShopCardCutsANumber(String price) {
+        List<String> numbers = List.of(price.replaceAll("[^\\d.,$ ]", "").strip().split("[ ]+|, "));
+        for (int width = 88; width <= 140; width++) {
+            for (int height = 36; height <= 52; height++) {
+                Canvas listing = draw(card(0, "Steak", "Price: " + price, "Per purchase: 128 items", "Stock: 6400"),
+                        new ItemStack(Items.COOKED_BEEF), width, height, false);
+                Canvas button = draw(card(16, "Change price", "Now: " + price), new ItemStack(Items.SUNFLOWER), width, height, false);
+                for (Canvas canvas : List.of(listing, button)) {
+                    String shown = canvas.words(UiPalette.GOLD);
+                    // Beside the picture of the lowest cards a price of a million has no room at all.
+                    boolean tooWide = canvas == listing && height < 40 && width < 107 && price.startsWith("1,234,567.89");
+                    assertEquals(tooWide, shown.equals("..."), width + "x" + height + " " + canvas.texts);
+                    assertTrue(tooWide || !shown.isEmpty() && !shown.contains("..."), width + "x" + height + " " + canvas.texts);
+                    assertFalse(canvas.values().contains("Stock:"), width + "x" + height + " " + canvas.texts);
+                    for (String word : shown.replace("...", "").split(" ")) {
+                        String number = word.replaceAll("[^\\d.,$]", "").replaceAll(",$", "");
+                        assertTrue(number.isEmpty() || numbers.contains(number), width + "x" + height + " " + canvas.texts);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void onlyShopCardsCutBetweenWords() {
+        MenuEntry entry = card(0, "Notice", "Until 2027-01-01 10:00 UTC");
+        assertTrue(draw(entry, new ItemStack(Items.NETHER_STAR), 119, 44, false).values().contains("Until..."));
+        assertTrue(draw(MenuKind.GENERIC, entry, new ItemStack(Items.NETHER_STAR), 119, 36, false).values().stream()
+                .anyMatch(text -> text.matches("Until \\d.*\\.\\.\\.")));
+    }
+
     @Test
     void statusesGetShorterInsteadOfCutOff() {
         assertEquals(List.of(REST, "Sold out: 12 left", "Sold out"), MenuPainter.statusLabels(REST));
