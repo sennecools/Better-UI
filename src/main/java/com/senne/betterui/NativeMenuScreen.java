@@ -295,7 +295,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             drawn[slot] = stack.copy();
             changed = changed || slot < topSlots && !ItemStack.matches(before[slot], stack);
             if (slot < topSlots && !stack.isEmpty() && (kind == MenuKind.GENERIC || !isFiller(stack))) {
-                MenuEntry entry = entry(slot, stack);
+                MenuEntry entry = entry(slot, shown(slot, stack));
                 entries.put(slot, entry);
                 asksForInventory |= entry.lore().toLowerCase(Locale.ROOT).contains("inventory");
             }
@@ -408,6 +408,17 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         Component owner = owner(slot);
         return new MenuEntry(slot, owner == null ? name : name + ": " + owner.getString(), lore,
                 kind.role(roleTitle, menu.getRowCount(), slot));
+    }
+
+    @Nullable
+    private SettlementButton settlement(int slot, ItemStack stack) {
+        return kind == MenuKind.SHOP ? SettlementButton.find(roleTitle, menu.getRowCount(), slot, stack) : null;
+    }
+
+    // What the player reads; the item in the menu keeps its marker, which decides the click that is sent.
+    private ItemStack shown(int slot, ItemStack stack) {
+        SettlementButton settlement = settlement(slot, stack);
+        return settlement == null ? stack : settlement.unmarked(stack);
     }
 
     // Only their position ties these items to another one, and the card layout does not keep positions.
@@ -619,6 +630,12 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             ClickType type = MenuLayout.click(button, shift);
             return type == null ? null : new Forward(containerId, slot, button, type);
         }
+
+        // The server settles on a left shift click only.
+        @Nullable
+        static Forward settle(int containerId, int slot, int button) {
+            return button == InputConstants.MOUSE_BUTTON_LEFT ? of(containerId, slot, button, true) : null;
+        }
     }
 
     private void press(int id, int button, boolean shift) {
@@ -634,7 +651,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         if (refresh() || MenuLayout.click(button, shift) == null) {
             return;
         }
-        int slot = custom.press(id, button, shift);
+        boolean settles = isSlot(id) && settlement(id, stack(id)) != null;
+        int slot = custom.press(id, button, shift && !settles);
         arrange();
         if (entries.containsKey(slot)) {
             activate(slot, button, shift);
@@ -656,7 +674,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
                 || stack.isEmpty() && menu.getCarried().isEmpty()) {
             return false;
         }
-        Forward forward = Forward.of(menu.containerId, slot, button, shift);
+        Forward forward = settlement(slot, stack) == null
+                ? Forward.of(menu.containerId, slot, button, shift)
+                : Forward.settle(menu.containerId, slot, button);
         if (forward == null) {
             return false;
         }
@@ -844,7 +864,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     }
 
     private List<Component> tooltip(int slot, ItemStack stack) {
-        List<Component> lines = new ArrayList<>(getTooltipFromContainerItem(stack));
+        List<Component> lines = new ArrayList<>(getTooltipFromContainerItem(shown(slot, stack)));
         Component owner = slot < topSlots ? owner(slot) : null;
         if (owner != null) {
             lines.add(Math.min(1, lines.size()), owner);

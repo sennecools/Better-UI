@@ -721,6 +721,130 @@ class NativeMenuScreenTest {
         assertTrue(sent.stream().noneMatch(forward -> forward.type() == ClickType.PICKUP), () -> "sent " + sent);
     }
 
+    private static final String[] MARKED_TERMS = {"Price: 20 coins for 16 items, 1.25 coins each", "Per purchase: 16 items", "Stock: 64",
+            "Buying: 32 items (2 purchases)", "Total: 40 coins", "Balance: 500 coins"};
+
+    @ParameterizedTest(name = "{0} slot {2} with {4}")
+    @CsvSource({
+            "Confirm purchase, 3, 11, Confirm, Shift-click to buy", "Confirm sale, 3, 11, Confirm, Shift-click to sell",
+            "Buy a slot?, 3, 11, Confirm, Shift-click to buy a slot", "Feature listing?, 3, 11, Confirm, Shift-click to feature listing",
+            "Cancel buy order?, 3, 11, Confirm, Shift-click to cancel buy order",
+            "Remove listing?, 3, 11, Confirm, Shift-click to remove listing",
+            "New buy order, 4, 31, Place buy order, Shift-click to place buy order: 16 items for 80 coins",
+            "Sell an item, 6, 49, List for sale, Shift-click to list for sale"
+    })
+    void markedButtonSettlesOnOneOrdinaryLeftClickOrEnter(String title, int rows, int slot, String label, String marker) throws Exception {
+        for (String input : List.of("click", "shift click", "enter")) {
+            sent.clear();
+            HELD_KEYS.clear();
+            openMarked(title, rows, slot, marker);
+            assertEquals(label, name(slot));
+            String lore = lore(slot);
+            assertFalse(lore.contains("Shift-click"), () -> "shows " + lore);
+            assertTrue(lore.contains("Balance: 500 coins"), "the summary below the marker stays");
+            if (input.equals("enter")) {
+                set(NativeMenuScreen.class, screen, "selected", slot);
+                screen.keyPressed(InputConstants.KEY_RETURN, 0, 0);
+                screen.keyPressed(InputConstants.KEY_RETURN, 0, 0);
+            } else {
+                if (input.equals("shift click")) {
+                    HELD_KEYS.add(InputConstants.KEY_LSHIFT);
+                }
+                click(slot, 0);
+                click(slot, 0);
+            }
+            assertSent(slot, 0, ClickType.QUICK_MOVE);
+        }
+    }
+
+    @ParameterizedTest(name = "{0} slot {2}")
+    @CsvSource({
+            "Confirm purchase, 3, 11, Shift-click to buy", "Buy a slot?, 3, 11, Shift-click to buy a slot",
+            "New buy order, 4, 31, Shift-click to place buy order", "Sell an item, 6, 49, Shift-click to list for sale"
+    })
+    void markedButtonIgnoresOtherButtonsAndScrolling(String title, int rows, int slot, String marker) throws Exception {
+        openMarked(title, rows, slot, marker);
+        MenuLayout.Cell cell = cell(slot);
+        for (int step : new int[]{1, -1}) {
+            screen.mouseScrolled(cell.x() + 2, cell.y() + 2, 0, step);
+        }
+        screen.slotClicked(menu.getSlot(slot), slot, 0, ClickType.PICKUP);
+        screen.slotClicked(menu.getSlot(slot), slot, 0, ClickType.QUICK_MOVE);
+        click(slot, 1);
+        click(slot, 2);
+        HELD_KEYS.add(InputConstants.KEY_LSHIFT);
+        click(slot, 1);
+        HELD_KEYS.clear();
+        HELD_KEYS.add(InputConstants.KEY_LCONTROL);
+        set(NativeMenuScreen.class, screen, "selected", slot);
+        screen.keyPressed(InputConstants.KEY_RETURN, 0, GLFW.GLFW_MOD_CONTROL);
+        assertEquals(List.of(), sent);
+    }
+
+    @ParameterizedTest(name = "{0} slot {2}")
+    @CsvSource({
+            "Confirm purchase, 3, 15, Shift-click to buy", "Sell an item, 6, 45, Shift-click to list for sale",
+            "Sell an item, 4, 31, Shift-click to list for sale", "New buy order, 4, 27, Shift-click to place buy order",
+            "Accept Coinflip?, 3, 11, Shift-click to buy", "Confirm purchase, 3, 11, Shift-click to sell",
+            "Unknown chest, 3, 11, Shift-click to buy"
+    })
+    void markerOutsideItsOwnButtonChangesNothing(String title, int rows, int slot, String marker) throws Exception {
+        openMarked(title, rows, slot, marker);
+        assertEquals("Shift-click", name(slot));
+        click(slot, 0);
+        assertSent(slot, 0, ClickType.PICKUP);
+    }
+
+    @ParameterizedTest(name = "{0} slot {2}")
+    @CsvSource({"Confirm purchase, 3, 11, 15, Shift-click to buy", "Sell an item, 6, 49, 45, Shift-click to list for sale"})
+    void buttonBesideAMarkedOneKeepsItsOrdinaryClick(String title, int rows, int slot, int other, String marker) throws Exception {
+        openMarked(title, rows, slot, marker);
+        HELD_KEYS.add(InputConstants.KEY_LSHIFT);
+        click(other, 0);
+        assertEquals(List.of(), sent);
+        HELD_KEYS.clear();
+        click(other, 0);
+        assertSent(other, 0, ClickType.PICKUP);
+    }
+
+    @Test
+    void markedPurchaseWhoseTermsChangedNeedsAnotherClick() throws Exception {
+        openMarked("Confirm purchase", 3, 11, "Shift-click to buy");
+        put(13, "Oak Log", "Price: 30 coins for 16 items, 1.88 coins each", "Per purchase: 16 items", "Stock: 64",
+                "Buying: 32 items (2 purchases)", "Total: 60 coins", "Balance: 500 coins");
+        click(11, 0);
+        assertEquals(List.of(), sent);
+        put(11, "Processing...");
+        click(11, 0);
+        click(11, 0);
+        assertEquals(List.of(), sent, "a purchase on its way is not confirmed again");
+        put(11, "Shift-click", "Shift-click to buy");
+        screen.containerTick();
+        click(11, 0);
+        assertSent(11, 0, ClickType.QUICK_MOVE);
+    }
+
+    private void openMarked(String title, int rows, int slot, String marker) throws Exception {
+        open(title, rows, Map.of());
+        if (title.equals("Sell an item") && rows == 6) {
+            fillSell(true);
+        } else if (rows == 3) {
+            put(11, "Confirm");
+            put(13, "Oak Log", title.equals("Confirm sale")
+                    ? new String[]{"Selling: 16", "Unit price: 5 coins", "You receive: 76 coins", "Buyer: Alex"} : MARKED_TERMS);
+            put(15, "Cancel");
+        } else {
+            put(4, "Oak Log");
+            put(27, "Back");
+        }
+        put(slot, "Shift-click", marker, "Buyers pay 20 coins and get 16 items.", "Balance: 500 coins");
+        screen.containerTick();
+    }
+
+    private String lore(int slot) throws ReflectiveOperationException {
+        return ((MenuEntry) ((Map<?, ?>) get("entries")).get(slot)).lore();
+    }
+
     private void openConfirmation(String title, int width, int height, String... lore) throws Exception {
         open(title, 3, Map.of(11, "Confirm", 15, "Cancel"), width, height);
         put(13, "Oak Log", lore);
