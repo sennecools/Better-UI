@@ -2,6 +2,18 @@
 
 Notes for older versions are on the [releases page](https://github.com/sennecools/Better-UI/releases).
 
+## 3.6.0
+
+- **Choose your notifications.** Open the gear menu and select Notifications. You can hide event pop-ups, mute level-up
+  effects, or turn off shop sale messages and daily reward reminders. Each server remembers your choices.
+- **Only the important ones.** This switch mutes all optional notices. You can turn individual notices back on while
+  it’s active. Turn it off to restore your earlier choices.
+- Private messages, restart warnings, refunds and replies to your commands and clicks always stay on.
+
+The page needs Better-UI 3.6.0 on both the client and the server. Each supported server mod adds its own switches,
+starting with Better-Events 1.2.0, Better-Leveling 1.3.0, SimpleEconomy 2.3.0 and Better-Limits 1.2.0.
+Older servers keep their existing behavior.
+
 ## 3.5.1
 
 - **Manage a listing at a glance.** See what buyers get and what they pay, and click either one to change it. Your shop
