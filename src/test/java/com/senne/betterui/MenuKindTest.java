@@ -10,6 +10,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -19,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 class MenuKindTest {
+    private static final Map<String, Set<Integer>> SIZES = Map.of("Daily Rewards", Set.of(3, 4, 6), "Sell an item", Set.of(4, 6));
 
     // Every slot the server can write a real icon to: title | rows | kind | cards | sidebar | controls.
     @ParameterizedTest(name = "{0} ({1} rows)")
@@ -33,6 +35,7 @@ class MenuKindTest {
             "My shop            | 6 | SHOP     | 0-35                    | 40 50-52       | 45-48 53",
             "Manage listing     | 4 | SHOP     | 4 10-14 16 18 19-23 25  | -              | 27 31 34",
             "Sell an item       | 4 | SHOP     | 4 10-14 18 20 24        | -              | 27 31",
+            "Sell an item       | 6 | SHOP     | 4 10 11 13 15 16 20 22 24 28 29 31 33-35 40 | - | 45 49",
             "Admin shops        | 6 | SHOP     | 0-44                    | -              | 45 49 51 53",
             "Admin shop         | 6 | SHOP     | 0-44                    | 51             | 45 47 49 53",
             "New admin listing  | 5 | SHOP     | 4 19 21 22 23 25 31     | -              | 36 40",
@@ -71,7 +74,7 @@ class MenuKindTest {
                 IntStream.range(0, rows * 9).mapToObj(slot -> kind.role(title, rows, slot)).toList());
 
         for (int other = 0; other <= 7; other++) {
-            boolean known = other == rows || title.equals("Daily Rewards") && (other == 3 || other == 4 || other == 6);
+            boolean known = SIZES.getOrDefault(title, Set.of(rows)).contains(other);
             assertSame(known ? kind : MenuKind.GENERIC, MenuKind.detect(title, other), other + " rows");
         }
     }

@@ -36,6 +36,7 @@ public enum MenuKind {
         view(SHOP, "My shop", CARDS, CARDS, CARDS, CARDS, "....S....", "KKKK.SSSK");
         view(SHOP, "Manage listing", "....C....", ".CCCCC.C.", "CCCCCC.C.", "K...K..K.");
         view(SHOP, "Sell an item", "....C....", ".CCCCC...", "C.C...C..", "K...K....");
+        view(SHOP, "Sell an item", "....C....", ".CC.C.CC.", "..C.C.C..", ".CC.C.CCC", "....C....", "K...K....");
         view(SHOP, "Admin shops", CARDS, CARDS, CARDS, CARDS, CARDS, "K...K.K.K");
         view(SHOP, "Admin shop", CARDS, CARDS, CARDS, CARDS, CARDS, "K.K.K.S.K");
         view(SHOP, "New admin listing", "....C....", ".........", ".C.CCC.C.", "....C....", "K...K....");
