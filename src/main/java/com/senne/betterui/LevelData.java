@@ -5,6 +5,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.StringUtil;
 import net.minecraft.world.item.Item;
@@ -15,6 +16,11 @@ import org.slf4j.Logger;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -31,6 +37,10 @@ import java.util.concurrent.ConcurrentHashMap;
 final class LevelData {
     static final int MAX_CHALLENGES = 16;
     static final int MAX_TEXT_LENGTH = 256;
+    static final int MAX_SUBJECTS = 4;
+    static final int MAX_ID_LENGTH = 128;
+    static final int MAX_MILESTONES = 4;
+    static final int MAX_REWARDS = 8;
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Gson GSON = new Gson();
     // Snapshots repeat while the screen is open, so each distinct failure is logged only once.
@@ -74,7 +84,8 @@ final class LevelData {
         if (snapshot == null) {
             return;
         }
-        add(json, "nextUnlock", () -> nextUnlock(context, (int) call(call(snapshot, "view"), "level")));
+        add(json, "nextUnlock", () -> nextUnlock(context, snapshot));
+        add(json, "milestones", () -> milestones(context, snapshot));
         attempt("trailsEnabled", () -> addTrail(json, context, snapshot));
         Object xpToday = ((Optional<?>) call(snapshot, "xpToday")).orElse(null);
         // The snapshot reports a streak of 0 until the XP of today is loaded.
@@ -87,6 +98,7 @@ final class LevelData {
         Object day = ((Optional<?>) call(snapshot, "today")).orElse(null);
         if (day != null) {
             add(json, "challenges", () -> challenges(context, player, day, icons));
+            add(json, "resetIn", () -> resetIn(context, day));
             add(json, "bonusPaid", () -> {
                 Object bonus = bonus(day);
                 return bonus != null && (boolean) call(bonus, "paid");
@@ -133,21 +145,57 @@ final class LevelData {
         return false;
     }
 
-    @Nullable
-    private static String nextUnlock(Object context, int level) throws ReflectiveOperationException {
+    /** Seconds until the shown challenges end, which can be those of yesterday just after midnight. */
+    private static long resetIn(Object context, Object day) throws ReflectiveOperationException {
+        ZoneId zone = (ZoneId) call(call(config(context), "daily"), "zone");
+        Instant end = ((LocalDate) call(day, "day")).plusDays(1).atStartOfDay(zone).toInstant();
+        return Math.max(0, Duration.between(((Clock) call(context, "clock")).instant(), end).toSeconds());
+    }
+
+    private static List<?> milestonesAhead(Object context, Object snapshot) throws ReflectiveOperationException {
         Object progression = call(call(context, "rules"), "progression");
-        List<?> ahead = (List<?>) call(progression, "milestonesBetween", level, call(progression, "maxLevel"));
+        return (List<?>) call(progression, "milestonesBetween", call(call(snapshot, "view"), "level"),
+                call(progression, "maxLevel"));
+    }
+
+    @Nullable
+    private static String nextUnlock(Object context, Object snapshot) throws ReflectiveOperationException {
+        List<?> ahead = milestonesAhead(context, snapshot);
         if (ahead.isEmpty()) {
             return null;
         }
-        Object next = ahead.getFirst();
+        List<String> rewards = rewards(context, ahead.getFirst());
+        String title = "Level " + call(ahead.getFirst(), "level");
+        return shorten(rewards.isEmpty() ? title : title + ": " + String.join(", ", rewards));
+    }
+
+    /** Null after the last milestone; a milestone without a reward on this server keeps an empty list. */
+    @Nullable
+    private static JsonArray milestones(Object context, Object snapshot) throws ReflectiveOperationException {
+        JsonArray milestones = new JsonArray();
+        for (Object ahead : milestonesAhead(context, snapshot)) {
+            if (milestones.size() == MAX_MILESTONES) {
+                break;
+            }
+            JsonArray rewards = new JsonArray();
+            rewards(context, ahead).stream().limit(MAX_REWARDS).map(LevelData::shorten).forEach(rewards::add);
+            JsonObject milestone = new JsonObject();
+            milestone.addProperty("level", (int) call(ahead, "level"));
+            milestone.add("rewards", rewards);
+            milestones.add(milestone);
+        }
+        return milestones.isEmpty() ? null : milestones;
+    }
+
+    /** What a milestone gives with the mods that are installed on this server. */
+    private static List<String> rewards(Object context, Object milestone) throws ReflectiveOperationException {
         Object integrations = call(context, "integrations");
         List<String> rewards = new ArrayList<>();
-        for (Object id : (List<?>) call(next, "cosmeticIds")) {
+        for (Object id : (List<?>) call(milestone, "cosmeticIds")) {
             Object cosmetic = cosmetic(context, id);
             rewards.add((String) (cosmetic == null ? id : call(cosmetic, "displayName")));
         }
-        long coins = (long) call(next, "coins");
+        long coins = (long) call(milestone, "coins");
         if (coins > 0 && (boolean) call(integrations, "simpleEconomy")) {
             String amount = money(context, coins);
             if (amount != null) {
@@ -155,14 +203,13 @@ final class LevelData {
             }
         }
         if ((boolean) call(integrations, "ftbChunks")) {
-            addPerk(rewards, (int) call(next, "claimChunks"), "claim chunks");
-            addPerk(rewards, (int) call(next, "forceLoadChunks"), "force-load chunks");
+            addPerk(rewards, (int) call(milestone, "claimChunks"), "claim chunks");
+            addPerk(rewards, (int) call(milestone, "forceLoadChunks"), "force-load chunks");
         }
         if ((boolean) call(integrations, "ftbEssentialsHomes")) {
-            addPerk(rewards, (int) call(next, "homes"), "homes");
+            addPerk(rewards, (int) call(milestone, "homes"), "homes");
         }
-        String title = "Level " + call(next, "level");
-        return shorten(rewards.isEmpty() ? title : title + ": " + String.join(", ", rewards));
+        return rewards;
     }
 
     private static void addPerk(List<String> rewards, int amount, String name) {
@@ -192,6 +239,7 @@ final class LevelData {
             challenge.addProperty("title", shorten((String) call(assignment, "description")));
             challenge.addProperty("bonus", bonus);
             add(challenge, "icon", () -> icons.id(call(assignment, "type")));
+            add(challenge, "subjects", () -> subjects(assignment));
             challenge.addProperty("progress", (int) call(assignment, "progress"));
             challenge.addProperty("target", (int) call(assignment, "required"));
             challenge.addProperty("xp", (long) call(assignment, "xpReward"));
@@ -205,6 +253,35 @@ final class LevelData {
             challenges.add(challenge);
         }
         return challenges;
+    }
+
+    /** Null when no plain id is left, and for types such as quests, whose target stays private. */
+    @Nullable
+    private static JsonArray subjects(Object assignment) throws ReflectiveOperationException {
+        String kind = switch (((Enum<?>) call(assignment, "type")).name()) {
+            case "CRAFT_ITEM", "OBTAIN_ITEM" -> "item";
+            case "MINE_BLOCK" -> "block";
+            case "KILL_MOB" -> "entity";
+            default -> null;
+        };
+        if (kind == null) {
+            return null;
+        }
+        JsonArray subjects = new JsonArray();
+        for (String target : ((String) call(assignment, "target")).split(",")) {
+            ResourceLocation id = ResourceLocation.tryParse(target);
+            if (id == null || id.getPath().isEmpty() || id.toString().length() > MAX_ID_LENGTH) {
+                continue;
+            }
+            JsonObject subject = new JsonObject();
+            subject.addProperty("kind", kind);
+            subject.addProperty("id", id.toString());
+            subjects.add(subject);
+            if (subjects.size() == MAX_SUBJECTS) {
+                break;
+            }
+        }
+        return subjects.isEmpty() ? null : subjects;
     }
 
     /** Null when the challenge pays no coins or SimpleEconomy cannot format them. */

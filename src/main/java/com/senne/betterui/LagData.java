@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -18,6 +19,7 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import org.slf4j.Logger;
 
@@ -28,28 +30,36 @@ final class LagData {
     static final String DIAGNOSTICS = "com.betterlagwatch.report.Diagnostics";
     static final int MAX_SAMPLES = 100;
     static final int MAX_FINDINGS = 5;
+    static final int MAX_CHUNKS = 64;
+    static final int MAX_TIP_LENGTH = 256;
+    static final int MAX_ID_LENGTH = 128;
 
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final int ADMIN_PERMISSION = 2;
     private static final double TICK_BUDGET_MS = 50;
     private static final double HEAVY_LAG_TPS = 15;
     private static final double NANOS_PER_MILLI = 1_000_000;
+    private static final double MICROS_PER_MILLI = 1000;
     private static final long SAMPLE_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(1);
     private static final long SAMPLE_MAX_AGE_NANOS = TimeUnit.MINUTES.toNanos(10);
 
-    private static final LagData LIVE = new LagData(name -> Class.forName(name), System::nanoTime);
+    private static final Set<String> ENTITY_KINDS = Set.of("entity", "create_entity");
+
+    private static final LagData LIVE = new LagData(name -> Class.forName(name), System::nanoTime, System::currentTimeMillis);
 
     private final ClassSource classes;
     private final LongSupplier nanoClock;
+    private final LongSupplier wallClock;
     private final Map<Accessor, Method> accessors = new HashMap<>();
     private final Set<String> reported = new HashSet<>();
     private final Map<ServerPlayer, Base> bases = new WeakHashMap<>();
     private final Deque<Sample> averages = new ArrayDeque<>();
     private WeakReference<Object> averagedEngine = new WeakReference<>(null);
 
-    LagData(ClassSource classes, LongSupplier nanoClock) {
+    LagData(ClassSource classes, LongSupplier nanoClock, LongSupplier wallClock) {
         this.classes = classes;
         this.nanoClock = nanoClock;
+        this.wallClock = wallClock;
     }
 
     @FunctionalInterface
@@ -71,8 +81,11 @@ final class LagData {
     private record Chunk(String dimension, int x, int z) {
     }
 
-    /** The findings of one claim scan, which stay valid while the player owns the same scanned chunks. */
-    private record Base(Object report, Map<Chunk, Object> spots, Set<Chunk> owned, JsonArray findings) {
+    private record OwnRow(Object row, Chunk chunk) {
+    }
+
+    /** The fields made from one claim scan, which stay valid while the player owns the same scanned chunks. */
+    private record Base(Object report, Map<Chunk, Object> spots, Set<Chunk> owned, JsonObject fields) {
     }
 
     static JsonObject read(ServerPlayer p) throws ReflectiveOperationException {
@@ -109,11 +122,14 @@ final class LagData {
         Object report = newest(own, admin ? latest(mod, p, true) : null);
         if (report != null) {
             json.addProperty("summary", summary(report));
+            isolated("summary age", json, target -> target.addProperty("summaryAge", age(report)));
         }
         if (own == null) {
             bases.remove(p);
         } else {
-            isolated("findings", json, target -> target.add("findings", findings(p, own)));
+            isolated("findings age", json, target -> target.addProperty("findingsAge", age(own)));
+            isolated("own claims", json, target -> base(p, own).fields().entrySet()
+                    .forEach(field -> target.add(field.getKey(), field.getValue())));
         }
         // The dashboard shows server-wide data, so Better-LagWatch links it to admins only.
         Object web = admin ? field(engine.getClass(), engine, "web") : null;
@@ -178,17 +194,21 @@ final class LagData {
         json.addProperty("samplesAveraged", averaged);
     }
 
-    // Claims can change after a scan, so ownership is checked for every snapshot and the diagnosis only runs again when it changed.
-    private JsonArray findings(ServerPlayer p, Object report) throws ReflectiveOperationException {
+    // Claims can change after a scan, so ownership is checked for every snapshot and the rows are only read again when it changed.
+    private Base base(ServerPlayer p, Object report) throws ReflectiveOperationException {
         Base known = bases.get(p);
         boolean sameReport = known != null && known.report() == report;
         Map<Chunk, Object> spots = sameReport ? known.spots() : spots(report);
         Set<Chunk> owned = owned(p, spots);
         if (!sameReport || !known.owned().equals(owned)) {
-            known = new Base(report, spots, owned, diagnose(report, owned));
+            List<OwnRow> rows = ownRows(report, owned);
+            JsonObject fields = new JsonObject();
+            isolated("findings", fields, target -> target.add("findings", diagnose(report, rows)));
+            isolated("chunks", fields, target -> addChunks(target, rows));
+            known = new Base(report, spots, owned, fields);
             bases.put(p, known);
         }
-        return known.findings();
+        return known;
     }
 
     private Map<Chunk, Object> spots(Object report) throws ReflectiveOperationException {
@@ -214,19 +234,50 @@ final class LagData {
         return owned;
     }
 
-    private JsonArray diagnose(Object report, Set<Chunk> owned) throws ReflectiveOperationException {
-        List<Object> rows = new ArrayList<>();
+    private List<OwnRow> ownRows(Object report, Set<Chunk> owned) throws ReflectiveOperationException {
+        List<OwnRow> rows = new ArrayList<>();
         for (Object row : (List<?>) call(report, "rows")) {
             // An AE2 grid can span several claims, so its total would reveal the load of other players.
-            if (!call(row, "kind").equals("ae2_grid") && owned.contains(chunk(call(row, "spot")))) {
-                rows.add(row);
+            if (call(row, "kind").equals("ae2_grid")) {
+                continue;
+            }
+            Chunk chunk = chunk(call(row, "spot"));
+            if (owned.contains(chunk)) {
+                rows.add(new OwnRow(row, chunk));
             }
         }
+        return rows;
+    }
+
+    // Only an AE2 grid contains the time of other rows, so the own rows of a chunk can be added up.
+    private void addChunks(JsonObject json, List<OwnRow> rows) throws ReflectiveOperationException {
+        Map<Chunk, Double> costs = new LinkedHashMap<>();
+        for (OwnRow own : rows) {
+            double micros = (double) call(own.row(), "micros");
+            if (micros > 0) {
+                costs.merge(own.chunk(), micros, Double::sum);
+            }
+        }
+        JsonArray chunks = new JsonArray();
+        costs.entrySet().stream().sorted(Map.Entry.<Chunk, Double>comparingByValue().reversed()).limit(MAX_CHUNKS).forEach(cost -> {
+            JsonObject chunk = new JsonObject();
+            chunk.addProperty("x", cost.getKey().x());
+            chunk.addProperty("z", cost.getKey().z());
+            chunk.addProperty("dimension", cost.getKey().dimension());
+            chunk.addProperty("ms", cost.getValue() / MICROS_PER_MILLI);
+            chunks.add(chunk);
+        });
+        json.add("chunks", chunks);
+        json.addProperty("chunkCount", costs.size());
+    }
+
+    private JsonArray diagnose(Object report, List<OwnRow> rows) throws ReflectiveOperationException {
         // A report without a timeline has no server-wide findings.
         Object visible = report.getClass()
                 .getConstructor(long.class, String.class, int.class, double.class, double.class, long.class, long.class, List.class)
                 .newInstance(call(report, "timestamp"), call(report, "scope"), call(report, "ticks"), call(report, "mspt"),
-                        call(report, "tps"), call(report, "heapBytes"), call(report, "gcMillis"), rows);
+                        call(report, "tps"), call(report, "heapBytes"), call(report, "gcMillis"),
+                        rows.stream().map(OwnRow::row).toList());
         List<?> found = (List<?>) classes.find(DIAGNOSTICS).getMethod("findings", report.getClass()).invoke(null, visible);
         JsonArray findings = new JsonArray();
         for (Object finding : found) {
@@ -234,30 +285,75 @@ final class LagData {
             if (findings.size() == MAX_FINDINGS || (double) call(finding, "impactUs") <= 0) {
                 break;
             }
-            findings.add(finding(finding));
+            findings.add(finding(report, finding));
         }
         return findings;
     }
 
-    private JsonObject finding(Object finding) throws ReflectiveOperationException {
-        Object spot = spot(finding);
+    private JsonObject finding(Object report, Object finding) throws ReflectiveOperationException {
+        Object source = source(finding);
+        Object spot = call(source, "spot");
         JsonObject json = new JsonObject();
         json.addProperty("name", (String) call(finding, "simpleName"));
         json.addProperty("value", String.format(Locale.ROOT, "%.2f ms/t (%.1f%%)",
-                (double) call(finding, "impactUs") / 1000, (double) call(finding, "percentOfTick")));
+                (double) call(finding, "impactUs") / MICROS_PER_MILLI, (double) call(finding, "percentOfTick")));
         json.addProperty("x", (int) call(spot, "x"));
         json.addProperty("y", (int) call(spot, "y"));
         json.addProperty("z", (int) call(spot, "z"));
         json.addProperty("dimension", (String) call(spot, "dim"));
+        isolated("finding subject", json, target -> addSubject(target, source));
+        isolated("finding count", json, target -> addCount(target, report, finding));
+        isolated("finding cause", json, target -> target.addProperty("why", tip(finding, "simpleWhy")));
+        isolated("finding fix", json, target -> target.addProperty("fix", tip(finding, "simpleFix")));
         return json;
     }
 
+    private void addSubject(JsonObject json, Object source) throws ReflectiveOperationException {
+        String name = (String) call(source, "name");
+        ResourceLocation id = ResourceLocation.tryParse(name);
+        // A name without a namespace would silently become a minecraft id.
+        if (id == null || !id.toString().equals(name) || name.length() > MAX_ID_LENGTH) {
+            return;
+        }
+        String kind = (String) call(source, "kind");
+        JsonObject subject = new JsonObject();
+        // AE2 parts such as buses are items without a block of their own.
+        subject.addProperty("kind", ENTITY_KINDS.contains(kind) ? "entity" : kind.equals("ae2_node") ? "item" : "block");
+        subject.addProperty("id", name);
+        json.add("subject", subject);
+    }
+
+    // Entities of one type on one block share a row, so only their calls tell how many there were on average.
+    private void addCount(JsonObject json, Object report, Object finding) throws ReflectiveOperationException {
+        long count = 0;
+        long entityCalls = 0;
+        for (Object row : (List<?>) call(finding, "rows")) {
+            if (ENTITY_KINDS.contains((String) call(row, "kind"))) {
+                entityCalls += (long) call(row, "calls");
+            } else {
+                count++;
+            }
+        }
+        int ticks = (int) call(report, "ticks");
+        if (ticks > 0) {
+            count += Math.round((double) entityCalls / ticks);
+        }
+        if (count > 0) {
+            json.addProperty("count", count);
+        }
+    }
+
+    private String tip(Object finding, String accessor) throws ReflectiveOperationException {
+        String tip = (String) call(finding, accessor);
+        return tip.substring(0, Math.min(tip.length(), MAX_TIP_LENGTH));
+    }
+
     // A finding only names its most expensive source through that row's teleport command.
-    private Object spot(Object finding) throws ReflectiveOperationException {
+    private Object source(Object finding) throws ReflectiveOperationException {
         Object command = call(finding, "tp");
         for (Object row : (List<?>) call(finding, "rows")) {
             if (call(row, "tp").equals(command)) {
-                return call(row, "spot");
+                return row;
             }
         }
         throw new ReflectiveOperationException("A Better-LagWatch finding has no source");
@@ -277,6 +373,11 @@ final class LagData {
             return own == null ? world : own;
         }
         return (long) call(world, "timestamp") > (long) call(own, "timestamp") ? world : own;
+    }
+
+    // Counted here, because the clock of a player can be wrong.
+    private long age(Object report) throws ReflectiveOperationException {
+        return Math.max(0, TimeUnit.MILLISECONDS.toSeconds(wallClock.getAsLong() - (long) call(report, "timestamp")));
     }
 
     private String summary(Object report) throws ReflectiveOperationException {

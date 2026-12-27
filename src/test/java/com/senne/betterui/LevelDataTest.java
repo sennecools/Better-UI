@@ -1,19 +1,28 @@
 package com.senne.betterui;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -23,13 +32,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class LevelDataTest {
 
     private static final UUID PLAYER = new UUID(1, 2);
-    private static final Assignment MINE = new Assignment(0, "mine", Type.MINE_BLOCK, "Mine 64 stone", 64, 12, false, 35, 500, false);
-    private static final Assignment DONE = new Assignment(1, "done", Type.MINE_BLOCK, "Mine 8 dirt", 8, 8, false, 30, 0, true);
-    private static final Assignment BONUS = new Assignment(2, "quest", Type.COMPLETE_QUEST, "Finish Smelting", 1, 0, true, 60, 0, false);
-    private static final Assignment OTHER_BONUS = new Assignment(3, "quest", Type.COMPLETE_QUEST, "Finish Farming", 1, 0, true, 80, 0, false);
-    private static final Assignment PAID_BONUS = new Assignment(3, "quest", Type.COMPLETE_QUEST, "Finish Farming", 1, 1, true, 80, 0, true);
+    private static final Assignment MINE = new Assignment(0, "mine", Type.MINE_BLOCK, "minecraft:stone", "Mine 64 stone", 64, 12, false, 35, 500, false);
+    private static final Assignment DONE = new Assignment(1, "done", Type.MINE_BLOCK, "*", "Mine 8 dirt", 8, 8, false, 30, 0, true);
+    private static final Assignment BONUS = new Assignment(2, "quest", Type.COMPLETE_QUEST, "hidden:smelting", "Finish Smelting", 1, 0, true, 60, 0, false);
+    private static final Assignment OTHER_BONUS = new Assignment(3, "quest", Type.COMPLETE_QUEST, "hidden:farming", "Finish Farming", 1, 0, true, 80, 0, false);
+    private static final Assignment PAID_BONUS = new Assignment(3, "quest", Type.COMPLETE_QUEST, "hidden:farming", "Finish Farming", 1, 1, true, 80, 0, true);
     private static final Map<String, Reward> TIERS = Map.of("expert", new Reward(160, 30_000));
     private static final Integrations ALL = new Integrations(true, true, true);
+    private static final Clock EVENING = clock("2026-12-23T19:30:00Z");
 
     @Test
     void failsAsBeforeWithoutBetterLeveling() {
@@ -44,12 +54,13 @@ class LevelDataTest {
 
         assertEquals(JsonParser.parseString("""
                 {"nextUnlock":"Level 10: Sparkle trail, $5.00, +2 claim chunks, +1 homes",
+                "milestones":[{"level":10,"rewards":["Sparkle trail","$5.00","+2 claim chunks","+1 homes"]}],
                 "trailsEnabled":true,"trailParticle":"minecraft:end_rod",
                 "claimed":true,"streak":4,"dailyXp":150,"dailyCap":600,"challenges":[
-                {"id":"%s","title":"Mine 64 stone","bonus":false,"icon":"test:mine_block","difficulty":"Expert","progress":12,"target":64,"xp":35,"coins":"$5.00","tracked":true,"rerollPrice":0},
+                {"id":"%s","title":"Mine 64 stone","bonus":false,"icon":"test:mine_block","subjects":[{"kind":"block","id":"minecraft:stone"}],"difficulty":"Expert","progress":12,"target":64,"xp":35,"coins":"$5.00","tracked":true,"rerollPrice":0},
                 {"id":"%s","title":"Mine 8 dirt","bonus":false,"icon":"test:mine_block","difficulty":"Medium","progress":8,"target":8,"xp":30,"tracked":false},
                 {"id":"%s","title":"Finish Smelting","bonus":true,"icon":"test:complete_quest","progress":0,"target":1,"xp":60,"tracked":false,"rerollPrice":0}],
-                "bonusPaid":false,"bonusXp":60}""".formatted(DailyActions.challengeId(day, MINE),
+                "resetIn":16200,"bonusPaid":false,"bonusXp":60}""".formatted(DailyActions.challengeId(day, MINE),
                 DailyActions.challengeId(day, DONE), DailyActions.challengeId(day, BONUS))), JsonParser.parseString(json.toString()));
     }
 
@@ -106,7 +117,7 @@ class LevelDataTest {
     void omitsWhatIsStillLoading() throws ReflectiveOperationException {
         JsonObject json = read(context(new Snapshot(new View(9), new Loadout(Map.of()), Optional.empty(), Optional.empty(), 0), ALL));
 
-        assertEquals(List.of("nextUnlock", "trailsEnabled"), List.copyOf(json.keySet()));
+        assertEquals(List.of("nextUnlock", "milestones", "trailsEnabled"), List.copyOf(json.keySet()));
     }
 
     @Test
@@ -115,8 +126,35 @@ class LevelDataTest {
     }
 
     @Test
-    void omitsTheNextUnlockAfterTheLastMilestone() throws ReflectiveOperationException {
-        assertFalse(read(context(new Snapshot(new View(10), new Loadout(Map.of()), Optional.empty(), Optional.empty(), 0), ALL)).has("nextUnlock"));
+    void omitsTheMilestonesAfterTheLastOne() throws ReflectiveOperationException {
+        JsonObject json = read(context(new Snapshot(new View(10), new Loadout(Map.of()), Optional.empty(), Optional.empty(), 0), ALL));
+
+        assertFalse(json.has("nextUnlock"));
+        assertFalse(json.has("milestones"));
+    }
+
+    @Test
+    void showsTheNextFourMilestones() throws ReflectiveOperationException {
+        List<Milestone> six = IntStream.rangeClosed(10, 15)
+                .mapToObj(level -> new Milestone(level, 0, List.of(), level, 0, 0)).toList();
+
+        JsonObject json = read(ahead(six, ALL));
+
+        assertEquals("Level 10: +10 claim chunks", json.get("nextUnlock").getAsString());
+        assertEquals(JsonParser.parseString("""
+                [{"level":10,"rewards":["+10 claim chunks"]},{"level":11,"rewards":["+11 claim chunks"]},
+                {"level":12,"rewards":["+12 claim chunks"]},{"level":13,"rewards":["+13 claim chunks"]}]"""), json.get("milestones"));
+    }
+
+    @Test
+    void keepsAMilestoneWithoutARewardOnThisServer() throws ReflectiveOperationException {
+        List<Milestone> two = List.of(new Milestone(10, 500, List.of(), 2, 3, 1), new Milestone(15, 500, List.of("sparkle"), 2, 3, 1));
+
+        JsonObject json = read(ahead(two, new Integrations(false, false, false)));
+
+        assertEquals("Level 10", json.get("nextUnlock").getAsString());
+        assertEquals(JsonParser.parseString("""
+                [{"level":10,"rewards":[]},{"level":15,"rewards":["Sparkle trail"]}]"""), json.get("milestones"));
     }
 
     @Test
@@ -183,8 +221,8 @@ class LevelDataTest {
 
     @Test
     void namesTheTierOfRegularChallengesOnly() throws ReflectiveOperationException {
-        Assignment bonus = new Assignment(2, "mine", Type.MINE_BLOCK, "Mine 9 stone", 9, 0, true, 60, 0, false);
-        Assignment quest = new Assignment(3, "quest", Type.COMPLETE_QUEST, "Finish Farming", 1, 0, false, 80, 0, false);
+        Assignment bonus = new Assignment(2, "mine", Type.MINE_BLOCK, "minecraft:stone", "Mine 9 stone", 9, 0, true, 60, 0, false);
+        Assignment quest = new Assignment(3, "quest", Type.COMPLETE_QUEST, "hidden:farming", "Finish Farming", 1, 0, false, 80, 0, false);
 
         JsonObject json = read(context(snapshot(day(0, MINE, DONE, bonus, quest)), ALL));
 
@@ -219,31 +257,114 @@ class LevelDataTest {
     }
 
     @Test
-    void takesRewardsFromTheAssignmentAndHidesItsTarget() throws ReflectiveOperationException {
+    void takesRewardsFromTheAssignment() throws ReflectiveOperationException {
         JsonObject json = read(context(snapshot(day(0, MINE)), ALL));
 
         assertEquals(35, challenge(json, 0).get("xp").getAsLong());
         assertEquals("$5.00", challenge(json, 0).get("coins").getAsString());
-        assertFalse(json.toString().contains(MINE.target()));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Type.class, names = {"CRAFT_ITEM", "OBTAIN_ITEM", "MINE_BLOCK", "KILL_MOB"}, mode = EnumSource.Mode.EXCLUDE)
+    void hidesTheTargetOfQuestsAndOtherTypes(Type type) throws ReflectiveOperationException {
+        JsonObject json = read(context(snapshot(day(0, aimed(type, "hidden:target"))), ALL));
+
+        assertFalse(challenge(json, 0).has("subjects"));
+        assertFalse(json.toString().contains("hidden:target"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"CRAFT_ITEM, item", "OBTAIN_ITEM, item", "MINE_BLOCK, block", "KILL_MOB, entity"})
+    void namesTheSubjectsOfAChallenge(Type type, String kind) throws ReflectiveOperationException {
+        assertEquals(List.of(kind + " minecraft:first", kind + " mod:second/part"), subjects(type, "minecraft:first,mod:second/part"));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "*|", "#minecraft:logs|", "#minecraft:logs,#c:ores|", "Not An Id|", "''|", "mod:|", "a:b:c|",
+            "#minecraft:logs,minecraft:stone|minecraft:stone",
+            "minecraft:stone,Not An Id,,mod:,minecraft:dirt|minecraft:stone minecraft:dirt",
+            "#c:ores,a:1,#c:logs,a:2,a:3,a:4,a:5|a:1 a:2 a:3 a:4"})
+    void sendsOnlyTheFirstPlainIds(String target, String ids) throws ReflectiveOperationException {
+        List<String> expected = ids == null ? List.of() : Stream.of(ids.split(" ")).map("block "::concat).toList();
+
+        assertEquals(expected, subjects(Type.MINE_BLOCK, target));
+    }
+
+    @Test
+    void sendsNoIdAboveTheLengthLimit() throws ReflectiveOperationException {
+        String longest = "a:" + "x".repeat(LevelData.MAX_ID_LENGTH - 2);
+
+        assertEquals(List.of("block " + longest), subjects(Type.MINE_BLOCK, longest + "x," + longest));
+    }
+
+    @Test
+    void anUnknownTargetLosesOnlyTheSubjects() throws ReflectiveOperationException {
+        JsonObject json = read(context(snapshot(day(0, rated(0, false, "hard"))), ALL));
+
+        assertFalse(challenge(json, 0).has("subjects"));
+        assertEquals("Mine 9 stone", challenge(json, 0).get("title").getAsString());
+        assertEquals("Hard", challenge(json, 0).get("difficulty").getAsString());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "a plain day, 2026-12-23, Europe/Brussels, 2026-12-23T18:30:00Z, 16200",
+            "the last part of a second, 2026-12-23, UTC, 2026-12-23T23:59:59.500Z, 0",
+            "midnight itself, 2026-12-23, UTC, 2026-12-24T00:00:00Z, 0",
+            "a day that is already over, 2026-12-23, UTC, 2026-12-24T09:00:00Z, 0",
+            "23 hours at the start of summer time, 2026-03-29, Europe/Brussels, 2026-03-28T23:00:00Z, 82800",
+            "25 hours at the end of summer time, 2026-10-25, Europe/Brussels, 2026-10-24T22:00:00Z, 90000",
+            "a next day without a midnight, 2018-11-03, America/Sao_Paulo, 2018-11-03T15:00:00Z, 43200"})
+    void countsDownToTheEndOfTheShownDay(String name, LocalDate shown, String zone, String now, long seconds)
+            throws ReflectiveOperationException {
+        Object daily = new Daily(2, 5000, TIERS, ZoneId.of(zone));
+        Snapshot snapshot = snapshot(new Day(shown, 0, List.of(MINE)));
+
+        JsonObject json = read(new Context(new Leveling(snapshot), rules(daily, new Presentation(true)), new Tracker(),
+                new Coins(), ALL, clock(now)));
+
+        assertEquals(seconds, json.get("resetIn").getAsLong(), name);
+    }
+
+    @Test
+    void versionsWithoutAClockLoseOnlyTheReset() throws ReflectiveOperationException {
+        Snapshot snapshot = snapshot(day(0, MINE));
+        JsonObject expected = read(context(snapshot, ALL));
+        expected.remove("resetIn");
+
+        assertEquals(expected, read(new OldContext(new Leveling(snapshot), rules(), new Tracker(), new Coins(), ALL)));
     }
 
     @Test
     void keepsLongTitlesWhole() throws ReflectiveOperationException {
         String title = "Finish " + "a long quest name ".repeat(12).strip();
-        Assignment quest = new Assignment(0, "quest", Type.COMPLETE_QUEST, title, 1, 0, true, 60, 0, false);
+        Assignment quest = new Assignment(0, "quest", Type.COMPLETE_QUEST, "hidden:long", title, 1, 0, true, 60, 0, false);
 
         assertEquals(title, challenge(read(context(snapshot(day(0, quest)), ALL)), 0).get("title").getAsString());
     }
 
     @Test
     void boundsTheSizeOfTheSection() throws ReflectiveOperationException {
-        Object[] many = IntStream.range(0, 100).mapToObj(slot -> new Assignment(slot, "mine", Type.MINE_BLOCK,
-                "x".repeat(10_000), 64, 0, false, 35, 0, false)).toArray();
+        String longText = "x".repeat(10_000);
+        String ids = IntStream.range(0, 100).mapToObj(id -> "a:" + (100 + id) + "x".repeat(LevelData.MAX_ID_LENGTH - 5))
+                .collect(Collectors.joining(","));
+        Object[] many = IntStream.range(0, 100).mapToObj(slot -> new Assignment(slot, "mine", Type.KILL_MOB, ids,
+                longText, 64, 0, false, 35, 0, false)).toArray();
+        List<Milestone> milestones = IntStream.range(0, 100)
+                .mapToObj(level -> new Milestone(10 + level, 500, Collections.nCopies(20, longText), 2, 2, 1)).toList();
 
-        JsonObject json = read(context(snapshot(day(0, many)), ALL));
+        JsonObject json = read(new Context(new Leveling(snapshot(day(0, many))),
+                rules(new Daily(2, 5000), new Presentation(true), milestones), new Tracker(), new Coins(), ALL));
 
         assertEquals(LevelData.MAX_CHALLENGES, json.getAsJsonArray("challenges").size());
         assertEquals(LevelData.MAX_TEXT_LENGTH, challenge(json, 0).get("title").getAsString().length());
+        assertEquals(LevelData.MAX_SUBJECTS, challenge(json, 0).getAsJsonArray("subjects").size());
+        assertEquals(LevelData.MAX_MILESTONES, json.getAsJsonArray("milestones").size());
+        JsonArray rewards = json.getAsJsonArray("milestones").get(0).getAsJsonObject().getAsJsonArray("rewards");
+        assertEquals(LevelData.MAX_REWARDS, rewards.size());
+        assertEquals(LevelData.MAX_TEXT_LENGTH, rewards.get(0).getAsString().length());
+        assertTrue(json.toString().length() < 30_000, () -> "characters: " + json.toString().length());
     }
 
     private static JsonObject read(Object context) throws ReflectiveOperationException {
@@ -254,6 +375,21 @@ class LevelDataTest {
 
     private static JsonObject challenge(JsonObject json, int index) {
         return json.getAsJsonArray("challenges").get(index).getAsJsonObject();
+    }
+
+    private static List<String> subjects(Type type, String target) throws ReflectiveOperationException {
+        JsonObject challenge = challenge(read(context(snapshot(day(0, aimed(type, target))), ALL)), 0);
+        return !challenge.has("subjects") ? List.of() : challenge.getAsJsonArray("subjects").asList().stream()
+                .map(subject -> subject.getAsJsonObject().get("kind").getAsString() + ' '
+                        + subject.getAsJsonObject().get("id").getAsString()).toList();
+    }
+
+    private static Assignment aimed(Type type, String target) {
+        return new Assignment(0, "mine", type, target, "Do something", 64, 12, false, 35, 0, false);
+    }
+
+    private static Clock clock(String now) {
+        return Clock.fixed(Instant.parse(now), ZoneOffset.UTC);
     }
 
     private static Day day(int rerollsUsed, Object... assignments) {
@@ -282,7 +418,16 @@ class LevelDataTest {
     }
 
     private static Rules rules(Object daily, Object presentation) {
-        return new Rules(new Config(new Xp(600), daily, presentation), new Progression(20), new Cosmetics());
+        return rules(daily, presentation, List.of(new Milestone(10, 500, List.of("sparkle"), 2, 0, 1)));
+    }
+
+    private static Rules rules(Object daily, Object presentation, List<Milestone> milestones) {
+        return new Rules(new Config(new Xp(600), daily, presentation), new Progression(200, milestones), new Cosmetics());
+    }
+
+    private static Context ahead(List<Milestone> milestones, Integrations integrations) {
+        return new Context(new Leveling(snapshot(day(0))), rules(new Daily(2, 5000), new Presentation(true), milestones),
+                new Tracker(), new Coins(), integrations);
     }
 
     private static Context context(Object snapshot, Integrations integrations) {
@@ -293,18 +438,14 @@ class LevelDataTest {
         return new Context(new Leveling(snapshot), rules(daily, new Presentation(true)), new Tracker(), new Coins(), ALL);
     }
 
-    public enum Type { MINE_BLOCK, COMPLETE_QUEST }
+    public enum Type { CRAFT_ITEM, OBTAIN_ITEM, MINE_BLOCK, KILL_MOB, ACTIVE_TIME, CATCH_POKEMON, CATCH_TYPE, COMPLETE_QUEST }
 
     public enum Tier { EASY }
 
     public enum XpSource { LOGIN, MINING }
 
-    public record Assignment(int slot, String templateId, Type type, String description, int required, int progress,
-                             boolean bonus, long xpReward, long coinReward, boolean paid) {
-
-        public String target() {
-            return "hidden:" + templateId;
-        }
+    public record Assignment(int slot, String templateId, Type type, String target, String description, int required,
+                             int progress, boolean bonus, long xpReward, long coinReward, boolean paid) {
 
         public boolean completed() {
             return progress >= required;
@@ -340,7 +481,14 @@ class LevelDataTest {
 
     public record OldSnapshot(View view, Optional<Day> today, Optional<XpToday> xpToday) { }
 
-    public record Context(Leveling leveling, Rules rules, Object challengeTracker, Object coins, Integrations integrations) { }
+    public record Context(Leveling leveling, Rules rules, Object challengeTracker, Object coins, Integrations integrations, Clock clock) {
+
+        public Context(Leveling leveling, Rules rules, Object challengeTracker, Object coins, Integrations integrations) {
+            this(leveling, rules, challengeTracker, coins, integrations, EVENING);
+        }
+    }
+
+    public record OldContext(Leveling leveling, Rules rules, Object challengeTracker, Object coins, Integrations integrations) { }
 
     public record Leveling(Object known) {
 
@@ -359,10 +507,14 @@ class LevelDataTest {
 
     public record Reward(long xp, long coins) { }
 
-    public record Daily(int totalRerollsPerDay, long rerollPrice, Map<String, Reward> tierRewards) {
+    public record Daily(int totalRerollsPerDay, long rerollPrice, Map<String, Reward> tierRewards, ZoneId zone) {
 
         public Daily(int totalRerollsPerDay, long rerollPrice) {
             this(totalRerollsPerDay, rerollPrice, TIERS);
+        }
+
+        public Daily(int totalRerollsPerDay, long rerollPrice, Map<String, Reward> tierRewards) {
+            this(totalRerollsPerDay, rerollPrice, tierRewards, ZoneOffset.UTC);
         }
 
         public boolean isFreeReroll(int used) {
@@ -376,6 +528,10 @@ class LevelDataTest {
 
     public record OldDaily(int totalRerollsPerDay, long rerollPrice) {
 
+        public ZoneId zone() {
+            return ZoneOffset.UTC;
+        }
+
         public boolean isFreeReroll(int used) {
             return used < 1;
         }
@@ -383,16 +539,19 @@ class LevelDataTest {
 
     public record UnnamedTiers(int totalRerollsPerDay, long rerollPrice, Map<String, Reward> tierRewards) {
 
+        public ZoneId zone() {
+            return ZoneOffset.UTC;
+        }
+
         public boolean isFreeReroll(int used) {
             return used < 1;
         }
     }
 
-    public record Progression(int maxLevel) {
+    public record Progression(int maxLevel, List<Milestone> milestones) {
 
         public List<Milestone> milestonesBetween(int fromExclusive, int toInclusive) {
-            return fromExclusive < 10 && toInclusive >= 10
-                    ? List.of(new Milestone(10, 500, List.of("sparkle"), 2, 0, 1)) : List.of();
+            return milestones.stream().filter(m -> m.level() > fromExclusive && m.level() <= toInclusive).toList();
         }
     }
 
