@@ -649,6 +649,84 @@ class NativeMenuScreenTest {
         }
     }
 
+    @ParameterizedTest(name = "{0}: {1}")
+    @CsvSource({
+            "Confirm purchase, Price: 20 coins for 16 items; 1.25 coins each|Per purchase: 16 items|Stock: 64|Shop: Logs (Alex)|Sold: 0"
+                    + "|Buying: 32 items (2 purchases)|Total: 40 coins|Balance: 500 coins",
+            "Confirm purchase, Price: $5.00 each|Stock: 64|Shop: Logs (Alex)|Sold: 0|Buying: 16|Unit price: $5.00|Total: $80.00|Balance: $500.00",
+            "Confirm sale, Price: 20 coins each|Per purchase: 1 item|Stock: 64|Shop: Logs (Alex)|Sold: 0|Selling: 16 items"
+                    + "|Unit price: 5 coins per item|Total: 80 coins|Balance: 500 coins",
+            "Confirm sale, Selling: 16|Unit price: $5.00|Tax: $4.00|You receive: $76.00|Buyer: Alex",
+            "Confirm sale, Price: $5.00 each|Stock: 64|Shop: Logs (Alex)|Sold: 0|Selling: 16|Unit price: $5.00|Total: $80.00|Balance: $500.00"
+    })
+    void confirmationOfEveryServerGetsItsOwnViewAndKeepsItsButtons(String title, String lore) throws Exception {
+        for (int[] size : new int[][]{{427, 240}, {480, 270}, {640, 360}, {960, 540}}) {
+            for (int slot : List.of(11, 15)) {
+                openConfirmation(title, size[0], size[1], lore.replace(';', ',').split("\\|"));
+                assertSame(get("confirmView"), get("custom"));
+                assertFalse(((FlatButton) get("inventoryButton")).visible);
+                assertHeadingFits(title);
+                assertCellsInsideModal();
+                assertCellsApart();
+                sent.clear();
+                click(slot, 0);
+                assertSent(slot, 0, ClickType.PICKUP);
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "{0}: {1}")
+    @CsvSource({
+            "Confirm purchase, Shop not found", "Confirm sale, Shop not found",
+            "Remove listing?, Price: $5.00 each|Stock: 64|Buying: 16|Total: $80.00",
+            "Cancel buy order?, Price: $5.00 each|Stock: 64|Selling: 16|Total: $80.00"
+    })
+    void otherConfirmationsKeepTheOrdinaryLayoutAndItsButtons(String title, String lore) throws Exception {
+        for (int slot : List.of(11, 15)) {
+            openConfirmation(title, 960, 540, lore.split("\\|"));
+            assertNull(get("custom"));
+            sent.clear();
+            click(slot, 0);
+            assertSent(slot, 0, ClickType.PICKUP);
+        }
+    }
+
+    @Test
+    void purchaseThatIsNotPossibleCanOnlyBeCancelled() throws Exception {
+        openConfirmation("Confirm purchase", 960, 540, "Price: 20 coins each", "Per purchase: 1 item", "Stock: 64",
+                "Buying: 16 items", "Total: 320 coins", "Balance: 5 coins", "Unavailable: you need 315 coins more");
+        click(11, 0);
+        assertEquals(List.of(), sent);
+        click(15, 0);
+        assertSent(15, 0, ClickType.PICKUP);
+    }
+
+    @Test
+    void purchaseWhosePriceChangedSinceTheLastFrameIsNotConfirmed() throws Exception {
+        openConfirmation("Confirm purchase", 960, 540, "Price: $5.00 each", "Stock: 64", "Buying: 16", "Total: $80.00");
+        put(13, "Oak Log", "Price: $9.00 each", "Stock: 64", "Price changed to $9.00", "Buying: 16", "Total: $144.00");
+        click(11, 0);
+        assertEquals(List.of(), sent);
+        assertSame(get("confirmView"), get("custom"));
+        click(11, 0);
+        assertSent(11, 0, ClickType.PICKUP);
+    }
+
+    @ParameterizedTest(name = "slot {0}")
+    @ValueSource(ints = {11, 15})
+    void shiftClickInAConfirmationNeverSendsPickup(int slot) throws Exception {
+        openConfirmation("Confirm purchase", 960, 540, "Price: $5.00 each", "Stock: 64", "Buying: 16", "Total: $80.00");
+        HELD_KEYS.add(InputConstants.KEY_LSHIFT);
+        click(slot, 0);
+        assertTrue(sent.stream().noneMatch(forward -> forward.type() == ClickType.PICKUP), () -> "sent " + sent);
+    }
+
+    private void openConfirmation(String title, int width, int height, String... lore) throws Exception {
+        open(title, 3, Map.of(11, "Confirm", 15, "Cancel"), width, height);
+        put(13, "Oak Log", lore);
+        screen.containerTick();
+    }
+
     @Test
     void clickIsDroppedOnceAnotherContainerIsOpen() throws Exception {
         open("Confirm purchase", 3, 15);

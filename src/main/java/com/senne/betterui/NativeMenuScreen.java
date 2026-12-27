@@ -44,6 +44,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private static final String SHOP_LAYOUT_TITLE = "Marketplace";
     private static final String SELL_TITLE = "Sell an item";
     private static final int SELL_ROWS = 6;
+    private static final String CONFIRM_BUY_TITLE = "Confirm purchase";
+    private static final String CONFIRM_SELL_TITLE = "Confirm sale";
     private static final String TODAY_TITLE = "Today";
     private static final String WARDROBE_TITLE = "Wardrobe";
     private static final String WIDEST_PAGE = "88 / 88";
@@ -93,6 +95,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private final MenuView rtpView = new RtpView();
     private final MenuView listingView = new ListingView();
     private final SellView sellView = new SellView();
+    private final MenuView confirmView = new ConfirmView();
     // Chosen again on every rebuild, because the items decide it as well as the title.
     @Nullable
     private MenuView custom;
@@ -199,6 +202,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             case SHOP_LAYOUT_TITLE -> shopView;
             case ListingView.TITLE -> ListingView.supports(ordered()) ? listingView : null;
             case SELL_TITLE -> menu.getRowCount() == SELL_ROWS ? sellView : null;
+            case CONFIRM_BUY_TITLE, CONFIRM_SELL_TITLE -> ConfirmView.supports(ordered()) ? confirmView : null;
             default -> null;
         };
     }
