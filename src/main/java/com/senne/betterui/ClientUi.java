@@ -4,12 +4,15 @@ import com.google.gson.JsonParseException;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.logging.LogUtils;
 import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
 import net.minecraft.Util;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractButton;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AnvilScreen;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
@@ -21,6 +24,7 @@ import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemLore;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
@@ -232,6 +236,29 @@ public final class ClientUi {
         int x = screen.getGuiLeft() + screen.getXSize() - width;
         int y = Math.max(1, screen.getGuiTop() - 16);
         event.addListener(Button.builder(label, button -> enhance(screen)).bounds(x, y, width, 14).build());
+    }
+
+    // Buttons that other mods add to every screen, such as inventory sorting, would cover our text.
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    static void removeForeignButtons(ScreenEvent.Init.Post event) {
+        Screen screen = event.getScreen();
+        if (!isOurs(screen) && !(screen instanceof UpdateScreen)) {
+            return;
+        }
+        for (GuiEventListener listener : List.copyOf(event.getListenersList())) {
+            if (isForeignButton(listener)) {
+                if (screen.getFocused() == listener) {
+                    screen.setFocused(null);
+                }
+                event.removeListener(listener);
+            }
+        }
+    }
+
+    // Every button on our own screens is a class of this package.
+    private static boolean isForeignButton(GuiEventListener listener) {
+        return listener instanceof AbstractButton
+                && !listener.getClass().getPackageName().equals(ClientUi.class.getPackageName());
     }
 
     private static void enhance(ContainerScreen screen) {

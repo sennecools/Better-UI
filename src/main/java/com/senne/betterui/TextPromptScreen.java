@@ -3,6 +3,7 @@ package com.senne.betterui;
 import com.mojang.blaze3d.platform.InputConstants;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -25,7 +26,10 @@ final class TextPromptScreen extends Screen {
     private static final Set<String> TITLES = Set.of(
             "Search", "Shop name", "Admin shop name", "Quantity", "Unit price", "New unit price",
             "Buy how many?", "Sell how many?", "Restock how many?", "Withdraw how many?",
-            "Stock", "Buyback price", "Buyback budget", "Stake amount", "Search destinations");
+            "Stock", "Buyback price", "Buyback budget", "Stake amount", "Search destinations",
+            "Items per purchase", "Price per purchase", "Price per item", "Put in stock");
+    private static final Pattern TERMS_TITLE = Pattern.compile(
+            "How many times \\d+ items\\?|Items for .*\\d.*|Price for \\d+ items?");
     private static final String REPAIR_TITLE = "container.repair";
     private static final String HINT = "Enter to confirm, Esc to cancel";
     private static final int RAISED = UiPalette.RAISED;
@@ -72,7 +76,11 @@ final class TextPromptScreen extends Screen {
                 || isRealAnvil(anvil.getMenu())) {
             return false;
         }
-        return ClientUi.isOurs(from) || TITLES.contains(anvil.getTitle().getString());
+        return ClientUi.isOurs(from) || isPromptTitle(anvil.getTitle().getString());
+    }
+
+    static boolean isPromptTitle(String title) {
+        return TITLES.contains(title) || TERMS_TITLE.matcher(title).matches();
     }
 
     // A prompt always holds an item to rename, while a real anvil opens empty.
