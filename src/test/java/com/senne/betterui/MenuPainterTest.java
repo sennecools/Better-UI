@@ -8,23 +8,39 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.mojang.blaze3d.font.GlyphInfo;
 import com.mojang.blaze3d.font.SheetGlyphInfo;
 import com.senne.betterui.HubLayout.Rect;
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
+import java.util.stream.Collectors;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.font.FontSet;
 import net.minecraft.client.gui.font.glyphs.BakedGlyph;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import sun.misc.Unsafe;
 
 class MenuPainterTest {
     private static final String UNKNOWN = "A rule this version does not know";
+    private static final String REST = "Sold out: 12 left, a purchase needs 16";
+    private static final String BUNDLE = "Price: 20 coins for 16 items, 1.25 coins each\nPer purchase: 16 items\n";
+
+    @BeforeAll
+    static void startClient() throws Exception {
+        NativeMenuScreenTest.startClient();
+    }
+
+    @AfterAll
+    static void stopClient() throws Exception {
+        NativeMenuScreenTest.stopClient();
+    }
 
     private static MenuEntry card(int slot, String name, String... lore) {
         return new MenuEntry(slot, name, String.join("\n", lore), MenuKind.Role.CARD);
@@ -53,12 +69,111 @@ class MenuPainterTest {
 
     @Test
     void stockIsNotShownAsTheItemCount() {
-        assertTrue(MenuPainter.hidesCount(MenuKind.SHOP, card(0, "Arrow", "Price: $5 each", "Stock: 16", "Click to view")));
-        assertFalse(MenuPainter.hidesCount(MenuKind.SHOP,
-                card(0, "Arrow", "Price: $80 for 16 items", "Per purchase: 16 items", "Stock: 64")));
-        assertFalse(MenuPainter.hidesCount(MenuKind.SHOP, card(0, "Arrow", "Pays: $5 each", "Wanted: 3 of 9")));
-        assertFalse(MenuPainter.hidesCount(MenuKind.ECONOMY, card(0, "Arrow", "Stock: 16")));
-        assertFalse(MenuPainter.hidesCount(MenuKind.GENERIC, card(0, "Arrow", "Stock: 16")));
+        assertTrue(MenuPainter.hidesCount(MenuKind.SHOP, card(0, "Arrow", "Price: $5 each", "Stock: 16", "Click to view"), 16));
+        assertFalse(MenuPainter.hidesCount(MenuKind.SHOP, card(0, "Arrow", BUNDLE + "Stock: 64"), 16));
+        assertFalse(MenuPainter.hidesCount(MenuKind.SHOP, card(0, "Arrow", "Pays: $5 each", "Wanted: 3 of 9"), 3));
+        assertFalse(MenuPainter.hidesCount(MenuKind.ECONOMY, card(0, "Arrow", "Stock: 16"), 16));
+        assertFalse(MenuPainter.hidesCount(MenuKind.GENERIC, card(0, "Arrow", "Stock: 16"), 16));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            Price: $5 each; Stock: 64; Buying: 16; Unit price: $5; Total: $80                 | 16 | true
+            Price: $5 each; Stock: 64; Selling: 16; Unit price: $5; Total: $80                | 16 | true
+            Price: $5 each; Stock: 500; Buying: 128; Unit price: $5; Total: $640              | 64 | false
+            Price: $5 each; Stock: 64; Buying: 16; Unit price: $5; Total: $80                 | 64 | false
+            Selling: 5; Unit price: $5; Tax: $1; You receive: $24; Buyer: Ally                | 5  | true
+            Selling: 128; Unit price: $5; Tax: $1; You receive: $639; Buyer: Ally             | 64 | false
+            Price: $5 for 16 items, $0.31 each; Per purchase: 16 items; Stock: 64; Buying: 16 items (1 purchase)  | 16 | true
+            Price: $5 for 16 items, $0.31 each; Per purchase: 16 items; Stock: 64; Buying: 32 items (2 purchases) | 16 | false
+            Buying: 16; Price: $5 each; Stock: 16; Click to view                              | 16 | false
+            """)
+    void aConfirmationOnlyCountsTheItemsThatChangeHands(String lore, int count, boolean shown) {
+        Canvas canvas = draw(card(13, "Arrow", lore.split("; ")), new ItemStack(Items.ARROW, count), 140, 52, false);
+        assertEquals(1, canvas.counts.size());
+        assertEquals(shown, canvas.counts.getFirst() == null);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            Restock 64 items   | you have only 5            | You have only 5
+            Restock all        | the listing is full        | The listing is full
+            Withdraw 16 items  | only 3 in stock            | Only 3 in stock
+            Quantity 64        | at most 10 items           | At most 10 items
+            """)
+    void anUnavailableCardSaysWhyAndNeverLooksActive(String name, String reason, String shown) {
+        MenuEntry entry = card(12, name, "Unavailable: " + reason);
+        for (int width : new int[]{88, 100, 140}) {
+            for (int height : new int[]{36, 44, 52}) {
+                Canvas canvas = draw(entry, new ItemStack(Items.GRAY_DYE), width, height, true);
+                assertEquals(shown, canvas.words(UiPalette.MUTED), width + "x" + height);
+                assertTrue(name.startsWith(canvas.words(UiPalette.DISABLED).replace("...", "")), canvas.texts.toString());
+                assertEquals(List.of(new Fill(new Rect(10, 20, width, height), MenuPainter.alpha(UiPalette.RAISED, 0x80))), canvas.fills);
+                assertEquals(canvas.texts, draw(entry, new ItemStack(Items.GRAY_DYE), width, height, false).texts);
+            }
+        }
+        assertTrue(draw(card(12, name), new ItemStack(Items.LIME_DYE), 100, 44, true).paints(UiPalette.CYAN));
+    }
+
+    @Test
+    void anUnavailableAmountShowsTheReasonBeforeItsTotal() {
+        MenuEntry entry = card(10, "Buy 32 items", "Total: 40 coins", "Unavailable: only 28 in stock");
+        Canvas canvas = draw(entry, new ItemStack(Items.GRAY_DYE), 140, 52, true);
+        assertEquals(List.of("Buy 32 items", "Only 28 in stock", "40 coins"), canvas.values());
+        assertFalse(canvas.paints(UiPalette.GOLD));
+        assertEquals(List.of("Buy 32 items", "Only 28 in stock"), draw(entry, new ItemStack(Items.GRAY_DYE), 140, 22, true).values());
+    }
+
+    @Test
+    void anUnavailableItemKeepsItsPictureWithoutLookingActive() {
+        MenuEntry entry = card(13, "Arrow", BUNDLE + "Stock: 12\n" + REST, "Buying: 16 items (1 purchase)", "Total: 20 coins",
+                "Unavailable: only 12 in stock", "Click to view");
+        for (int height : new int[]{36, 52}) {
+            Canvas canvas = draw(entry, new ItemStack(Items.ARROW, 16), 140, height, true);
+            assertEquals(1, canvas.counts.size());
+            assertTrue(canvas.values().contains("Only 12 in stock"), canvas.texts.toString());
+            assertEquals("Sold out: 12 left", canvas.words(UiPalette.RED));
+            assertFalse(canvas.paints(UiPalette.CYAN) || canvas.paints(UiPalette.HOVER), canvas.texts.toString());
+        }
+        MenuEntry cheap = card(13, "Arrow", "Price: $5 each", "Unavailable: the listing is full", "Click to view");
+        assertFalse(draw(cheap, new ItemStack(Items.ARROW), 140, 52, true).paints(UiPalette.CYAN));
+        assertTrue(draw(card(13, "Arrow", "Price: $5 each", "Click to view"), new ItemStack(Items.ARROW), 140, 52, true).paints(UiPalette.CYAN));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Sold: 4\nClick to manage", "Sold: 4\nFeatured until 2027-01-01 10:00 UTC", "Click to edit"})
+    void aSoldOutListingIsRedButStillOpens(String facts) {
+        for (String stock : List.of("Stock: 12\n" + REST, "Stock: 0")) {
+            for (String name : List.of("Arrow", "Block of Raw Copper")) {
+                MenuEntry entry = card(0, name, BUNDLE + stock, facts);
+                for (int width = 88; width <= 140; width += 4) {
+                    for (int height = 36; height <= 52; height++) {
+                        Canvas canvas = draw(entry, new ItemStack(Items.ARROW, 16), width, height, true);
+                        String size = name + " " + width + "x" + height + " " + canvas.texts;
+                        assertTrue(List.of("Out of stock", "Sold out: 12 left", "Sold out").contains(canvas.words(UiPalette.RED)), size);
+                        assertTrue(canvas.fills.contains(new Fill(new Rect(10, 20, 2, height), UiPalette.RED)), size);
+                        assertTrue(canvas.fills.contains(new Fill(new Rect(10, 20, width, height), UiPalette.HOVER)), size);
+                        assertTrue(canvas.paints(UiPalette.CYAN), size);
+                        assertFalse(canvas.paints(UiPalette.GOLD), size);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void aSoldOutListingKeepsItsAction() {
+        MenuEntry entry = card(0, "Arrow", "Price: $5 each", "Per purchase: 1 item", "Stock: 0", "Sold: 4", "Click to manage");
+        assertEquals("Manage", draw(entry, new ItemStack(Items.ARROW), 140, 52, true).words(UiPalette.CYAN));
+        MenuEntry stocked = card(0, "Arrow", BUNDLE + "Stock: 16", "Sold: 4", "Click to manage");
+        assertFalse(draw(stocked, new ItemStack(Items.ARROW, 16), 140, 52, false).paints(UiPalette.RED));
+    }
+
+    @Test
+    void statusesGetShorterInsteadOfCutOff() {
+        assertEquals(List.of(REST, "Sold out: 12 left", "Sold out"), MenuPainter.statusLabels(REST));
+        assertEquals(List.of("Out of stock", "Sold out"), MenuPainter.statusLabels("Out of stock"));
+        assertEquals(List.of("Closed"), MenuPainter.statusLabels("Closed"));
     }
 
     @Test
@@ -129,6 +244,7 @@ class MenuPainterTest {
         assertEquals(MenuPainter.Tone.ACTIVE, tone("Tracked"));
         assertEquals(MenuPainter.Tone.GOOD, tone("Completed"));
         assertEquals(MenuPainter.Tone.BAD, tone("Stock: 0"));
+        assertEquals(MenuPainter.Tone.BAD, tone(REST));
         for (String neutral : List.of("Not claimed yet", "Ready in 4m 10s", "Expires in 2d", "Tomorrow", "Upcoming", "Featured", "Featured until 10:00")) {
             assertEquals(MenuPainter.Tone.IDLE, tone(neutral), neutral);
         }
@@ -175,18 +291,18 @@ class MenuPainterTest {
     }
 
     @Test
-    void theChallengeCardAddsTheTierOnlyWhereItFits() throws Exception {
+    void theChallengeCardAddsTheTierOnlyWhereItFits() {
         assertEquals(List.of("1,250/2,500", "Mine stone", "1,250 XP + ", "$7,500.00", " · Hard"),
-                drawChallenge(200, "Mine stone", "Click to track").texts);
+                drawChallenge(200, "Mine stone", "Click to track").values());
         assertEquals(List.of("1,250/2,500", "Mine stone", "Tracked", "1,250 XP + ", "$7,500.00"),
-                drawChallenge(200, "Mine stone", "Tracked - click to stop").texts);
+                drawChallenge(200, "Mine stone", "Tracked - click to stop").values());
     }
 
     @ParameterizedTest
     @ValueSource(ints = {100, 140, 200})
-    void aLongChallengeStaysInsideItsCard(int width) throws Exception {
+    void aLongChallengeStaysInsideItsCard(int width) {
         Canvas canvas = drawChallenge(width, "Mine 2,500 blocks of deepslate", "Tracked - click to stop");
-        assertEquals(width < 200 ? "50%" : "1,250/2,500", canvas.texts.getFirst());
+        assertEquals(width < 200 ? "50%" : "1,250/2,500", canvas.values().getFirst());
         Rect card = new Rect(10, 20, width, 44);
         for (Rect drawn : canvas.drawn) {
             assertEquals(drawn, drawn.width() == 0 || drawn.height() == 0 ? drawn : drawn.intersect(card));
@@ -213,16 +329,21 @@ class MenuPainterTest {
         assertNull(MenuLabels.Toggle.parse("Mod: All"));
     }
 
-    private static Canvas drawChallenge(int width, String name, String action) throws Exception {
-        Field field = Unsafe.class.getDeclaredField("theUnsafe");
-        field.setAccessible(true);
-        Canvas canvas = (Canvas) ((Unsafe) field.get(null)).allocateInstance(Canvas.class);
-        canvas.drawn = new ArrayList<>();
-        canvas.texts = new ArrayList<>();
-        FontSet glyphs = new Glyphs();
-        MenuPainter.draw(canvas, new Font(location -> glyphs, false), MenuKind.LEVELING,
+    private static Canvas drawChallenge(int width, String name, String action) {
+        return draw(MenuKind.LEVELING,
                 card(21, name, "1,250 / 2,500", "|||||..... 50%", "Reward: 1,250 XP", "Reward: $7,500.00", UNKNOWN, action, "Tier: Hard"),
-                new MenuLayout.Cell(21, 10, 20, width, 44), null, false);
+                ItemStack.EMPTY, width, 44, false);
+    }
+
+    private static Canvas draw(MenuEntry entry, ItemStack stack, int width, int height, boolean hovered) {
+        return draw(MenuKind.SHOP, entry, stack, width, height, hovered);
+    }
+
+    private static Canvas draw(MenuKind kind, MenuEntry entry, ItemStack stack, int width, int height, boolean hovered) {
+        Canvas canvas = new Canvas();
+        FontSet glyphs = new Glyphs();
+        MenuPainter.draw(canvas, new Font(location -> glyphs, false), kind, entry,
+                new MenuLayout.Cell(entry.slot(), 10, 20, width, height), stack, hovered);
         return canvas;
     }
 
@@ -249,25 +370,55 @@ class MenuPainterTest {
         }
     }
 
-    // Made without its constructor, which needs a running client.
+    private record Text(String value, int color) {
+    }
+
+    private record Fill(Rect area, int color) {
+    }
+
     private static final class Canvas extends GuiGraphics {
-        private List<Rect> drawn;
-        private List<String> texts;
+        private final List<Rect> drawn = new ArrayList<>();
+        private final List<Text> texts = new ArrayList<>();
+        private final List<Fill> fills = new ArrayList<>();
+        private final List<String> counts = new ArrayList<>();
 
         private Canvas() {
-            super(null, null);
+            super(Minecraft.getInstance(), null);
+        }
+
+        private List<String> values() {
+            return texts.stream().map(Text::value).toList();
+        }
+
+        private String words(int color) {
+            return texts.stream().filter(text -> text.color() == color).map(Text::value).collect(Collectors.joining(" "));
+        }
+
+        private boolean paints(int color) {
+            return !words(color).isEmpty() || fills.stream().anyMatch(fill -> fill.color() == color);
         }
 
         @Override
         public void fill(int minX, int minY, int maxX, int maxY, int color) {
-            drawn.add(new Rect(minX, minY, maxX - minX, maxY - minY));
+            Rect area = new Rect(minX, minY, maxX - minX, maxY - minY);
+            drawn.add(area);
+            fills.add(new Fill(area, color));
         }
 
         @Override
         public int drawString(Font font, String text, int x, int y, int color, boolean shadow) {
             drawn.add(new Rect(x, y, font.width(text), 8));
-            texts.add(text);
+            texts.add(new Text(text, color));
             return 0;
+        }
+
+        @Override
+        public void renderItem(ItemStack stack, int x, int y) {
+        }
+
+        @Override
+        public void renderItemDecorations(Font font, ItemStack stack, int x, int y, String text) {
+            counts.add(text);
         }
     }
 }

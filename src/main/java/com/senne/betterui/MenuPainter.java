@@ -41,6 +41,8 @@ final class MenuPainter {
     private static final Pattern REWARD_PART = Pattern.compile("(?<= \\+ )");
     private static final Pattern PRODUCT = Pattern.compile(
             "(?:Price|Pays): .+ each|(?:Stock|Sold|Shop|Owner|Buyer|Buying|Selling): .+|Click another inventory item to change");
+    private static final Pattern TRADED = Pattern.compile("(?:Buying|Selling): (\\d+)\\b.*");
+    private static final Pattern REST = Pattern.compile("((Sold out): \\d+ left), .+");
 
     private MenuPainter() {
     }
@@ -59,7 +61,8 @@ final class MenuPainter {
         String name = cleaned.isEmpty() ? clean(stack.getHoverName().getString()) : cleaned;
         // A barrier is what the limits menu shows for a group without a block of its own.
         boolean icon = showIcon(kind, entry) && !(kind == MenuKind.LIMITS && stack.is(Items.BARRIER));
-        new Painter(g, font, kind, name, Details.parse(entry.lore()), cell, stack, icon, !hidesCount(kind, entry), hovered,
+        new Painter(g, font, kind, name, Details.parse(entry.lore()), cell, stack, icon,
+                !hidesCount(kind, entry, stack.getCount()), hovered,
                 MenuExtras.reserved(kind, entries, cell)).draw(entry.role());
     }
 
@@ -96,14 +99,29 @@ final class MenuPainter {
         };
     }
 
-    /** Whether the item count is the stock of an older server, which reads as the number of items per purchase. */
-    static boolean hidesCount(MenuKind kind, MenuEntry entry) {
+    /** Whether the item count is not the amount a player gets: the stock of an older server, or not the amount to confirm. */
+    static boolean hidesCount(MenuKind kind, MenuEntry entry, int count) {
         if (kind != MenuKind.SHOP || entry.role() != MenuKind.Role.CARD) {
             return false;
         }
-        List<String> lore = entry.lore().lines().map(MenuPainter::clean).toList();
-        return lore.stream().anyMatch(line -> line.startsWith("Stock: "))
-                && lore.stream().noneMatch(line -> line.startsWith("Per purchase: "));
+        ShopTerms terms = ShopTerms.of(entry.lore());
+        List<String> facts = terms != null ? terms.facts() : entry.lore().lines().map(MenuPainter::clean).toList();
+        // The item's own lore comes first and can contain the same line.
+        Matcher traded = facts.reversed().stream().map(TRADED::matcher).filter(Matcher::matches).findFirst().orElse(null);
+        if (traded != null) {
+            return !traded.group(1).equals(Integer.toString(count));
+        }
+        return facts.stream().anyMatch(line -> line.startsWith("Stock: "))
+                && facts.stream().noneMatch(line -> line.startsWith("Per purchase: "));
+    }
+
+    /** The texts for a status, from most to least complete. */
+    static List<String> statusLabels(String status) {
+        Matcher rest = REST.matcher(status);
+        if (rest.matches()) {
+            return List.of(status, rest.group(1), rest.group(2));
+        }
+        return status.equals("Out of stock") ? List.of(status, "Sold out") : List.of(status);
     }
 
     static List<String> toggleLabels(String label) {
@@ -229,7 +247,8 @@ final class MenuPainter {
     }
 
     /** The lore of one menu entry, sorted into the parts a card can show. */
-    record Details(String price, String action, String cooldown, Status status, List<Gauge> gauges, List<String> notes) {
+    record Details(String price, String action, String cooldown, String unavailable, Status status, List<Gauge> gauges,
+            List<String> notes) {
         private static final Pattern FACT = Pattern.compile("([^:]+): (.+)");
         private static final String AMOUNT = "(\\d{1,3}(?:,\\d{3}){1,5}|\\d{1,18})";
         private static final Pattern RATIO = Pattern.compile("(?:([^:]+): )?" + AMOUNT + " ?/ ?" + AMOUNT + "(?![\\d, ]*/)( .+)?");
@@ -248,6 +267,7 @@ final class MenuPainter {
             String priceLabel = "";
             String action = "";
             String cooldown = "";
+            String unavailable = "";
             String dimension = "";
             Status status = null;
             long percent = -1;
@@ -299,6 +319,10 @@ final class MenuPainter {
                     cooldown = value.equals("none") ? "No cooldown" : "Every " + ADJUSTMENT.matcher(value).replaceFirst("");
                     continue;
                 }
+                if (label.equals("unavailable") && unavailable.isEmpty()) {
+                    unavailable = capitalized(value);
+                    continue;
+                }
                 Status found = label.equals("stock") && value.equals("0") ? new Status("Out of stock", Tone.BAD) : status(line);
                 if (found != null && (status == null || found.tone() == Tone.BAD && status.tone() != Tone.BAD)) {
                     if (status != null) {
@@ -319,7 +343,7 @@ final class MenuPainter {
             if (gauges.isEmpty() && percent >= 0) {
                 gauges.add(new Gauge("Progress", percent + "%", percent, 100));
             }
-            return new Details(price, action, cooldown, status, List.copyOf(gauges), List.copyOf(notes));
+            return new Details(price, action, cooldown, unavailable, status, List.copyOf(gauges), List.copyOf(notes));
         }
 
         String value(String prefix) {
@@ -361,14 +385,17 @@ final class MenuPainter {
         }
 
         private static String verb(String line) {
-            String verb = CLICK_TO.matcher(line).replaceFirst("").replaceAll("^\\[|]$", "").strip();
-            return verb.isEmpty() ? "" : Character.toUpperCase(verb.charAt(0)) + verb.substring(1);
+            return capitalized(CLICK_TO.matcher(line).replaceFirst("").replaceAll("^\\[|]$", "").strip());
+        }
+
+        private static String capitalized(String value) {
+            return value.isEmpty() ? "" : Character.toUpperCase(value.charAt(0)) + value.substring(1);
         }
 
         private static Status status(String line) {
             String lower = line.toLowerCase(Locale.ROOT);
             Tone tone = null;
-            if (startsWithAny(lower, "closed", "requires level", "not for sale", "the economy is unavailable", "you don't have permission")) {
+            if (startsWithAny(lower, "closed", "sold out: ", "requires level", "not for sale", "the economy is unavailable", "you don't have permission")) {
                 tone = Tone.BAD;
             } else if (lower.equals("tracked") || lower.startsWith("equipped")) {
                 tone = Tone.ACTIVE;
@@ -401,6 +428,7 @@ final class MenuPainter {
         private final boolean icon;
         private final boolean count;
         private final boolean hovered;
+        private final boolean unavailable;
         private final boolean blocked;
         private final int x;
         private final int y;
@@ -420,8 +448,9 @@ final class MenuPainter {
             this.stack = stack;
             this.icon = icon;
             this.count = count;
-            this.hovered = hovered;
-            this.blocked = details.status() != null && details.status().tone() == Tone.BAD;
+            this.unavailable = !details.unavailable().isEmpty();
+            this.hovered = hovered && !unavailable;
+            this.blocked = unavailable || details.status() != null && details.status().tone() == Tone.BAD;
             this.x = cell.x();
             this.y = cell.y();
             this.w = cell.width();
@@ -534,7 +563,7 @@ final class MenuPainter {
                     Gauge gauge = details.gauges().getFirst();
                     bar(x + 2, bottom - 3, w - 3, 2, 1, gauge.fraction(), gaugeColor(gauge));
                 }
-            } else if (hasFooter && h >= FULL_HEIGHT + (details.gauges().isEmpty() ? 0 : GAUGE + 2)) {
+            } else if (hasFooter && h >= FULL_HEIGHT + (details.gauges().isEmpty() ? 0 : GAUGE + 2) + (blocked ? LINE : 0)) {
                 full();
             } else {
                 row();
@@ -543,7 +572,9 @@ final class MenuPainter {
 
         private void textCard() {
             Badge badge = kind == MenuKind.LEVELING ? Badge.of(details) : null;
-            if (badge != null) {
+            if (unavailable) {
+                unavailableButton();
+            } else if (badge != null) {
                 frame();
                 badgeCard(badge);
             } else if (kind == MenuKind.LEVELING && !details.gauges().isEmpty() && !details.price().isEmpty()) {
@@ -571,7 +602,7 @@ final class MenuPainter {
             boolean selected = stack.hasFoil() || stack.is(Items.LIME_DYE) || stack.is(Items.GOLD_BLOCK);
             boolean lit = hovered && !disabled();
             if (disabled()) {
-                g.fill(x, y, right, bottom, alpha(UiPalette.RAISED, 0x80));
+                dimmed();
             } else {
                 UiPalette.tile(g, x, y, w, h, hovered);
             }
@@ -591,6 +622,20 @@ final class MenuPainter {
             } else if (!details.action().isEmpty()) {
                 lines.add(new Line(details.action(), UiPalette.MUTED));
             }
+            stacked(lines);
+        }
+
+        private void unavailableButton() {
+            frame();
+            int capacity = Math.max(2, (h - 2) / LINE);
+            List<String> reason = wrap(details.unavailable(), w - 8, capacity - 1);
+            List<Line> lines = new ArrayList<>();
+            wrap(name, w - 8, capacity - reason.size()).forEach(part -> lines.add(new Line(part, UiPalette.DISABLED)));
+            reason.forEach(part -> lines.add(new Line(part, UiPalette.MUTED)));
+            if (!details.price().isEmpty()) {
+                lines.add(price());
+            }
+            details.notes().forEach(note -> lines.add(new Line(note, UiPalette.DISABLED)));
             stacked(lines);
         }
 
@@ -739,6 +784,10 @@ final class MenuPainter {
         }
 
         private void frame() {
+            if (unavailable) {
+                dimmed();
+                return;
+            }
             UiPalette.tile(g, x, y, w, h, hovered);
             if (hovered) {
                 g.renderOutline(x, y, w, h, UiPalette.CYAN);
@@ -752,6 +801,10 @@ final class MenuPainter {
 
         private void marker(int color) {
             g.fill(x, y, x + 2, bottom, color);
+        }
+
+        private void dimmed() {
+            g.fill(x, y, right, bottom, alpha(UiPalette.RAISED, 0x80));
         }
 
         private void tint() {
@@ -797,7 +850,8 @@ final class MenuPainter {
         }
 
         private List<Line> facts(boolean withPrice, int room) {
-            List<Line> lines = new ArrayList<>();
+            // What stops a player matters more than the price, so it takes the first free line.
+            List<Line> lines = new ArrayList<>(blocked ? state(room) : List.of());
             Line terms = price().and(details.cooldown());
             boolean priced = withPrice && !details.price().isEmpty();
             boolean joined = priced && !details.cooldown().isEmpty() && font.width(terms.text()) <= room;
@@ -809,12 +863,23 @@ final class MenuPainter {
             if (!joined && !details.cooldown().isEmpty()) {
                 lines.add(new Line(details.cooldown(), UiPalette.MUTED));
             }
-            if (details.status() != null) {
-                lines.add(new Line(details.status().text(), details.status().tone().color));
+            if (!blocked) {
+                lines.addAll(state(room));
             }
             details.notes().forEach(note -> lines.add(new Line(note, UiPalette.MUTED)));
             if (!details.action().isEmpty()) {
                 lines.add(new Line(details.action(), hovered ? UiPalette.CYAN : UiPalette.MUTED));
+            }
+            return lines;
+        }
+
+        private List<Line> state(int room) {
+            List<Line> lines = new ArrayList<>();
+            if (unavailable) {
+                lines.add(new Line(details.unavailable(), UiPalette.MUTED));
+            }
+            if (details.status() != null) {
+                lines.add(new Line(firstFitting(statusLabels(details.status().text()), room), details.status().tone().color));
             }
             return lines;
         }
@@ -832,10 +897,9 @@ final class MenuPainter {
             for (int i = 0; i < title.size(); i++) {
                 text(title.get(i), textX, top + 1 + i * LINE, titleColor());
             }
-            List<Line> lines = new ArrayList<>();
-            if (details.status() != null) {
-                lines.add(new Line(details.status().text(), details.status().tone().color));
-            }
+            int width = right - 5 - left;
+            boolean beside = (title.size() + 1) * LINE <= size;
+            List<Line> lines = state(beside ? textWidth : width);
             details.notes().forEach(note -> lines.add(new Line(note, UiPalette.MUTED)));
             for (int used = title.size(); (used + 1) * LINE <= size && !lines.isEmpty(); used++) {
                 Line line = lines.removeFirst();
@@ -843,7 +907,6 @@ final class MenuPainter {
             }
 
             int bodyBottom = bottom - FOOTER - 2;
-            int width = right - 5 - left;
             int lineY = top + size + 2;
             if (!details.gauges().isEmpty()) {
                 gauges(left, lineY, width);
