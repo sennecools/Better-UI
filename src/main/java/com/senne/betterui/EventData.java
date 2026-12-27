@@ -3,6 +3,7 @@ package com.senne.betterui;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -26,6 +27,9 @@ import java.util.function.Predicate;
 final class EventData {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String PACKAGE = "com.betterevents.";
+    private static final String MOD = PACKAGE + "BetterEvents";
+    private static final String API = PACKAGE + "EventsApi";
+    private static final LagData.ClassSource LIVE = name -> Class.forName(name);
     private static final int TOP_SIZE = 5;
     private static final int MAX_REWARD_ITEMS = 3;
     // Snapshots repeat while the screen is open, so each unreadable field is logged only once.
@@ -35,11 +39,36 @@ final class EventData {
     }
 
     static JsonObject read(ServerPlayer p) throws ReflectiveOperationException {
-        Object controller = Class.forName(PACKAGE + "BetterEvents").getMethod("controller").invoke(null);
-        if (controller == null) {
+        return read(p, LIVE);
+    }
+
+    static JsonObject read(ServerPlayer p, LagData.ClassSource classes) throws ReflectiveOperationException {
+        Class<?> mod = classes.find(MOD);
+        Class<?> api;
+        try {
+            api = classes.find(API);
+        } catch (ClassNotFoundException version100) {
+            Object controller = started(mod.getMethod("controller").invoke(null));
+            return read(controller, p.getUUID(), id -> ModList.get().isLoaded(id));
+        }
+        String events = (String) started(api.getMethod("snapshot", ServerPlayer.class).invoke(null, p));
+        return JsonParser.parseString(events).getAsJsonObject();
+    }
+
+    /** Submits a quiz answer; the snapshot that follows carries the result. */
+    static void answer(ServerPlayer p, String text) throws ReflectiveOperationException {
+        answer(p, text, LIVE);
+    }
+
+    static void answer(ServerPlayer p, String text, LagData.ClassSource classes) throws ReflectiveOperationException {
+        classes.find(API).getMethod("answer", ServerPlayer.class, String.class).invoke(null, p, text);
+    }
+
+    private static Object started(@Nullable Object state) throws ReflectiveOperationException {
+        if (state == null) {
             throw new ReflectiveOperationException("Better-Events is not running");
         }
-        return read(controller, p.getUUID(), mod -> ModList.get().isLoaded(mod));
+        return state;
     }
 
     static JsonObject read(Object controller, UUID player, Predicate<String> installed) throws ReflectiveOperationException {

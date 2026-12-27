@@ -3,11 +3,14 @@ package com.senne.betterui;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -15,20 +18,28 @@ import java.util.function.Predicate;
 import javax.tools.ToolProvider;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.server.level.ServerPlayer;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import sun.misc.Unsafe;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EventDataTest {
     private static final UUID PLAYER = new UUID(0, 2);
     private static final Predicate<String> EVERY_MOD = mod -> true;
+    private static final String MOD = "com.betterevents.BetterEvents";
+    private static final String API = "com.betterevents.EventsApi";
+    private static final LagData.ClassSource VERSION_1_0 = classes(Map.of(MOD, BetterEvents.class));
+    private static final LagData.ClassSource VERSION_1_1 = classes(Map.of(MOD, BetterEvents.class, API, EventsApi.class));
 
     // Same names, signatures and visibility as Better-Events 1.0.0, which is not on the test classpath.
     private static final Map<String, String> BETTER_EVENTS = Map.of(
@@ -130,6 +141,15 @@ class EventDataTest {
         controllers = compile("", "");
     }
 
+    @BeforeEach
+    void startBetterEvents() throws Exception {
+        BetterEvents.controller = controller(controllers, "hunt");
+        EventsApi.events = null;
+        EventsApi.failure = null;
+        EventsApi.player = null;
+        EventsApi.answer = null;
+    }
+
     @Test
     void missingModIsReportedAsAbsent() {
         assertThrows(ClassNotFoundException.class, () -> EventData.read(null));
@@ -228,6 +248,84 @@ class EventDataTest {
         assertTrue(events.has("types"));
     }
 
+    @Test
+    void apiSnapshotIsTheWholeSection() throws Exception {
+        EventsApi.events = """
+                {"id":"word_scramble","round":"1798387200000","title":"Word Scramble","task":"Unscramble DNOIMAD",
+                 "canAnswer":true,"answer":{"result":"wrong","count":2}}
+                """;
+        ServerPlayer player = player();
+
+        assertEquals(JsonParser.parseString(EventsApi.events), EventData.read(player, VERSION_1_1));
+        assertSame(player, EventsApi.player);
+    }
+
+    @Test
+    void versionWithoutTheApiIsReadFromItsController() throws Exception {
+        JsonObject events = EventData.read(player(), VERSION_1_0);
+
+        assertEquals("Event scavenger_hunt", events.get("title").getAsString());
+        assertEquals(98, events.get("score").getAsInt());
+        assertFalse(events.has("canAnswer"));
+    }
+
+    @Test
+    void stoppedEventsAreReportedByBothVersions() throws Exception {
+        BetterEvents.controller = null;
+
+        for (LagData.ClassSource version : List.of(VERSION_1_0, VERSION_1_1)) {
+            ServerPlayer player = player();
+            assertEquals("Better-Events is not running",
+                    assertThrows(ReflectiveOperationException.class, () -> EventData.read(player, version)).getMessage());
+        }
+    }
+
+    @Test
+    void brokenApiNeverFallsBackToTheController() throws Exception {
+        ServerPlayer player = player();
+        EventsApi.failure = new IllegalStateException("broken");
+
+        assertSame(EventsApi.failure,
+                assertThrows(InvocationTargetException.class, () -> EventData.read(player, VERSION_1_1)).getCause());
+        assertThrows(NoSuchMethodException.class,
+                () -> EventData.read(player, classes(Map.of(MOD, BetterEvents.class, API, Object.class))));
+    }
+
+    @Test
+    void answerGoesToTheApiUnchanged() throws Exception {
+        ServerPlayer player = player();
+
+        EventData.answer(player, "Mace of Doom", VERSION_1_1);
+
+        assertSame(player, EventsApi.player);
+        assertEquals("Mace of Doom", EventsApi.answer);
+    }
+
+    @Test
+    void answerNeedsTheApi() throws Exception {
+        ServerPlayer player = player();
+        assertThrows(ClassNotFoundException.class, () -> EventData.answer(player, "diamond", VERSION_1_0));
+
+        EventsApi.failure = new IllegalStateException("broken");
+        assertThrows(InvocationTargetException.class, () -> EventData.answer(player, "diamond", VERSION_1_1));
+    }
+
+    private static LagData.ClassSource classes(Map<String, Class<?>> found) {
+        return name -> {
+            Class<?> type = found.get(name);
+            if (type == null) {
+                throw new ClassNotFoundException(name);
+            }
+            return type;
+        };
+    }
+
+    private static ServerPlayer player() throws ReflectiveOperationException {
+        Field unsafe = Unsafe.class.getDeclaredField("theUnsafe");
+        unsafe.setAccessible(true);
+        return (ServerPlayer) ((Unsafe) unsafe.get(null)).allocateInstance(TestPlayer.class);
+    }
+
     private static JsonObject read(String scenario) throws ReflectiveOperationException {
         return EventData.read(controller(controllers, scenario), PLAYER, EVERY_MOD);
     }
@@ -257,5 +355,51 @@ class EventDataTest {
         assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, arguments));
         URLClassLoader loader = new URLClassLoader(new URL[] {root.toUri().toURL()}, EventDataTest.class.getClassLoader());
         return Class.forName("com.betterevents.Controller", true, loader);
+    }
+
+    // Allocated without running constructors, which would need a live server.
+    private static final class TestPlayer extends ServerPlayer {
+        private TestPlayer() {
+            super(null, null, null, null);
+        }
+
+        @Override
+        public UUID getUUID() {
+            return PLAYER;
+        }
+    }
+
+    public static final class BetterEvents {
+        private static Object controller;
+
+        public static Object controller() {
+            return controller;
+        }
+    }
+
+    // The public methods that Better-Events 1.1.0 declares.
+    public static final class EventsApi {
+        private static String events;
+        private static RuntimeException failure;
+        private static ServerPlayer player;
+        private static String answer;
+
+        public static String snapshot(ServerPlayer player) {
+            called(player);
+            return events;
+        }
+
+        public static String answer(ServerPlayer player, String text) {
+            called(player);
+            answer = text;
+            return "right";
+        }
+
+        private static void called(ServerPlayer caller) {
+            if (failure != null) {
+                throw failure;
+            }
+            player = caller;
+        }
     }
 }

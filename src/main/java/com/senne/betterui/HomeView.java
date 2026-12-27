@@ -18,6 +18,7 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FormattedText;
 import org.jetbrains.annotations.Nullable;
 
 /** Composes Home: the player on their stage, next to what is worth doing now. */
@@ -109,7 +110,8 @@ final class HomeView {
         }
     }
 
-    record Hero(String label, int labelColor, String title, String detail, int detailColor, String action, boolean enabled,
+    /** The task is empty when there is nothing to explain, also for an event on an older server. */
+    record Hero(String label, int labelColor, String title, String task, String detail, int detailColor, String action, boolean enabled,
                 Consumer<BetterUiScreen> run) {
     }
 
@@ -191,8 +193,9 @@ final class HomeView {
         JsonObject events = HubData.section(root, "events");
         String event = HubData.string(events, "title");
         if (!event.isEmpty()) {
-            return new Hero("Live event", UiPalette.CYAN, event, HubContent.eventTime(events), UiPalette.TEXT,
-                    "View event", true, s -> s.select(Tab.EVENTS));
+            boolean canAnswer = HubData.string(events, "canAnswer").equals("true");
+            return new Hero("Live event", UiPalette.CYAN, event, HubData.string(events, "task"), HubContent.eventTime(events), UiPalette.TEXT,
+                    canAnswer ? "Answer now" : "View event", true, s -> s.select(Tab.EVENTS));
         }
         Optional<JsonObject> destination = destination(root);
         if (destination.isPresent()) {
@@ -200,15 +203,15 @@ final class HomeView {
             String name = HubData.string(destination.get(), "name");
             double cooldown = HubData.number(HubData.section(root, "rtp"), "cooldown").orElse(0);
             boolean ready = cooldown <= 0;
-            return new Hero("Random teleport", UiPalette.MUTED, "Explore " + (name.isEmpty() ? id : name),
+            return new Hero("Random teleport", UiPalette.MUTED, "Explore " + (name.isEmpty() ? id : name), "",
                     ready ? "Ready" : "Ready in " + HubData.duration(cooldown), ready ? UiPalette.TEXT : UiPalette.MUTED,
                     "Teleport now", ready, s -> s.action("rtp", id));
         }
         if (events == null) {
-            return new Hero("Progress", UiPalette.MUTED, "Levels and leaderboards", "", UiPalette.MUTED,
+            return new Hero("Progress", UiPalette.MUTED, "Levels and leaderboards", "", "", UiPalette.MUTED,
                     "View progress", true, s -> s.select(Tab.PROGRESS));
         }
-        return new Hero("Events", UiPalette.MUTED, "No live event", HubContent.eventTime(events), UiPalette.TEXT,
+        return new Hero("Events", UiPalette.MUTED, "No live event", "", HubContent.eventTime(events), UiPalette.TEXT,
                 "View events", true, s -> s.select(Tab.EVENTS));
     }
 
@@ -221,12 +224,22 @@ final class HomeView {
         int x = area.x() + PAD;
         int y = area.y() + PAD;
         int inner = area.width() - 2 * PAD;
+        int top = area.bottom() - PAD - BUTTON;
         s.card(area.x(), area.y(), area.width(), area.height());
-        s.text(hero.label(), x, y, inner, hero.labelColor());
-        s.text(hero.title(), x, y + LINE + 2, inner, UiPalette.TEXT);
-        s.text(hero.detail(), x, y + 2 * LINE + 2, inner, hero.detailColor());
-        primary(s, new Action(hero.action(), hero.enabled(), () -> hero.run().accept(s)),
-                x, area.bottom() - PAD - BUTTON, Math.min(inner, HERO_BUTTON_WIDTH));
+        if (hero.task().isEmpty()) {
+            s.text(hero.label(), x, y, inner, hero.labelColor());
+            s.text(hero.title(), x, y + LINE + 2, inner, UiPalette.TEXT);
+            s.text(hero.detail(), x, y + 2 * LINE + 2, inner, hero.detailColor());
+        } else {
+            HubContent.pair(s, hero.label(), hero.labelColor(), hero.detail(), hero.detailColor(), x, y, inner);
+            s.text(hero.title(), x, y + LINE, inner, UiPalette.TEXT);
+            int lineY = y + 2 * LINE;
+            for (FormattedText line : DressRoom.wrap(s.font().getSplitter(), Component.literal(hero.task()), inner, (top - lineY) / LINE)) {
+                s.text(line.getString(), x, lineY, inner, UiPalette.TEXT);
+                lineY += LINE;
+            }
+        }
+        primary(s, new Action(hero.action(), hero.enabled(), () -> hero.run().accept(s)), x, top, Math.min(inner, HERO_BUTTON_WIDTH));
     }
 
     // The shared button below handles clicks, and its hover outline stays visible around the fill.
@@ -410,15 +423,28 @@ final class HomeView {
         s.text(live ? "Event standings" : "Events", x, y, inner, UiPalette.TEXT);
         if (live) {
             OptionalDouble score = HubData.number(events, "score");
-            OptionalDouble rank = HubData.number(events, "rank");
-            HubContent.pair(s, score.isPresent() ? "Score: " + HubData.amount(score.getAsDouble()) : "No score yet", UiPalette.TEXT,
-                    rank.isPresent() ? "#" + (int) rank.getAsDouble() : "Unranked", UiPalette.MUTED, x, y + LINE + 2, inner);
+            String points = score.isPresent() ? "Score: " + HubData.amount(score.getAsDouble()) : "No score yet";
+            boolean reached = HubData.string(events, "reached").equals("true");
+            HubContent.pair(s, points, UiPalette.TEXT, standing(s, events, inner - s.font().width(points) - TEXT_GAP),
+                    reached ? UiPalette.GREEN : UiPalette.MUTED, x, y + LINE + 2, inner);
             leader(s, events, x, y + 2 * LINE + 2, inner);
         } else if (events == null || !nextInHero) {
             String next = HubContent.eventTime(events);
             s.text(events == null ? UNAVAILABLE : next.isEmpty() ? "No event is running" : next, x, y + LINE + 2, inner, UiPalette.MUTED);
         }
         column(s, eventActions(s, events, nextInHero), area);
+    }
+
+    /** The way to the player's own goal, without its unit on a narrow card; older servers only have a rank. */
+    private static String standing(BetterUiScreen s, JsonObject events, int room) {
+        OptionalDouble goal = HubData.number(events, "goal");
+        if (goal.isEmpty()) {
+            OptionalDouble rank = HubData.number(events, "rank");
+            return rank.isPresent() ? "#" + (int) rank.getAsDouble() : "Unranked";
+        }
+        String count = HubData.amount(HubData.number(events, "progress").orElse(0)) + "/" + HubData.amount(goal.getAsDouble());
+        String full = count + " " + HubData.string(events, "goalUnit");
+        return s.font().width(full) <= room ? full : count;
     }
 
     static List<Action> eventActions(BetterUiScreen s, @Nullable JsonObject events, boolean nextInHero) {

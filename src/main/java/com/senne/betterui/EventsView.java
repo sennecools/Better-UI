@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.OptionalDouble;
 import java.util.function.IntUnaryOperator;
+import java.util.stream.IntStream;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.Style;
 
@@ -27,6 +28,13 @@ final class EventsView {
     private static final int ICON = 16;
     private static final int BIG_HEADER = 32;
     private static final int TYPE_ROW = 20;
+    private static final int KIND_LINE = 10;
+    private static final int MIN_KIND_WIDTH = 200;
+    private static final int STATUS = 13;
+    private static final int PROGRESS_BAR = 6;
+    private static final int MARK = 9;
+    private static final String DONE = "✓";
+    private static final String SEND = "Send";
 
     private static final int MIN_CLOCK = 31;
     private static final int CLOCK_CHROME = 19;
@@ -50,6 +58,23 @@ final class EventsView {
         0b111_101_101_101_111, 0b010_110_010_010_111, 0b111_001_111_100_111, 0b111_001_111_001_111, 0b101_101_111_001_001,
         0b111_100_111_001_111, 0b111_100_111_101_111, 0b111_001_001_001_001, 0b111_101_111_101_111, 0b111_101_111_001_111};
 
+    private final AnswerBox answer = new AnswerBox();
+
+    /** What a stage that explains its event shows besides the task and the answer box. */
+    private record Guide(boolean clock, boolean how, boolean reward) {
+    }
+
+    /** A part of the stage; its height includes the space below it. */
+    private record Block(int height, Painter painter) {
+    }
+
+    private interface Painter {
+        void draw(int x, int y);
+    }
+
+    private record Kind(String name, String about) {
+    }
+
     /** The height each section needs at a given width; 0 leaves the section out. */
     record Needs(IntUnaryOperator stage, IntUnaryOperator podium, IntUnaryOperator types, IntUnaryOperator rewards) {
     }
@@ -57,6 +82,11 @@ final class EventsView {
     record Layout(Rect stage, Rect podium, Rect types, Rect rewards) {
         /** Fills the visible height; what does not fit beside the stage and podium moves below them. */
         static Layout of(int width, int height, Needs needs) {
+            return of(width, height, needs, false);
+        }
+
+        /** Can keep the types under the stage when only the rewards have to move below. */
+        static Layout of(int width, int height, Needs needs, boolean keepTypes) {
             if (width < SIDE_BY_SIDE) {
                 return stacked(width, height, needs);
             }
@@ -72,6 +102,10 @@ final class EventsView {
             if (stageNeed <= stageRoom && podiumNeed <= podiumRoom) {
                 return new Layout(new Rect(0, 0, main, stageRoom), new Rect(x, 0, side, podiumRoom),
                         new Rect(0, height - types, main, types), new Rect(x, height - rewards, side, rewards));
+            }
+            if (keepTypes && stageNeed <= stageRoom && podiumNeed <= height) {
+                return new Layout(new Rect(0, 0, main, stageRoom), new Rect(x, 0, side, height),
+                        new Rect(0, height - types, main, types), below(height, width, needs.rewards()));
             }
             int top = Math.max(height, Math.max(stageNeed, podiumNeed));
             Rect lowerTypes = below(top, width, needs.types());
@@ -105,25 +139,63 @@ final class EventsView {
     /** Draws the page in content coordinates and returns the content height. */
     int draw(BetterUiScreen s, JsonObject root, int width, int height) {
         JsonObject events = HubData.section(root, "events");
+        answer.sync(s, events);
         if (events == null) {
             s.card(0, 0, width, height);
             centered(s, "Not available on this server", PAD, (height - LINE) / 2, width - 2 * PAD, UiPalette.MUTED);
             return height;
         }
         List<JsonObject> standings = standings(events);
-        List<String> types = types(events);
+        List<Kind> types = types(events);
         List<JsonObject> rewards = HubData.objects(events, "rewards");
-        Layout layout = Layout.of(width, height, new Needs(w -> stageHeight(s, events, w),
-                w -> podiumHeight(events, standings.size(), w), w -> typesHeight(s, types, w), w -> rewardsHeight(s, rewards, w)));
-        stage(s, events, layout.stage());
+        boolean guided = guided(events);
+        Layout layout = Layout.of(width, height, new Needs(
+                w -> guided ? guideHeight(s, events, w, guide(s, events, w, height)) : stageHeight(s, events, w),
+                w -> podiumHeight(s, events, standings.size(), w), w -> typesHeight(s, types, w), w -> rewardsHeight(s, rewards, w)),
+                explained(types));
+        if (guided) {
+            guidedStage(s, events, layout.stage());
+        } else {
+            stage(s, events, layout.stage());
+        }
         podium(s, events, standings, layout.podium());
         types(s, types, layout.types());
         rewards(s, rewards, layout.rewards());
         return layout.height();
     }
 
+    void leave() {
+        answer.close();
+    }
+
+    boolean keyPressed(BetterUiScreen s, int key, int scanCode, int modifiers) {
+        return answer.keyPressed(s, key, scanCode, modifiers);
+    }
+
+    boolean charTyped(char character, int modifiers) {
+        return answer.charTyped(character, modifiers);
+    }
+
+    /** Takes a click in content coordinates. */
+    boolean click(BetterUiScreen s, double x, double y) {
+        return answer.click(s, x, y);
+    }
+
     static boolean live(JsonObject events) {
         return !HubData.string(events, "title").isEmpty();
+    }
+
+    // Only newer servers explain the event, so without a task the page stays as those servers expect it.
+    static boolean guided(JsonObject events) {
+        return live(events) && !HubData.string(events, "task").isEmpty();
+    }
+
+    private static boolean quiz(JsonObject events) {
+        return HubData.string(events, "goalUnit").equals("answer");
+    }
+
+    private static boolean reached(JsonObject events) {
+        return HubData.string(events, "reached").equals("true");
     }
 
     // Older servers do not report which events take items, so they keep the button.
@@ -151,13 +223,14 @@ final class EventsView {
     }
 
     static String emptyPodium(JsonObject events) {
-        return live(events) ? "No scores yet" : HubData.string(events, "lastTitle").isEmpty() ? "No results yet" : "Nobody scored";
+        return live(events) ? quiz(events) ? "Nobody yet" : "No scores yet" : HubData.string(events, "lastTitle").isEmpty() ? "No results yet" : "Nobody scored";
     }
 
-    private static List<String> types(JsonObject events) {
+    private static List<Kind> types(JsonObject events) {
         // The running event replaces the preview of what could come next.
         return live(events) ? List.of() : HubData.objects(events, "types").stream()
-                .map(type -> HubData.string(type, "name")).filter(name -> !name.isEmpty()).toList();
+                .map(type -> new Kind(HubData.string(type, "name"), HubData.string(type, "about")))
+                .filter(kind -> !kind.name().isEmpty()).toList();
     }
 
     /** Hours only when needed; empty when the time is too long for a clock. */
@@ -223,15 +296,7 @@ final class EventsView {
         boolean live = live(events);
         s.card(area.x(), area.y(), area.width(), area.height());
         if (live) {
-            String title = HubData.string(events, "title");
-            int icon = headerHeight(area.width());
-            int textX = x + icon + PAD;
-            int titleY = area.y() + PAD + (big ? LINE + SPACE + 2 : SPACE);
-            s.icon(icon(title), x, area.y() + PAD, icon);
-            if (big) {
-                s.text("Live event", textX, titleY - LINE, inner - icon - PAD, UiPalette.CYAN);
-            }
-            HubContent.pair(s, title, UiPalette.TEXT, big ? "" : "Live", UiPalette.CYAN, textX, titleY, inner - icon - PAD);
+            header(s, events, area, big ? "" : "Live", UiPalette.CYAN);
         }
 
         int clockY = area.y() + aboveClock(events, area.width());
@@ -269,6 +334,195 @@ final class EventsView {
             Action action = actions.get(i);
             s.button(action.label(), x + i * (width + SPACE), y, width, action.enabled(), action.run());
         }
+    }
+
+    private static void header(BetterUiScreen s, JsonObject events, Rect area, String right, int rightColor) {
+        boolean big = big(area.width());
+        String title = HubData.string(events, "title");
+        int icon = headerHeight(area.width());
+        int textX = area.x() + PAD + icon + PAD;
+        int titleY = area.y() + PAD + (big ? LINE + SPACE + 2 : SPACE);
+        int room = area.right() - PAD - textX;
+        s.icon(icon(title), area.x() + PAD, area.y() + PAD, icon);
+        if (big) {
+            s.text("Live event", textX, titleY - LINE, room, UiPalette.CYAN);
+        }
+        HubContent.pair(s, title, UiPalette.TEXT, right, rightColor, textX, titleY, room);
+    }
+
+    /** The fullest version that fits the room. The answer box says how to take part, and the reward also has its own card. */
+    private Guide guide(BetterUiScreen s, JsonObject events, int width, int room) {
+        List<Guide> guides = List.of(new Guide(true, true, true), new Guide(false, true, true),
+                new Guide(false, !answer.open(), answer.open()), new Guide(false, false, false));
+        return guides.stream().filter(guide -> guideHeight(s, events, width, guide) <= room).findFirst().orElse(guides.getLast());
+    }
+
+    private int guideHeight(BetterUiScreen s, JsonObject events, int width, Guide guide) {
+        int inner = width - 2 * PAD;
+        return PAD + headerHeight(width) + SPACE + task(s, events, inner).height() + (guide.clock() ? MIN_CLOCK + SPACE : 0)
+                + height(details(s, events, width, guide)) + BUTTON + PAD;
+    }
+
+    private static int height(List<Block> blocks) {
+        return blocks.stream().mapToInt(Block::height).sum();
+    }
+
+    private void guidedStage(BetterUiScreen s, JsonObject events, Rect area) {
+        int x = area.x() + PAD;
+        int inner = area.width() - 2 * PAD;
+        int buttonY = area.bottom() - PAD - BUTTON;
+        Guide guide = guide(s, events, area.width(), area.height());
+        List<Block> details = details(s, events, area.width(), guide);
+        s.card(area.x(), area.y(), area.width(), area.height());
+        OptionalDouble remaining = HubData.number(events, "remaining");
+        String time = guide.clock() ? "" : remaining.isPresent() ? timeLeft(remaining.getAsDouble()) : "Live";
+        header(s, events, area, time, remaining.orElse(0) <= URGENT_SECONDS ? UiPalette.CYAN : UiPalette.TEXT);
+
+        int y = area.y() + PAD + headerHeight(area.width()) + SPACE;
+        Block task = task(s, events, inner);
+        task.painter().draw(x, y);
+        y += task.height();
+        if (guide.clock()) {
+            Rect clock = new Rect(x, y, inner, buttonY - height(details) - SPACE - y);
+            countdown(s, events, true, clock);
+            y = clock.bottom() + SPACE;
+        }
+        for (Block block : details) {
+            block.painter().draw(x, y);
+            y += block.height();
+        }
+
+        List<Action> actions = actions(s, events);
+        Action toggle = actions.getLast();
+        int toggleWidth = Math.min(inner, s.font().width(toggle.label()) + 2 * PAD);
+        s.button(toggle.label(), x + inner - toggleWidth, buttonY, toggleWidth, toggle.enabled(), toggle.run());
+        if (actions.size() > 1) {
+            Action submit = actions.getFirst();
+            s.button(submit.label(), x, buttonY, inner - toggleWidth - SPACE, submit.enabled(), submit.run());
+        }
+    }
+
+    private static String timeLeft(double seconds) {
+        String clock = clock(seconds);
+        return clock.isEmpty() ? HubData.duration(seconds) : clock;
+    }
+
+    private static Block task(BetterUiScreen s, JsonObject events, int inner) {
+        return lines(s, HubData.string(events, "task"), inner, UiPalette.TEXT);
+    }
+
+    /** Everything between the clock and the buttons, from top to bottom. */
+    private List<Block> details(BetterUiScreen s, JsonObject events, int width, Guide guide) {
+        int inner = width - 2 * PAD;
+        List<Block> blocks = new ArrayList<>();
+        boolean answered = quiz(events) && !answer.open();
+        if (guide.how() && !answered) {
+            blocks.add(lines(s, HubData.string(events, "how"), inner, UiPalette.MUTED));
+        }
+        if (!quiz(events)) {
+            blocks.add(progress(s, events, inner));
+        }
+        if (guide.reward()) {
+            blocks.add(lines(s, rewardLine(events), inner, UiPalette.TEXT));
+        }
+        if (answer.open()) {
+            blocks.add(new Block(BUTTON + STATUS + SPACE, (x, y) -> answerRow(s, events, x, y, inner)));
+        } else if (answered && reached(events)) {
+            blocks.add(lines(s, "Right! Your reward comes when the round ends.", inner, UiPalette.CYAN));
+        }
+        if (guide.clock() && big(width)) {
+            blocks.add(lines(s, "The BossBar button also hides event titles", inner, UiPalette.MUTED));
+        }
+        return blocks;
+    }
+
+    private static Block lines(BetterUiScreen s, String value, int inner, int color) {
+        List<String> lines = wrap(s, value, inner);
+        return new Block(lines.isEmpty() ? 0 : lines.size() * LINE + SPACE, (x, y) -> {
+            for (int i = 0; i < lines.size(); i++) {
+                s.text(lines.get(i), x, y + i * LINE + 1, inner, color);
+            }
+        });
+    }
+
+    /** Says who gets the reward, because everyone who reaches the goal gets the same. */
+    static String rewardLine(JsonObject events) {
+        String reward = HubData.string(events, "reward");
+        if (reward.isEmpty()) {
+            return "";
+        }
+        if (reached(events)) {
+            return (quiz(events) ? "Your reward: " : "Your reward when the event ends: ") + reward;
+        }
+        String goal = switch (HubData.string(events, "goalUnit")) {
+            case "answer" -> "gets it right";
+            case "items", "mobs" -> "finishes the list";
+            case "points" -> "reaches " + HubData.amount(HubData.number(events, "goal").orElse(0)) + " points";
+            default -> "reaches the goal";
+        };
+        return "Everyone who " + goal + " wins " + reward;
+    }
+
+    static String answerStatus(JsonObject events, boolean waiting) {
+        if (waiting) {
+            return "Checking...";
+        }
+        if (!HubData.string(HubData.section(events, "answer"), "result").equals("wrong")) {
+            return "Press Enter to send";
+        }
+        return HubData.string(events, "id").equals("word_scramble") ? "Not the word, try again." : "Not right, try again.";
+    }
+
+    private void answerRow(BetterUiScreen s, JsonObject events, int x, int y, int inner) {
+        int send = s.font().width(SEND) + 2 * PAD;
+        answer.draw(s, x, y, inner - send - SPACE);
+        s.button(SEND, x + inner - send, y, send, true, () -> answer.send(s));
+
+        String status = answerStatus(events, answer.waiting());
+        double count = HubData.number(HubData.section(events, "answer"), "count").orElse(0);
+        String tries = count > 1 ? HubData.amount(count) + " tries" : "";
+        boolean room = s.font().width(status) + PAD + s.font().width(tries) <= inner;
+        boolean refused = !answer.waiting() && count > 0;
+        HubContent.pair(s, status, refused ? UiPalette.TEXT : UiPalette.MUTED, room ? tries : "", UiPalette.MUTED, x, y + BUTTON + 3, inner);
+    }
+
+    private static Block progress(BetterUiScreen s, JsonObject events, int inner) {
+        OptionalDouble goal = HubData.number(events, "goal");
+        if (goal.isEmpty()) {
+            return new Block(0, (x, y) -> { });
+        }
+        double done = HubData.number(events, "progress").orElse(0);
+        String value = HubData.amount(done) + "/" + HubData.amount(goal.getAsDouble()) + " " + HubData.string(events, "goalUnit");
+        boolean reached = reached(events);
+        List<JsonObject> steps = HubData.objects(events, "steps");
+        int columns = stepColumns(s, steps, inner);
+        int below = steps.isEmpty() ? PROGRESS_BAR : Math.ceilDiv(steps.size(), columns) * ROW;
+        return new Block(ROW + below + SPACE, (x, y) -> {
+            HubContent.pair(s, reached ? "Goal reached!" : "Your progress", reached ? UiPalette.CYAN : UiPalette.MUTED,
+                    value.strip(), UiPalette.TEXT, x, y + 1, inner);
+            if (steps.isEmpty()) {
+                s.bar(x, y + ROW, inner, goal.getAsDouble() > 0 ? done / goal.getAsDouble() : 1);
+                return;
+            }
+            int cell = (inner - PAD * (columns - 1)) / columns;
+            for (int i = 0; i < steps.size(); i++) {
+                checklistRow(s, steps.get(i), x + i % columns * (cell + PAD), y + ROW + i / columns * ROW, cell);
+            }
+        });
+    }
+
+    private static int stepColumns(BetterUiScreen s, List<JsonObject> steps, int inner) {
+        int names = steps.stream().mapToInt(step -> s.font().width(HubData.string(step, "name"))).max().orElse(0);
+        return Math.clamp((inner + PAD) / (MARK + SPACE + names + PAD), 1, Math.max(1, steps.size()));
+    }
+
+    private static void checklistRow(BetterUiScreen s, JsonObject step, int x, int y, int width) {
+        boolean done = HubData.string(step, "done").equals("true");
+        s.fill(x, y + 1, MARK, MARK, UiPalette.BACKDROP);
+        if (done) {
+            s.text(DONE, x + 2, y + 1, MARK, UiPalette.CYAN);
+        }
+        s.text(HubData.string(step, "name"), x + MARK + SPACE, y + 1, width - MARK - SPACE, done ? UiPalette.MUTED : UiPalette.TEXT);
     }
 
     private static void stat(BetterUiScreen s, String label, String value, int x, int y, int width) {
@@ -331,16 +585,22 @@ final class EventsView {
         }
     }
 
-    private static int podiumHeading(JsonObject events) {
-        return HEADING + (live(events) || HubData.string(events, "lastTitle").isEmpty() ? 0 : LINE);
+    private static int podiumHeading(BetterUiScreen s, JsonObject events, int width) {
+        return HEADING + (live(events) || HubData.string(events, "lastTitle").isEmpty() ? 0 : LINE)
+                + lastAnswer(s, events, width).size() * LINE;
+    }
+
+    private static List<String> lastAnswer(BetterUiScreen s, JsonObject events, int width) {
+        String answer = HubData.string(events, "lastAnswer");
+        return live(events) || answer.isEmpty() ? List.of() : wrap(s, "The answer was: " + answer, width - 2 * PAD);
     }
 
     private static int stepWidth(int width) {
         return (width - 2 * PAD - (PODIUM_SIZE - 1) * SPACE) / PODIUM_SIZE;
     }
 
-    private static int podiumHeight(JsonObject events, int entries, int width) {
-        int height = 2 * PAD + podiumHeading(events);
+    private static int podiumHeight(BetterUiScreen s, JsonObject events, int entries, int width) {
+        int height = 2 * PAD + podiumHeading(s, events, width);
         if (entries == 0) {
             return height + LINE;
         }
@@ -357,11 +617,23 @@ final class EventsView {
         int inner = area.width() - 2 * PAD;
         String last = HubData.string(events, "lastTitle");
         s.card(area.x(), area.y(), area.width(), area.height());
-        s.text(live(events) ? "Leaderboard" : "Last event", x, y, inner, UiPalette.MUTED);
-        if (!live(events) && !last.isEmpty()) {
-            s.text(last, x, y + LINE, inner, UiPalette.TEXT);
+        if (guided(events)) {
+            double rank = HubData.number(events, "rank").orElse(0);
+            HubContent.pair(s, quiz(events) ? "Got it right" : "Leaderboard", UiPalette.MUTED,
+                    rank > 0 ? "You: #" + (int) rank : "", UiPalette.TEXT, x, y, inner);
+        } else {
+            s.text(live(events) ? "Leaderboard" : "Last event", x, y, inner, UiPalette.MUTED);
         }
-        y += podiumHeading(events);
+        int lineY = y + LINE;
+        if (!live(events) && !last.isEmpty()) {
+            s.text(last, x, lineY, inner, UiPalette.TEXT);
+            lineY += LINE;
+        }
+        for (String line : lastAnswer(s, events, area.width())) {
+            s.text(line, x, lineY, inner, UiPalette.TEXT);
+            lineY += LINE;
+        }
+        y += podiumHeading(s, events, area.width());
         if (standings.isEmpty()) {
             s.text(emptyPodium(events), x, y, inner, UiPalette.MUTED);
             return;
@@ -401,31 +673,67 @@ final class EventsView {
         return index == 0 ? UiPalette.TEXT : UiPalette.MUTED;
     }
 
-    private static int typeColumns(BetterUiScreen s, List<String> types, int width) {
-        int cell = ICON + SPACE + types.stream().mapToInt(s.font()::width).max().orElse(0);
+    private static boolean explained(List<Kind> types) {
+        return types.stream().anyMatch(kind -> !kind.about().isEmpty());
+    }
+
+    private static int typeColumns(BetterUiScreen s, List<Kind> types, int width) {
+        int cell = explained(types) ? MIN_KIND_WIDTH
+                : ICON + SPACE + types.stream().mapToInt(kind -> s.font().width(kind.name())).max().orElse(0);
         return Math.clamp((width - PAD) / (cell + PAD), 1, types.size());
     }
 
-    private static int typesHeight(BetterUiScreen s, List<String> types, int width) {
-        return types.isEmpty() ? 0 : 2 * PAD + HEADING + Math.ceilDiv(types.size(), typeColumns(s, types, width)) * TYPE_ROW - SPACE;
+    private static int typeCell(int columns, int width) {
+        return (width - 2 * PAD - PAD * (columns - 1)) / columns;
     }
 
-    private static void types(BetterUiScreen s, List<String> types, Rect area) {
+    private static int typesHeight(BetterUiScreen s, List<Kind> types, int width) {
+        if (types.isEmpty()) {
+            return 0;
+        }
+        int columns = typeColumns(s, types, width);
+        int rows = Math.ceilDiv(types.size(), columns);
+        if (!explained(types)) {
+            return 2 * PAD + HEADING + rows * TYPE_ROW - SPACE;
+        }
+        return 2 * PAD + HEADING - 1 + IntStream.range(0, rows).map(row -> kindRow(s, types, row, columns, typeCell(columns, width))).sum();
+    }
+
+    private static List<String> about(BetterUiScreen s, Kind kind, int cell) {
+        return wrap(s, kind.about(), cell - ICON - SPACE);
+    }
+
+    private static int kindRow(BetterUiScreen s, List<Kind> types, int row, int columns, int cell) {
+        int lines = types.stream().skip((long) row * columns).limit(columns).mapToInt(kind -> about(s, kind, cell).size()).max().orElse(0);
+        return Math.max(ICON, (1 + lines) * KIND_LINE) + 1;
+    }
+
+    private static void types(BetterUiScreen s, List<Kind> types, Rect area) {
         if (types.isEmpty()) {
             return;
         }
         int x = area.x() + PAD;
         int y = area.y() + PAD;
-        int inner = area.width() - 2 * PAD;
         int columns = typeColumns(s, types, area.width());
-        int cell = (inner - PAD * (columns - 1)) / columns;
+        int cell = typeCell(columns, area.width());
         s.card(area.x(), area.y(), area.width(), area.height());
-        s.text("Possible events", x, y, inner, UiPalette.MUTED);
+        s.text("Possible events", x, y, area.width() - 2 * PAD, UiPalette.MUTED);
+        y += HEADING;
+        boolean explained = explained(types);
         for (int i = 0; i < types.size(); i++) {
+            Kind kind = types.get(i);
             int cellX = x + i % columns * (cell + PAD);
-            int cellY = y + HEADING + i / columns * TYPE_ROW;
-            s.icon(icon(types.get(i)), cellX, cellY, ICON);
-            s.text(types.get(i), cellX + ICON + SPACE, cellY + 4, cell - ICON - SPACE, UiPalette.TEXT);
+            int textX = cellX + ICON + SPACE;
+            int room = cell - ICON - SPACE;
+            s.icon(icon(kind.name()), cellX, y, ICON);
+            s.text(kind.name(), textX, y + (explained ? 0 : 4), room, UiPalette.TEXT);
+            List<String> about = about(s, kind, cell);
+            for (int line = 0; line < about.size(); line++) {
+                s.text(about.get(line), textX, y + (1 + line) * KIND_LINE, room, UiPalette.MUTED);
+            }
+            if (i % columns == columns - 1) {
+                y += explained ? kindRow(s, types, i / columns, columns, cell) : TYPE_ROW;
+            }
         }
     }
 

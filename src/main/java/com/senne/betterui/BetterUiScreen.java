@@ -11,6 +11,7 @@ import net.minecraft.Util;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractButton;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
@@ -131,6 +132,9 @@ public class BetterUiScreen extends Screen {
 
     void select(Tab target) {
         if (tab != target) {
+            if (tab == Tab.EVENTS) {
+                eventsView.leave();
+            }
             tab = target;
             scroll = 0;
             draggingThumb = false;
@@ -262,6 +266,11 @@ public class BetterUiScreen extends Screen {
         graphics.pose().popPose();
     }
 
+    /** Draws a widget that is placed in content coordinates. */
+    void widget(AbstractWidget widget) {
+        widget.render(graphics, mouseX - layout.viewport().x(), mouseY - layout.originY(scroll), 0);
+    }
+
     void hit(int x, int y, int width, int height, Runnable onClick) {
         hits.add(new Hit(layout.toScreen(new HubLayout.Rect(x, y, width, height), scroll), onClick));
     }
@@ -303,6 +312,10 @@ public class BetterUiScreen extends Screen {
                 thumbGrab = onThumb ? y - thumb.y() : thumb.height() / 2.0;
                 draggingThumb = true;
                 scroll = layout.scrollForThumbTop(y - thumbGrab, contentHeight);
+                return true;
+            }
+            if (tab == Tab.EVENTS && layout.viewport().contains(x, y)
+                    && eventsView.click(this, x - layout.viewport().x(), y - layout.originY(scroll))) {
                 return true;
             }
             Optional<Hit> hit = hitAt(hits, x, y);
@@ -357,6 +370,9 @@ public class BetterUiScreen extends Screen {
             select(tabs[Math.floorMod(tab.ordinal() + (hasShiftDown() ? -1 : 1), tabs.length)]);
             return true;
         }
+        if (tab == Tab.EVENTS && eventsView.keyPressed(this, keyCode, scanCode, modifiers)) {
+            return true;
+        }
         if (keyCode == InputConstants.KEY_F5) {
             if (pendingTicks == 0) {
                 requestSnapshot();
@@ -376,6 +392,11 @@ public class BetterUiScreen extends Screen {
         }
         scroll = layout.clampScroll(target, contentHeight);
         return true;
+    }
+
+    @Override
+    public boolean charTyped(char character, int modifiers) {
+        return tab == Tab.EVENTS && eventsView.charTyped(character, modifiers) || super.charTyped(character, modifiers);
     }
 
     // The shell draws these links and handles their clicks before any widget; this adds only focus and keyboard use.

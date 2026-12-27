@@ -82,6 +82,7 @@ final class Actions {
             case "menu" -> Menu.find(arg).ifPresentOrElse(menu -> command(player, menu.mod(), menu.command()),
                     () -> LOGGER.debug("Ignored unknown Better-UI menu from {}", player.getUUID()));
             case "event_submit" -> command(player, EVENTS, "event submit");
+            case "event_answer" -> attempt(player, EVENTS, () -> EventData.answer(player, arg));
             case "event_toggle_bossbar" -> toggle(player, EVENTS, Actions::eventDisplayHidden, "event show", "event hide");
             case "rtp" -> rtp(player, arg);
             case "lagwatch_scan" -> command(player, LAGWATCH, "lagwatch scan");

@@ -39,6 +39,12 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 class HomeViewTest {
     private static final String LIVE = "\"events\":{\"title\":\"Mining Rush\",\"remaining\":90}";
+    private static final String QUESTION = "Which block do you place next to a bookshelf to read a book together with your friends?";
+    private static final String QUIZ = "\"events\":{\"id\":\"trivia\",\"title\":\"Trivia\",\"remaining\":72,\"task\":\"" + QUESTION
+            + "\",\"score\":0,\"goal\":1,\"progress\":0,\"goalUnit\":\"answer\",\"reached\":false,\"canSubmit\":false,\"canAnswer\":true}";
+    private static final String DERBY = "\"events\":{\"id\":\"fishing_derby\",\"title\":\"Fishing Derby\",\"remaining\":300,\"task\":\"Catch fish\","
+            + "\"score\":15,\"rank\":3,\"top\":[{\"name\":\"Ally\",\"value\":\"40\"}],\"goal\":50,\"progress\":15,\"goalUnit\":\"points\","
+            + "\"reached\":false,\"canSubmit\":false,\"canAnswer\":false}";
     private static final String UPCOMING = "\"events\":{\"next\":600}";
     private static final String RTP = "\"rtp\":{\"dimensions\":[{\"id\":\"minecraft:overworld\",\"name\":\"Overworld\"}],\"cooldown\":0}";
     private static final String DAILY = """
@@ -66,6 +72,11 @@ class HomeViewTest {
         @Override
         public String plainSubstrByWidth(String text, int width) {
             return SPLITTER.plainHeadByWidth(text, width, Style.EMPTY);
+        }
+
+        @Override
+        public StringSplitter getSplitter() {
+            return SPLITTER;
         }
     };
 
@@ -211,9 +222,63 @@ class HomeViewTest {
 
         assertEquals("Live event", hero.label());
         assertEquals("Mining Rush", hero.title());
+        assertEquals("", hero.task());
         assertEquals("1m 30s left", hero.detail());
         assertEquals("View event", hero.action());
         assertTrue(hero.enabled());
+    }
+
+    @Test
+    void anOpenQuizAsksForAnAnswer() throws Exception {
+        HomeView.Hero hero = HomeView.hero(snapshot(QUIZ, RTP));
+
+        assertEquals("Trivia", hero.title());
+        assertEquals(QUESTION, hero.task());
+        assertEquals("Answer now", hero.action());
+        assertEquals(Tab.EVENTS, tabAfterClicking(draw(snapshot(QUIZ, RTP), HUB), "Answer now"));
+    }
+
+    @Test
+    void anAnsweredQuizAndOtherEventsAreOnlyViewed() {
+        assertEquals("View event", HomeView.hero(snapshot(QUIZ.replace("\"canAnswer\":true", "\"canAnswer\":false"))).action());
+        assertEquals("View event", HomeView.hero(snapshot(DERBY)).action());
+        assertEquals("Catch fish", HomeView.hero(snapshot(DERBY)).task());
+    }
+
+    @Test
+    void anOlderServerKeepsTheTimeUnderTheEventTitle() throws Exception {
+        Drawn drawn = draw(snapshot(LIVE), HUB);
+
+        int y = drawn.text("Live event").y();
+        assertEquals(y + 13, drawn.text("Mining Rush").y());
+        assertEquals(y + 24, drawn.text("1m 30s left").y());
+    }
+
+    @Test
+    void theWholeTaskIsReadableOnALargeScreen() throws Exception {
+        Drawn drawn = draw(snapshot(QUIZ), HUB);
+        Rect hero = HomeView.Layout.of(HUB.contentWidth(), HUB.viewport().height()).hero();
+
+        String shown = drawn.canvas().texts.stream().filter(text -> hero.contains(text.area().x(), text.area().y()) && !drawn.isLabel(text))
+                .map(Text::value).collect(Collectors.joining(" "));
+        assertTrue(shown.contains(QUESTION), shown);
+        assertEquals(drawn.text("Live event").y(), drawn.text("1m 12s left").y());
+    }
+
+    @ParameterizedTest(name = "{0}x{1}")
+    @MethodSource("screens")
+    void theTaskStaysAboveTheHeroButtonOnEveryScreen(int width, int height) throws Exception {
+        HubLayout screen = HubLayout.of(width, height);
+        Rect hero = HomeView.Layout.of(screen.contentWidth(), screen.viewport().height()).hero();
+        Drawn drawn = draw(snapshot(QUIZ), screen);
+
+        assertTrue(drawn.values().stream().anyMatch(value -> value.startsWith("Which block")), drawn.values().toString());
+        for (Text text : drawn.canvas().texts) {
+            Rect area = text.area();
+            if (hero.contains(area.x(), area.y()) && !drawn.isLabel(text)) {
+                assertTrue(area.right() <= hero.right() - 8 && area.bottom() <= hero.bottom() - 28, text + " leaves the hero");
+            }
+        }
     }
 
     @Test
@@ -279,6 +344,30 @@ class HomeViewTest {
         assertEquals(1, drawn.count("Mining Rush"));
         assertEquals(1, drawn.count("1m 30s left"));
         assertTrue(drawn.values().containsAll(List.of("Event standings", "Score: 12", "#3", "Top: Ally", "40")), drawn.values().toString());
+    }
+
+    @Test
+    void theGoalReplacesTheRank() throws Exception {
+        Drawn drawn = draw(snapshot(DERBY), HUB);
+
+        assertTrue(drawn.values().containsAll(List.of("Event standings", "Score: 15", "15/50 points", "Top: Ally", "40")), drawn.values().toString());
+        assertFalse(drawn.values().contains("#3"), drawn.values().toString());
+        assertEquals(UiPalette.MUTED, drawn.color("15/50 points"));
+    }
+
+    @Test
+    void aReachedGoalTurnsGreen() throws Exception {
+        String reached = DERBY.replace("\"progress\":15", "\"progress\":65").replace("\"reached\":false", "\"reached\":true");
+
+        assertEquals(UiPalette.GREEN, draw(snapshot(reached), HUB).color("65/50 points"));
+    }
+
+    @ParameterizedTest(name = "{0}x{1}")
+    @MethodSource("screens")
+    void theGoalCountIsNeverCutOff(int width, int height) throws Exception {
+        Drawn drawn = draw(snapshot(DERBY), HubLayout.of(width, height));
+
+        assertEquals(1, drawn.count("15/50 points") + drawn.count("15/50"), drawn.values().toString());
     }
 
     @ParameterizedTest
@@ -551,7 +640,7 @@ class HomeViewTest {
         return JsonParser.parseString("{" + String.join(",", sections) + "}").getAsJsonObject();
     }
 
-    private record Text(String value, Rect area) {}
+    private record Text(String value, Rect area, int color) {}
 
     private record Fill(Rect area, int color) {}
 
@@ -563,6 +652,18 @@ class HomeViewTest {
 
         private long count(String value) {
             return values().stream().filter(value::equals).count();
+        }
+
+        private Rect text(String value) {
+            return find(value).area();
+        }
+
+        private int color(String value) {
+            return find(value).color();
+        }
+
+        private Text find(String value) {
+            return canvas.texts.stream().filter(text -> text.value().equals(value)).findFirst().orElseThrow();
         }
 
         private List<Rect> fills(int color) {
@@ -594,7 +695,7 @@ class HomeViewTest {
 
         @Override
         public int drawString(Font font, String text, int x, int y, int color, boolean shadow) {
-            texts.add(new Text(text, new Rect(x, y, font.width(text), 8)));
+            texts.add(new Text(text, new Rect(x, y, font.width(text), 8), color));
             return x + font.width(text);
         }
 
