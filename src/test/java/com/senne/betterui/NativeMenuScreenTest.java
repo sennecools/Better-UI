@@ -11,14 +11,18 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.stream.Stream;
 import net.minecraft.SharedConstants;
+import net.minecraft.Util;
 import net.minecraft.client.GameNarrator;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.Options;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.font.FontSet;
@@ -27,9 +31,11 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AnvilScreen;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.client.sounds.SoundManager;
 import net.minecraft.core.component.DataComponents;
@@ -38,14 +44,19 @@ import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ServerboundRenameItemPacket;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Unit;
 import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AnvilMenu;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.inventory.tooltip.TooltipComponent;
+import net.minecraft.world.flag.FeatureFlagSet;
+import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
@@ -79,6 +90,10 @@ class NativeMenuScreenTest {
     private static final int PROMPT_ID = 8;
     private static final int GLYPH_ADVANCE = 6;
     private static final Forward CONFIRM = new Forward(PROMPT_ID, 2, 0, ClickType.PICKUP);
+    private static final int ONE = MenuView.FIRST_VIRTUAL;
+    private static final int TYPED = MenuView.FIRST_VIRTUAL + 4;
+    private static final int TAKE_OUT = MenuView.FIRST_VIRTUAL + 5;
+    private static final int ADD = MenuView.FIRST_VIRTUAL + 6;
     private static final Unsafe UNSAFE = unsafe();
     private static final Set<Integer> HELD_KEYS = new HashSet<>();
     private static Object originalMinecraft;
@@ -90,10 +105,12 @@ class NativeMenuScreenTest {
     private static int sentPackets;
     // Typed names and clicks in the order the server receives them.
     private static final List<Object> ACTIONS = new ArrayList<>();
+    private static final List<String> SPOKEN = new ArrayList<>();
 
     private final List<Forward> sent = new ArrayList<>();
     private SimpleContainer container;
     private ChestMenu menu;
+    private int containerId = CONTAINER_ID;
     private NativeMenuScreen screen;
 
     @BeforeAll
@@ -106,6 +123,7 @@ class NativeMenuScreenTest {
         set(Window.class, window, "window", 1L);
         set(Minecraft.class, minecraft, "window", window);
         set(Minecraft.class, minecraft, "narrator", allocate(SilentNarrator.class));
+        set(Minecraft.class, minecraft, "options", allocate(Options.class));
         Map<ResourceLocation, FontSet> glyphs = new HashMap<>();
         set(Minecraft.class, minecraft, "font", new Font(id -> glyphs.computeIfAbsent(id, Glyphs::new), false));
 
@@ -123,15 +141,20 @@ class NativeMenuScreenTest {
             Callback.free(fakeGetKey);
         }
         field(Minecraft.class, "instance").set(null, originalMinecraft);
+        Util.timeSource = System::nanoTime;
     }
 
     @BeforeEach
-    void resetClient() {
+    void resetClient() throws Exception {
+        Util.timeSource = System::nanoTime;
+        set(NativeMenuScreen.class, null, "sentPress", null);
+        set(NativeMenuScreen.class, null, "stockPrompt", null);
         HELD_KEYS.clear();
         closedContainers = 0;
         closedScreens = 0;
         sentPackets = 0;
         ACTIONS.clear();
+        SPOKEN.clear();
         minecraft.screen = null;
     }
 
@@ -495,6 +518,613 @@ class NativeMenuScreenTest {
         screen.containerTick();
         click(10, 0);
         assertEquals(List.of(), sent);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"Price: 20 coins for 16 items, 1.25 coins each|Per purchase: 16 items|Stock: 64|Sold: 0",
+            "Price: $5.00 each|Stock: 64|Sold: 0"})
+    void ownListingOfEveryServerGetsItsOwnViewOnceItsTermsArrive(String lore) throws Exception {
+        open("Manage listing", 4, Map.of(27, "Back"));
+        assertNull(get("custom"));
+        fillManaged(64);
+        put(4, "Steak", lore.split("\\|"));
+        screen.containerTick();
+        assertSame(get("manageView"), get("custom"));
+        assertFalse(((FlatButton) get("inventoryButton")).visible);
+
+        put(4, "No longer available");
+        screen.containerTick();
+        assertNull(get("custom"));
+        assertHeadingFits("Manage listing");
+    }
+
+    @ParameterizedTest(name = "shop opened {0}")
+    @ValueSource(booleans = {true, false})
+    void ownShopGetsItsOwnView(boolean opened) throws Exception {
+        openOwnShop(opened, 960, 540);
+        assertSame(get("myShopView"), get("custom"));
+        assertFalse(((FlatButton) get("inventoryButton")).visible);
+    }
+
+    @ParameterizedTest(name = "{0}, {1} rows, slot {2}: {3}")
+    @CsvSource({
+            "Manage listing, 4, 4, No longer available,", "Manage listing, 4, 18, Economy unavailable,",
+            "Manage listing, 4, 10, Restock 16 items,", "My shop, 6, 27, Economy unavailable,",
+            "My shop, 6, 4, Steak, Price: 20 coins each|Stock: 5",
+            "Manage listing, 6, 4, Steak, Price: 20 coins each|Stock: 5", "Manage listing, 3, 4, Steak, Price: 20 coins each|Stock: 5",
+            "My shop, 5, 40, Alex's Shop, Slots used: 1/9", "My shop, 4, 22, Open your shop,"
+    })
+    void otherContentsUnderAShopTitleKeepTheOrdinaryLayoutAndItsClicks(String title, int rows, int slot, String name, String lore)
+            throws Exception {
+        open(title, rows, Map.of(27, "Back"));
+        put(slot, name, lore == null ? new String[0] : lore.split("\\|"));
+        screen.containerTick();
+        assertNull(get("custom"));
+        assertEquals(title, call("heading"));
+        click(slot, 0);
+        assertSent(slot, 0, ClickType.PICKUP);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"My shop", "Manage listing"})
+    void playerShopNamedAfterAnotherMenuStaysAShop(String title) throws Exception {
+        openShop(title, 960, 540);
+        assertSame(get("shopView"), get("custom"));
+    }
+
+    @ParameterizedTest(name = "own heading {0}")
+    @CsvSource({"true, '', 0", "false, Bob's shop, 20"})
+    void viewWithItsOwnHeadingGetsTheRoomOfTheTitle(boolean own, String heading, int taken) throws Exception {
+        StagedView staged = openStaged("Bob's shop", own);
+        HubLayout.Rect content = ((ModalShell) get("shell")).content();
+        assertEquals(heading, call("heading"));
+        assertEquals(new HubLayout.Rect(content.x(), content.y() + taken, content.width(), content.height() - taken), staged.area);
+    }
+
+    @ParameterizedTest(name = "button {0} shift {1}")
+    @CsvSource({"0, false", "1, false", "0, true", "1, true"})
+    void playersItemsInAViewWithoutAnInventoryAreOnlyAPicture(int button, boolean shift) throws Exception {
+        StagedView staged = openStaged("Marketplace", true);
+        carry(9);
+        screen.containerTick();
+        staged.answer = StagedView.OWN_ITEM;
+        if (shift) {
+            HELD_KEYS.add(InputConstants.KEY_LSHIFT);
+        }
+        click(StagedView.OWN_ITEM, button);
+        assertEquals(List.of(StagedView.OWN_ITEM), staged.pressed);
+        assertEquals(List.of(), sent);
+    }
+
+    @Test
+    void clicksOnYourOwnItemsBesideAListingSendNothing() throws Exception {
+        openManaged(64);
+        for (int slot = 0; slot < 36; slot++) {
+            carry(slot);
+        }
+        screen.containerTick();
+        for (int slot = 36; slot < 72; slot++) {
+            assertNotNull(cell(slot), "slot " + slot + " is not on screen");
+            click(slot, 0);
+            click(slot, 1);
+        }
+        assertEquals(List.of(), sent);
+    }
+
+    @Test
+    void stockButtonsSendTheSlotOfTheChosenAmount() throws Exception {
+        openManaged(64);
+        click(TAKE_OUT, 0);
+        assertSent(20, 0, ClickType.PICKUP);
+
+        answered();
+        click(ONE, 0);
+        assertEquals(List.of(), sent, "an amount is only chosen");
+        click(ADD, 0);
+        assertEquals(List.of(), sent, "the player has none");
+        click(TAKE_OUT, 0);
+        assertSent(19, 0, ClickType.PICKUP);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {16, 18, 25, 27, 34})
+    void otherButtonsOfAListingSendTheirOwnSlot(int slot) throws Exception {
+        openManaged(64);
+        click(slot, 0);
+        assertSent(slot, 0, ClickType.PICKUP);
+    }
+
+    @ParameterizedTest(name = "by keyboard {0}")
+    @ValueSource(booleans = {true, false})
+    void viewCanLeaveTheWayEscapeDoes(boolean keyboard) throws Exception {
+        StagedView staged = openStaged("Marketplace", true);
+        staged.answer = MenuView.LEAVE;
+        set(LocalPlayer.class, minecraft.player, "connection", allocate(RecordingConnection.class));
+        if (keyboard) {
+            moveTo(StagedView.BUTTON, InputConstants.KEY_RIGHT);
+            tap(InputConstants.KEY_RETURN);
+        } else {
+            click(StagedView.BUTTON, 0);
+        }
+        assertSent(46, 0, ClickType.PICKUP);
+        assertNull(minecraft.screen);
+    }
+
+    @ParameterizedTest(name = "home on the server {0}")
+    @ValueSource(booleans = {true, false})
+    void backInMyShopLeadsHomeOrCloses(boolean home) throws Exception {
+        openOwnShop(true, 960, 540);
+        if (home) {
+            set(LocalPlayer.class, minecraft.player, "connection", allocate(RecordingConnection.class));
+        }
+        click(MenuView.FIRST_VIRTUAL, 0);
+        assertEquals(List.of(), sent);
+        assertClosed(home ? 0 : 1);
+        assertEquals(home, minecraft.screen instanceof BetterUiScreen);
+    }
+
+    @Test
+    void buttonOfAViewStaysSelectedAndActsOncePerPress() throws Exception {
+        StagedView staged = openStaged("Marketplace", true);
+        staged.answer = 0;
+        moveTo(StagedView.BUTTON, InputConstants.KEY_RIGHT);
+        screen.keyPressed(InputConstants.KEY_RETURN, 0, 0);
+        screen.keyPressed(InputConstants.KEY_RETURN, 0, 0);
+        assertSent(0, 0, ClickType.PICKUP);
+        assertEquals(StagedView.BUTTON, get("selected"));
+
+        screen.keyReleased(InputConstants.KEY_RETURN, 0, 0);
+        answered();
+        tap(InputConstants.KEY_RETURN);
+        assertSent(0, 0, ClickType.PICKUP);
+
+        answered();
+        staged.buttonGoesAfterAPress = true;
+        tap(InputConstants.KEY_RETURN);
+        assertSent(0, 0, ClickType.PICKUP);
+        assertEquals(-1, get("selected"));
+    }
+
+    @Test
+    void buttonThatTheClickItselfTakesAwayIsNotSelectedAnymore() throws Exception {
+        StagedView staged = openStaged("Marketplace", true);
+        staged.buttonOnSecondPageOnly = true;
+        staged.answer = 46;
+        tap(InputConstants.KEY_PAGEDOWN);
+        moveTo(StagedView.BUTTON, InputConstants.KEY_RIGHT);
+        tap(InputConstants.KEY_RETURN);
+        assertSent(46, 0, ClickType.PICKUP);
+        assertEquals(0, get("page"));
+        assertEquals(-1, get("selected"));
+    }
+
+    @Test
+    void mouseClickOnAButtonOfAViewSelectsNothing() throws Exception {
+        StagedView staged = openStaged("Marketplace", true);
+        click(StagedView.BUTTON, 0);
+        assertEquals(-1, get("selected"));
+        staged.answer = 0;
+        click(StagedView.BUTTON, 0);
+        assertEquals(-1, get("selected"));
+    }
+
+    @Test
+    void arrowKeysSkipCellsThatAreOnlyAPicture() throws Exception {
+        StagedView staged = openStaged("Marketplace", true);
+        carry(9);
+        screen.containerTick();
+        tap(InputConstants.KEY_RIGHT);
+        assertEquals(0, get("selected"), "the first card that can be focused");
+        for (int key : List.of(InputConstants.KEY_RIGHT, InputConstants.KEY_RIGHT, InputConstants.KEY_RIGHT)) {
+            tap(key);
+        }
+        assertEquals(StagedView.PLAIN, get("selected"));
+        assertFalse(staged.described.contains(StagedView.OWN_ITEM));
+    }
+
+    @Test
+    void narratorSaysTheDescriptionAndElseTheUsualLabel() throws Exception {
+        StagedView staged = openStaged("Marketplace", true);
+        moveTo(StagedView.BUTTON, InputConstants.KEY_RIGHT);
+        assertEquals(List.of("Diamond", "Add. You have none"), SPOKEN);
+
+        SPOKEN.clear();
+        tap(InputConstants.KEY_RETURN);
+        assertEquals(List.of("Add. You have none"), SPOKEN, "a press that sends nothing says why");
+
+        SPOKEN.clear();
+        staged.answer = 0;
+        tap(InputConstants.KEY_RETURN);
+        assertEquals(1, sent.size());
+        assertEquals(List.of(), SPOKEN);
+
+        tap(InputConstants.KEY_RIGHT);
+        assertEquals(StagedView.PLAIN, get("selected"));
+        assertEquals(List.of(), SPOKEN, "a button without a description stays silent");
+    }
+
+    @Test
+    void ownButtonShowsItsDescriptionAndAnItemItsRealTooltip() throws Exception {
+        openStaged("Marketplace", true);
+        enterLevel();
+        MenuLayout.Cell button = cell(StagedView.BUTTON);
+        assertEquals(new Tip(List.of("Add", "You have none"), button.x() + 3, button.y() + 4),
+                render(button.x() + 3, button.y() + 4).tip);
+
+        MenuLayout.Cell plain = cell(StagedView.PLAIN);
+        assertNull(render(plain.x() + 3, plain.y() + 4).tip);
+
+        MenuLayout.Cell item = cell(0);
+        Tip real = render(item.x() + 3, item.y() + 4).tip;
+        assertEquals("Diamond", real.lines().getFirst());
+        assertTrue(real.lines().contains("Price: $5.00 each"), real::toString);
+
+        moveTo(StagedView.BUTTON, InputConstants.KEY_RIGHT);
+        TipCanvas canvas = render(0, 0);
+        assertEquals(new Tip(List.of("Add", "You have none"), button.x() + button.width() / 2, button.y() + button.height()), canvas.tip);
+        assertEquals(200, canvas.outline(box(button)), "the selection must stay above large items");
+    }
+
+    @Test
+    void ownItemsKeepTheirRealTooltipWithoutAnInventory() throws Exception {
+        openManaged(64);
+        enterLevel();
+        carry(9);
+        screen.containerTick();
+        MenuLayout.Cell own = cell(36);
+        assertEquals("Oak Log", render(own.x() + 3, own.y() + 3).tip.lines().getFirst());
+    }
+
+    @Test
+    void openSettingsPopupHidesTheDescriptionBelowIt() throws Exception {
+        openStaged("Marketplace", true);
+        openPopup();
+        MenuLayout.Cell button = cell(StagedView.BUTTON);
+        assertNull(render(button.x() + 3, button.y() + 4).tip);
+    }
+
+    @ParameterizedTest(name = "{0} on {1}x{2}")
+    @CsvSource({
+            "Manage listing, 960, 540", "Manage listing, 667, 393", "Manage listing, 640, 360", "Manage listing, 480, 270",
+            "Manage listing, 427, 240", "Manage listing, 320, 240", "My shop, 960, 540", "My shop, 667, 393", "My shop, 640, 360",
+            "My shop, 480, 270", "My shop, 427, 240", "My shop, 320, 240"
+    })
+    void arrowKeysReachEveryButtonOfTheShopScreens(String title, int width, int height) throws Exception {
+        if (title.equals("My shop")) {
+            openOwnShop(true, width, height);
+        } else {
+            openManaged(64, width, height);
+        }
+        assertCellsInsideModal();
+        assertCellsApart();
+        MenuView shown = (MenuView) get("custom");
+        for (int page = 0; page < ((MenuLayout) get("layout")).pages(); page++) {
+            assertEquals(page, get("page"));
+            Set<Integer> expected = new HashSet<>();
+            ((MenuLayout) get("layout")).cells().stream().map(MenuLayout.Cell::slot).filter(shown::focusable).forEach(expected::add);
+            assertEquals(expected, reachedByArrows(), "page " + page);
+            tap(InputConstants.KEY_PAGEDOWN);
+        }
+    }
+
+    private Set<Integer> reachedByArrows() throws ReflectiveOperationException {
+        set(NativeMenuScreen.class, screen, "selected", -1);
+        tap(InputConstants.KEY_DOWN);
+        Set<Integer> reached = new HashSet<>(Set.of((int) get("selected")));
+        List<Integer> open = new ArrayList<>(reached);
+        while (!open.isEmpty()) {
+            int from = open.removeLast();
+            for (int key : List.of(InputConstants.KEY_LEFT, InputConstants.KEY_RIGHT, InputConstants.KEY_UP, InputConstants.KEY_DOWN)) {
+                set(NativeMenuScreen.class, screen, "selected", from);
+                tap(key);
+                int to = (int) get("selected");
+                if (reached.add(to)) {
+                    open.add(to);
+                }
+            }
+        }
+        return reached;
+    }
+
+    private void openManaged(int stock) throws Exception {
+        openManaged(stock, 960, 540);
+    }
+
+    private void openManaged(int stock, int width, int height) throws Exception {
+        open("Manage listing", 4, Map.of(), width, height);
+        fillManaged(stock);
+        screen.containerTick();
+    }
+
+    // The items SimpleEconomy 2.2.0 sends to an owner who carries none of the item.
+    private void fillManaged(int stock) {
+        put(4, "Steak", "Price: 20 coins for 16 items, 1.25 coins each", "Per purchase: 16 items", "Stock: " + stock, "Sold: 0");
+        int[] amounts = {1, 16, 64};
+        for (int index = 0; index < amounts.length; index++) {
+            String items = amounts[index] + (amounts[index] == 1 ? " item" : " items");
+            put(10 + index, "Restock " + items, "Unavailable: you have none");
+            put(19 + index, "Withdraw " + items, amounts[index] > stock ? "Unavailable: only " + stock + " in stock" : "Items go to /inbox");
+        }
+        put(13, "Restock all", "Unavailable: you have none");
+        put(16, "Change price", "Now: 20 coins for 16 items");
+        put(18, "Items per purchase: 16", "Now: 20 coins for 16 items");
+        put(22, "Withdraw all (" + stock + ")", "Items go to /inbox");
+        put(23, "Withdraw custom amount", "Up to " + stock + " items");
+        put(25, "Feature listing", "Price: 500 coins", "Lasts 24h 0m");
+        put(27, "Back");
+        put(34, "Remove listing", "Remaining stock goes to /inbox");
+    }
+
+    // The items SimpleEconomy 2.2.0 sends for a shop with one listing, and before the shop is opened.
+    private void openOwnShop(boolean opened, int width, int height) throws Exception {
+        open("My shop", 6, Map.of(51, "Inbox", 52, "Marketplace"), width, height);
+        if (opened) {
+            put(0, "Steak", "Price: 20 coins for 16 items, 1.25 coins each", "Per purchase: 16 items", "Stock: 64",
+                    "Sold: 0", "Click to manage");
+            for (int slot = 1; slot < 9; slot++) {
+                put(slot, "Empty slot", "Click to sell an item");
+            }
+            put(40, "Alex's Shop", "Slots used: 1/9", "Balance: 883 coins");
+            put(46, "Sell an item");
+            put(47, "Rename shop");
+            put(48, "Buy an extra slot", "Price: 1000 coins");
+            put(50, "View as customer");
+        } else {
+            put(22, "Open your shop");
+        }
+        screen.containerTick();
+    }
+
+    // The server answered the last click, and with it the menu may be used again.
+    private void answered() {
+        sent.clear();
+        menu.incrementStateId();
+        screen.containerTick();
+    }
+
+    private StagedView openStaged(String title, boolean ownHeading) throws Exception {
+        openShop(title, 960, 540);
+        StagedView staged = new StagedView(ownHeading);
+        set(NativeMenuScreen.class, screen, "shopView", staged);
+        screen.init(minecraft, 960, 540);
+        SPOKEN.clear();
+        return staged;
+    }
+
+    // An item asks the level of the player which features are on before it shows its tooltip.
+    private static void enterLevel() throws Exception {
+        ClientLevel level = allocate(ClientLevel.class);
+        set(ClientLevel.class, level, "connection", allocate(RecordingConnection.class));
+        set(Entity.class, minecraft.player, "level", level);
+    }
+
+    private TipCanvas render(int mouseX, int mouseY) {
+        TipCanvas canvas = new TipCanvas();
+        screen.render(canvas, mouseX, mouseY, 0);
+        return canvas;
+    }
+
+    // Clicks where the first button and the one of the next menu overlap.
+    @ParameterizedTest(name = "{0} slot {1} over {3} of {2} on {4}x{5}")
+    @CsvSource({
+            "Full shop, 8, Manage listing, 25, 667, 393", "Full shop, 8, Manage listing, 1005, 960, 540",
+            "Full shop, 8, Manage listing, 1005, 640, 360", "My shop, 0, Manage listing, 18, 480, 270",
+            "Manage listing, 27, My shop, 1000, 667, 393", "Manage listing, 27, Full shop, 1000, 427, 240",
+            "Manage listing, 34, Remove listing?, 15, 480, 270", "Remove listing?, 15, Manage listing, 34, 480, 270",
+            "Remove listing?, 11, My shop, 1000, 320, 240", "Feature listing?, 11, Manage listing, 27, 427, 240",
+            "My shop, 46, Sell an item, 13, 667, 393", "My shop, 46, Sell an item, 22, 960, 540", "Sell an item, 45, My shop, 1000, 667, 393"
+    })
+    void doubleClickActsOnTheFirstMenuOnly(String from, int slot, String to, int next, int width, int height) throws Exception {
+        openByName(to, width, height);
+        HubLayout.Rect below = box(cell(next));
+        at(1000);
+        openByName(from, width, height);
+        HubLayout.Rect both = box(cell(slot)).intersect(below);
+        assertTrue(both.width() > 8 && both.height() > 8, () -> "no overlap: " + both);
+        clickMiddle(both);
+        assertEquals(slot, sent.getFirst().slot());
+
+        at(1100);
+        openByName(to, width, height);
+        assertQuickClicksDropped(both);
+        assertEquals(next == MenuView.FIRST_VIRTUAL ? List.of() : List.of(next == TAKE_OUT ? 20 : next),
+                sent.stream().map(Forward::slot).toList());
+        assertEquals(next == MenuView.FIRST_VIRTUAL, minecraft.screen instanceof BetterUiScreen);
+    }
+
+    @ParameterizedTest(name = "{0} slot {1} opens {2}")
+    @CsvSource({"Manage listing, 34, Remove listing?", "Manage listing, 25, Feature listing?", "My shop, 48, Buy a slot?"})
+    void doubleClickNeverConfirmsWhateverTheDialogPutsBelowIt(String from, int slot, String to) throws Exception {
+        at(1000);
+        openByName(from, 667, 393);
+        HubLayout.Rect tile = box(cell(slot));
+        clickMiddle(tile);
+        at(1100);
+        openByName(to, 667, 393);
+        set(NativeMenuScreen.class, screen, "layout", new MenuLayout(
+                List.of(new MenuLayout.Cell(11, tile.x(), tile.y(), tile.width(), tile.height())), 0, 1, null));
+        assertQuickClicksDropped(tile);
+        assertSent(11, 0, ClickType.QUICK_MOVE);
+    }
+
+    // The menu opened at 1100: nothing happens up to 1349, and the click at 1350 counts.
+    private void assertQuickClicksDropped(HubLayout.Rect place) throws Exception {
+        set(LocalPlayer.class, minecraft.player, "connection", allocate(RecordingConnection.class));
+        sent.clear();
+        screen.mouseClicked(place.x() + place.width() / 2.0 + 2, place.y() + place.height() / 2.0 - 2, 0);
+        at(1349);
+        clickMiddle(place);
+        assertEquals(List.of(), sent);
+        assertNull(minecraft.screen);
+        at(1350);
+        clickMiddle(place);
+    }
+
+    @Test
+    void firstClickOfAMenuThatNoClickOpenedCountsAtOnce() throws Exception {
+        at(1000);
+        openManaged(64);
+        click(TAKE_OUT, 0);
+        assertSent(20, 0, ClickType.PICKUP);
+    }
+
+    @Test
+    void clickElsewhereInTheNextMenuCountsAtOnce() throws Exception {
+        at(1000);
+        openByName("Full shop", 667, 393);
+        click(8, 0);
+        openByName("Manage listing", 667, 393);
+        sent.clear();
+        click(27, 0);
+        assertSent(27, 0, ClickType.PICKUP);
+    }
+
+    @ParameterizedTest(name = "keyboard first {0}")
+    @ValueSource(booleans = {true, false})
+    void keyboardIsNeverHalfOfADoubleClick(boolean keyboardFirst) throws Exception {
+        at(1000);
+        openByName("Manage listing", 667, 393);
+        MenuLayout.Cell back = cell(27);
+        if (keyboardFirst) {
+            click(27, 0);
+            answered();
+            set(NativeMenuScreen.class, screen, "selected", 27);
+            tap(InputConstants.KEY_RETURN);
+        } else {
+            click(27, 0);
+        }
+        assertSent(27, 0, ClickType.PICKUP);
+
+        openByName("My shop", 667, 393);
+        if (keyboardFirst) {
+            clickMiddle(box(back));
+        } else {
+            set(NativeMenuScreen.class, screen, "selected", MenuView.FIRST_VIRTUAL);
+            tap(InputConstants.KEY_RETURN);
+        }
+        assertClosed(1);
+    }
+
+    @ParameterizedTest(name = "menu opened again {0}")
+    @ValueSource(booleans = {true, false})
+    void stockButtonTakesEveryQuickClick(boolean reopened) throws Exception {
+        at(1000);
+        openManaged(64);
+        for (int count = 0; count < 4; count++) {
+            at(1000 + 40 * count);
+            click(TAKE_OUT, 0);
+            assertSent(20, 0, ClickType.PICKUP);
+            answered();
+            if (reopened) {
+                openManaged(64);
+            }
+        }
+    }
+
+    @Test
+    void clickThatOpenedNothingInTimeIsForgotten() throws Exception {
+        at(1000);
+        openByName("Full shop", 667, 393);
+        MenuLayout.Cell listing = cell(8);
+        click(8, 0);
+        at(3001);
+        openByName("Manage listing", 667, 393);
+        sent.clear();
+        clickMiddle(box(listing));
+        assertFalse(sent.isEmpty());
+    }
+
+    @Test
+    void otherMenusKeepTheirQuickClicks() throws Exception {
+        at(1000);
+        open("Shops", 6, Map.of(0, "Alex's Shop"));
+        MenuLayout.Cell shop = cell(0);
+        click(0, 0);
+        open("Categories", 3, Map.of(0, "Food"));
+        sent.clear();
+        clickMiddle(box(shop));
+        assertSent(0, 0, ClickType.PICKUP);
+    }
+
+    @ParameterizedTest(name = "slot {0}, {1}, next number {2}, {3}")
+    @CsvSource({
+            "23, Withdraw how many?, 9, false, true", "14, Restock how many?, 9, false, true",
+            "23, Withdraw how many?, 10, false, false", "23, Withdraw how many?, 9, true, false"
+    })
+    void menuAfterATypedAmountOfStockShowsTheSamePageAndChoice(int slot, String question, int number, boolean another, boolean kept)
+            throws Exception {
+        openNarrowStock();
+        click(TYPED, 0);
+        click(slot == 14 ? ADD : TAKE_OUT, 0);
+        assertSent(slot, 0, ClickType.PICKUP);
+        assertInstanceOf(TextPromptScreen.class, opening(screen, anvil(Component.literal(question))).getNewScreen());
+
+        containerId = number;
+        if (another) {
+            openByName("My shop", 427, 240);
+        }
+        openManaged(64, 427, 240);
+        assertEquals(kept ? 1 : 0, get("page"));
+        sent.clear();
+        set(NativeMenuScreen.class, screen, "page", 1);
+        screen.init(minecraft, 427, 240);
+        click(TAKE_OUT, 0);
+        assertSent(kept ? 23 : 20, 0, ClickType.PICKUP);
+
+        containerId++;
+        openManaged(64, 427, 240);
+        assertEquals(0, get("page"), "only the menu right after the question");
+    }
+
+    @Test
+    void otherQuestionsOfAListingAreNotRemembered() throws Exception {
+        openManaged(64, 427, 240);
+        click(16, 0);
+        opening(screen, anvil(Component.literal("Items for 20 coins")));
+        assertNull(field(NativeMenuScreen.class, "stockPrompt").get(null));
+
+        openNarrowStock();
+        click(TYPED, 0);
+        click(TAKE_OUT, 0);
+        answered();
+        click(27, 0);
+        opening(screen, anvil(Component.literal("Withdraw how many?")));
+        assertNull(field(NativeMenuScreen.class, "stockPrompt").get(null));
+    }
+
+    private void openNarrowStock() throws Exception {
+        openManaged(64, 427, 240);
+        put(14, "Restock custom amount", "Up to 5 items");
+        screen.containerTick();
+        tap(InputConstants.KEY_PAGEDOWN);
+        assertEquals(1, get("page"));
+    }
+
+    private static void at(long millis) {
+        Util.timeSource = () -> millis * 1_000_000;
+    }
+
+    private void openByName(String name, int width, int height) throws Exception {
+        switch (name) {
+            case "Manage listing" -> openManaged(64, width, height);
+            case "Sell an item" -> openSell(true, width, height);
+            case "My shop", "Full shop" -> {
+                openOwnShop(true, width, height);
+                for (int slot = 1; slot < 9 && name.equals("Full shop"); slot++) {
+                    put(slot, "Steak", "Price: 20 coins each", "Per purchase: 1 item", "Stock: 64", "Sold: 0", "Click to manage");
+                    put(40, "Alex's Shop", "Slots used: 9/9");
+                    put(46, "All slots are in use");
+                    put(48, "Maximum slots reached");
+                }
+                screen.containerTick();
+            }
+            default -> {
+                open(name, 3, Map.of(15, "Cancel"), width, height);
+                put(11, "Shift-click", "Shift-click to " + name.toLowerCase(Locale.ROOT).replace("?", ""));
+                put(13, "Steak", MARKED_TERMS);
+                screen.containerTick();
+            }
+        }
     }
 
     @Test
@@ -1999,7 +2629,7 @@ class NativeMenuScreenTest {
             case 5 -> MenuType.GENERIC_9x5;
             default -> MenuType.GENERIC_9x6;
         };
-        menu = new ChestMenu(type, CONTAINER_ID, inventory, container, rows);
+        menu = new ChestMenu(type, containerId, inventory, container, rows);
         menu.incrementStateId();
         player.containerMenu = menu;
         minecraft.player = player;
@@ -2022,7 +2652,7 @@ class NativeMenuScreenTest {
     }
 
     private void assertSent(int slot, int button, ClickType type) {
-        assertEquals(List.of(new Forward(CONTAINER_ID, slot, button, type)), sent);
+        assertEquals(List.of(new Forward(containerId, slot, button, type)), sent);
     }
 
     private static long swapGetKey(long address) throws Exception {
@@ -2089,6 +2719,126 @@ class NativeMenuScreenTest {
         @Override
         public void reset() {
             calls.add("reset");
+        }
+    }
+
+    /** From left to right: one of the player's own items, the first item, a button that says why it is off, and a silent button. */
+    private static final class StagedView implements MenuView {
+        private static final int OWN_ITEM = 54;
+        private static final int BUTTON = FIRST_VIRTUAL;
+        private static final int PLAIN = FIRST_VIRTUAL + 1;
+        private final List<Integer> pressed = new ArrayList<>();
+        private final Set<Integer> described = new HashSet<>();
+        private final boolean ownHeading;
+        private int answer = -1;
+        private boolean buttonGoesAfterAPress;
+        private boolean buttonOnSecondPageOnly;
+        private HubLayout.Rect area;
+
+        private StagedView(boolean ownHeading) {
+            this.ownHeading = ownHeading;
+        }
+
+        @Override
+        public MenuLayout arrange(HubLayout.Rect area, List<MenuEntry> entries, String query, int page) {
+            this.area = area;
+            boolean gone = buttonGoesAfterAPress && !pressed.isEmpty() || buttonOnSecondPageOnly && page == 0;
+            return new MenuLayout(Stream.of(OWN_ITEM, 0, BUTTON, OWN_ITEM + 1, PLAIN).filter(id -> !gone || id != BUTTON)
+                    .map(id -> new MenuLayout.Cell(id, area.x() + 30 * List.of(OWN_ITEM, 0, BUTTON, OWN_ITEM + 1, PLAIN).indexOf(id),
+                            area.y() + 40, 20, 20)).toList(), page, 2, null);
+        }
+
+        @Override
+        public HubLayout.Rect searchFrame() {
+            return null;
+        }
+
+        @Override
+        public void draw(GuiGraphics g, Font font, IntFunction<ItemStack> stacks, int pointed) {
+        }
+
+        @Override
+        public int press(int slot, int button, boolean shift) {
+            pressed.add(slot);
+            return answer;
+        }
+
+        @Override
+        public void reset() {
+        }
+
+        @Override
+        public boolean ownHeading() {
+            return ownHeading;
+        }
+
+        @Override
+        public boolean focusable(int id) {
+            return id != OWN_ITEM && id != OWN_ITEM + 1;
+        }
+
+        @Override
+        public List<String> describe(int id, IntFunction<ItemStack> stacks) {
+            described.add(id);
+            return id == BUTTON ? List.of("Add", "You have none") : List.of();
+        }
+    }
+
+    private record Tip(List<String> lines, int x, int y) {
+    }
+
+    /** Records the tooltip and the outlines, and draws nothing. */
+    private static final class TipCanvas extends GuiGraphics {
+        private final Map<HubLayout.Rect, Float> fills = new HashMap<>();
+        private Tip tip;
+
+        private TipCanvas() {
+            super(minecraft, new ViewCanvas().bufferSource());
+        }
+
+        private float outline(HubLayout.Rect cell) {
+            return fills.get(new HubLayout.Rect(cell.x() - 1, cell.y() - 1, cell.width() + 2, 1));
+        }
+
+        @Override
+        public void fill(RenderType type, int left, int top, int right, int bottom, int z, int color) {
+            fills.put(new HubLayout.Rect(left, top, right - left, bottom - top), pose().last().pose().m32() + z);
+        }
+
+        @Override
+        public void fillGradient(RenderType type, int left, int top, int right, int bottom, int from, int to, int z) {
+        }
+
+        @Override
+        public int drawString(Font font, String text, float x, float y, int color, boolean shadow) {
+            return 0;
+        }
+
+        @Override
+        public int drawString(Font font, FormattedCharSequence text, float x, float y, int color, boolean shadow) {
+            return 0;
+        }
+
+        @Override
+        public void renderItem(ItemStack stack, int x, int y) {
+        }
+
+        @Override
+        public void renderItemDecorations(Font font, ItemStack stack, int x, int y, String count) {
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public void renderTooltip(Font font, List<Component> lines, Optional<TooltipComponent> image, ItemStack stack, int x, int y) {
+            renderComponentTooltip(font, lines, x, y);
+        }
+
+        @Override
+        public void renderComponentTooltip(Font font, List<Component> lines, int x, int y) {
+            tip = new Tip(lines.stream().map(Component::getString).toList(), x, y);
         }
     }
 
@@ -2164,6 +2914,11 @@ class NativeMenuScreenTest {
         }
 
         @Override
+        public FeatureFlagSet enabledFeatures() {
+            return FeatureFlags.DEFAULT_FLAGS;
+        }
+
+        @Override
         public boolean hasChannel(ResourceLocation payloadId) {
             return true;
         }
@@ -2199,6 +2954,7 @@ class NativeMenuScreenTest {
 
         @Override
         public void sayNow(String message) {
+            SPOKEN.add(message);
         }
     }
 

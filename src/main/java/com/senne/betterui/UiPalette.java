@@ -16,6 +16,7 @@ final class UiPalette {
     static final int CYAN = 0xFF4CC9F0;
     static final int GREEN = 0xFF5BD48A;
     static final int RED = 0xFFFF5C5C;
+    static final int ORANGE = 0xFFF28C4B;
 
     private UiPalette() {
     }

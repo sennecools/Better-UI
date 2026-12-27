@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -55,13 +56,26 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private static final int POPUP_PADDING = 4;
     // Above item icons and the carried stack.
     private static final int POPUP_Z = 400;
+    // Above item icons and their counts.
+    private static final int SELECTION_Z = 200;
     private static final int NOWHERE = -1;
+    private static final int DOUBLE_CLICK_MILLIS = 250;
+    private static final int DOUBLE_CLICK_REACH = 4;
+    private static final Set<String> OWN_SHOP = Set.of(ManageListingView.TITLE, MyShopView.TITLE);
+    private static final Set<Integer> TYPED_STOCK_SLOTS = Set.of(14, 23);
     // These open straight from the navigation, so their Back item leads somewhere the player never was.
     private static final Set<String> TOP_TABS = Set.of(TODAY_TITLE, WARDROBE_TITLE);
     // The highlighted tab already names these.
     private static final Set<String> TAB_TITLES = Set.of(SHOP_LAYOUT_TITLE, TODAY_TITLE, WARDROBE_TITLE, "RTP Hub", "Block limits");
 
     private static final MenuLayout EMPTY = new MenuLayout(List.of(), 0, 1, null);
+
+    // The last click sent to the server, if the mouse did it. The next menu takes it over.
+    @Nullable
+    private static MousePress sentPress;
+    // The open question for an amount of stock. The next menu takes it over.
+    @Nullable
+    private static StockPrompt stockPrompt;
 
     private final MenuKind titleKind;
     private MenuKind kind;
@@ -96,6 +110,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private final MenuView listingView = new ListingView();
     private final SellView sellView = new SellView();
     private final MenuView confirmView = new ConfirmView();
+    private final ManageListingView manageView = new ManageListingView();
+    private final MenuView myShopView = new MyShopView();
     // Chosen again on every rebuild, because the items decide it as well as the title.
     @Nullable
     private MenuView custom;
@@ -111,6 +127,14 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private FlatButton settingsButton;
     // Empty while the settings popup is closed.
     private List<FlatButton> popup = List.of();
+    private final long openedAt = Util.getMillis();
+    @Nullable
+    private final MousePress openedBy;
+    @Nullable
+    private MousePress mousePress;
+    private int lastSent = -1;
+    @Nullable
+    private StockPrompt answered;
 
     public NativeMenuScreen(ChestMenu menu, Component title, MenuKind kind) {
         super(menu, Minecraft.getInstance().player.getInventory(), title);
@@ -120,6 +144,26 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         this.topSlots = menu.getRowCount() * ROW_SLOTS;
         this.received = menu.getStateId() != 0;
         this.verified = received;
+        this.openedBy = sentPress;
+        // The server numbers its menus in a row, so only the menu right after the question has the next number.
+        this.answered = stockPrompt != null && menu.containerId == stockPrompt.containerId() % 100 + 1 ? stockPrompt : null;
+        sentPress = null;
+        stockPrompt = null;
+    }
+
+    private record MousePress(String title, double x, double y, long time) {
+    }
+
+    private record StockPrompt(int containerId, int page) {
+    }
+
+    // The second half of a double-click must not act on the menu that the first half opened.
+    private boolean finishesDoubleClick(double x, double y) {
+        return openedBy != null && !openedBy.title().equals(roleTitle)
+                && (OWN_SHOP.contains(openedBy.title()) || OWN_SHOP.contains(roleTitle))
+                && openedAt - openedBy.time() <= PENDING_TIMEOUT_TICKS * 50L
+                && Util.getMillis() - openedAt < DOUBLE_CLICK_MILLIS
+                && Math.abs(x - openedBy.x()) <= DOUBLE_CLICK_REACH && Math.abs(y - openedBy.y()) <= DOUBLE_CLICK_REACH;
     }
 
     @Override
@@ -178,6 +222,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
 
     // A player shop can carry the title of another menu, so only a menu in its own role is named by its tab.
     private String heading() {
+        if (custom != null && custom.ownHeading()) {
+            return "";
+        }
         String name = title.getString();
         return kind != MenuKind.GENERIC && name.equals(roleTitle) && TAB_TITLES.contains(name) ? "" : name;
     }
@@ -203,6 +250,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             case ListingView.TITLE -> ListingView.supports(ordered()) ? listingView : null;
             case SELL_TITLE -> menu.getRowCount() == SELL_ROWS ? sellView : null;
             case CONFIRM_BUY_TITLE, CONFIRM_SELL_TITLE -> ConfirmView.supports(ordered()) ? confirmView : null;
+            case ManageListingView.TITLE -> ManageListingView.supports(ordered()) ? manageView : null;
+            case MyShopView.TITLE -> MyShopView.supports(ordered()) ? myShopView : null;
             default -> null;
         };
     }
@@ -301,6 +350,11 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             }
         }
         custom = customView();
+        if (custom == manageView && answered != null) {
+            page = answered.page();
+            manageView.restoreTypedAmount();
+            answered = null;
+        }
         received |= menu.getStateId() != 0 || !entries.isEmpty();
         // Enter must never act on an item that took the place of the selected one.
         if (isSlot(selected) && !label(selected).equals(selectedLabel)) {
@@ -377,6 +431,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     }
 
     boolean takesPrompt(AnvilScreen prompt) {
+        if (custom == manageView && TYPED_STOCK_SLOTS.contains(lastSent)) {
+            stockPrompt = new StockPrompt(prompt.getMenu().containerId, page);
+        }
         return serverSearch != null && serverSearch.accept(prompt);
     }
 
@@ -643,7 +700,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             activate(id, button, shift);
             return;
         }
-        if (isSlot(id) && id >= topSlots) {
+        if (isSlot(id) && id >= topSlots && inventoryOffered()) {
             pickFromInventory(id, button, shift);
             return;
         }
@@ -653,9 +710,19 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         }
         boolean settles = isSlot(id) && settlement(id, stack(id)) != null;
         int slot = custom.press(id, button, shift && !settles);
+        if (slot == MenuView.LEAVE) {
+            leave();
+            return;
+        }
         arrange();
-        if (entries.containsKey(slot)) {
-            activate(slot, button, shift);
+        int kept = isSlot(id) ? -1 : selected;
+        boolean sent = entries.containsKey(slot) && activate(slot, button, shift);
+        // A button of the view does the same after a click, unlike an item that another one can replace.
+        if (cell(kept) != null) {
+            selected = kept;
+        }
+        if (!sent && !isSlot(id)) {
+            narrateDescription(id);
         }
     }
 
@@ -688,6 +755,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             pendingTicks = 0;
         }
         selected = -1;
+        lastSent = slot;
+        sentPress = mousePress;
         minecraft.gameMode.handleInventoryMouseClick(
                 forward.containerId(), forward.slot(), forward.button(), forward.type(), minecraft.player);
         MenuEntry entry = entries.get(slot);
@@ -743,10 +812,17 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         }
         renderDock(g, pointed);
         renderNotice(g);
-        if (selected >= 0 && pointed != null) {
+        boolean byKeyboard = selected >= 0 && pointed != null;
+        if (byKeyboard) {
+            g.pose().pushPose();
+            g.pose().translate(0, 0, SELECTION_Z);
             g.renderOutline(pointed.x() - 1, pointed.y() - 1, pointed.width() + 2, pointed.height() + 2, UiPalette.CYAN);
+            g.pose().popPose();
         }
 
+        int tooltipX = byKeyboard ? pointed.x() + pointed.width() / 2 : mouseX;
+        int tooltipY = byKeyboard ? pointed.y() + pointed.height() : mouseY;
+        List<String> description = pointed == null || isSlot(target) ? List.of() : description(target);
         ItemStack carried = pendingSlot < 0 ? menu.getCarried() : ItemStack.EMPTY;
         if (!carried.isEmpty()) {
             g.pose().pushPose();
@@ -756,14 +832,26 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             g.pose().popPose();
         } else if (pointed != null && isSlot(target) && !stack(target).isEmpty()) {
             ItemStack stack = stack(target);
-            int x = selected >= 0 ? pointed.x() + pointed.width() / 2 : mouseX;
-            int y = selected >= 0 ? pointed.y() + pointed.height() : mouseY;
-            g.renderTooltip(font, tooltip(target, stack), stack.getTooltipImage(), stack, x, y);
+            g.renderTooltip(font, tooltip(target, stack), stack.getTooltipImage(), stack, tooltipX, tooltipY);
+        } else if (!description.isEmpty()) {
+            g.renderComponentTooltip(font, description.stream().<Component>map(Component::literal).toList(), tooltipX, tooltipY);
         } else if (searchItem() instanceof SearchItem item && overSearch(mouseX, mouseY)) {
             List<Component> lines = new ArrayList<>(getTooltipFromContainerItem(stack(item.slot())));
             lines.add(Component.literal("Typing filters this page, Enter searches all " + item.scope()).withColor(UiPalette.CYAN));
             g.renderComponentTooltip(font, lines, mouseX, mouseY);
         }
+    }
+
+    private List<String> description(int id) {
+        return custom == null ? List.of() : custom.describe(id, this::stack);
+    }
+
+    private boolean narrateDescription(int id) {
+        List<String> description = description(id);
+        if (!description.isEmpty()) {
+            minecraft.getNarrator().sayNow(String.join(". ", description));
+        }
+        return !description.isEmpty();
     }
 
     private static void outline(GuiGraphics g, HubLayout.Rect area) {
@@ -923,6 +1011,10 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         return entries.get(cell.slot()) instanceof MenuEntry entry && entry.role() == MenuKind.Role.CARD;
     }
 
+    private boolean focusable(MenuLayout.Cell cell) {
+        return custom == null || custom.focusable(cell.slot());
+    }
+
     private String fit(String value, int maxWidth) {
         Font font = UiFonts.select(this.font);
         if (font.width(value) <= maxWidth) {
@@ -936,6 +1028,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     @Override
     public boolean mouseClicked(double x, double y, int button) {
         selected = -1;
+        if (finishesDoubleClick(x, y)) {
+            return true;
+        }
         if (!popup.isEmpty()) {
             clickPopup(x, y, button);
             return true;
@@ -969,7 +1064,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         }
         MenuLayout.Cell cell = cellAt(x, y);
         if (cell != null) {
+            mousePress = new MousePress(roleTitle, x, y, Util.getMillis());
             press(slotAt(cell, x, y), button, hasShiftDown());
+            mousePress = null;
         }
         return true;
     }
@@ -1140,6 +1237,10 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         if (wardrobe() && leaveDrawerOrSearch()) {
             return;
         }
+        leave();
+    }
+
+    private void leave() {
         int back = backSlot(roleTitle, ordered());
         if (back >= 0 && minecraft.player.containerMenu == menu) {
             activate(back, 0, false);
@@ -1215,11 +1316,11 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         MenuLayout.Cell from = selected < 0 ? null : cell(selected);
         MenuLayout.Cell best = null;
         if (from == null) {
-            best = layout.cells().stream().filter(this::isCard).findFirst()
-                    .orElse(layout.cells().isEmpty() ? null : layout.cells().getFirst());
+            List<MenuLayout.Cell> stops = layout.cells().stream().filter(this::focusable).toList();
+            best = stops.stream().filter(this::isCard).findFirst().orElse(stops.isEmpty() ? null : stops.getFirst());
         } else {
             int bestCost = Integer.MAX_VALUE;
-            for (MenuLayout.Cell cell : targets()) {
+            for (MenuLayout.Cell cell : targets().stream().filter(this::focusable).toList()) {
                 int dx = cell.x() + cell.width() / 2 - from.x() - from.width() / 2;
                 int dy = cell.y() + cell.height() / 2 - from.y() - from.height() / 2;
                 int forward = dx * stepX + dy * stepY;
@@ -1233,7 +1334,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         }
         if (best != null) {
             selected = best.slot();
-            if (isSlot(selected)) {
+            if (!narrateDescription(selected) && isSlot(selected)) {
                 minecraft.getNarrator().sayNow(Component.literal(stack(selected).isEmpty() ? "Empty slot" : label(selected)));
             }
         }
