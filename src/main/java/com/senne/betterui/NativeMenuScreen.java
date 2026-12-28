@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -21,12 +22,14 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.AnvilScreen;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemLore;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Vector2i;
 
 public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private static final int GAP = 4;
@@ -58,6 +61,10 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private static final int POPUP_Z = 400;
     // Above item icons and their counts.
     private static final int SELECTION_Z = 200;
+    // What a tooltip draws around its text.
+    private static final int TIP_FRAME = 4;
+    private static final int TIP_OFFSET = TIP_FRAME + 2;
+    private static final int LEAST_TIP_WIDTH = 80;
     private static final int NOWHERE = -1;
     static final int DOUBLE_CLICK_MILLIS = 250;
     private static final int DOUBLE_CLICK_REACH = 4;
@@ -835,14 +842,84 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             g.pose().popPose();
         } else if (pointed != null && isSlot(target) && !stack(target).isEmpty()) {
             ItemStack stack = stack(target);
-            g.renderTooltip(font, tooltip(target, stack), stack.getTooltipImage(), stack, tooltipX, tooltipY);
+            List<Component> lines = tooltip(target, stack);
+            HubLayout.Rect question = asksAbout(target) ? teleportQuestion() : null;
+            if (question == null) {
+                g.renderTooltip(font, lines, stack.getTooltipImage(), stack, tooltipX, tooltipY);
+            } else {
+                renderClearOf(question, g, font, lines, pointed);
+            }
         } else if (!description.isEmpty()) {
-            g.renderComponentTooltip(font, description.stream().<Component>map(Component::literal).toList(), tooltipX, tooltipY);
+            renderDescription(g, font, description, pointed, tooltipX, tooltipY);
         } else if (searchItem() instanceof SearchItem item && overSearch(mouseX, mouseY)) {
             List<Component> lines = new ArrayList<>(getTooltipFromContainerItem(stack(item.slot())));
             lines.add(Component.literal("Typing filters this page, Enter searches all " + item.scope()).withColor(UiPalette.CYAN));
             g.renderComponentTooltip(font, lines, mouseX, mouseY);
         }
+    }
+
+    private void renderDescription(GuiGraphics g, Font font, List<String> description, MenuLayout.Cell pointed, int x, int y) {
+        List<Component> lines = description.stream().<Component>map(Component::literal).toList();
+        HubLayout.Rect question = teleportQuestion();
+        if (question == null) {
+            g.renderComponentTooltip(font, lines, x, y);
+        } else {
+            renderClearOf(question, g, font, lines, pointed);
+        }
+    }
+
+    private void renderClearOf(HubLayout.Rect question, GuiGraphics g, Font font, List<Component> lines, MenuLayout.Cell pointed) {
+        int center = pointed.x() + pointed.width() / 2;
+        int below = Math.max(question.bottom(), pointed.y() + pointed.height()) + TIP_OFFSET;
+        List<FormattedCharSequence> wide = split(font, lines, width - 2 * TIP_FRAME);
+        if (below + tipHeight(wide) + TIP_FRAME <= height) {
+            g.renderTooltip(font, wide, (screenWidth, screenHeight, middle, top, tipWidth, tipHeight) ->
+                    new Vector2i(tipLeft(middle, tipWidth, screenWidth), top), center, below);
+            return;
+        }
+        // The price is right above the buttons, so the space beside them comes first.
+        int beside = question.x() - TIP_OFFSET;
+        if (beside - TIP_FRAME >= LEAST_TIP_WIDTH) {
+            g.renderTooltip(font, split(font, lines, beside - TIP_FRAME), (screenWidth, screenHeight, right, bottom, tipWidth, tipHeight) ->
+                    new Vector2i(right - tipWidth, Math.max(TIP_FRAME, bottom - tipHeight)), beside, question.bottom() - TIP_FRAME);
+            return;
+        }
+        g.renderTooltip(font, wide, (screenWidth, screenHeight, middle, bottom, tipWidth, tipHeight) ->
+                new Vector2i(tipLeft(middle, tipWidth, screenWidth), Math.max(TIP_FRAME, bottom - tipHeight)), center, question.y() - TIP_OFFSET);
+    }
+
+    // The hub keeps its random teleport under the pointer while it asks; in a picker the same slot is a destination.
+    private boolean asksAbout(int slot) {
+        return custom == rtpView && slot == RtpHub.RANDOM && cell(RtpView.TELEPORT) == null;
+    }
+
+    /** Around both buttons of an open teleport confirmation. */
+    @Nullable
+    private HubLayout.Rect teleportQuestion() {
+        MenuLayout.Cell confirm = custom == rtpView ? cell(RtpView.CONFIRM) : null;
+        MenuLayout.Cell cancel = custom == rtpView ? cell(RtpView.CANCEL) : null;
+        if (confirm == null || cancel == null) {
+            return null;
+        }
+        int left = Math.min(confirm.x(), cancel.x());
+        int top = Math.min(confirm.y(), cancel.y());
+        int right = Math.max(confirm.x() + confirm.width(), cancel.x() + cancel.width());
+        int bottom = Math.max(confirm.y() + confirm.height(), cancel.y() + cancel.height());
+        return new HubLayout.Rect(left, top, right - left, bottom - top);
+    }
+
+    private static List<FormattedCharSequence> split(Font font, List<Component> lines, int room) {
+        return lines.stream().flatMap(line -> line.getString().isEmpty() ? Stream.of(FormattedCharSequence.EMPTY)
+                : font.split(line, Math.max(1, room)).stream()).toList();
+    }
+
+    // The height that the game gives a tooltip of only text.
+    private static int tipHeight(List<FormattedCharSequence> lines) {
+        return lines.size() == 1 ? 8 : 10 * lines.size();
+    }
+
+    private static int tipLeft(int middle, int tipWidth, int screenWidth) {
+        return Math.max(TIP_FRAME, Math.min(middle - tipWidth / 2, screenWidth - TIP_FRAME - tipWidth));
     }
 
     private List<String> description(int id) {

@@ -31,6 +31,7 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AnvilScreen;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
+import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipPositioner;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
@@ -40,6 +41,7 @@ import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.client.sounds.SoundManager;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.TextColor;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ServerboundRenameItemPacket;
 import net.minecraft.resources.ResourceLocation;
@@ -61,6 +63,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
 import net.neoforged.neoforge.client.event.ScreenEvent;
+import org.joml.Vector2ic;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -775,6 +778,177 @@ class NativeMenuScreenTest {
         assertEquals("Oak Log", render(own.x() + 3, own.y() + 3).tip.lines().getFirst());
     }
 
+    @ParameterizedTest(name = "{0}x{1}")
+    @CsvSource({"320, 240", "427, 240", "480, 270", "640, 360", "960, 540", "1920, 1080"})
+    void tooltipOfATeleportQuestionLeavesItsPriceAndButtonsClear(int width, int height) throws Exception {
+        openTeleports(false, width, height);
+        askForTeleport();
+        for (int id : List.of(RtpView.TELEPORT, RtpView.CONFIRM, RtpView.CANCEL)) {
+            HubLayout.Rect byMouse = assertQuestionClear(renderAtMouse(id), id);
+            assertEquals(byMouse, assertQuestionClear(renderAtKeyboard(id), id), "both ways of pointing give the same place");
+        }
+        assertEquals(List.of(), sent);
+    }
+
+    @ParameterizedTest(name = "{0}x{1}")
+    @CsvSource({"320, 240", "427, 240", "480, 270"})
+    void longTooltipOfATeleportQuestionGoesBesideItsColumnInANarrowWindow(int width, int height) throws Exception {
+        openTeleports(false, width, height);
+        put(1, "The Remarkably Deep and Long Forgotten Sunken Temple of the Western Ocean", "Structure from Minecraft",
+                "Price: $250.00", "Cooldown: 5m", "Click to teleport");
+        screen.containerTick();
+        askForTeleport();
+        for (TipCanvas canvas : List.of(renderAtMouse(RtpView.CONFIRM), renderAtKeyboard(RtpView.CONFIRM))) {
+            HubLayout.Rect tip = assertQuestionClear(canvas, RtpView.CONFIRM);
+            assertTrue(tip.right() < cell(RtpView.CONFIRM).x(), () -> tip + " is not beside the column");
+        }
+    }
+
+    @ParameterizedTest(name = "{0}x{1}")
+    @CsvSource({"320, 120", "320, 240", "427, 240", "480, 270", "960, 540"})
+    void tooltipOfTheHubQuestionLeavesItsButtonsClear(int width, int height) throws Exception {
+        openHubWithoutItsPicture(width, height);
+        click(RtpHub.RANDOM, 0);
+        for (int id : List.of(RtpView.CONFIRM, RtpView.CANCEL)) {
+            assertEquals(assertQuestionClear(renderAtMouse(id), id), assertQuestionClear(renderAtKeyboard(id), id));
+        }
+    }
+
+    @ParameterizedTest(name = "keyboard {0} on {1}x{2}")
+    @CsvSource({
+            "false, 320, 120", "false, 320, 240", "false, 427, 240", "false, 480, 270", "false, 640, 360", "false, 960, 540",
+            "true, 320, 120", "true, 320, 240", "true, 427, 240", "true, 480, 270", "true, 640, 360", "true, 960, 540"
+    })
+    void itemTooltipOfTheRandomTeleportLeavesItsQuestionClear(boolean keyboard, int width, int height) throws Exception {
+        openHubWithoutItsPicture(width, height);
+        if (keyboard) {
+            tap(InputConstants.KEY_DOWN);
+            assertEquals(RtpHub.RANDOM, get("selected"));
+        }
+        MenuLayout.Cell random = cell(RtpHub.RANDOM);
+        int mouseX = keyboard ? 0 : random.x() + random.width() / 2;
+        int mouseY = keyboard ? 0 : random.y() + random.height() / 2;
+        TipCanvas before = render(mouseX, mouseY);
+        assertNull(before.placed, "without a question the item keeps its ordinary tooltip");
+        assertEquals(mouseX + (keyboard ? random.x() + random.width() / 2 : 0), before.tip.x());
+        assertEquals(mouseY + (keyboard ? random.y() + random.height() : 0), before.tip.y());
+        assertTrue(before.tip.lines().containsAll(List.of("Random teleport", "Price: $250.00", "", "Click to teleport")), before.tip::toString);
+
+        if (keyboard) {
+            tap(InputConstants.KEY_RETURN);
+        } else {
+            click(RtpHub.RANDOM, 0);
+        }
+        assertEquals(random, cell(RtpHub.RANDOM));
+        assertEquals(keyboard ? RtpHub.RANDOM : -1, get("selected"));
+        TipCanvas asked = render(mouseX, mouseY);
+        assertPlacedClear(asked);
+        assertEquals(before.tip.lines(), asked.tip.lines());
+        assertTrue(asked.colors.contains(TextColor.fromRgb(0x123456)));
+        assertEquals(before.colors, asked.colors);
+        assertEquals(List.of(), sent);
+
+        click(RtpView.CONFIRM, 0);
+        assertSent(RtpHub.RANDOM, 0, ClickType.PICKUP);
+    }
+
+    @Test
+    void destinationInTheSlotOfTheRandomTeleportKeepsItsOrdinaryTooltip() throws Exception {
+        openTeleports(false);
+        put(RtpHub.RANDOM, "Savanna", "Biome from Minecraft", "Price: $250.00", "Cooldown: 5m", "Click to teleport");
+        screen.containerTick();
+        enterLevel();
+        askForTeleport();
+        MenuLayout.Cell card = cell(RtpHub.RANDOM);
+        TipCanvas canvas = renderAtMouse(RtpHub.RANDOM);
+        assertNull(canvas.placed);
+        assertEquals("Savanna", canvas.tip.lines().getFirst());
+        assertEquals(List.of(card.x() + 3, card.y() + 4), List.of(canvas.tip.x(), canvas.tip.y()));
+    }
+
+    // The picture of the hub needs a real client; its cells, clicks and texts are the real ones.
+    private void openHubWithoutItsPicture(int width, int height) throws Exception {
+        openTeleports(true, width, height);
+        put(RtpHub.RANDOM, "Random teleport", "Price: $250.00", "Cooldown: 5m", "", "Click to teleport");
+        container.getItem(RtpHub.RANDOM).set(DataComponents.CUSTOM_NAME, Component.literal("Random teleport").withColor(0x123456));
+        set(NativeMenuScreen.class, screen, "rtpView", new Undrawn((MenuView) get("rtpView")));
+        screen.init(minecraft, width, height);
+        enterLevel();
+    }
+
+    @Test
+    void keyboardTeleportQuestionKeepsItsTooltipApartAndItsNarrationWhole() throws Exception {
+        openTeleports(false);
+        tap(InputConstants.KEY_DOWN);
+        tap(InputConstants.KEY_RETURN);
+        moveTo(RtpView.TELEPORT, InputConstants.KEY_RIGHT);
+        tap(InputConstants.KEY_RETURN);
+        assertQuestionClear(render(0, 0), RtpView.TELEPORT);
+
+        moveTo(RtpView.CONFIRM, InputConstants.KEY_DOWN);
+        assertEquals("Confirm: pay $250.00. Teleport to Plains", SPOKEN.getLast());
+        assertQuestionClear(render(0, 0), RtpView.CONFIRM);
+
+        moveTo(RtpView.CANCEL, InputConstants.KEY_RIGHT);
+        assertEquals("Cancel", SPOKEN.getLast());
+        assertQuestionClear(render(0, 0), RtpView.CANCEL);
+        assertEquals(List.of(), sent);
+    }
+
+    @Test
+    void teleportButtonKeepsItsOrdinaryTooltipBeforeTheQuestion() throws Exception {
+        openTeleports(false);
+        click(1, 0);
+        MenuLayout.Cell button = cell(RtpView.TELEPORT);
+        TipCanvas canvas = renderAtMouse(RtpView.TELEPORT);
+        assertNull(canvas.placed);
+        assertEquals(new Tip(described(RtpView.TELEPORT), button.x() + 3, button.y() + 4), canvas.tip);
+    }
+
+    private void askForTeleport() throws Exception {
+        click(1, 0);
+        click(RtpView.TELEPORT, 0);
+        assertNotNull(cell(RtpView.CONFIRM));
+    }
+
+    private TipCanvas renderAtMouse(int id) throws ReflectiveOperationException {
+        set(NativeMenuScreen.class, screen, "selected", -1);
+        MenuLayout.Cell cell = cell(id);
+        return render(cell.x() + 3, cell.y() + 4);
+    }
+
+    private TipCanvas renderAtKeyboard(int id) throws ReflectiveOperationException {
+        set(NativeMenuScreen.class, screen, "selected", id);
+        return render(0, 0);
+    }
+
+    private List<String> described(int id) throws ReflectiveOperationException {
+        return ((MenuView) get("custom")).describe(id, slot -> ItemStack.EMPTY);
+    }
+
+    private HubLayout.Rect assertQuestionClear(TipCanvas canvas, int id) throws ReflectiveOperationException {
+        HubLayout.Rect tip = assertPlacedClear(canvas);
+        assertEquals(String.join(" ", described(id)), String.join(" ", canvas.tip.lines()));
+        return tip;
+    }
+
+    private HubLayout.Rect assertPlacedClear(TipCanvas canvas) throws ReflectiveOperationException {
+        HubLayout.Rect tip = canvas.placed;
+        assertNotNull(tip, "the screen must place this tooltip itself");
+        assertEquals(tip, tip.intersect(new HubLayout.Rect(0, 0, screen.width, screen.height)), "the tooltip leaves the window");
+        List<HubLayout.Rect> kept = new ArrayList<>(List.of(box(cell(RtpView.CONFIRM)), box(cell(RtpView.CANCEL))));
+        MenuLayout.Cell teleport = cell(RtpView.TELEPORT);
+        if (teleport != null) {
+            int top = ((ModalShell) get("shell")).content().y();
+            kept.add(new HubLayout.Rect(teleport.x(), top, teleport.width(), teleport.y() - top));
+        }
+        for (HubLayout.Rect area : kept) {
+            HubLayout.Rect shared = tip.intersect(area);
+            assertTrue(shared.width() == 0 || shared.height() == 0, () -> tip + " covers " + area);
+        }
+        return tip;
+    }
+
     @Test
     void openSettingsPopupHidesTheDescriptionBelowIt() throws Exception {
         openStaged("Marketplace", true);
@@ -899,7 +1073,7 @@ class NativeMenuScreenTest {
     }
 
     private TipCanvas render(int mouseX, int mouseY) {
-        TipCanvas canvas = new TipCanvas();
+        TipCanvas canvas = new TipCanvas(screen.width, screen.height);
         screen.render(canvas, mouseX, mouseY, 0);
         return canvas;
     }
@@ -2784,16 +2958,65 @@ class NativeMenuScreenTest {
         }
     }
 
+    /** Everything of the given view except its picture. */
+    private record Undrawn(MenuView view) implements MenuView {
+        @Override
+        public MenuLayout arrange(HubLayout.Rect area, List<MenuEntry> entries, String query, int page) {
+            return view.arrange(area, entries, query, page);
+        }
+
+        @Override
+        public HubLayout.Rect searchFrame() {
+            return view.searchFrame();
+        }
+
+        @Override
+        public void draw(GuiGraphics g, Font font, IntFunction<ItemStack> stacks, int pointed) {
+        }
+
+        @Override
+        public int press(int slot, int button, boolean shift) {
+            return view.press(slot, button, shift);
+        }
+
+        @Override
+        public void reset() {
+            view.reset();
+        }
+
+        @Override
+        public boolean ownHeading() {
+            return view.ownHeading();
+        }
+
+        @Override
+        public boolean focusable(int id) {
+            return view.focusable(id);
+        }
+
+        @Override
+        public List<String> describe(int id, IntFunction<ItemStack> stacks) {
+            return view.describe(id, stacks);
+        }
+    }
+
     private record Tip(List<String> lines, int x, int y) {
     }
 
     /** Records the tooltip and the outlines, and draws nothing. */
     private static final class TipCanvas extends GuiGraphics {
         private final Map<HubLayout.Rect, Float> fills = new HashMap<>();
+        private final int screenWidth;
+        private final int screenHeight;
+        private final Set<TextColor> colors = new HashSet<>();
         private Tip tip;
+        // With its frame, only for a tooltip that the screen places itself.
+        private HubLayout.Rect placed;
 
-        private TipCanvas() {
+        private TipCanvas(int screenWidth, int screenHeight) {
             super(minecraft, new ViewCanvas().bufferSource());
+            this.screenWidth = screenWidth;
+            this.screenHeight = screenHeight;
         }
 
         private float outline(HubLayout.Rect cell) {
@@ -2838,7 +3061,26 @@ class NativeMenuScreenTest {
 
         @Override
         public void renderComponentTooltip(Font font, List<Component> lines, int x, int y) {
-            tip = new Tip(lines.stream().map(Component::getString).toList(), x, y);
+            tip = new Tip(lines.stream().map(line -> plain(line.getVisualOrderText())).toList(), x, y);
+        }
+
+        @Override
+        public void renderTooltip(Font font, List<FormattedCharSequence> lines, ClientTooltipPositioner positioner, int x, int y) {
+            int width = lines.stream().mapToInt(line -> font.width(line)).max().orElse(0);
+            int height = lines.size() == 1 ? 8 : 10 * lines.size();
+            Vector2ic at = positioner.positionTooltip(screenWidth, screenHeight, x, y, width, height);
+            tip = new Tip(lines.stream().map(this::plain).toList(), at.x(), at.y());
+            placed = new HubLayout.Rect(at.x() - 4, at.y() - 4, width + 8, height + 8);
+        }
+
+        private String plain(FormattedCharSequence line) {
+            StringBuilder text = new StringBuilder();
+            line.accept((index, style, codePoint) -> {
+                text.appendCodePoint(codePoint);
+                colors.add(style.getColor());
+                return true;
+            });
+            return text.toString();
         }
     }
 
