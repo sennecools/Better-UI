@@ -142,36 +142,64 @@ class RtpPickerTest {
     @CsvSource({"660, 350", "524, 238", "364, 172", "244, 150", "228, 130"})
     void theBlockStandsOnAFlatFloorUnderOneSky(int width, int height) {
         Rect area = new Rect(17, 23, width, height);
-        arrange(area, biomes(menu(45, PAID, 2, 3, 100)), 0);
-        for (String dimension : List.of("minecraft:overworld", NETHER, "minecraft:the_end", "allthemodium:mining")) {
-            ViewCanvas canvas = draw(NONE, dimension);
+        for (String biome : List.of("Forest", "Snowy Taiga", "Savanna", "Desert", "Plains", "Ocean")) {
+            arrange(area, List.of(entry(0, biome, "Biome from Minecraft\n" + PAID)), 0);
+            ViewCanvas canvas = draw(NONE);
             Rect sky = scene(canvas);
             Rect block = canvas.stacks.getLast().area();
             Rect floor = inside(canvas, sky).getLast().area();
-            assertEquals(new Rect(sky.x(), block.bottom() - 1, sky.width(), sky.bottom() - block.bottom() + 1), floor, dimension);
+            assertEquals(new Rect(sky.x(), block.bottom() - 1, sky.width(), sky.bottom() - block.bottom() + 1), floor, biome);
             assertEquals(block, block.intersect(sky));
             for (ViewCanvas.Fill fill : inside(canvas, sky)) {
-                boolean ceiling = fill.area().width() == sky.width() && fill.area().y() == sky.y();
-                assertTrue(fill.area().equals(floor) || ceiling || !overlap(fill.area(), block), fill + " is behind " + block);
+                assertTrue(fill.area().equals(floor) || !overlap(fill.area(), block), fill + " is behind " + block);
             }
             canvas.assertInside(area);
         }
     }
 
     @ParameterizedTest
-    @CsvSource({"minecraft:overworld, OVERWORLD, block/grass_block_side", "minecraft:the_nether, NETHER, block/crimson_nylium_side",
-            "minecraft:the_end, END, block/end_stone", "allthemodium:mining, OTHER, block/stone"})
-    void theSceneOfABiomeIsThatOfTheDimension(String dimension, Scenery.Kind kind, String floor) {
-        List<MenuEntry> menu = biomes(menu(45, PAID, 1, 2, 61));
-        assertEquals(floor, RtpPicker.floor(kind));
-        for (MenuEntry chosen : List.of(menu.getFirst(), menu.get(2))) {
-            picker.arrange(LARGE, menu, "", 0, chosen, false);
-            ViewCanvas canvas = draw(NONE, dimension);
-            List<Integer> sky = canvas.quads().getFirst().corners().stream().map(ViewCanvas.Vertex::color).distinct().toList();
-            assertEquals(2, sky.size());
-            assertTrue(sky.containsAll(List.of(kind.skyTop, kind.skyBottom)), sky.toString());
-            assertTrue(inside(canvas, scene(canvas)).size() >= 3, "something stands on both sides");
+    @CsvSource({"Forest, grass_block_side, OAK", "Birch Forest, grass_block_side, BIRCH", "Desert, sand, CACTUS", "Beach, sand, NONE",
+            "Snowy Plains, grass_block_snow, SPRUCE", "Snowy Taiga, grass_block_snow, SPRUCE", "Ocean, water_still, NONE",
+            "Plains, grass_block_side, FLOWERS"})
+    void aBiomeHasItsOwnLandInEveryDimension(String name, String ground, RtpPicker.Plant plant) {
+        MenuEntry biome = entry(0, name, "Biome from Minecraft\n" + PAID);
+        assertEquals(new RtpPicker.Land("block/" + ground, plant), RtpPicker.land(biome));
+        arrange(LARGE, List.of(biome), 0);
+        ViewCanvas first = draw(NONE, "minecraft:overworld");
+        List<Integer> sky = first.quads().getFirst().corners().stream().map(ViewCanvas.Vertex::color).distinct().toList();
+        assertEquals(2, sky.size());
+        assertTrue(sky.containsAll(List.of(Scenery.Kind.OVERWORLD.skyTop, Scenery.Kind.OVERWORLD.skyBottom)), sky.toString());
+        assertEquals(plant == RtpPicker.Plant.NONE, inside(first, scene(first)).size() == 1, "something stands on both sides");
+        for (String dimension : List.of(NETHER, "minecraft:the_end", "allthemodium:mining")) {
+            ViewCanvas other = draw(NONE, dimension);
+            assertEquals(first.fills, other.fills, dimension);
+            assertEquals(first.quads(), other.quads(), dimension);
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"660, 350, 5", "600, 320, 3", "524, 238, 3", "480, 219, 3", "364, 172, 0", "244, 150, 0"})
+    void aTreeIsWholeOrNotThere(int width, int height, int widest) {
+        for (String biome : List.of("Forest", "Snowy Taiga", "Savanna")) {
+            arrange(new Rect(17, 23, width, height), List.of(entry(0, biome, "Biome from Minecraft\n" + PAID)), 0);
+            ViewCanvas canvas = draw(NONE);
+            Rect sky = scene(canvas);
+            List<Rect> parts = inside(canvas, sky).stream().map(ViewCanvas.Fill::area).filter(part -> part.width() < sky.width()).toList();
+            assertEquals(widest * 16, parts.stream().mapToInt(Rect::width).max().orElse(0), biome);
+            assertTrue(parts.stream().allMatch(part -> part.width() % 32 == 16 && part.height() % 16 == 0), "a block is cut: " + parts);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"Forest, Biome from Some Mod, stone", "Desert, Biome from Minecraft Dungeons, stone", "Forest, Structure from Minecraft, stone",
+            "Forest, '', stone", "Unheard Of, Biome from Minecraft, stone", "Lush Caves, Biome from Minecraft, moss_block",
+            "Crimson Forest, Biome from Minecraft, nether_wart_block", "End Highlands, Biome from Minecraft, end_stone"})
+    void whatHasNoKnownSurfaceStandsOnALedge(String name, String source, String wall) {
+        MenuEntry entry = entry(0, name, source + "\n" + PAID);
+        assertNull(RtpPicker.land(entry));
+        assertEquals("block/" + wall, RtpPicker.wall(entry, new ItemStack(Items.OAK_SAPLING)));
+        arrange(LARGE, List.of(entry), 0);
+        assertEquals(draw(NONE, "minecraft:overworld").fills, draw(NONE, NETHER).fills);
     }
 
     @ParameterizedTest

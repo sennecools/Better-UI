@@ -1,5 +1,6 @@
 package com.senne.betterui;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.MenuPainter.Details;
 import com.senne.betterui.ShopArt.Icon;
@@ -21,9 +22,11 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.FastColor;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.FoliageColor;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.client.model.data.ModelData;
 import org.jetbrains.annotations.Nullable;
@@ -63,8 +66,7 @@ final class RtpPicker {
     private static final int LARGE_FLOOR_FROM = 120;
     private static final int BACKDROP_ROWS = 4;
     private static final int BACKDROP_SIDE = 40;
-    private static final int TREE_AWAY = 28;
-    private static final int PILLAR_AWAY = 24;
+    private static final int LONGEST_TRUNK = 3;
     private static final int WALL_SHADE = 140;
 
     private static final float[] CARD_SCALES = {2.5F, 2, 1.5F, 1};
@@ -74,10 +76,47 @@ final class RtpPicker {
     private static final String FREE = "Free";
     private static final String EVERY = "Every ";
     private static final String STRUCTURE = "Structure from ";
-    private static final String VANILLA = STRUCTURE + "Minecraft";
+    private static final String VANILLA = "Minecraft";
     private static final String STONE = "block/stone";
+    private static final String GRASS = "block/grass_block_side";
+    private static final String SNOW = "block/snow";
+    private static final String WATER = "block/water_still";
+    private static final int WATER_TINT = 0xFF3F76E4;
+    private static final int LEAVES_BEHIND = 0xFF999999;
+    // How many blocks of leaves stand on each side of the trunk, from the bottom up.
+    private static final int[] ROUND_CROWN = {2, 2, 1, 1};
+    private static final int[] POINTED_CROWN = {2, 1, 2, 1, 0};
+    private static final int[] FLAT_CROWN = {2, 1};
+    private static final int[] SMALL_CROWN = {1, 1, 0};
     private static final Pattern SOURCE = Pattern.compile("(?:Structure|Biome) from (.+)");
     private static final Rect NOWHERE = new Rect(0, 0, 0, 0);
+
+    /** What stands on both sides of the chosen block; the trees have the wood, the tint of the leaves and the crown of the game. */
+    enum Plant {
+        NONE, CACTUS, FLOWERS, MUSHROOMS,
+        OAK("oak", FoliageColor.getDefaultColor(), ROUND_CROWN), SWAMP_OAK("oak", 0xFF6A7039, ROUND_CROWN),
+        BIRCH("birch", FoliageColor.getBirchColor(), ROUND_CROWN), DARK_OAK("dark_oak", FoliageColor.getDefaultColor(), ROUND_CROWN),
+        JUNGLE("jungle", FoliageColor.getDefaultColor(), ROUND_CROWN), MANGROVE("mangrove", FoliageColor.getMangroveColor(), ROUND_CROWN),
+        CHERRY("cherry", -1, ROUND_CROWN), ACACIA("acacia", 0xFFAEA42A, FLAT_CROWN),
+        SPRUCE("spruce", FoliageColor.getEvergreenColor(), POINTED_CROWN);
+
+        private final String wood;
+        private final int tint;
+        private final int[] crown;
+
+        Plant() {
+            this("", -1, new int[0]);
+        }
+
+        Plant(String wood, int tint, int[] crown) {
+            this.wood = wood;
+            this.tint = tint;
+            this.crown = crown;
+        }
+    }
+
+    record Land(String ground, Plant plant) {
+    }
 
     /** Parsed once per snapshot, because a card is drawn every frame. */
     private record Card(MenuEntry entry, Rect box, boolean open) {
@@ -419,17 +458,61 @@ final class RtpPicker {
 
     static String floor(Scenery.Kind kind) {
         return switch (kind) {
-            case OVERWORLD -> "block/grass_block_side";
+            case OVERWORLD -> GRASS;
             case NETHER -> "block/crimson_nylium_side";
             case END -> "block/end_stone";
             case OTHER -> STONE;
         };
     }
 
-    /** What a structure of the game is built of or in. One of a mod can have the same name, so that always shows the block of its icon. */
-    static String wall(MenuEntry structure, ItemStack icon) {
-        boolean vanilla = structure.lore().lines().map(MenuPainter::clean).anyMatch(VANILLA::equals);
-        return switch (vanilla ? MenuPainter.clean(structure.name()) : "") {
+    /** The surface of a biome of the game; null for one below the ground, in another dimension or of a mod. */
+    @Nullable
+    static Land land(MenuEntry destination) {
+        return switch (!structure(destination) && vanilla(destination) ? MenuPainter.clean(destination.name()) : "") {
+            case "Forest", "Flower Forest", "Windswept Forest" -> new Land(GRASS, Plant.OAK);
+            case "Birch Forest", "Old Growth Birch Forest" -> new Land(GRASS, Plant.BIRCH);
+            case "Dark Forest" -> new Land(GRASS, Plant.DARK_OAK);
+            case "Cherry Grove" -> new Land(GRASS, Plant.CHERRY);
+            case "Jungle", "Sparse Jungle", "Bamboo Jungle" -> new Land(GRASS, Plant.JUNGLE);
+            case "Savanna", "Savanna Plateau", "Windswept Savanna" -> new Land(GRASS, Plant.ACACIA);
+            case "Swamp" -> new Land(GRASS, Plant.SWAMP_OAK);
+            case "Mangrove Swamp" -> new Land("block/mud", Plant.MANGROVE);
+            case "Taiga", "Windswept Hills" -> new Land(GRASS, Plant.SPRUCE);
+            case "Old Growth Pine Taiga", "Old Growth Spruce Taiga" -> new Land("block/podzol_side", Plant.SPRUCE);
+            case "Snowy Plains", "Snowy Taiga", "Grove" -> new Land("block/grass_block_snow", Plant.SPRUCE);
+            case "Snowy Slopes", "Snowy Beach", "Ice Spikes", "Frozen Peaks", "Jagged Peaks" -> new Land(SNOW, Plant.NONE);
+            case "Plains", "Sunflower Plains", "Meadow" -> new Land(GRASS, Plant.FLOWERS);
+            case "Mushroom Fields" -> new Land("block/mycelium_side", Plant.MUSHROOMS);
+            case "Desert" -> new Land("block/sand", Plant.CACTUS);
+            case "Beach" -> new Land("block/sand", Plant.NONE);
+            case "Badlands", "Eroded Badlands" -> new Land("block/red_sand", Plant.CACTUS);
+            case "Wooded Badlands" -> new Land("block/coarse_dirt", Plant.OAK);
+            case "Stony Shore", "Stony Peaks" -> new Land(STONE, Plant.NONE);
+            case "Windswept Gravelly Hills" -> new Land("block/gravel", Plant.NONE);
+            case "Ocean", "Deep Ocean", "Cold Ocean", "Deep Cold Ocean", "Lukewarm Ocean", "Deep Lukewarm Ocean", "Warm Ocean", "River" ->
+                    new Land(WATER, Plant.NONE);
+            case "Frozen Ocean", "Deep Frozen Ocean", "Frozen River" -> new Land("block/ice", Plant.NONE);
+            default -> null;
+        };
+    }
+
+    private static boolean vanilla(MenuEntry destination) {
+        return destination.lore().lines().map(MenuPainter::clean).map(SOURCE::matcher)
+                .anyMatch(source -> source.matches() && source.group(1).equals(VANILLA));
+    }
+
+    /** What a destination of the game is built of or in. One of a mod can have the same name, so that always shows the block of its icon. */
+    static String wall(MenuEntry destination, ItemStack icon) {
+        return switch (vanilla(destination) ? MenuPainter.clean(destination.name()) : "") {
+            case "Dripstone Caves" -> "block/dripstone_block";
+            case "Lush Caves" -> "block/moss_block";
+            case "Deep Dark" -> "block/sculk";
+            case "Nether Wastes" -> "block/netherrack";
+            case "Crimson Forest" -> "block/nether_wart_block";
+            case "Warped Forest" -> "block/warped_wart_block";
+            case "Soul Sand Valley" -> "block/soul_sand";
+            case "Basalt Deltas" -> "block/basalt_side";
+            case "The End", "End Highlands", "End Midlands", "End Barrens", "Small End Islands" -> "block/end_stone";
             case "Ancient City" -> "block/deepslate_bricks";
             case "Bastion Remnant", "Ruined Portal Nether" -> "block/polished_blackstone_bricks";
             case "Buried Treasure" -> "block/sand";
@@ -598,7 +681,7 @@ final class RtpPicker {
             button(RtpView.CANCEL, null, List.of("Cancel", "No"), Look.QUIET);
         }
 
-        /** The chosen block on a ledge of its structure or on the ground of its dimension, which takes only what the block leaves. */
+        /** The chosen block on the ground of its biome or on a ledge, which takes only what the block leaves. */
         private void scene(Rect area, Scenery.Kind kind) {
             int least = Math.max(LEAST_FLOOR, area.height() / LOW_FLOOR_SHARE);
             float scale = choice == null ? 0 : largest(PREVIEW_SCALES, area.width(), area.height() - least - 1);
@@ -608,14 +691,17 @@ final class RtpPicker {
             Rect air = band(area, area.y(), area.bottom() - depth);
             int side = (area.width() - size) / 2;
             ItemStack icon = choice == null ? ItemStack.EMPTY : stacks.apply(choice.entry().slot());
-            if (choice != null && structure(choice.entry())) {
+            Land land = choice == null ? new Land(floor(kind), Plant.NONE) : land(choice.entry());
+            if (land == null) {
                 ledge(area, air, wall(choice.entry(), icon), blocks, size);
             } else {
-                GameArt.sky(g, area, kind.skyTop, kind.skyBottom);
-                if (scale > 0 && side >= BACKDROP_SIDE && air.height() >= BACKDROP_ROWS * BLOCK) {
-                    backdrop(air, kind, area.x() + side, area.x() + side + size);
+                Scenery.Kind sky = choice == null ? kind : Scenery.Kind.OVERWORLD;
+                GameArt.sky(g, area, sky.skyTop, sky.skyBottom);
+                if (side >= BACKDROP_SIDE && air.height() >= BACKDROP_ROWS * BLOCK) {
+                    plants(land.plant(), new Rect(air.x(), air.y(), side, air.height()),
+                            new Rect(air.right() - side, air.y(), side, air.height()));
                 }
-                GameArt.tiles(g, low(area, depth), floor(kind), blocks);
+                tinted(land.ground().equals(WATER) ? WATER_TINT : -1, () -> GameArt.tiles(g, low(area, depth), land.ground(), blocks));
             }
             if (scale > 0) {
                 ShopArt.item(g, font, icon, area.x() + side, air.bottom() + 1 - size, scale, 0, 0);
@@ -636,56 +722,63 @@ final class RtpPicker {
             }
         }
 
-        /** What stands left and right of the chosen block; it is cut off at the edges of the air. */
-        private void backdrop(Rect air, Scenery.Kind kind, int left, int right) {
-            int rows = air.height() / BLOCK;
-            int trunk = Math.min(4, rows - 3);
-            int shorter = Math.max(1, trunk - 1);
-            switch (kind) {
-                case OVERWORLD -> {
-                    tree(air, left - TREE_AWAY, trunk, "block/oak_log", "block/moss_block", "block/flowering_azalea_leaves");
-                    tree(air, right + TREE_AWAY, shorter, "block/oak_log", "block/moss_block", "block/azalea_leaves");
+        private void plants(Plant plant, Rect left, Rect right) {
+            switch (plant) {
+                case NONE -> {
                 }
-                case NETHER -> {
-                    int under = air.y() + BLOCK;
-                    tiles(air, air.x(), air.y(), air.width(), BLOCK, "block/netherrack");
-                    tiles(air, left - PILLAR_AWAY - BLOCK, under, BLOCK, BLOCK, "block/glowstone");
-                    tiles(air, right + PILLAR_AWAY - BLOCK, under, BLOCK, BLOCK, "block/netherrack");
-                    tiles(air, right + PILLAR_AWAY, under, BLOCK, air.bottom() - under, "block/lava_still");
-                    tree(air, left - TREE_AWAY, shorter, "block/crimson_stem", "block/nether_wart_block");
+                case CACTUS -> {
+                    column(left, 3, "block/cactus_side");
+                    column(right, 2, "block/cactus_side");
                 }
-                case END -> {
-                    int height = Math.min(6, rows - 2);
-                    pillar(air, left - PILLAR_AWAY, height);
-                    pillar(air, right + PILLAR_AWAY, height - 1);
+                case FLOWERS -> {
+                    column(left, 1, "block/poppy");
+                    column(right, 1, "block/dandelion");
                 }
-                case OTHER -> {
-                    tiles(air, left - PILLAR_AWAY - 2 * BLOCK, air.bottom() - 2 * BLOCK, 2 * BLOCK, 2 * BLOCK, "block/stone");
-                    tiles(air, right + PILLAR_AWAY, air.bottom() - BLOCK, 3 * BLOCK, BLOCK, "block/stone");
+                case MUSHROOMS -> {
+                    column(left, 1, "block/red_mushroom");
+                    column(right, 1, "block/brown_mushroom");
+                }
+                default -> {
+                    boolean large = left.width() >= 5 * BLOCK && left.height() >= (plant.crown.length + 2) * BLOCK;
+                    tree(left, plant, large ? plant.crown : SMALL_CROWN, LONGEST_TRUNK);
+                    tree(right, plant, SMALL_CROWN, LONGEST_TRUNK - 1);
                 }
             }
         }
 
-        /** Every texture of the crown goes over the one before it, so nothing shows through its holes. */
-        private void tree(Rect air, int middle, int trunk, String log, String... crown) {
-            int top = air.bottom() - trunk * BLOCK;
-            tiles(air, middle - BLOCK / 2, top, BLOCK, trunk * BLOCK, log);
-            for (String leaves : crown) {
-                tiles(air, middle - 3 * BLOCK / 2, top - 2 * BLOCK, 3 * BLOCK, 2 * BLOCK, leaves);
-                tiles(air, middle - BLOCK / 2, top - 3 * BLOCK, BLOCK, BLOCK, leaves);
+        /** In the middle of its room, and only when the whole crown fits. */
+        private void tree(Rect room, Plant plant, int[] crown, int longest) {
+            if (room.width() < (2 * crown[0] + 1) * BLOCK) {
+                return;
+            }
+            int trunk = Math.min(longest, room.height() / BLOCK - crown.length);
+            column(room, trunk, "block/" + plant.wood + "_log");
+            // Darker leaves half a block further, so the sky does not show through the holes.
+            tinted(FastColor.ARGB32.multiply(plant.tint, LEAVES_BEHIND), () -> crown(room, plant, crown, trunk, BLOCK / 2));
+            tinted(plant.tint, () -> crown(room, plant, crown, trunk, 0));
+        }
+
+        private void crown(Rect room, Plant plant, int[] crown, int trunk, int shift) {
+            int x = room.x() + (room.width() - BLOCK) / 2;
+            for (int row = 0; row < crown.length; row++) {
+                Rect leaves = new Rect(x - crown[row] * BLOCK, room.bottom() - (trunk + row + 1) * BLOCK, (2 * crown[row] + 1) * BLOCK, BLOCK);
+                GameArt.tiles(g, leaves, "block/" + plant.wood + "_leaves", 1, x + shift, leaves.y() + shift);
             }
         }
 
-        /** One of the towers around the dragon, with the fire that burns under its crystal. */
-        private void pillar(Rect air, int middle, int height) {
-            int top = air.bottom() - height * BLOCK;
-            tiles(air, middle - BLOCK, top, 2 * BLOCK, height * BLOCK, "block/obsidian");
-            tiles(air, middle - BLOCK / 2, top - BLOCK, BLOCK, BLOCK, "block/bedrock");
-            GameArt.fire(g, new Rect(middle - BLOCK / 2, top - 2 * BLOCK, BLOCK, BLOCK));
+        private void column(Rect room, int height, String texture) {
+            int tall = height * BLOCK;
+            GameArt.tiles(g, new Rect(room.x() + (room.width() - BLOCK) / 2, room.bottom() - tall, BLOCK, tall), texture, 1);
         }
 
-        private void tiles(Rect air, int x, int y, int width, int height, String texture) {
-            GameArt.tiles(g, new Rect(x, y, width, height).intersect(air), texture, 1);
+        /** For the grey textures that the game colors per biome. */
+        private void tinted(int color, Runnable drawing) {
+            g.flush();
+            RenderSystem.setShaderColor(FastColor.ARGB32.red(color) / 255F, FastColor.ARGB32.green(color) / 255F,
+                    FastColor.ARGB32.blue(color) / 255F, 1);
+            drawing.run();
+            g.flush();
+            RenderSystem.setShaderColor(1, 1, 1, 1);
         }
 
         /** The first scale at which an item fits, else 0. */
