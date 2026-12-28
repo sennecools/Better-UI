@@ -21,6 +21,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.InputType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
@@ -47,7 +48,10 @@ import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemCooldowns;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -77,6 +81,7 @@ class NoticeScreenTest {
         NativeMenuScreenTest.startClient();
         minecraft = Minecraft.getInstance();
         set(Minecraft.class, minecraft, "font", ViewCanvas.font(new GameGlyphs()));
+        set(Minecraft.class, minecraft, "timer", new DeltaTracker.Timer(20, 0, millis -> millis));
         originalLanguage = Language.getInstance();
         Language.inject(new ModTexts(originalLanguage, texts()));
     }
@@ -84,6 +89,7 @@ class NoticeScreenTest {
     @BeforeEach
     void joinServer() throws Exception {
         LocalPlayer player = allocate(LocalPlayer.class);
+        set(Player.class, player, "cooldowns", new ItemCooldowns());
         set(LocalPlayer.class, player, "connection", allocate(RecordingConnection.class));
         minecraft.player = player;
         // A page without a world draws the panorama, which needs a real window.
@@ -164,6 +170,20 @@ class NoticeScreenTest {
         }
         assertEquals(List.of(aboveOther, NoticeKind.Group.OTHER), content.columns().stream().filter(column -> column.size() > 1)
                 .findFirst().orElseThrow().stream().map(NoticeScreen.Section::group).toList());
+    }
+
+    @ParameterizedTest(name = "{0}x{1}")
+    @CsvSource({"212, 100", "212, 44", "181, 26", "228, 36"})
+    void theFireworksStayInTheirStripAndOffTheName(int width, int height) {
+        Rect area = new Rect(20, 30, width, height);
+        ViewCanvas canvas = new ViewCanvas();
+        NoticeScreen.fireworks(canvas, area);
+        canvas.assertInside(area);
+        assertTrue(canvas.stacks.getFirst().stack().is(Items.FIREWORK_ROCKET));
+        int name = area.x() + 11 + Math.round(ViewCanvas.FONT.width("Events") * 1.5F);
+        List<Rect> sparks = canvas.quads().stream().map(ViewCanvas.Quad::area).filter(quad -> !quad.equals(area)).toList();
+        assertFalse(sparks.isEmpty());
+        assertTrue(sparks.stream().allMatch(spark -> spark.x() > name), "a spark behind the name");
     }
 
     @Test

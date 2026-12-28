@@ -55,7 +55,6 @@ class EventsViewTest {
     private static final int BRONZE = 0xFFC98553;
     private static final int DONE = 0xFF17302A;
     private static final int SKY = 0xFF142F3F;
-    private static final Set<Integer> GROUND = Set.of(0xFF304823, 0xFF503B2D);
     private static final Set<Integer> WATER = Set.of(0xFF2A5F86, 0xFF0A1834);
     private static final Set<Integer> SURFACES = Set.of(UiPalette.BACKDROP, UiPalette.RAISED, UiPalette.HOVER, UiPalette.DISABLED, DONE);
     private static final Set<Integer> MARKS = Set.of(UiPalette.BORDER, UiPalette.MUTED, UiPalette.CYAN, UiPalette.GREEN, UiPalette.GOLD,
@@ -225,68 +224,68 @@ class EventsViewTest {
     @CsvSource({"660, 350", "551, 271", "490, 220"})
     void aRunningEventStandsNextToABoardOfTheSameHeight(int width, int height) {
         for (int[] need : new int[][] {{100, 80}, {height, 80}, {100, height}, {height + 40, 80}, {100, height + 60}}) {
-            Layout layout = Layout.of(width, height, need[0], need[1], 0);
+            Layout layout = Layout.running(width, height, need[0], need[1]);
             int total = Math.max(height, Math.max(need[0], need[1]));
             assertEquals(new Rect(0, 0, Layout.stageWidth(width), total), layout.stage());
             assertEquals(new Rect(layout.stage().right() + EventsView.GAP, 0, Layout.boardWidth(width), total), layout.board());
             assertEquals(width, layout.board().right());
-            assertEquals(0, layout.types().height());
+            assertEquals(0, layout.prizes().height() + layout.types().height());
             assertEquals(total, layout.height());
         }
     }
 
-    @ParameterizedTest
-    @CsvSource({"100, 80, 90, 350", "100, 350, 90, 350", "100, 80, 300, 410", "100, 500, 90, 500"})
-    void theTypesTakeTheRoomUnderACompactStage(int stage, int board, int types, int total) {
-        Layout layout = Layout.of(660, 350, stage, board, types);
-        assertEquals(new Rect(0, 0, Layout.stageWidth(660), stage), layout.stage());
-        assertEquals(new Rect(0, stage + EventsView.GAP, layout.stage().width(), total - stage - EventsView.GAP), layout.types());
-        assertEquals(total, layout.board().height());
-        assertEquals(total, layout.height());
-    }
-
     @Test
-    void aNarrowPageStacksTheStageTheBoardAndTheTypes() {
-        Layout tight = Layout.of(489, 220, 150, 120, 90);
-        assertEquals(new Layout(new Rect(0, 0, 489, 150), new Rect(0, 160, 489, 120), new Rect(0, 290, 489, 90)), tight);
-        assertEquals(380, tight.height());
-        Layout roomy = Layout.of(489, 400, 150, 120, 90);
-        assertEquals(new Layout(new Rect(0, 0, 489, 150), new Rect(0, 160, 489, 120), new Rect(0, 290, 489, 110)), roomy);
-        Layout live = Layout.of(489, 400, 150, 120, 0);
+    void aNarrowPageStacksTheStageAndTheBoard() {
+        Layout live = Layout.running(489, 400, 150, 120);
         assertEquals(new Rect(0, 0, 489, 270), live.stage());
         assertEquals(new Rect(0, 280, 489, 120), live.board());
         assertEquals(400, live.height());
-        assertEquals(280, Layout.of(489, 220, 150, 120, 0).height());
+        assertEquals(280, Layout.running(489, 220, 150, 120).height());
     }
 
     @Test
-    void theTypesChangePlacesWithTheBoardOnlyWhereTheyAreStacked() {
-        Layout tight = Layout.of(489, 220, 150, 120, 90).typesFirst();
-        assertEquals(new Layout(new Rect(0, 0, 489, 150), new Rect(0, 260, 489, 120), new Rect(0, 160, 489, 90)), tight);
-        assertEquals(380, tight.height());
-        Layout roomy = Layout.of(489, 400, 150, 120, 90).typesFirst();
-        assertEquals(new Layout(new Rect(0, 0, 489, 150), new Rect(0, 280, 489, 120), new Rect(0, 160, 489, 110)), roomy);
-        assertEquals(400, roomy.height());
-        for (Layout same : List.of(Layout.of(489, 400, 150, 120, 0), Layout.of(490, 220, 100, 80, 90), Layout.of(660, 350, 100, 500, 90))) {
-            assertSame(same, same.typesFirst());
-        }
+    void betweenEventsTheRowsShareTheirColumnsAndTheLowerOneIsTheLargest() {
+        Layout layout = Layout.between(660, 350, 104, 108, 187, 223, true);
+        assertEquals(new Layout(new Rect(0, 0, 416, 111), new Rect(426, 0, 234, 111),
+                new Rect(0, 121, 416, 229), new Rect(426, 121, 234, 229)), layout);
+        assertEquals(350, layout.height());
+        assertEquals(new Rect(0, 121, 660, 229), Layout.between(660, 350, 104, 108, 0, 223, true).types());
+        assertEquals(new Rect(0, 121, 660, 229), Layout.between(660, 350, 104, 108, 223, 0, true).prizes());
+        assertEquals(new Rect(0, 0, 416, 350), Layout.between(660, 350, 104, 108, 0, 0, true).stage());
+        assertEquals(400, Layout.between(660, 350, 104, 150, 187, 240, false).height());
+    }
+
+    @Test
+    void betweenEventsANarrowPagePutsAnEmptyResultLast() {
+        Rect stage = new Rect(0, 0, 489, 150);
+        assertEquals(new Layout(stage, new Rect(0, 160, 489, 60), new Rect(0, 230, 489, 90), new Rect(0, 330, 489, 70)),
+                Layout.between(489, 400, 150, 60, 90, 40, false));
+        assertEquals(new Layout(stage, new Rect(0, 310, 489, 90), new Rect(0, 160, 489, 90), new Rect(0, 260, 489, 40)),
+                Layout.between(489, 400, 150, 60, 90, 40, true));
+        assertEquals(370, Layout.between(489, 220, 150, 60, 90, 40, true).height());
+        assertEquals(new Rect(0, 160, 489, 240), Layout.between(489, 400, 150, 60, 0, 0, false).board());
     }
 
     @ParameterizedTest
     @MethodSource("sizes")
-    void whatComesNextGoesAboveAnEmptyLastEvent(int width, int height, int advance) throws ReflectiveOperationException {
-        boolean stacked = width < EventsView.SIDE_BY_SIDE;
-        String oldServer = without(OLD_IDLE, "lastTitle", "lastTop");
+    void thePrizesAndWhatComesNextStandBelowTheClock(int width, int height, int advance) throws ReflectiveOperationException {
         String nobody = with(NEXT, "{\"lastTitle\":\"Fishing Derby\",\"lastMode\":\"ranking\",\"lastTop\":[],\"lastScorers\":0}");
-        for (String events : List.of(NEXT, oldServer, nobody)) {
+        for (String events : Stream.concat(Stream.of(NEXT, nobody, OLD_IDLE, IDLE), RESULTS.stream().map(last -> with(NEXT, last))).toList()) {
             Layout layout = laidOut(view(page(events, width, height, advance))).layout();
-            assertEquals(layout.stage().bottom() + EventsView.GAP, layout.types().y(), events);
-            assertEquals(stacked ? layout.types().bottom() + EventsView.GAP : 0, layout.board().y(), events);
-        }
-        for (String events : Stream.concat(Stream.of(OLD_IDLE, IDLE), RESULTS.stream().map(last -> with(NEXT, last))).toList()) {
-            Layout layout = laidOut(view(page(events, width, height, advance))).layout();
-            assertEquals(stacked ? layout.stage().bottom() + EventsView.GAP : 0, layout.board().y(), events);
-            assertEquals((stacked ? layout.board() : layout.stage()).bottom() + EventsView.GAP, layout.types().y(), events);
+            if (width >= EventsView.SIDE_BY_SIDE) {
+                assertEquals(layout.stage().height(), layout.board().height(), events);
+                assertEquals(layout.stage().width(), layout.prizes().width(), events);
+                assertEquals(layout.board().x(), layout.types().x(), events);
+                assertEquals(List.of(layout.stage().bottom() + EventsView.GAP, layout.prizes().height()),
+                        List.of(layout.types().y(), layout.types().height()), events);
+            } else {
+                boolean empty = EventsView.emptyLast(json(events));
+                List<Rect> order = empty ? List.of(layout.stage(), layout.prizes(), layout.types(), layout.board())
+                        : List.of(layout.stage(), layout.board(), layout.prizes(), layout.types());
+                for (int i = 1; i < order.size(); i++) {
+                    assertEquals(order.get(i - 1).bottom() + EventsView.GAP, order.get(i).y(), events);
+                }
+            }
         }
     }
 
@@ -311,7 +310,7 @@ class EventsViewTest {
     @Test
     void thePartsMoveBelowEachOtherJustUnderTheBreakpoint() throws ReflectiveOperationException {
         assertEquals(490, EventsView.SIDE_BY_SIDE);
-        for (String events : List.of(WORD, LIST, IDLE)) {
+        for (String events : List.of(WORD, LIST)) {
             Layout beside = laidOut(view(page(events, 490, 220))).layout();
             assertEquals(0, beside.board().y());
             assertEquals(beside.stage().right() + EventsView.GAP, beside.board().x());
@@ -321,17 +320,7 @@ class EventsViewTest {
             Layout stacked = laidOut(view(page(events, 489, 220))).layout();
             assertEquals(new Rect(0, 0, 489, stacked.stage().height()), stacked.stage());
             assertEquals(new Rect(0, stacked.stage().bottom() + EventsView.GAP, 489, stacked.board().height()), stacked.board());
-
-            boolean idle = !EventsView.live(json(events));
-            for (Layout layout : List.of(beside, stacked)) {
-                assertEquals(idle, layout.types().height() > 0);
-                assertEquals(layout.stage().width(), layout.types().width());
-                assertEquals(layout.height(), idle ? layout.types().bottom() : layout.board().bottom());
-            }
-            if (idle) {
-                assertEquals(beside.stage().bottom() + EventsView.GAP, beside.types().y());
-                assertEquals(stacked.board().bottom() + EventsView.GAP, stacked.types().y());
-            }
+            assertEquals(stacked.height(), stacked.board().bottom());
         }
     }
 
@@ -350,7 +339,9 @@ class EventsViewTest {
         Layout layout = laidOut.layout();
         assertTrue(layout.stage().height() >= laidOut.stage().height());
         assertTrue(layout.board().height() >= laidOut.board().height());
-        List<Rect> parts = Stream.of(layout.stage(), layout.board(), layout.types()).filter(part -> part.height() > 0).toList();
+        assertTrue(layout.prizes().height() >= laidOut.prizes().height());
+        assertTrue(layout.types().height() >= laidOut.types().height());
+        List<Rect> parts = Stream.of(layout.stage(), layout.board(), layout.prizes(), layout.types()).filter(part -> part.height() > 0).toList();
         assertEquals(new Rect(0, 0, width, layout.height()), page.content());
         assertTrue(layout.height() >= height);
         for (Rect drawn : page.canvas().all()) {
@@ -374,8 +365,8 @@ class EventsViewTest {
         ViewCanvas canvas = page.canvas();
         JsonObject snapshot = json(events);
         boolean live = EventsView.live(snapshot);
-        boolean scenic = !live || EventsView.ranking(snapshot);
-        Set<Integer> floor = live && HubData.string(snapshot, "id").equals("fishing_derby") ? WATER : GROUND;
+        boolean scenic = EventsView.ranking(snapshot);
+        Set<Integer> floor = HubData.string(snapshot, "id").equals("fishing_derby") ? WATER : Set.of();
         List<ViewCanvas.Text> praise = sentence(canvas, PRAISE);
         assertEquals(snapshot.has("lastRank"), !praise.isEmpty(), () -> canvas.joined());
         assertTrue(praise.stream().allMatch(line -> line.color() == UiPalette.GOLD), () -> "The wrong color for " + praise);
@@ -427,7 +418,7 @@ class EventsViewTest {
 
     @Test
     void theOwnersSizeNeedsNoScrolling() {
-        for (String events : Stream.concat(LIVE.stream(), OLD_BETWEEN.stream()).toList()) {
+        for (String events : Stream.of(LIVE, OLD_BETWEEN, List.of(NEXT)).flatMap(List::stream).toList()) {
             for (int advance : ADVANCES) {
                 assertEquals(350, page(events, 660, 350, advance).content().height(), events);
             }

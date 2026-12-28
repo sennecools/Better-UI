@@ -19,6 +19,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.Style;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 /** The left panel of Events: what the running event asks and its controls, or the time until the next one. */
 final class EventStage {
@@ -90,10 +91,9 @@ final class EventStage {
     private static final List<Float> PROMPT_SCALES = List.of(2F, 1.5F, 1F);
     private static final List<Integer> REWARD_SIZES = List.of(32, 24, ITEM);
 
-    /** The same as the sky of Home. */
     private static final int SKY = 0xFF142F3F;
     private static final Floor WATER = new Floor(0xFF2A5F86, 0xFF0A1834);
-    private static final Floor GROUND = new Floor(0xFF304823, 0xFF503B2D);
+    private static final Floor GROUND = new Floor(UiPalette.DISABLED, UiPalette.HOVER);
     private static final int FLOOR_EDGE = 3;
     private static final int FLOOR_SHARE = 5;
     private static final int LOW_FLOOR = 12;
@@ -102,8 +102,6 @@ final class EventStage {
     private static final float[] THING_SCALES = {4.5F, 4, 3.5F, 3, 2.5F, 2, 1.5F};
     private static final int THING_SPACE = 12;
     private static final int DRIFT = 2;
-    /** The height of the ground of Home where its blocks are smallest. */
-    private static final int LEAST_HILLS = 32;
 
     private static final int CONTROL = 34;
     private static final int SMALL_CONTROL = 20;
@@ -114,14 +112,12 @@ final class EventStage {
     private static final int HEAD = 18;
     private static final int MIN_OWN = 112;
     private static final int LARGE_IDLE_WINDOW = 300;
-    private static final int SHORT_IDLE_WINDOW = 100;
     private static final int LARGE_IDLE_HEIGHT = 80;
     private static final int IDLE_TOGGLE = 120;
-    private static final float[] COUNTDOWN_SCALES = {6, 5, 4, 3.5F, 3, 2.5F, 2, 1.5F, 1};
-    private static final int COUNTDOWN_TOP = 6;
-    /** From the top of the words to the digits, and with the room below them. */
-    private static final int COUNTDOWN_DIGITS = 19;
-    private static final int COUNTDOWN_AROUND = 24;
+    private static final int CLOCK_GAP = 12;
+    /** A wait of hours at the largest scale, in the widest font. */
+    private static final int COUNTDOWN_ROOM = 126;
+    private static final float[] COUNTDOWN_SCALES = {3, 2, 1.5F, 1};
 
     private final JsonObject events;
     private final AnswerBox answer;
@@ -215,14 +211,13 @@ final class EventStage {
         }
     }
 
-    /** Between events: the countdown with the button beside it, or below it in a narrow window. */
-    private record Idle(boolean beside, int most, int height) {
+    /** Between events: a clock, the countdown and the button in one row, or the button below them in a narrow window. */
+    private record Idle(boolean beside, int clockScale, int height) {
         static Idle of(int width, int viewportHeight) {
-            boolean beside = width >= BIG_WIDTH;
-            boolean large = beside && viewportHeight >= LARGE_IDLE_WINDOW;
-            // The button below the countdown has to be in view too.
-            int most = large ? 6 : beside || viewportHeight >= SHORT_IDLE_WINDOW ? 5 : 4;
-            return new Idle(beside, most, large ? LARGE_IDLE_HEIGHT : COUNTDOWN_AROUND + most * GLYPH + below(beside));
+            int room = width - 2 * form(true).pad() - IDLE_TOGGLE - PANEL_PAD - COUNTDOWN_ROOM - CLOCK_GAP;
+            boolean large = viewportHeight >= LARGE_IDLE_WINDOW && room >= slot(4);
+            boolean beside = room >= slot(3);
+            return new Idle(beside, large ? 4 : 3, large ? LARGE_IDLE_HEIGHT : slot(3) + below(beside));
         }
 
         private static Form form(boolean beside) {
@@ -233,27 +228,31 @@ final class EventStage {
             return beside ? 0 : form(beside).gap() + TOGGLE_HEIGHT;
         }
 
+        /** Whole pixels of the item inside the border of its slot. */
+        private static int slot(int scale) {
+            return scale * ITEM + 2;
+        }
+
         Form form() {
             return form(beside);
         }
 
         Rect button(Rect area) {
             int width = Math.min(IDLE_TOGGLE, area.width());
-            return new Rect(area.right() - width, area.bottom() - TOGGLE_HEIGHT, width, TOGGLE_HEIGHT);
+            int y = beside ? area.y() + (area.height() - TOGGLE_HEIGHT) / 2 : area.bottom() - TOGGLE_HEIGHT;
+            return new Rect(area.right() - width, y, width, TOGGLE_HEIGHT);
         }
 
-        Rect free(Rect area) {
-            int width = beside ? area.width() - button(area).width() - PANEL_PAD : area.width();
-            return new Rect(area.x(), area.y(), width, area.height() - below(beside));
+        Rect clock(Rect area) {
+            int size = slot(clockScale);
+            return new Rect(area.x(), area.y() + (area.height() - below(beside) - size) / 2, size, size);
         }
 
-        static int digitsY(Rect free, float scale) {
-            return free.y() + (free.height() - COUNTDOWN_AROUND - Math.round(GLYPH * scale)) / 2 + COUNTDOWN_DIGITS;
-        }
-
-        /** Below the largest digits, so the ground is the same for every time. */
-        int horizon(Rect area) {
-            return digitsY(free(area), most) + most * GLYPH;
+        /** Beside the clock and as high as it. */
+        Rect words(Rect area) {
+            Rect clock = clock(area);
+            int x = clock.right() + CLOCK_GAP;
+            return new Rect(x, clock.y(), (beside ? button(area).x() - PANEL_PAD : area.right()) - x, clock.height());
         }
     }
 
@@ -301,28 +300,11 @@ final class EventStage {
         int pad = plan.form().pad();
         int y = area.y() + pad + (gaps == 0 ? rest / 2 : 0);
         int space = plan.form().gap() + (gaps == 0 ? 0 : rest / gaps);
-        if (!EventsView.live(events)) {
-            int height = parts.getFirst().height() + Math.min(extra, parts.getFirst().growth());
-            landscape(s.graphics(), area, idle.horizon(new Rect(area.x() + pad, y, area.width() - 2 * pad, height)));
-        }
         for (Part part : parts) {
             int height = part.height() + Math.min(extra, part.growth());
             part.painter().draw(s, new Rect(area.x() + pad, y, area.width() - 2 * pad, height));
             y += height + space;
         }
-    }
-
-    /** The landscape of Home in the dimension of the player, but all of its ground is below the horizon. */
-    private static void landscape(GuiGraphics g, Rect area, int horizon) {
-        Rect inside = new Rect(area.x() + 1, area.y() + 1, area.width() - 2, area.height() - 2);
-        int room = inside.bottom() - horizon;
-        int shrink = room >= LEAST_HILLS ? 1 : 2;
-        g.fill(inside.x(), inside.y(), inside.right(), horizon, SKY);
-        g.pose().pushPose();
-        g.pose().translate(inside.x(), horizon, 0);
-        g.pose().scale(1F / shrink, 1F / shrink, 1);
-        HomeView.eventLandscape(g, new Rect(0, 0, inside.width() * shrink, room * shrink));
-        g.pose().popPose();
     }
 
     private static Step step(JsonObject step, boolean mob) {
@@ -926,7 +908,7 @@ final class EventStage {
         });
     }
 
-    /** A flat landscape over the whole width of the stage, with the words in its sky; for each height of the words its things have a largest size. */
+    /** A flat scene over the whole width of the stage, with the words in its sky; for each height of the words its things have a largest size. */
     @SuppressWarnings("deprecation")
     private Part scene(Form form, int least, int wanted, IntUnaryOperator largestThing, Painter words) {
         boolean swimming = HubData.string(events, "id").equals("fishing_derby");
@@ -1133,30 +1115,29 @@ final class EventStage {
 
     private Plan idle() {
         return new Plan(idle.form(), List.of(new Part(idle.height(), ANY_GROWTH, (s, area) -> {
+            GuiGraphics g = s.graphics();
             OptionalDouble next = HubData.number(events, "next");
+            ShopArt.slot(g, font, idle.clock(area), new ItemStack(Items.CLOCK), false);
             if (next.isEmpty()) {
-                nothingPlanned(s.graphics(), idle.free(area));
+                nothingPlanned(g, idle.words(area));
             } else {
-                countdown(s.graphics(), idle.free(area), time(next));
+                countdown(g, idle.words(area), time(next));
             }
             toggle(s, idle.button(area));
         })), 1);
     }
 
-    private void countdown(GuiGraphics g, Rect free, String time) {
-        float scale = Math.clamp(ShopArt.scaleFor(font, time, free.width(), COUNTDOWN_SCALES), 1F, (float) idle.most());
-        int digits = Idle.digitsY(free, scale);
-        int label = digits - COUNTDOWN_DIGITS + COUNTDOWN_TOP;
-        ShopArt.icon(g, Icon.CLOCK, free.x(), label, 1, UiPalette.CYAN);
-        ShopArt.text(g, font, "Next event in", free.x() + Icon.CLOCK.width() + SLOT_PAD, label, 1, UiPalette.TEXT);
-        ShopArt.text(g, font, time, free.x(), digits, scale, UiPalette.TEXT);
+    private void countdown(GuiGraphics g, Rect words, String time) {
+        Lines label = fitted("Next event in", words.width(), idle.clockScale() == 4 ? 1.5F : 1, 1);
+        Lines digits = fitted(time, words.width(), COUNTDOWN_SCALES);
+        int y = words.y() + (words.height() - label.height() - PANEL_PAD - digits.height()) / 2;
+        lines(g, label, words.x(), y, UiPalette.TEXT);
+        lines(g, digits, words.x(), y + label.height() + PANEL_PAD, UiPalette.TEXT);
     }
 
-    private void nothingPlanned(GuiGraphics g, Rect free) {
-        int icon = 2 * Icon.CLOCK.width();
-        Lines none = fitted("No event is running", free.width() - icon - PANEL_PAD, 2, 1.5F, 1);
-        ShopArt.icon(g, Icon.CLOCK, free.x(), free.y() + (free.height() - icon) / 2, 2, UiPalette.MUTED);
-        lines(g, none, free.x() + icon + PANEL_PAD, free.y() + (free.height() - none.height()) / 2, UiPalette.TEXT);
+    private void nothingPlanned(GuiGraphics g, Rect words) {
+        Lines none = fitted("No event is running", words.width(), 2, 1.5F, 1);
+        lines(g, none, words.x(), words.y() + (words.height() - none.height()) / 2, UiPalette.TEXT);
     }
 
     private static List<String> sentences(String value) {

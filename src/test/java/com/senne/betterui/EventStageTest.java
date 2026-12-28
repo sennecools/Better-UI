@@ -16,7 +16,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.IntUnaryOperator;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -104,8 +103,9 @@ class EventStageTest {
     private static final String FIRST_POINTS = "Your first points already earn you this";
     private static final int SKY = 0xFF142F3F;
     private static final int WATER = 0xFF0A1834;
-    private static final int GRASS = 0xFF304823;
-    private static final int EARTH = 0xFF503B2D;
+    private static final int GROUND_EDGE = UiPalette.DISABLED;
+    private static final int GROUND = UiPalette.HOVER;
+    private static final Set<Item> CLOCK = Set.of(Items.CLOCK);
     private static final Set<Item> FISH = Set.of(Items.TROPICAL_FISH, Items.COD, Items.SALMON);
     private static final String PRIZES = """
             "partReward":"25 coins, 25 XP, 2x Golden Carrot","rewards":[
@@ -372,11 +372,11 @@ class EventStageTest {
                 for (int height : new int[] {host.stage.height(), Math.max(host.stage.height(), size[1])}) {
                     host.draw(height);
                     Rect scene = filled(host, SKY).getFirst();
-                    Rect floor = filled(host, fishing ? WATER : EARTH).getFirst();
+                    Rect floor = filled(host, fishing ? WATER : GROUND).getFirst();
                     assertEquals(List.of(0, size[0]), List.of(scene.x(), scene.width()));
                     assertEquals(new Rect(0, scene.bottom() - floor.height(), size[0], floor.height()), floor);
-                    assertEquals(List.of(), filled(host, fishing ? EARTH : WATER));
-                    assertEquals(fishing ? 0 : 1, filled(host, GRASS).size());
+                    assertEquals(List.of(), filled(host, fishing ? GROUND : WATER));
+                    assertEquals(!fishing, filled(host, GROUND_EDGE).contains(new Rect(0, floor.y(), size[0], 3)));
                     List<Rect> words = host.canvas.texts.stream().map(ViewCanvas.Text::area).filter(text -> meets(text, scene)).toList();
                     assertFalse(words.isEmpty());
                     assertTrue(words.stream().allMatch(text -> text.y() >= scene.y() && text.bottom() <= floor.y()), "in the sky: " + words);
@@ -411,7 +411,7 @@ class EventStageTest {
         host.draw(HEIGHT);
         List<Rect> swords = pictures(host, Set.of(Items.IRON_SWORD));
         assertEquals(1, swords.size(), "the test has no Cobblemon");
-        assertEquals(filled(host, GRASS).getFirst().y() + 1, swords.getFirst().bottom());
+        assertEquals(filled(host, GROUND).getFirst().y() + 1, swords.getFirst().bottom());
         assertTrue(host.canvas.texts.stream().noneMatch(text -> meets(text.area(), swords.getFirst())));
         assertEquals(List.of(), pictures(host, FISH));
     }
@@ -581,7 +581,7 @@ class EventStageTest {
     void betweenEventsOnlyTheTimeToTheNextOneIsShown(int width) {
         Host host = new Host(IDLE, width, HEIGHT);
         assertTrue(host.canvas.shows("Next event in"));
-        assertTrue(host.canvas.text("1:10:10").scale() > 3);
+        assertEquals(3, host.canvas.text("1:10:10").scale());
         assertFalse(host.canvas.shows("LIVE"));
         assertEquals(List.of(), host.canvas.quads(), "the time between events is not sent, so there is no ring");
         assertEquals(List.of(EventStage.BAR), host.labels());
@@ -593,18 +593,15 @@ class EventStageTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"416, 350, 6, 6, 6, 104", "346, 271, 4, 5, 5, 88", "364, 172, 5, 5, 5, 88", "308, 220, 5, 5, 5, 103", "244, 150, 5, 5, 5, 103",
-            "204, 90, 4, 4, 4, 95"})
-    void theCountdownIsTheLargestThing(int width, int viewport, float wide, float modern, float game, int height) {
-        Map<Font, Float> scales = Map.of(ViewCanvas.FONT, wide, MODERN_WIDTH, modern, GAME_WIDTH, game);
-        scales.forEach((font, scale) -> {
+    @CsvSource({"416, 350, 104", "346, 271, 74", "364, 172, 74", "308, 220, 89", "244, 150, 89", "204, 90, 89"})
+    void theCountdownIsTheLargestText(int width, int viewport, int height) {
+        for (Font font : List.of(ViewCanvas.FONT, MODERN_WIDTH, GAME_WIDTH)) {
             Host host = new Host(IDLE, width, viewport, font);
             ViewCanvas.Text time = host.canvas.text("1:10:10");
-            assertEquals(scale, time.scale());
-            assertTrue(host.canvas.texts.stream().allMatch(text -> text == time || text.scale() == 1), host.canvas.joined());
-            assertEquals(1, host.canvas.icons(ShopArt.Icon.CLOCK).size());
+            assertEquals(3, time.scale());
+            assertTrue(host.canvas.texts.stream().allMatch(text -> text == time || text.scale() <= 1.5F), host.canvas.joined());
             assertEquals(height, host.stage.height());
-        });
+        }
     }
 
     @Test
@@ -616,7 +613,7 @@ class EventStageTest {
                 int height = new Host(IDLE, size[0], size[1], font).stage.height();
                 for (String events : Stream.concat(waits.stream(), Stream.of("{}", "{\"next\":\"soon\",\"bossbar\":false}")).toList()) {
                     Host host = new Host(events, size[0], size[1], font);
-                    assertEquals(height, host.stage.height(), "the landscape keeps its size");
+                    assertEquals(height, host.stage.height(), "the panel keeps its size");
                     host.canvas.assertInside(host.area);
                     host.canvas.assertTextsApart();
                     Rect button = host.hit(EventStage.BAR).area();
@@ -625,7 +622,8 @@ class EventStageTest {
                         assertTrue(shared.equals(text.area()) || shared.width() == 0 || shared.height() == 0, text + " covers the button in " + events);
                     }
                     assertTrue(host.canvas.fills.stream().filter(fill -> fill.color() == UiPalette.BACKDROP)
-                            .allMatch(fill -> fill.area().equals(fill.area().intersect(button))), "only the button has a dark box");
+                            .allMatch(fill -> fill.area().equals(fill.area().intersect(button)) || meets(fill.area(), pictures(host, CLOCK).getFirst())),
+                            "only the button and the clock have a dark box");
                 }
             }
         }
@@ -643,35 +641,22 @@ class EventStageTest {
     }
 
     @Test
-    void theGroundOfHomeStaysBelowEveryCountdown() {
-        ViewCanvas home = new ViewCanvas();
-        HomeView.eventLandscape(home, new Rect(0, 0, WIDTH, HEIGHT));
-        assertEquals(SKY, home.fills.getFirst().color());
-        Set<Integer> soil = home.fills.stream().map(ViewCanvas.Fill::color).filter(color -> color != SKY).collect(Collectors.toSet());
-        assertEquals(Set.of(GRASS, EARTH), soil);
+    void aRealClockStandsFreeBesideEveryCountdownWithoutALandscape() {
         for (int[] size : Stream.concat(SIZES.stream(), Stream.of(new int[] {308, 220}, new int[] {489, 220}, new int[] {204, HEIGHT})).toList()) {
             for (Font font : List.of(ViewCanvas.FONT, MODERN_WIDTH, GAME_WIDTH)) {
                 for (int extra : new int[] {0, 37, 200}) {
-                    List<ViewCanvas.Fill> first = List.of();
+                    List<Rect> first = List.of();
                     for (String events : List.of(IDLE, "{\"next\":0}", "{\"next\":35999}", "{\"next\":359999}", "{\"next\":864000}", "{}")) {
                         Host host = new Host(events, size[0], size[1], font);
                         host.draw(host.stage.height() + extra);
-                        List<ViewCanvas.Fill> ground = host.canvas.fills.stream().filter(fill -> soil.contains(fill.color())).toList();
-                        int top = ground.stream().mapToInt(fill -> fill.area().y()).min().orElseThrow();
-                        Rect inside = new Rect(1, 1, host.area.width() - 2, host.area.height() - 2);
-                        assertTrue(ground.stream().allMatch(fill -> fill.area().equals(fill.area().intersect(inside))));
-                        assertEquals(inside.bottom(), ground.stream().mapToInt(fill -> fill.area().bottom()).max().orElseThrow());
-                        Rect button = host.hit(EventStage.BAR).area();
-                        for (ViewCanvas.Text text : host.canvas.texts) {
-                            if (!text.area().equals(text.area().intersect(button))) {
-                                assertTrue(text.area().bottom() <= top, text + " stands in the ground at " + top);
-                                assertTrue(filled(host, SKY).stream().anyMatch(sky -> text.area().equals(text.area().intersect(sky))), text.toString());
-                            }
-                        }
-                        assertTrue(first.isEmpty() || first.equals(ground), "the ground does not move with the time");
-                        first = ground;
-                        assertEquals(List.of(), host.canvas.stacks);
-                        assertEquals(List.of(), host.canvas.quads());
+                        assertEquals(1, host.canvas.stacks.size());
+                        Rect clock = pictures(host, CLOCK).getFirst();
+                        assertEquals(size[0] == WIDTH ? 64 : 48, clock.width(), "whole pixels");
+                        assertFalse(meets(clock, host.hit(EventStage.BAR).area()));
+                        assertTrue(host.canvas.texts.stream().noneMatch(text -> meets(clock, text.area())), host.canvas.joined());
+                        assertEquals(List.of(), filled(host, SKY));
+                        assertTrue(first.isEmpty() || first.equals(List.of(clock)), "the clock does not move with the time");
+                        first = List.of(clock);
                     }
                 }
             }
@@ -698,19 +683,19 @@ class EventStageTest {
             Host host = new Host(events, size[0], size[1]);
             assertEquals(UiPalette.TEXT, host.canvas.color("No event is running"));
             assertFalse(host.canvas.shows("Next event in"));
-            assertEquals(1, host.canvas.icons(ShopArt.Icon.CLOCK).size());
+            assertEquals(1, pictures(host, CLOCK).size());
             assertTrue(host.canvas.fills.stream().noneMatch(fill -> fill.color() == UiPalette.CYAN), "nothing is counting down");
             assertEquals(List.of(EventStage.BAR), host.labels());
         }
     }
 
     @Test
-    void aPageWithoutTypesGivesItsRoomToTheLandscape() {
+    void aPageWithoutTypesKeepsEverythingInTheMiddle() {
         Host host = new Host("{\"next\":60}", WIDTH, HEIGHT);
         host.draw(HEIGHT);
-        assertEquals(new Rect(WIDTH - 12 - 120, HEIGHT - 12 - 18, 120, 18), host.hit(EventStage.BAR).area());
+        assertEquals(new Rect(WIDTH - 12 - 120, HEIGHT / 2 - 9, 120, 18), host.hit(EventStage.BAR).area());
         Rect time = host.canvas.text("1:00").area();
-        assertEquals(HEIGHT / 2F, time.y() + time.height() / 2F, 10, "in the middle");
+        assertEquals(HEIGHT / 2F, time.y() + time.height() / 2F, 12, "in the middle");
     }
 
     @ParameterizedTest
@@ -1147,7 +1132,7 @@ class EventStageTest {
                 "canAnswer":false,"canSubmit":false,"bossbar":true,%s}""".formatted(RANKING_RULES, own, PRIZES);
     }
 
-    /** Without the picture of the event and what lives in its landscape. */
+    /** Without the picture of the event and what lives in its scene. */
     private static List<Item> rewardItems(Host host) {
         return host.canvas.stacks.stream().map(stack -> stack.stack().getItem())
                 .filter(item -> item != Items.FISHING_ROD && !FISH.contains(item)).toList();

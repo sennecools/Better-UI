@@ -344,7 +344,8 @@ final class BetterUiConfigScreen extends Screen {
         used += link ? CHAT_LINE : 0;
 
         Rect box = new Rect(area.x() + margin, area.bottom() - margin - used, area.width() - 2 * margin, used);
-        g.fill(box.x(), box.y(), box.right(), box.bottom(), 0xA5000000);
+        // Darker than the chat of the game, so muted text stays readable on a white cloud or the sun.
+        g.fill(box.x(), box.y(), box.right(), box.bottom(), MenuPainter.alpha(UiPalette.BACKDROP, 216));
         int x = box.x() + CHAT_PAD;
         int right = box.right() - CHAT_PAD;
         int y = SettingButton.centered(box.y() + CHAT_PAD, CHAT_LINE);

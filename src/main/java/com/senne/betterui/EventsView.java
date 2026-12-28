@@ -5,11 +5,15 @@ import com.senne.betterui.HubLayout.Rect;
 import java.util.List;
 import java.util.Locale;
 import java.util.OptionalDouble;
+import java.util.stream.Stream;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import org.jetbrains.annotations.Nullable;
 
-/** Places the parts of Events: the stage with the event itself, and the board with who is winning and what there is to win. */
+/**
+ * Places the parts of Events: the stage with the event itself, and the board with who is winning and what there is to win.
+ * Between events the last result is beside the clock, with the prizes and what could come next below them.
+ */
 final class EventsView {
     static final int GAP = 10;
     static final int SIDE_BY_SIDE = 490;
@@ -28,8 +32,27 @@ final class EventsView {
     @Nullable
     private Page page;
 
-    /** The types that can come next have no height when they are left out. */
-    record Layout(Rect stage, Rect board, Rect types) {
+    /** A panel beside or below the stage, which also fills an area that is higher than it needs. */
+    interface Part {
+        /** What is not there has no height, so nobody draws it. */
+        Part NOTHING = new Part() {
+            @Override
+            public int height() {
+                return 0;
+            }
+
+            @Override
+            public void draw(BetterUiScreen s, Rect area) {
+            }
+        };
+
+        int height();
+
+        void draw(BetterUiScreen s, Rect area);
+    }
+
+    /** A part that is left out has no height; while an event runs the board also has the prizes. */
+    record Layout(Rect stage, Rect board, Rect prizes, Rect types) {
         static int stageWidth(int width) {
             return width < SIDE_BY_SIDE ? width : width - GAP - boardWidth(width);
         }
@@ -38,49 +61,82 @@ final class EventsView {
             return width < SIDE_BY_SIDE ? width : (width - GAP) * BOARD_PERCENT / 100;
         }
 
-        /** Takes the least height of each part; the room that is left goes to the types, or without them to the stage. */
-        static Layout of(int width, int height, int stage, int board, int types) {
-            int stageWidth = stageWidth(width);
-            int boardWidth = boardWidth(width);
-            int typesNeed = types > 0 ? GAP + types : 0;
+        /** Takes the least height of both parts; the room that is left goes to the stage. */
+        static Layout running(int width, int height, int stage, int board) {
             if (width < SIDE_BY_SIDE) {
-                int spare = Math.max(0, height - stage - GAP - board - typesNeed);
-                Rect top = new Rect(0, 0, width, types > 0 ? stage : stage + spare);
-                Rect middle = new Rect(0, top.bottom() + GAP, width, board);
-                return new Layout(top, middle, below(middle.bottom(), width, types > 0 ? types + spare : 0));
+                Rect top = new Rect(0, 0, width, stage + Math.max(0, height - stage - GAP - board));
+                return running(top, below(top, board));
             }
-            int total = Math.max(height, Math.max(stage + typesNeed, board));
-            Rect left = new Rect(0, 0, stageWidth, types > 0 ? stage : total);
-            return new Layout(left, new Rect(stageWidth + GAP, 0, boardWidth, total),
-                    below(left.bottom(), stageWidth, types > 0 ? total - stage - GAP : 0));
+            int total = Math.max(height, Math.max(stage, board));
+            int left = stageWidth(width);
+            return running(new Rect(0, 0, left, total), new Rect(left + GAP, 0, boardWidth(width), total));
         }
 
-        private static Rect below(int bottom, int width, int height) {
-            return new Rect(0, height > 0 ? bottom + GAP : bottom, width, height);
+        private static Layout running(Rect stage, Rect board) {
+            Rect none = new Rect(0, board.bottom(), board.width(), 0);
+            return new Layout(stage, board, none, none);
         }
 
-        /** Changes only a page where the parts stand below each other. */
-        Layout typesFirst() {
-            if (types.height() == 0 || board.x() > 0) {
-                return this;
+        /** Two rows with the same columns, or everything below each other, where an empty result comes last. */
+        static Layout between(int width, int height, int stage, int results, int prizes, int types, boolean resultsLast) {
+            if (width < SIDE_BY_SIDE) {
+                return stacked(width, height, stage, results, prizes, types, resultsLast);
             }
-            Rect next = new Rect(0, board.y(), types.width(), types.height());
-            return new Layout(stage, new Rect(0, next.bottom() + GAP, board.width(), board.height()), next);
+            int left = stageWidth(width);
+            int right = boardWidth(width);
+            int top = Math.max(stage, results);
+            int bottom = Math.max(prizes, types);
+            int spare = Math.max(0, height - top - (bottom > 0 ? GAP + bottom : 0));
+            // Most of what is left goes to the prizes.
+            int share = bottom > 0 ? spare / 3 : spare;
+            Rect clock = new Rect(0, 0, left, top + share);
+            Rect board = new Rect(left + GAP, 0, right, clock.height());
+            int y = bottom > 0 ? clock.bottom() + GAP : clock.bottom();
+            int row = bottom > 0 ? bottom + spare - share : 0;
+            // One of them alone takes the whole row.
+            return new Layout(clock, board, new Rect(0, y, types > 0 ? left : width, prizes > 0 ? row : 0),
+                    new Rect(prizes > 0 ? left + GAP : 0, y, prizes > 0 ? right : width, types > 0 ? row : 0));
+        }
+
+        /** The lowest part takes the room that is left. */
+        private static Layout stacked(int width, int height, int stage, int results, int prizes, int types, boolean resultsLast) {
+            int need = stage + GAP + results + (prizes > 0 ? GAP + prizes : 0) + (types > 0 ? GAP + types : 0);
+            int spare = Math.max(0, height - need);
+            Rect clock = new Rect(0, 0, width, stage);
+            Rect first = resultsLast ? clock : below(clock, results + (prizes + types == 0 ? spare : 0));
+            Rect won = below(first, prizes + (prizes > 0 && types == 0 && !resultsLast ? spare : 0));
+            Rect next = below(won, types + (types > 0 && !resultsLast ? spare : 0));
+            return new Layout(clock, resultsLast ? below(next, results + spare) : first, won, next);
+        }
+
+        private static Rect below(Rect above, int height) {
+            return new Rect(0, above.bottom() + (height > 0 ? GAP : 0), above.width(), height);
         }
 
         int height() {
-            return Math.max(board.bottom(), types.bottom());
+            return Stream.of(stage, board, prizes, types).mapToInt(Rect::bottom).max().orElseThrow();
         }
     }
 
     /** Stays the same until the next snapshot, size or font; the host counts the times down inside the same events. */
-    record Page(JsonObject events, int width, int height, Font font, EventStage stage, EventBoard board, Layout layout) {
+    record Page(JsonObject events, int width, int height, Font font, EventStage stage, Part board, Part prizes, Part types, Layout layout) {
         static Page of(BetterUiScreen s, JsonObject events, int width, int height, AnswerBox answer) {
-            int stageWidth = Layout.stageWidth(width);
-            EventStage stage = new EventStage(s, events, stageWidth, height, answer);
-            EventBoard board = new EventBoard(s, events, Layout.boardWidth(width), height);
-            Layout layout = Layout.of(width, height, stage.height(), board.height(), board.typesHeight(stageWidth));
-            return new Page(events, width, height, s.font(), stage, board, emptyLast(events) ? layout.typesFirst() : layout);
+            Font font = s.font();
+            int left = Layout.stageWidth(width);
+            int right = Layout.boardWidth(width);
+            EventStage stage = new EventStage(s, events, left, height, answer);
+            if (live(events)) {
+                Part board = new EventBoard(font, events, right);
+                return new Page(events, width, height, font, stage, board, Part.NOTHING, Part.NOTHING,
+                        Layout.running(width, height, stage.height(), board.height()));
+            }
+            Part results = EventBoard.results(font, events, right);
+            // Parts below each other scroll anyway.
+            int room = width < SIDE_BY_SIDE ? Integer.MAX_VALUE : height - Math.max(stage.height(), results.height()) - GAP;
+            Part prizes = EventBoard.prizes(font, events, EventBoard.hasTypes(events) ? left : width, room);
+            Part types = EventBoard.types(font, events, prizes == Part.NOTHING ? width : right, prizes.height() > room ? Integer.MAX_VALUE : room);
+            return new Page(events, width, height, font, stage, results, prizes, types,
+                    Layout.between(width, height, stage.height(), results.height(), prizes.height(), types.height(), emptyLast(events)));
         }
 
         boolean shows(JsonObject events, int width, int height, Font font) {
@@ -90,8 +146,11 @@ final class EventsView {
         void draw(BetterUiScreen s) {
             stage.draw(s, layout.stage());
             board.draw(s, layout.board());
+            if (layout.prizes().height() > 0) {
+                prizes.draw(s, layout.prizes());
+            }
             if (layout.types().height() > 0) {
-                board.drawTypes(s, layout.types());
+                types.draw(s, layout.types());
             }
         }
     }
@@ -170,7 +229,7 @@ final class EventsView {
         return rows.subList(0, Math.min(TOP_SIZE, rows.size()));
     }
 
-    /** Whether there is no result of the last event to show, so what could come next matters more. */
+    /** Whether there is no result of the last event to show, so the prizes and what could come next matter more. */
     static boolean emptyLast(JsonObject events) {
         boolean own = HubData.number(events, "lastRank").isPresent() || HubData.number(events, "lastScore").isPresent()
                 || HubData.section(events, "lastReward") != null;

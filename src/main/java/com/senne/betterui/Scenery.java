@@ -1,13 +1,15 @@
 package com.senne.betterui;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.platform.Window;
 import com.senne.betterui.HubLayout.Rect;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Random;
 import java.util.SequencedMap;
 import java.util.stream.IntStream;
 import net.minecraft.client.Minecraft;
@@ -33,15 +35,19 @@ final class Scenery {
     private static final int SMALL_BLOCK = 8;
     private static final int SMALL_BELOW = 96;
     // Heights in blocks for a landscape of 16 blocks high, stretched over the whole width.
-    private static final int[] GROUND = {4, 4, 5, 5, 6, 6, 5, 4, 4, 3, 3, 3, 4, 4, 5, 6, 7, 8,
-            8, 7, 6, 5, 5, 4, 4, 4, 5, 5, 4, 4, 3, 3, 4, 4, 5};
+    private static final int[] GROUND = {4, 4, 4, 5, 5, 5, 5, 4, 4, 3, 3, 3, 4, 4, 4, 5, 5, 6,
+            6, 6, 6, 5, 5, 5, 4, 4, 4, 4, 5, 5, 4, 3, 3, 4, 4};
+    private static final int[] CEILING = {3, 2, 2, 1, 1, 2, 3, 3, 4, 3, 2, 1, 1, 2, 2, 3, 2, 1, 1, 1, 2, 3, 4, 3, 2, 2};
     private static final int GROUND_HEIGHT = 16 * BLOCK;
     private static final int POOL = 4;
     private static final int[] TREES = {2, 13, 26};
-    private static final int TREE_SPACE = 4;
+    private static final int TREE_SPACE = 6;
     private static final int BANNER_TREE = 25;
-    private static final int[] HILLS = {5, 6, 7, 8, 9, 9, 8, 7, 6, 6, 7, 8, 9, 10, 9, 8, 7, 6, 5, 5, 6, 7, 8, 8, 7, 6};
-    private static final int HILLS_HEIGHT = 18;
+    private static final int[] PLANTS = {5, 8, 15, 21, 23, 30};
+    private static final int PLANT_SPACE = 4;
+    private static final ResourceLocation SUN = ResourceLocation.withDefaultNamespace("textures/environment/sun.png");
+    // The color of water in most biomes; without a position the game has none.
+    private static final int WATER = 0x3F76E4;
 
     private static final SequencedMap<Key, ResourceLocation> TEXTURES = new LinkedHashMap<>(KEPT * 2, 0.75F, true);
 
@@ -49,7 +55,15 @@ final class Scenery {
     }
 
     enum Kind {
-        OVERWORLD, NETHER, END, OTHER;
+        OVERWORLD(0xFF2D5F9E, 0xFF8FC6EA), NETHER(0xFF240A0C, 0xFF7A2C18), END(0xFF0A0713, 0xFF2A1E40), OTHER(0xFF1A2029, 0xFF39434F);
+
+        final int skyTop;
+        final int skyBottom;
+
+        Kind(int skyTop, int skyBottom) {
+            this.skyTop = skyTop;
+            this.skyBottom = skyBottom;
+        }
 
         static Kind of(ResourceLocation dimension) {
             if (dimension.equals(Level.OVERWORLD.location())) {
@@ -68,6 +82,10 @@ final class Scenery {
 
         /** Without a position, as for the item of the block. */
         int tint(Block block);
+
+        /** The picture of the sun, which the caller closes; null when it cannot be read. */
+        @Nullable
+        NativeImage sun();
     }
 
     private record Key(Kind kind, Size size, boolean banner) {
@@ -76,7 +94,13 @@ final class Scenery {
     /** The size of the texture, and how wide its blocks of 16 pixels are on the screen. */
     record Size(int width, int height, int block) {
         static Size of(Rect area) {
-            int block = area.height() < SMALL_BELOW ? SMALL_BLOCK : BLOCK;
+            Window window = Minecraft.getInstance().getWindow();
+            return of(area, window == null ? 0 : (int) window.getGuiScale());
+        }
+
+        // Half a pixel of the interface is only a whole one on the screen at an even scale.
+        static Size of(Rect area, int guiScale) {
+            int block = area.height() < SMALL_BELOW && guiScale % 2 == 0 ? SMALL_BLOCK : BLOCK;
             while (pixels(area.width(), block) > MAX_WIDTH || pixels(area.height(), block) > MAX_HEIGHT) {
                 block *= 2;
             }
@@ -127,11 +151,11 @@ final class Scenery {
                 0, 0, size.width(), size.height(), size.width(), size.height());
     }
 
-    /** The y of the ground under this x, for whatever stands in the landscape. */
+    /** The y of the ground, water or lava under this x, for whatever stands in the landscape. */
     static int ground(Kind kind, Rect area, int x) {
         Size size = Size.of(area);
         int blocks = size.ground(Math.clamp((x - area.x()) / size.block(), 0, size.columns() - 1));
-        return area.bottom() - size.block() * (kind == Kind.NETHER ? Math.max(blocks, size.blocks(POOL)) : blocks);
+        return area.bottom() - size.block() * (kind == Kind.NETHER || kind == Kind.OVERWORLD ? Math.max(blocks, size.blocks(POOL)) : blocks);
     }
 
     private static ResourceLocation texture(Key key, TextureManager textures, Source source) {
@@ -158,34 +182,29 @@ final class Scenery {
     /** The caller owns the image. */
     static NativeImage bake(Kind kind, Size size, boolean banner, Source source) {
         Painter painter = new Painter(size, banner, source);
+        painter.sky(kind.skyTop, kind.skyBottom);
         switch (kind) {
             case OVERWORLD -> {
-                painter.sky(0xFF2D5F9E, 0xFF8FC6EA);
-                painter.sun(0xFFFFF3B0);
-                painter.hills(0x965B8BB5);
+                List<Layer> grass = List.of(new Layer("short_grass", Blocks.GRASS_BLOCK));
+                painter.sun();
                 painter.ground(List.of(new Layer("grass_block_side"), new Layer("grass_block_side_overlay", Blocks.GRASS_BLOCK)),
                         plain("dirt"), plain("stone"));
-                painter.trees(plain("oak_log"), List.of(new Layer("oak_leaves", Blocks.OAK_LEAVES)));
+                painter.pools(List.of(new Layer("water_still", Blocks.WATER)), plain("dirt"));
+                painter.plants(List.of(grass, plain("poppy"), grass, plain("dandelion"), grass, plain("cornflower")));
+                painter.trees(plain("oak_log"), List.of(new Layer("oak_leaves", Blocks.OAK_LEAVES, true), new Layer("oak_leaves", Blocks.OAK_LEAVES)));
             }
             case NETHER -> {
-                painter.sky(0xFF240A0C, 0xFF7A2C18);
-                painter.hills(0x96481410);
                 painter.ceiling(plain("netherrack"), plain("glowstone"));
                 painter.ground(plain("crimson_nylium_side"), plain("netherrack"), plain("blackstone"));
                 painter.pools(plain("lava_still"), plain("netherrack"));
+                painter.plants(List.of(plain("crimson_roots"), plain("crimson_fungus")));
                 painter.trees(plain("crimson_stem"), plain("nether_wart_block"));
             }
             case END -> {
-                painter.sky(0xFF0A0713, 0xFF2A1E40);
-                painter.stars(0xFFB9A8D8);
-                painter.hills(0x963A2C56);
                 painter.ground(plain("end_stone"), plain("end_stone"), plain("end_stone"));
                 painter.pillars(plain("obsidian"));
             }
-            case OTHER -> {
-                painter.sky(0xFF1A2029, 0xFF39434F);
-                painter.ground(plain("stone"), plain("stone"), plain("stone"));
-            }
+            case OTHER -> painter.ground(plain("stone"), plain("stone"), plain("stone"));
         }
         return painter.image();
     }
@@ -194,14 +213,18 @@ final class Scenery {
         return List.of(new Layer(texture));
     }
 
-    /** A block is drawn as one or more of these on top of each other. */
-    private record Layer(ResourceLocation sprite, @Nullable Block tint) {
+    /** A block is drawn as one or more of these on top of each other; what is behind is darker and fills the holes of the front. */
+    private record Layer(ResourceLocation sprite, @Nullable Block tint, boolean behind) {
         private Layer(String texture) {
             this(texture, null);
         }
 
         private Layer(String texture, @Nullable Block tint) {
-            this(ResourceLocation.withDefaultNamespace("block/" + texture), tint);
+            this(texture, tint, false);
+        }
+
+        private Layer(String texture, @Nullable Block tint, boolean behind) {
+            this(ResourceLocation.withDefaultNamespace("block/" + texture), tint, behind);
         }
     }
 
@@ -213,17 +236,32 @@ final class Scenery {
 
         @Override
         public int tint(Block block) {
-            return client.getBlockColors().getColor(block.defaultBlockState(), null, null, 0);
+            return block == Blocks.WATER ? WATER : client.getBlockColors().getColor(block.defaultBlockState(), null, null, 0);
+        }
+
+        @Override
+        @Nullable
+        public NativeImage sun() {
+            try (InputStream picture = client.getResourceManager().open(SUN)) {
+                return NativeImage.read(picture);
+            } catch (IOException missing) {
+                return null;
+            }
         }
     }
 
     /** Works in ARGB; rows of blocks count from the bottom, so only the top row can be cut off. */
     private static final class Painter {
-        private static final int BANDS = 12;
-        private static final int SUN = 24;
-        private static final int STAR_SPACE = 900;
+        private static final int SUN_ROOM = 24;
+        // Only a quarter of the picture is the sun itself, the rest is its light.
+        private static final int SUN_PICTURE = 32;
+        private static final int LARGE_SUN_FROM = 112;
+        private static final int BEHIND = 0xFF999999;
         private static final int MAX_TRUNK = 3;
         private static final int TRUNK_HEIGHT = 4 * BLOCK;
+        // How many blocks of leaves stand on each side of the trunk, from the bottom up.
+        private static final int[] FULL_CROWN = {2, 2, 1, 1};
+        private static final int[] SMALL_CROWN = {1, 1, 0};
 
         private final Size size;
         private final boolean banner;
@@ -251,37 +289,31 @@ final class Scenery {
         }
 
         private void sky(int top, int bottom) {
-            for (int band = 0; band < BANDS; band++) {
-                int from = height * band / BANDS;
-                int to = height * (band + 1) / BANDS;
-                Arrays.fill(pixels, from * width, to * width, FastColor.ARGB32.lerp(band / (BANDS - 1F), top, bottom));
+            for (int y = 0; y < height; y++) {
+                Arrays.fill(pixels, y * width, (y + 1) * width, FastColor.ARGB32.lerp(y / Math.max(1F, height - 1), top, bottom));
             }
         }
 
-        private void sun(int color) {
-            fill(sunLeft(), height / 9, SUN, SUN, color);
+        /** Adds its light to the sky, as the game does. */
+        private void sun() {
+            try (NativeImage picture = source.sun()) {
+                if (picture == null) {
+                    return;
+                }
+                int scale = height >= LARGE_SUN_FROM ? 2 : 1;
+                int left = Math.min(sunLeft() + SUN_ROOM / 2, width - SUN_PICTURE * scale / 8) - SUN_PICTURE * scale / 2;
+                int top = height / 9 + SUN_ROOM / 2 - SUN_PICTURE * scale / 2;
+                int[] light = texture(picture, picture.getWidth(), picture.getHeight(), SUN_PICTURE);
+                for (int i = 0; i < light.length * scale * scale; i++) {
+                    int x = i % (SUN_PICTURE * scale);
+                    int y = i / (SUN_PICTURE * scale);
+                    add(left + x, top + y, light[y / scale * SUN_PICTURE + x / scale]);
+                }
+            }
         }
 
         private int sunLeft() {
-            return banner ? width * 62 / 100 - SUN / 2 : width * 33 / 40;
-        }
-
-        private void stars(int color) {
-            Random places = new Random(1);
-            for (int i = 0; i < pixels.length / STAR_SPACE; i++) {
-                fill(places.nextInt(width), places.nextInt(height), 1, 1, color);
-            }
-        }
-
-        private void hills(int color) {
-            for (int column = 0; column < size.columns(); column++) {
-                int hill = hill(column) * height / HILLS_HEIGHT;
-                fill(column * BLOCK, height - hill, BLOCK, hill, color);
-            }
-        }
-
-        private int hill(int column) {
-            return HILLS[column * HILLS.length / size.columns()];
+            return banner ? width * 62 / 100 - SUN_ROOM / 2 : width * 33 / 40;
         }
 
         private void ground(List<Layer> top, List<Layer> middle, List<Layer> low) {
@@ -309,9 +341,23 @@ final class Scenery {
         private void ceiling(List<Layer> rock, List<Layer> lamp) {
             int rows = Math.ceilDiv(height, BLOCK);
             for (int column = 0; column < size.columns(); column++) {
-                int blocks = size.blocks(hill(column) - 5);
-                for (int depth = 0; depth <= blocks; depth++) {
-                    tile(depth == blocks && column % 7 == 3 ? lamp : rock, column, rows - 1 - depth);
+                int blocks = size.blocks(CEILING[column * CEILING.length / size.columns()]);
+                for (int depth = 0; depth < blocks; depth++) {
+                    tile(rock, column, rows - 1 - depth);
+                }
+                if (column % 7 == 3) {
+                    tile(lamp, column, rows - 1 - blocks);
+                }
+            }
+        }
+
+        /** Fewer in a narrow landscape and none in a pool. */
+        private void plants(List<List<Layer>> plants) {
+            int step = Math.ceilDiv(PLANT_SPACE * PLANTS.length, size.columns());
+            for (int i = 0; i < PLANTS.length; i += step) {
+                int column = PLANTS[i] * size.columns() / GROUND.length;
+                if (size.ground(column) >= size.blocks(POOL)) {
+                    tile(plants.get(i % plants.size()), column, size.ground(column));
                 }
             }
         }
@@ -323,11 +369,12 @@ final class Scenery {
                 for (int i = 0; i < length; i++) {
                     tile(trunk, column, foot + i);
                 }
-                for (int side = -1; side <= 1; side++) {
-                    tile(crown, column + side, foot + length);
-                    tile(crown, column + side, foot + length + 1);
+                int[] sides = length == MAX_TRUNK && !banner ? FULL_CROWN : SMALL_CROWN;
+                for (int row = 0; row < sides.length; row++) {
+                    for (int side = -sides[row]; side <= sides[row]; side++) {
+                        tile(crown, column + side, foot + length + row);
+                    }
                 }
-                tile(crown, column, foot + length + 2);
             }
         }
 
@@ -345,7 +392,7 @@ final class Scenery {
         /** Fewer in a narrow landscape and none in a low one; a banner has at most one, to the right of its sun. */
         private int[] places(int length) {
             if (banner) {
-                int column = Math.max(BANNER_TREE * size.columns() / GROUND.length, Math.ceilDiv(sunLeft() + SUN, BLOCK) + 1);
+                int column = Math.max(BANNER_TREE * size.columns() / GROUND.length, Math.ceilDiv(sunLeft() + SUN_ROOM, BLOCK) + 1);
                 return length == 0 || column >= size.columns() ? new int[0] : new int[] {column};
             }
             int step = Math.ceilDiv(TREE_SPACE * TREES.length, size.columns());
@@ -362,14 +409,6 @@ final class Scenery {
             }
         }
 
-        private void fill(int left, int top, int columns, int rows, int color) {
-            for (int y = top; y < top + rows; y++) {
-                for (int x = left; x < left + columns; x++) {
-                    blend(x, y, color);
-                }
-            }
-        }
-
         private void blend(int x, int y, int color) {
             if (x < 0 || y < 0 || x >= width || y >= height) {
                 return;
@@ -380,29 +419,50 @@ final class Scenery {
             pixels[i] = alpha == 255 ? opaque : FastColor.ARGB32.lerp(alpha / 255F, pixels[i], opaque);
         }
 
-        /** The first frame at 16x16; larger textures of a resource pack are averaged. */
+        private void add(int x, int y, int light) {
+            if (x >= 0 && y >= 0 && x < width && y < height) {
+                int i = y * width + x;
+                int alpha = FastColor.ARGB32.alpha(light);
+                pixels[i] = FastColor.ARGB32.color(255, Math.min(255, FastColor.ARGB32.red(pixels[i]) + FastColor.ARGB32.red(light) * alpha / 255),
+                        Math.min(255, FastColor.ARGB32.green(pixels[i]) + FastColor.ARGB32.green(light) * alpha / 255),
+                        Math.min(255, FastColor.ARGB32.blue(pixels[i]) + FastColor.ARGB32.blue(light) * alpha / 255));
+            }
+        }
+
+        /** The first frame at 16x16. */
         private int[] texture(Layer layer) {
             SpriteContents sprite = source.sprite(layer.sprite());
             int tint = layer.tint() == null ? -1 : FastColor.ARGB32.opaque(source.tint(layer.tint()));
-            int[] texture = new int[BLOCK * BLOCK];
+            int[] front = texture(sprite.getOriginalImage(), sprite.width(), sprite.height(), BLOCK);
+            int[] texture = new int[front.length];
             for (int i = 0; i < texture.length; i++) {
-                texture[i] = FastColor.ARGB32.multiply(average(sprite, i % BLOCK, i / BLOCK), tint);
+                texture[i] = layer.behind() ? FastColor.ARGB32.multiply(FastColor.ARGB32.multiply(front[front.length - 1 - i], tint), BEHIND)
+                        : FastColor.ARGB32.multiply(front[i], tint);
             }
             return texture;
         }
 
-        private static int average(SpriteContents sprite, int x, int y) {
-            int left = x * sprite.width() / BLOCK;
-            int top = y * sprite.height() / BLOCK;
-            int right = Math.max(left + 1, (x + 1) * sprite.width() / BLOCK);
-            int bottom = Math.max(top + 1, (y + 1) * sprite.height() / BLOCK);
+        /** The top left part of an image in this many pixels each way; larger pictures of a resource pack are averaged. */
+        private static int[] texture(NativeImage image, int width, int height, int side) {
+            int[] texture = new int[side * side];
+            for (int i = 0; i < texture.length; i++) {
+                texture[i] = average(image, width, height, side, i % side, i / side);
+            }
+            return texture;
+        }
+
+        private static int average(NativeImage image, int width, int height, int side, int x, int y) {
+            int left = x * width / side;
+            int top = y * height / side;
+            int right = Math.max(left + 1, (x + 1) * width / side);
+            int bottom = Math.max(top + 1, (y + 1) * height / side);
             long alpha = 0;
             long red = 0;
             long green = 0;
             long blue = 0;
             for (int py = top; py < bottom; py++) {
                 for (int px = left; px < right; px++) {
-                    int color = sprite.getOriginalImage().getPixelRGBA(px, py);
+                    int color = image.getPixelRGBA(px, py);
                     int weight = FastColor.ABGR32.alpha(color);
                     alpha += weight;
                     red += (long) weight * FastColor.ABGR32.red(color);

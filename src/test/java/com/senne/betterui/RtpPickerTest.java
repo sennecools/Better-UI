@@ -33,7 +33,6 @@ class RtpPickerTest {
     private static final List<String> NAMES = List.of("Ancient City", "Desert Pyramid", "Igloo", "Jungle Pyramid", "Mansion", "Mineshaft",
             "Monument", "Pillager Outpost", "Ruined Portal", "Stronghold", "Trial Chambers", "Village Plains", "Village Taiga");
     private static final int NONE = -1;
-    private static final int SKY = 0xFF142F3F;
 
     private final RtpPicker picker = new RtpPicker();
 
@@ -142,30 +141,34 @@ class RtpPickerTest {
     void theBlockStandsOnAFlatFloorUnderOneSky(int width, int height) {
         Rect area = new Rect(17, 23, width, height);
         arrange(area, menu(45, PAID, 2, 3, 100), 0);
-        ViewCanvas canvas = draw(NONE);
-        Rect sky = scene(canvas);
-        Rect block = canvas.stacks.getLast().area();
-        List<Rect> floors = inside(canvas, sky).stream().map(ViewCanvas.Fill::area).filter(floor -> !floor.equals(sky)).toList();
-        assertEquals(2, floors.size(), "a floor and its edge, nothing else: " + floors);
-        for (Rect floor : floors) {
-            assertEquals(sky.x(), floor.x());
-            assertEquals(sky.width(), floor.width());
-            assertEquals(block.bottom() - 1, floor.y());
+        for (String dimension : List.of("minecraft:overworld", NETHER, "minecraft:the_end", "allthemodium:mining")) {
+            ViewCanvas canvas = draw(NONE, dimension);
+            Rect sky = scene(canvas);
+            Rect block = canvas.stacks.getLast().area();
+            Rect floor = inside(canvas, sky).getLast().area();
+            assertEquals(new Rect(sky.x(), block.bottom() - 1, sky.width(), sky.bottom() - block.bottom() + 1), floor, dimension);
+            assertEquals(block, block.intersect(sky));
+            for (ViewCanvas.Fill fill : inside(canvas, sky)) {
+                boolean ceiling = fill.area().width() == sky.width() && fill.area().y() == sky.y();
+                assertTrue(fill.area().equals(floor) || ceiling || !overlap(fill.area(), block), fill + " is behind " + block);
+            }
+            canvas.assertInside(area);
         }
-        assertEquals(block, block.intersect(sky));
-        assertTrue(canvas.quads().isEmpty(), "no light around the block");
     }
 
     @ParameterizedTest
-    @CsvSource({"minecraft:overworld, 503B2D", "minecraft:the_nether, 472121", "minecraft:the_end, 383929", "allthemodium:mining, 33373E"})
-    void theFloorIsThatOfTheDimensionForEveryDestination(String dimension, String floor) {
+    @CsvSource({"minecraft:overworld, OVERWORLD, block/grass_block_side", "minecraft:the_nether, NETHER, block/crimson_nylium_side",
+            "minecraft:the_end, END, block/end_stone", "allthemodium:mining, OTHER, block/stone"})
+    void theSceneIsThatOfTheDimensionForEveryDestination(String dimension, Scenery.Kind kind, String floor) {
         List<MenuEntry> menu = menu(45, PAID, 1, 2, 61);
+        assertEquals(floor, RtpPicker.floor(kind));
         for (MenuEntry chosen : List.of(menu.getFirst(), menu.get(2))) {
             picker.arrange(LARGE, menu, "", 0, chosen, false);
-            ViewCanvas canvas = new ViewCanvas();
-            picker.draw(canvas, ViewCanvas.FONT, RtpPickerTest::stack, NONE, dimension);
-            int color = 0xFF000000 | Integer.parseInt(floor, 16);
-            assertTrue(inside(canvas, scene(canvas)).stream().anyMatch(fill -> fill.color() == color));
+            ViewCanvas canvas = draw(NONE, dimension);
+            List<Integer> sky = canvas.quads().getFirst().corners().stream().map(ViewCanvas.Vertex::color).distinct().toList();
+            assertEquals(2, sky.size());
+            assertTrue(sky.containsAll(List.of(kind.skyTop, kind.skyBottom)), sky.toString());
+            assertTrue(inside(canvas, scene(canvas)).size() >= 3, "something stands on both sides");
         }
     }
 
@@ -553,7 +556,8 @@ class RtpPickerTest {
     }
 
     private static Rect scene(ViewCanvas canvas) {
-        return canvas.fills.stream().filter(fill -> fill.color() == SKY).findFirst().orElseThrow().area();
+        assertEquals(1, canvas.quads().size(), "one sky and no light around the block");
+        return canvas.quads().getFirst().area();
     }
 
     private static boolean overlap(Rect one, Rect other) {
@@ -566,8 +570,12 @@ class RtpPickerTest {
     }
 
     private ViewCanvas draw(int pointed) {
+        return draw(pointed, NETHER);
+    }
+
+    private ViewCanvas draw(int pointed, String dimension) {
         ViewCanvas canvas = new ViewCanvas();
-        picker.draw(canvas, ViewCanvas.FONT, RtpPickerTest::stack, pointed, NETHER);
+        picker.draw(canvas, ViewCanvas.FONT, RtpPickerTest::stack, pointed, dimension);
         return canvas;
     }
 

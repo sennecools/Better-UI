@@ -51,11 +51,14 @@ final class RtpPicker {
     private static final int NAME_HEIGHT = 2 * Ui.LINE - 2;
     private static final int STACKED_BELOW = 160;
     private static final int LEAST_SCENE = 16;
-    // The sky and the shares of the flat scenes on Home and Events.
-    private static final int SKY = 0xFF142F3F;
-    private static final int FLOOR_EDGE = 3;
-    private static final int FLOOR_SHARE = 5;
+    private static final int BLOCK = 16;
+    private static final int LEAST_FLOOR = 3;
     private static final int LOW_FLOOR_SHARE = 8;
+    private static final int LARGE_FLOOR_FROM = 120;
+    private static final int BACKDROP_ROWS = 4;
+    private static final int BACKDROP_SIDE = 40;
+    private static final int TREE_AWAY = 28;
+    private static final int PILLAR_AWAY = 24;
 
     private static final float[] CARD_SCALES = {2.5F, 2, 1.5F, 1};
     private static final float[] PREVIEW_SCALES = {5, 4, 3, 2.5F, 2, 1.5F, 1};
@@ -93,18 +96,6 @@ final class RtpPicker {
         /** Without "Every", as the clock beside it already says so. */
         String cooldown() {
             return repeats(details) ? pause(details) : details.cooldown();
-        }
-    }
-
-    /** Dark enough for every color on it; the dimension is all that is known of a place. */
-    private record Floor(int edge, int body) {
-        static Floor of(Scenery.Kind kind) {
-            return switch (kind) {
-                case OVERWORLD -> new Floor(0xFF304823, 0xFF503B2D);
-                case NETHER -> new Floor(0xFF5A2A2A, 0xFF472121);
-                case END -> new Floor(0xFF444532, 0xFF383929);
-                case OTHER -> new Floor(0xFF3E434A, 0xFF33373E);
-            };
         }
     }
 
@@ -412,6 +403,15 @@ final class RtpPicker {
         return new MenuLayout.Cell(slot, box.x(), box.y(), box.width(), box.height());
     }
 
+    static String floor(Scenery.Kind kind) {
+        return switch (kind) {
+            case OVERWORLD -> "block/grass_block_side";
+            case NETHER -> "block/crimson_nylium_side";
+            case END -> "block/end_stone";
+            case OTHER -> "block/stone";
+        };
+    }
+
     private static Rect band(Rect box, int top, int bottom) {
         return new Rect(box.x(), top, box.width(), bottom - top).intersect(box);
     }
@@ -518,7 +518,7 @@ final class RtpPicker {
             Rect scene = preview.scene();
             if (scene.width() >= LEAST_SCENE && scene.height() >= LEAST_SCENE) {
                 ResourceLocation id = ResourceLocation.tryParse(dimension);
-                scene(scene, Floor.of(id == null ? Scenery.Kind.OTHER : Scenery.Kind.of(id)));
+                scene(scene, id == null ? Scenery.Kind.OTHER : Scenery.Kind.of(id));
             }
             if (choice == null) {
                 message(new Rect(preview.name().x(), scene.bottom(), preview.name().width(), panel.bottom() - scene.bottom()),
@@ -541,24 +541,75 @@ final class RtpPicker {
             button(RtpView.CANCEL, null, List.of("Cancel", "No"), Look.QUIET);
         }
 
-        /** One even sky and a flat floor, with the chosen block standing on it; the floor takes only what the block leaves. */
-        @SuppressWarnings("deprecation")
-        private void scene(Rect area, Floor floor) {
-            int least = Math.max(FLOOR_EDGE, area.height() / LOW_FLOOR_SHARE);
+        /** The chosen block on the ground of its dimension, which takes only what the block leaves. */
+        private void scene(Rect area, Scenery.Kind kind) {
+            int least = Math.max(LEAST_FLOOR, area.height() / LOW_FLOOR_SHARE);
             float scale = choice == null ? 0 : largest(PREVIEW_SCALES, area.width(), area.height() - least - 1);
             int size = Math.round(ICON * scale);
-            int depth = Math.clamp(area.height() / FLOOR_SHARE, least, Math.max(least, area.height() - size - GLYPH));
-            int top = area.bottom() - depth;
-            // On its own every fill is a draw call.
-            g.drawManaged(() -> {
-                g.fill(area.x(), area.y(), area.right(), area.bottom(), SKY);
-                g.fill(area.x(), top, area.right(), area.bottom(), floor.body());
-                g.fill(area.x(), top, area.right(), top + FLOOR_EDGE, floor.edge());
-            });
-            if (scale > 0) {
-                int x = area.x() + (area.width() - size) / 2;
-                ShopArt.item(g, font, stacks.apply(choice.entry().slot()), x, top + 1 - size, scale, 0, 0);
+            int blocks = area.height() >= LARGE_FLOOR_FROM ? 2 : 1;
+            int depth = Math.clamp(blocks * BLOCK, least, Math.max(least, area.height() - size - GLYPH));
+            Rect air = band(area, area.y(), area.bottom() - depth);
+            int side = (area.width() - size) / 2;
+            GameArt.sky(g, area, kind.skyTop, kind.skyBottom);
+            if (scale > 0 && side >= BACKDROP_SIDE && air.height() >= BACKDROP_ROWS * BLOCK) {
+                backdrop(air, kind, area.x() + side, area.x() + side + size);
             }
+            GameArt.tiles(g, low(area, depth), floor(kind), blocks);
+            if (scale > 0) {
+                ShopArt.item(g, font, stacks.apply(choice.entry().slot()), area.x() + side, air.bottom() + 1 - size, scale, 0, 0);
+            }
+        }
+
+        /** What stands left and right of the chosen block; it is cut off at the edges of the air. */
+        private void backdrop(Rect air, Scenery.Kind kind, int left, int right) {
+            int rows = air.height() / BLOCK;
+            int trunk = Math.min(4, rows - 3);
+            int shorter = Math.max(1, trunk - 1);
+            switch (kind) {
+                case OVERWORLD -> {
+                    tree(air, left - TREE_AWAY, trunk, "block/oak_log", "block/moss_block", "block/flowering_azalea_leaves");
+                    tree(air, right + TREE_AWAY, shorter, "block/oak_log", "block/moss_block", "block/azalea_leaves");
+                }
+                case NETHER -> {
+                    int under = air.y() + BLOCK;
+                    tiles(air, air.x(), air.y(), air.width(), BLOCK, "block/netherrack");
+                    tiles(air, left - PILLAR_AWAY - BLOCK, under, BLOCK, BLOCK, "block/glowstone");
+                    tiles(air, right + PILLAR_AWAY - BLOCK, under, BLOCK, BLOCK, "block/netherrack");
+                    tiles(air, right + PILLAR_AWAY, under, BLOCK, air.bottom() - under, "block/lava_still");
+                    tree(air, left - TREE_AWAY, shorter, "block/crimson_stem", "block/nether_wart_block");
+                }
+                case END -> {
+                    int height = Math.min(6, rows - 2);
+                    pillar(air, left - PILLAR_AWAY, height);
+                    pillar(air, right + PILLAR_AWAY, height - 1);
+                }
+                case OTHER -> {
+                    tiles(air, left - PILLAR_AWAY - 2 * BLOCK, air.bottom() - 2 * BLOCK, 2 * BLOCK, 2 * BLOCK, "block/stone");
+                    tiles(air, right + PILLAR_AWAY, air.bottom() - BLOCK, 3 * BLOCK, BLOCK, "block/stone");
+                }
+            }
+        }
+
+        /** Every texture of the crown goes over the one before it, so nothing shows through its holes. */
+        private void tree(Rect air, int middle, int trunk, String log, String... crown) {
+            int top = air.bottom() - trunk * BLOCK;
+            tiles(air, middle - BLOCK / 2, top, BLOCK, trunk * BLOCK, log);
+            for (String leaves : crown) {
+                tiles(air, middle - 3 * BLOCK / 2, top - 2 * BLOCK, 3 * BLOCK, 2 * BLOCK, leaves);
+                tiles(air, middle - BLOCK / 2, top - 3 * BLOCK, BLOCK, BLOCK, leaves);
+            }
+        }
+
+        /** One of the towers around the dragon, with the fire that burns under its crystal. */
+        private void pillar(Rect air, int middle, int height) {
+            int top = air.bottom() - height * BLOCK;
+            tiles(air, middle - BLOCK, top, 2 * BLOCK, height * BLOCK, "block/obsidian");
+            tiles(air, middle - BLOCK / 2, top - BLOCK, BLOCK, BLOCK, "block/bedrock");
+            GameArt.fire(g, new Rect(middle - BLOCK / 2, top - 2 * BLOCK, BLOCK, BLOCK));
+        }
+
+        private void tiles(Rect air, int x, int y, int width, int height, String texture) {
+            GameArt.tiles(g, new Rect(x, y, width, height).intersect(air), texture, 1);
         }
 
         /** The first scale at which an item fits, else 0. */

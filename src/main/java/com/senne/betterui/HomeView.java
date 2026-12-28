@@ -14,6 +14,7 @@ import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -69,14 +70,8 @@ final class HomeView {
 
     private static final int WIDE_BANNER = 300;
     private static final int HERO_BUTTON_WIDTH = 150;
-    private static final int SKY = 0xFF142F3F;
-    // The heights of the ground in blocks, from left to right.
-    private static final int[] GROUND = {2, 2, 3, 3, 2, 2, 1, 1, 2, 2, 2, 3, 3, 4, 4, 3, 3, 2, 2, 2, 3, 3, 2, 2, 1, 1, 1};
-    private static final int GROUND_SHARE = 7;
-    private static final int MIN_BLOCK = 8;
-    private static final int MAX_BLOCK = 16;
-    private static final int TOP_SOIL = 3;
-    private static final int SLOT_FILL = MenuPainter.alpha(UiPalette.BACKDROP, 0xDC);
+    /** Dark enough for every color of text, also over a white block of a resource pack. */
+    private static final int BACKING = MenuPainter.alpha(UiPalette.BACKDROP, 0xDC);
     private static final int RING = 30;
     private static final int SMALL_RING = 22;
     private static final int RING_LINE = 4;
@@ -269,18 +264,6 @@ final class HomeView {
     }
 
     private record Title(String text, float scale) {
-    }
-
-    /** Dark enough for every color of text on it. */
-    private record Soil(int top, int body) {
-        static Soil of(Scenery.Kind kind) {
-            return switch (kind) {
-                case OVERWORLD -> new Soil(0xFF304823, 0xFF503B2D);
-                case NETHER -> new Soil(0xFF5A2A2A, 0xFF472121);
-                case END -> new Soil(0xFF444532, 0xFF383929);
-                case OTHER -> new Soil(0xFF3E434A, 0xFF33373E);
-            };
-        }
     }
 
     private record Caption(List<String> lines, List<String> tip) {
@@ -565,8 +548,14 @@ final class HomeView {
         Banner at = shown.banner();
         Rect label = at.label();
         Title title = title(font, hero.title(), at.title());
-        landscape(g, shown.scenery(), area);
+        List<Note> notes = notes(font, shown, hero);
+        Scenery.drawBanner(g, shown.scenery(), area);
+        ShopArt.panel(g, backing(font, shown, hero, title, notes), BACKING, 0);
+        String time = HubContent.eventTime(HubData.section(shown.root(), "events"));
         if (hero.topic() == Topic.LIVE) {
+            Rect ring = at.ring();
+            int wider = shown.ring() ? 0 : Math.max(0, Math.ceilDiv(font.width(time) - ring.width(), 2));
+            ShopArt.panel(g, around(new Rect(ring.x() - wider, ring.y(), ring.width() + 2 * wider, ring.height()), area), BACKING, 0);
             g.fill(label.x(), label.y() + 1, label.x() + LIVE_DOT, label.y() + 1 + LIVE_DOT, UiPalette.RED);
             ShopArt.text(g, font, hero.label(), label.x() + LIVE_DOT + 4, label.y(), 1, UiPalette.RED);
         } else {
@@ -579,13 +568,12 @@ final class HomeView {
             timeRing(s, HubData.section(shown.root(), "events"), at.ring());
         } else {
             large(g, font, shown.picture(), at.ring());
-            String time = HubContent.eventTime(HubData.section(shown.root(), "events"));
             if (hero.topic() == Topic.LIVE) {
                 caption(g, font, time, at.ring());
             }
         }
         if (shown.slots().isEmpty()) {
-            explain(s, shown, shown.standing().isEmpty() ? hero.notes() : shown.standing(), at.middle());
+            explain(s, shown, notes, at.middle());
         } else {
             slots(s, hero.topic(), shown.slots(), at.middle());
         }
@@ -596,33 +584,36 @@ final class HomeView {
         return scale > 0 ? new Title(title, scale) : new Title(lines(font, title, room.width(), 1).getFirst(), 1);
     }
 
-    /** The landscape of Home for the events page, in the dimension of the player. */
-    static void eventLandscape(GuiGraphics g, Rect area) {
-        landscape(g, dimension(), area);
+    /** What there is room for in the middle. */
+    private static List<Note> notes(Font font, Page shown, Hero hero) {
+        Rect middle = shown.banner().middle();
+        int room = middle.width() - (shown.pictured() ? pictureRoom(middle) : 0);
+        return (shown.standing().isEmpty() ? hero.notes() : shown.standing()).stream()
+                .filter(note -> ShopArt.chipWidth(font, note.icon(), note.text()) <= room)
+                .limit((middle.height() + ROW - GLYPH) / ROW).toList();
     }
 
-    /** One even sky over the whole width, above the outline of the ground in the colors of its dimension. */
-    @SuppressWarnings("deprecation")
-    private static void landscape(GuiGraphics g, Scenery.Kind kind, Rect area) {
-        Soil soil = Soil.of(kind);
-        int block = Math.clamp(area.height() / GROUND_SHARE, MIN_BLOCK, MAX_BLOCK);
-        int columns = Math.max(1, area.width() / block);
-        // On its own every fill is a draw call; this makes it one for the whole landscape.
-        g.drawManaged(() -> {
-            g.fill(area.x(), area.y(), area.right(), area.bottom(), SKY);
-            int first = 0;
-            for (int column = 1; column <= columns; column++) {
-                int height = GROUND[first * GROUND.length / columns];
-                if (column == columns || GROUND[column * GROUND.length / columns] != height) {
-                    int left = area.x() + first * block;
-                    int right = column == columns ? area.right() : area.x() + column * block;
-                    int top = area.bottom() - height * block;
-                    g.fill(left, top, right, area.bottom(), soil.body());
-                    g.fill(left, top, right, top + TOP_SOIL, soil.top());
-                    first = column;
-                }
-            }
-        });
+    /** Only behind the words, so the rest of the landscape stays in view; slots have their own backing. */
+    private static Rect backing(Font font, Page shown, Hero hero, Title title, List<Note> notes) {
+        Banner at = shown.banner();
+        int width = Math.max((hero.topic() == Topic.LIVE ? LIVE_DOT + 4 : 0) + font.width(hero.label()), Math.round(font.width(title.text()) * title.scale()));
+        int bottom = at.title().bottom();
+        if (shown.slots().isEmpty()) {
+            List<String> task = shown.taskText().lines();
+            int picture = shown.pictured() ? pictureRoom(at.middle()) : 0;
+            int told = IntStream.concat(notes.stream().mapToInt(note -> ShopArt.chipWidth(font, note.icon(), note.text())),
+                    task.stream().mapToInt(font::width)).max().orElse(0);
+            int height = Math.max((notes.size() + task.size()) * ROW - (ROW - GLYPH), picture - SPACE);
+            width = Math.max(width, picture + told);
+            bottom = height > 0 ? at.middle().y() + height : bottom;
+        }
+        return around(new Rect(at.label().x(), at.label().y(), width, bottom - at.label().y()), shown.layout().hero());
+    }
+
+    /** With a small edge, which leaves the parts of a narrow hero apart. */
+    private static Rect around(Rect part, Rect hero) {
+        int edge = hero.width() >= WIDE_BANNER ? Ui.SMALL : Ui.TIGHT;
+        return new Rect(part.x() - edge, part.y() - edge, part.width() + 2 * edge, part.height() + 2 * edge);
     }
 
     private static void timeRing(BetterUiScreen s, @Nullable JsonObject events, Rect area) {
@@ -676,10 +667,8 @@ final class HomeView {
             x += pictureRoom(area);
         }
         for (Note note : notes) {
-            if (y + GLYPH <= area.bottom() && ShopArt.chipWidth(font, note.icon(), note.text()) <= area.right() - x) {
-                ShopArt.chip(g, font, note.icon(), note.text(), x, y, note.color());
-                y += ROW;
-            }
+            ShopArt.chip(g, font, note.icon(), note.text(), x, y, note.color());
+            y += ROW;
         }
         int top = shown.standing().isEmpty() ? y : area.y();
         for (String line : shown.taskText().lines()) {
@@ -707,7 +696,7 @@ final class HomeView {
         for (int i = 0; i < shown; i++) {
             Slot slot = slots.get(i);
             Rect at = slotAt(area, size, places, i);
-            ShopArt.panel(g, at, SLOT_FILL, slot.done() ? UiPalette.GREEN : 0);
+            ShopArt.panel(g, at, BACKING, slot.done() ? UiPalette.GREEN : 0);
             float scale = size - 2 >= 1.5F * ITEM ? 1.5F : 1;
             int inset = (size - Math.round(ITEM * scale)) / 2;
             if (slot.picture().isEmpty()) {
@@ -727,7 +716,7 @@ final class HomeView {
         if (shown < slots.size()) {
             String more = "+" + (slots.size() - shown);
             Rect at = slotAt(area, size, places, shown);
-            ShopArt.panel(g, at, SLOT_FILL, 0);
+            ShopArt.panel(g, at, BACKING, 0);
             ShopArt.text(g, font, more, at.x() + (size - font.width(more)) / 2, at.y() + (size - GLYPH) / 2, 1, UiPalette.TEXT);
         }
     }

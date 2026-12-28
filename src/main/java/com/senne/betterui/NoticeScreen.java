@@ -1,6 +1,7 @@
 package com.senne.betterui;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.ShopArt.Icon;
 import it.unimi.dsi.fastutil.ints.IntList;
@@ -16,6 +17,8 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -25,6 +28,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.DyedItemColor;
 import net.minecraft.world.item.component.FireworkExplosion;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Matrix4f;
 
 /** The notices that the player can turn off on the current server; the server keeps every choice. */
 final class NoticeScreen extends Screen {
@@ -40,13 +44,11 @@ final class NoticeScreen extends Screen {
     private static final int LARGE_HEADER = 40;
 
     private static final int NIGHT = 0xFF10203F;
-    private static final int DUSK = 0xFF2F5F80;
+    private static final int DUSK = 0xFF2F3F80;
     private static final int PINK = 0xFFFF6F9F;
     private static final int WHITE = 0xFFFFFFFF;
-    private static final int[] GROUND = {1, 1, 2, 2, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2};
-    private static final ResourceLocation GRASS = ResourceLocation.withDefaultNamespace("textures/block/grass_block_side.png");
-    private static final ResourceLocation DIRT = ResourceLocation.withDefaultNamespace("textures/block/dirt.png");
-    private static final int RAYS = 12;
+    private static final int SPARK = 8;
+    private static final int TIP = 5;
 
     private static final int STRIPE = 19;
     private static final int YELLOW_CLOTH = 0xFFF9C629;
@@ -268,12 +270,14 @@ final class NoticeScreen extends Screen {
         Map<NoticeKind, ItemStack> items = new EnumMap<>(NoticeKind.class);
         items.put(NoticeKind.EVENT_POPUP, BELL);
         items.put(NoticeKind.EVENT_FIREWORKS, new ItemStack(Items.FIREWORK_ROCKET));
+        items.put(NoticeKind.EVENT_PROGRESS, new ItemStack(Items.NETHER_STAR));
         items.put(NoticeKind.LEVEL_EFFECTS, star);
         items.put(NoticeKind.LEVEL_UNLOCKS, tunic);
         items.put(NoticeKind.LEVEL_PLAYER_MESSAGES, new ItemStack(Items.OAK_DOOR));
         items.put(NoticeKind.SHOP_SALES, new ItemStack(Items.GOLD_INGOT));
         items.put(NoticeKind.SHOP_ORDERS, new ItemStack(Items.WRITABLE_BOOK));
         items.put(NoticeKind.INBOX_ITEMS, new ItemStack(Items.ENDER_CHEST));
+        items.put(NoticeKind.DAILY_REWARD_REMINDER, new ItemStack(Items.CHEST));
         items.put(NoticeKind.GAMES_INVITE, new ItemStack(Items.CARROT_ON_A_STICK));
         items.put(NoticeKind.TRADE_REQUEST, new ItemStack(Items.EMERALD));
         items.put(NoticeKind.LIMITS_USAGE, new ItemStack(Items.HOPPER));
@@ -475,7 +479,7 @@ final class NoticeScreen extends Screen {
         switch (group) {
             case EVENTS -> {
                 boolean tall = area.height() >= LARGE_PICTURE;
-                night(g, area, tall ? ITEM : ITEM / 2);
+                fireworks(g, area);
                 heading(g, name[0], rest, left, area.y() + (tall ? 11 : area.height() < LARGE_HEADER ? 4 : 8), tall ? 2 : 1.5F);
             }
             case LEVELS -> {
@@ -508,42 +512,48 @@ final class NoticeScreen extends Screen {
         }
     }
 
-    private static void night(GuiGraphics g, Rect area, int block) {
-        g.fillGradient(area.x(), area.y(), area.right(), area.bottom(), NIGHT, DUSK);
-        int count = Math.ceilDiv(area.width(), block);
-        for (int column = 0; column < count; column++) {
-            int blocks = area.height() < LARGE_HEADER ? 1 : GROUND[column * GROUND.length / count];
-            int x = area.x() + column * block;
-            int shown = Math.min(block, area.right() - x);
-            for (int i = 0; i < blocks; i++) {
-                g.blit(i == 0 ? GRASS : DIRT, x, area.bottom() - (blocks - i) * block, shown, block, 0, 0,
-                        shown * ITEM / block, ITEM, ITEM, ITEM);
+    /** Fireworks as in the game, at the right so the name keeps a calm sky. */
+    static void fireworks(GuiGraphics g, Rect area) {
+        GameArt.sky(g, area, NIGHT, DUSK);
+        int large = Math.min(area.height() / 2 - 5, 32);
+        int small = large * 8 / 10;
+        int left = area.x() + area.width() * 56 / 100;
+        int right = area.right() - small - 6;
+        burst(g, left, area.y() + large + 4 + (area.height() - 2 * large - 8) / 3, large, UiPalette.GOLD);
+        burst(g, right, area.y() + small + 5 + (area.height() - 2 * small - 8) / 2, small, PINK);
+        int scale = area.height() >= LARGE_HEADER ? 2 : 1;
+        ShopArt.item(g, SettingButton.font(), ITEMS.get(NoticeKind.EVENT_FIREWORKS), (left + large + right - small) / 2 - ITEM * scale / 2,
+                area.bottom() - ITEM * scale - 2, scale, 0, 0);
+    }
+
+    /** Long and short rays of sparks, which get larger and brighter towards the end. */
+    private static void burst(GuiGraphics g, int x, int y, int radius, int color) {
+        int rays = radius >= 20 ? 12 : 8;
+        int steps = radius >= 16 ? 3 : 2;
+        for (int step = 1; step <= steps; step++) {
+            boolean last = step == steps;
+            for (int ray = 0; ray < rays; ray++) {
+                double angle = 2 * Math.PI * ray / rays;
+                double away = radius * (ray % 2 == 0 ? 1 : 0.7) * step / steps;
+                int frame = !last ? step - 1 : ray % 2 == 0 && steps == 3 ? TIP : 2;
+                spark(g, frame, x + (int) Math.round(Math.cos(angle) * away), y + (int) Math.round(Math.sin(angle) * away),
+                        last ? color : MenuPainter.alpha(color, 110 + 50 * step));
             }
         }
-        together(g, () -> {
-            burst(g, area, 0.61F, 0.33F, 19, UiPalette.GOLD);
-            burst(g, area, 0.83F, 0.46F, 14, PINK);
-            burst(g, area, 0.41F, 0.53F, 11, UiPalette.CYAN);
-        });
+        spark(g, TIP, x, y, WHITE);
     }
 
-    private static void burst(GuiGraphics g, Rect area, float across, float down, int size, int color) {
-        int x = area.x() + Math.round(area.width() * across);
-        int y = area.y() + Math.round(area.height() * down);
-        float radius = size * Math.min(1, area.height() / 100F);
-        for (int ray = 0; ray < RAYS; ray++) {
-            double angle = 2 * Math.PI * ray / RAYS;
-            dot(g, x, y, angle, radius * 0.45F, MenuPainter.alpha(color, 120));
-            dot(g, x, y, angle, radius * 0.7F, MenuPainter.alpha(color, 190));
-            dot(g, x, y, angle, radius, color);
-        }
-        g.fill(x, y, x + 2, y + 2, WHITE);
-    }
-
-    private static void dot(GuiGraphics g, int x, int y, double angle, float away, int color) {
-        int left = x + (int) Math.round(Math.cos(angle) * away);
-        int top = y + (int) Math.round(Math.sin(angle) * away);
-        g.fill(left, top, left + 2, top + 2, color);
+    /** One picture of the firework particle of the game, in the middle of this point. */
+    private static void spark(GuiGraphics g, int frame, int x, int y, int color) {
+        VertexConsumer out = g.bufferSource().getBuffer(RenderType.text(
+                ResourceLocation.withDefaultNamespace("textures/particle/spark_" + frame + ".png")));
+        Matrix4f pose = g.pose().last().pose();
+        int left = x - SPARK / 2;
+        int top = y - SPARK / 2;
+        out.addVertex(pose, left, top, 0).setColor(color).setUv(0, 0).setLight(LightTexture.FULL_BRIGHT);
+        out.addVertex(pose, left, top + SPARK, 0).setColor(color).setUv(0, 1).setLight(LightTexture.FULL_BRIGHT);
+        out.addVertex(pose, left + SPARK, top + SPARK, 0).setColor(color).setUv(1, 1).setLight(LightTexture.FULL_BRIGHT);
+        out.addVertex(pose, left + SPARK, top, 0).setColor(color).setUv(1, 0).setLight(LightTexture.FULL_BRIGHT);
     }
 
     private static void awning(GuiGraphics g, Rect area, int height) {
@@ -858,10 +868,8 @@ final class NoticeScreen extends Screen {
                 case EVENT_CHAT -> shape(g, Shape.BUBBLE, x, y, UiPalette.CYAN);
                 case LEVEL_POPUP -> shape(g, Shape.UP, x, y, UiPalette.GREEN);
                 case UI_UPDATES -> shape(g, Shape.UP, x, y, UiPalette.CYAN);
-                case EVENT_PROGRESS -> icon(g, Icon.STAR, x, y, UiPalette.GOLD);
                 case LEVEL_GAINS -> icon(g, Icon.COIN, x, y, UiPalette.GOLD);
                 case CHALLENGE_DONE -> icon(g, Icon.CHECK, x, y, UiPalette.GREEN);
-                case DAILY_REWARD_REMINDER -> CounterArt.chest(g, place, false);
                 case COINFLIP_INVITE -> FlipArt.coin(g, place, true);
                 default -> ShopArt.item(g, font(), ITEMS.getOrDefault(kind, BELL), x - ITEM / 2, y - ITEM / 2, 1, 0, 0);
             }

@@ -59,7 +59,7 @@ class SceneryTest {
     private static final int GREY = 0xFF808080;
     private static final int DIRT = 0xFF866043;
     private static final int LATER_FRAME = 0xFFFF0000;
-    private static final int SUN = 0xFFFFF3B0;
+    private static final int SUN = 0xFFFFFFFF;
     private static final int TREE = 0xFF123456;
 
     private final Sprites sprites = new Sprites();
@@ -111,6 +111,39 @@ class SceneryTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"1, 16", "2, 8", "3, 16", "4, 8", "5, 16"})
+    void neverSplitsAPixelOfTheScreen(int guiScale, int block) {
+        assertEquals(block, Size.of(new Rect(0, 0, 200, 60), guiScale).block());
+        assertEquals(16, Size.of(new Rect(0, 0, 200, 96), guiScale).block());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Kind.class)
+    void theSkyIsOneSmoothGradient(Kind kind) {
+        for (int height : new int[] {112, 230, 350}) {
+            try (NativeImage image = Scenery.bake(kind, Size.of(new Rect(0, 0, 408, height)), false, sprites)) {
+                // The one column without a ceiling, a tree, the sun or a plant close to it.
+                int x = 13 * 16;
+                int from = kind == Kind.NETHER ? 64 : 0;
+                for (int y = from + 1; y < height / 2; y++) {
+                    int above = argb(image, x, y - 1);
+                    int below = argb(image, x, y);
+                    assertTrue(Math.abs(FastColor.ARGB32.red(above) - FastColor.ARGB32.red(below)) <= 2
+                            && Math.abs(FastColor.ARGB32.blue(above) - FastColor.ARGB32.blue(below)) <= 2, kind + " has a step at " + y);
+                }
+            }
+        }
+    }
+
+    @Test
+    void staysWithoutASunWhenItsPictureIsMissing() {
+        sprites.sunny = false;
+        try (NativeImage image = Scenery.bake(Kind.OVERWORLD, Size.of(AREA), false, sprites)) {
+            assertTrue(!contains(image, SUN));
+        }
+    }
+
+    @ParameterizedTest
     @EnumSource(Kind.class)
     void coversEveryPixelAtAnySize(Kind kind) {
         for (Rect area : List.of(AREA, new Rect(0, 0, 421, 112), new Rect(0, 0, 237, 150), new Rect(0, 0, 660, 60),
@@ -155,7 +188,7 @@ class SceneryTest {
     @Test
     void tintsOnlyWhatTheGameTints() {
         try (NativeImage image = Scenery.bake(Kind.OVERWORLD, Size.of(AREA), false, sprites)) {
-            assertEquals(Set.of(Blocks.GRASS_BLOCK, Blocks.OAK_LEAVES), sprites.tinted);
+            assertEquals(Set.of(Blocks.GRASS_BLOCK, Blocks.OAK_LEAVES, Blocks.WATER), sprites.tinted);
             assertTrue(contains(image, FastColor.ARGB32.multiply(0xFFFFFFFF, LEAVES)), "leaves");
         }
     }
@@ -164,14 +197,14 @@ class SceneryTest {
     void keepsTheSunAndTreesOfAPlainLandscape() {
         plantTrees();
         try (NativeImage image = Scenery.bake(Kind.OVERWORLD, Size.of(AREA), false, sprites)) {
-            assertEquals(new Rect(336, 21, 24, 24), span(image, SUN));
+            assertEquals(new Rect(340, 25, 16, 16), span(image, SUN));
             for (int column : new int[] {1, 9, 19}) {
                 int foot = Scenery.ground(Kind.OVERWORLD, AREA, AREA.x() + column * 16) - AREA.y();
                 assertEquals(TREE, argb(image, column * 16, foot - 1));
                 assertEquals(TREE, argb(image, column * 16 + 15, foot - 48));
-                assertEquals(LEAVES, argb(image, column * 16 - 16, foot - 49));
-                assertEquals(LEAVES, argb(image, column * 16 + 31, foot - 80));
-                assertEquals(LEAVES, argb(image, column * 16, foot - 96));
+                assertEquals(LEAVES, argb(image, Math.max(0, column * 16 - 32), foot - 49));
+                assertEquals(LEAVES, argb(image, column * 16 + 47, foot - 80));
+                assertEquals(LEAVES, argb(image, column * 16 + 31, foot - 112));
             }
         }
     }
@@ -184,7 +217,7 @@ class SceneryTest {
         try (NativeImage image = Scenery.bake(Kind.OVERWORLD, Size.of(banner), true, sprites)) {
             Rect sun = span(image, SUN);
             Rect crown = span(image, LEAVES);
-            assertEquals(new Rect(249, 12, 24, 24), sun);
+            assertEquals(new Rect(253, 16, 16, 16), sun);
             assertEquals(new Rect(288, crown.y(), 48, 48), crown);
             assertTrue(sun.right() < crown.x() && crown.right() < ring);
         }
@@ -204,7 +237,7 @@ class SceneryTest {
                     assertEquals(kind != Kind.OTHER, trees < size.width(), where);
                     if (kind == Kind.OVERWORLD) {
                         Rect sun = span(image, SUN);
-                        assertEquals(24 * 24, count(image, SUN), where);
+                        assertEquals(size.height() >= 112 ? 16 * 16 : 8 * 8, count(image, SUN), where);
                         assertTrue(sun.x() >= size.width() / 2 && sun.right() <= trees && sun.right() <= size.width() * 3 / 4, where);
                     }
                 }
@@ -280,19 +313,21 @@ class SceneryTest {
         assertDoesNotThrow(() -> Scenery.ground(Kind.END, new Rect(5, 5, 0, 0), 5));
     }
 
-    @Test
-    void standsOnTheLavaOfTheNether() {
-        sprites.solid("lava_still", 0xFFFF8000);
-        try (NativeImage image = Scenery.bake(Kind.NETHER, Size.of(AREA), false, sprites)) {
+    @ParameterizedTest
+    @CsvSource({"NETHER, lava_still", "OVERWORLD, water_still"})
+    void standsOnThePoolsOfItsDimension(Kind kind, String liquid) {
+        int color = kind == Kind.NETHER ? 0xFFFF8000 : LEAVES;
+        sprites.solid(liquid, kind == Kind.NETHER ? color : 0xFFFFFFFF);
+        try (NativeImage image = Scenery.bake(kind, Size.of(AREA), false, sprites)) {
             int pools = 0;
             for (int x = 0; x < AREA.width(); x++) {
-                int ground = Scenery.ground(Kind.NETHER, AREA, AREA.x() + x);
-                if (argb(image, x, ground - AREA.y()) == 0xFFFF8000) {
+                int ground = Scenery.ground(kind, AREA, AREA.x() + x);
+                if (argb(image, x, ground - AREA.y()) == color) {
                     pools++;
-                    assertTrue(ground < Scenery.ground(Kind.OVERWORLD, AREA, AREA.x() + x));
+                    assertTrue(ground < Scenery.ground(Kind.END, AREA, AREA.x() + x));
                 }
             }
-            assertTrue(pools >= 16, pools + " columns of lava");
+            assertTrue(pools >= 16, pools + " columns of " + liquid);
         }
     }
 
@@ -535,6 +570,7 @@ class SceneryTest {
         private final Map<ResourceLocation, SpriteContents> known = new HashMap<>();
         private final Set<Block> tinted = new HashSet<>();
         private int asked;
+        private boolean sunny = true;
 
         private void solid(String texture, int argb) {
             NativeImage image = new NativeImage(16, 32, false);
@@ -566,6 +602,21 @@ class SceneryTest {
         public int tint(Block block) {
             tinted.add(block);
             return (block == Blocks.GRASS_BLOCK ? GRASS : LEAVES) & 0xFFFFFF;
+        }
+
+        /** White in the quarter where the game has the sun, black where it has no light. */
+        @Override
+        @Nullable
+        public NativeImage sun() {
+            if (!sunny) {
+                return null;
+            }
+            NativeImage image = new NativeImage(32, 32, false);
+            for (int i = 0; i < 32 * 32; i++) {
+                boolean core = i % 32 >= 12 && i % 32 < 20 && i / 32 >= 12 && i / 32 < 20;
+                image.setPixelRGBA(i % 32, i / 32, core ? 0xFFFFFFFF : 0xFF000000);
+            }
+            return image;
         }
 
         private void close() {

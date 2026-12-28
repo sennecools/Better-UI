@@ -9,6 +9,7 @@ import com.google.gson.JsonParser;
 import com.mojang.blaze3d.font.GlyphInfo;
 import com.mojang.blaze3d.font.SheetGlyphInfo;
 import com.mojang.blaze3d.platform.InputConstants;
+import com.senne.betterui.EventsView.Part;
 import com.senne.betterui.HubLayout.Rect;
 import java.lang.reflect.Field;
 import java.util.ArrayDeque;
@@ -19,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -120,6 +122,9 @@ class EventBoardTest {
             prize("Quizzes: right answer", "\"mode\":\"answer\"", 150, 100, "diamond", 1),
             prize("Quizzes: community goal (100 points)", "\"mode\":\"answer\"", 100, 50, "emerald", 2));
     private static final String NEW_IDLE = "{\"next\":4210,\"canSubmit\":false,\"rewards\":[" + ALL_PRIZES + "]}";
+    /** Only the small prizes have an item, as in the window of the owner. */
+    private static final String BARE_PLACES = NEW_IDLE
+            .replaceAll("((?:\"place\":[123]|finish everything\"|right answer\"),.*?\"xp\":\\d+),\"items\":\\[\\{[^}]*}]", "$1");
     private static final String RACED = NEW_IDLE.replace("\"next\":4210", """
             "next":6580,"lastTitle":"Fishing Derby","lastMode":"ranking","lastTop":[{"name":"Alex","value":"85","place":1},
             {"name":"Steve","value":"60","place":2},{"name":"Kai","value":"45","place":3},{"name":"Noor","value":"30","place":4},
@@ -201,7 +206,7 @@ class EventBoardTest {
     @ParameterizedTest
     @MethodSource("boards")
     void everythingFitsAtItsLeastHeightAndWithMoreRoom(String events, int width, int height) {
-        int least = board(events, width, height).height();
+        int least = board(events, width).height();
         for (int more : new int[] {0, 40}) {
             Shown shown = show(events, width, height, least + more);
             assertFalse(shown.canvas().joined().contains("..."), shown.canvas().joined());
@@ -210,9 +215,9 @@ class EventBoardTest {
 
     @Test
     void aRunningEventNeedsNoScrollingInTheWindowOfTheOwner() {
-        assertTrue(board(HUNT, 195, 271).height() <= 271);
-        assertTrue(board(HUNT, 234, 350).height() <= 350);
-        assertTrue(board(IDLE, 234, 350).height() <= 350);
+        assertTrue(board(HUNT, 195).height() <= 271);
+        assertTrue(board(HUNT, 234).height() <= 350);
+        assertTrue(board(IDLE, 234).height() <= 350);
     }
 
     @Test
@@ -245,7 +250,7 @@ class EventBoardTest {
 
     @Test
     void morePlaceMakesTheStepsHigherUpToALimit() {
-        int least = board(HUNT, 234, 350).height();
+        int least = board(HUNT, 234).height();
         int low = show(HUNT, 234, 350, least).steps().getFirst().height();
         int high = show(HUNT, 234, 350, least + 300).steps().getFirst().height();
 
@@ -255,7 +260,7 @@ class EventBoardTest {
 
     @Test
     void theRoomThatIsLeftIsAboveThePodiumAndNotBelowIt() {
-        int least = board(HUNT, 234, 350).height();
+        int least = board(HUNT, 234).height();
         for (int height = least; height <= least + 160; height += 8) {
             assertPlacesStayTogether(show(HUNT, 234, 350, height), "Who is winning?");
         }
@@ -337,7 +342,6 @@ class EventBoardTest {
         for (String word : List.of("Emerald", "Zoe", "Last event", "Word Scramble", "answer was")) {
             assertFalse(show(HUNT, 234, 350).canvas().joined().contains(word), word);
         }
-        assertEquals(0, board(HUNT, 234, 350).typesHeight(416));
     }
 
     @Test
@@ -357,7 +361,7 @@ class EventBoardTest {
     @CsvSource({"mekanism, Mekanism", "Mekanism, Mekanism", "ender IO, Ender IO", "mcDonald, McDonald", "8 blocks, 8 blocks", "élan, Élan"})
     void theAnswerStartsWithACapitalAndTheRestStays(String sent, String shown) {
         JsonObject events = json(IDLE.replace("Emerald", sent));
-        EventBoard board = new EventBoard(host, events, 234, 350);
+        EventBoard board = new EventBoard(host.font(), events, 234);
         Rect area = new Rect(20, 30, 234, 350);
 
         assertTrue(drawn(area, s -> board.draw(s, area)).canvas().shows("The answer was: " + shown));
@@ -496,56 +500,49 @@ class EventBoardTest {
         assertFalse(bar.canvas().joined().contains("gets"));
     }
 
+    /** The list beside the prizes in the window of the owner. */
     @ParameterizedTest
     @ValueSource(ints = {WIDE_ADVANCE, MODERN_ADVANCE})
-    void sixTypesAreLargePicturesWithTheirExplanationForTheOwner(int advance) {
+    void sixTypesHaveTheirNameAndOneShortLineForTheOwner(int advance) {
         useFont(advance);
-        int height = board(IDLE, 234, 350).typesHeight(416);
-        assertTrue(height <= 234, "The clock needs the rest: " + height);
-        Shown shown = showTypes(IDLE, 416, 350, 0);
+        Shown shown = showTypes(IDLE, 234, 232, 0);
 
-        String all = shown.canvas().joined();
-        for (JsonObject kind : kinds(IDLE)) {
-            assertTrue(all.contains(HubData.string(kind, "name") + " " + explanation(kind)), kind + " is not in " + all);
-        }
+        assertTrue(types(IDLE, 234, 232).height() <= 232);
         assertEquals(List.of("spyglass", "fishing_rod", "book", "name_tag", "iron_sword", "crafting_table"), shown.items());
-        assertEquals(List.of(64), shown.pictureSizes());
+        assertEquals(List.of(32), shown.pictureSizes());
+        assertEquals(1, shown.canvas().stacks.stream().mapToInt(stack -> stack.area().x()).distinct().count());
+        assertEquals(1 + 2 * 6, shown.canvas().texts.size(), shown.canvas().joined());
         assertTypesAreOpenAndExplained(shown, IDLE);
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {WIDE_ADVANCE, MODERN_ADVANCE})
-    void nineTypesFitForTheOwnerToo(int advance) {
+    @CsvSource({"234, 232, 6, 32", "234, 232, 5, 32", "194, 153, 6, 16", "194, 153, 5, 16"})
+    void moreTypesOrLessRoomMakeTheListMoreCompact(int width, int room, int advance, int picture) {
         useFont(advance);
         for (String events : List.of(NINE, NINE.replaceAll(",\"about\":\"[^\"]*\"", ""))) {
-            int height = board(events, 234, 350).typesHeight(416);
-            assertTrue(height <= 234, "The clock needs the rest: " + height);
-            Shown shown = showTypes(events, 416, 350, 0);
-
+            assertTrue(types(events, width, room).height() <= room, "Needs " + types(events, width, room).height());
+            Shown shown = showTypes(events, width, room, 0);
             assertEquals(9, shown.items().size());
-            assertEquals(List.of(48), shown.pictureSizes());
+            assertEquals(List.of(picture), shown.pictureSizes());
             assertTypesAreOpenAndExplained(shown, events);
         }
     }
 
-    @ParameterizedTest
-    @ValueSource(ints = {WIDE_ADVANCE, MODERN_ADVANCE})
-    void sixTypesFitUnderTheClockInASmallerWindow(int advance) {
-        useFont(advance);
-        int height = board(IDLE, 195, 271).typesHeight(346);
-
-        assertTrue(height <= 173, "The clock needs the rest: " + height);
+    @Test
+    void sixTypesKeepTheirLineInASmallerWindow() {
+        Shown shown = showTypes(IDLE, 194, 153, 0);
+        assertTrue(types(IDLE, 194, 153).height() <= 153);
+        assertTrue(shown.canvas().shows("Unscramble a word"), shown.canvas().joined());
+        assertTypesAreOpenAndExplained(shown, IDLE);
     }
 
     @ParameterizedTest
-    @CsvSource({"346, 271", "308, 220", "489, 90", "376, 172", "204, 90"})
-    void inASmallWindowTheExplanationIsInTheTip(int width, int viewportHeight) {
+    @CsvSource({"234, 1", "364, 2", "489, 2", "204, 1"})
+    void aListToScrollThroughHasLargePictures(int width, int columns) {
         for (String events : List.of(IDLE, NINE)) {
-            Shown shown = showTypes(events, width, viewportHeight, 0);
-
-            assertEquals(kinds(events).size(), shown.items().size());
-            assertEquals(List.of(48), shown.pictureSizes());
-            assertFalse(shown.canvas().joined().contains("points"), shown.canvas().joined());
+            Shown shown = showTypes(events, width, Integer.MAX_VALUE, 0);
+            assertEquals(List.of(32), shown.pictureSizes());
+            assertEquals(columns, shown.canvas().stacks.stream().mapToInt(stack -> stack.area().x()).distinct().count());
             assertTypesAreOpenAndExplained(shown, events);
         }
     }
@@ -586,9 +583,9 @@ class EventBoardTest {
     @Test
     void aLongExplanationMovesToTheTip() {
         String longer = "Catch fish and treasure for points. ".repeat(6).strip();
-        Shown shown = showTypes(IDLE.replace("Catch fish and treasure for points.", longer), 416, 350, 0);
+        Shown shown = showTypes(IDLE.replace("Catch fish and treasure for points.", longer), 234, 232, 0);
 
-        assertEquals(List.of(64), shown.pictureSizes());
+        assertTrue(shown.canvas().shows("Catch fish for points"), shown.canvas().joined());
         assertFalse(shown.canvas().joined().contains("treasure"));
         assertEquals(longer, String.join(" ", shown.target("Fishing Derby").tip()));
     }
@@ -624,19 +621,21 @@ class EventBoardTest {
     @Test
     void theTypesFillAHigherPanel() {
         for (int more : new int[] {1, 27, 120}) {
-            showTypes(IDLE, 416, 350, more);
-            showTypes(IDLE, 346, 271, more);
+            showTypes(IDLE, 234, 232, more);
+            showTypes(NINE, 194, 153, more);
         }
     }
 
     @Test
     void anOlderServerSendsTypesByNameOnly() {
-        Shown shown = showTypes(OLD_IDLE, 346, 271, 0);
+        Shown shown = showTypes(OLD_IDLE, 234, 232, 0);
 
         assertEquals(List.of("book", "firework_rocket", "firework_rocket"), shown.items());
         assertTrue(shown.targets().isEmpty());
-        assertEquals(0, board("{}", 234, 350).typesHeight(416));
-        assertEquals(0, board("{\"types\":[{\"id\":\"trivia\"}]}", 234, 350).typesHeight(416));
+        for (String nothing : List.of("{}", "{\"types\":[{\"id\":\"trivia\"}]}")) {
+            assertEquals(0, types(nothing, 234, 232).height());
+            assertFalse(EventBoard.hasTypes(json(nothing)));
+        }
     }
 
     @ParameterizedTest
@@ -668,7 +667,7 @@ class EventBoardTest {
     @MethodSource("windows")
     void everyKindOfEventFitsInEveryWindow(String events, int width, int height, int advance) {
         useFont(advance);
-        int least = board(events, width, height).height();
+        int least = board(events, width).height();
         for (int more : new int[] {0, 23, 24}) {
             assertFalse(show(events, width, height, least + more).canvas().joined().contains("..."));
         }
@@ -678,9 +677,9 @@ class EventBoardTest {
     @ValueSource(ints = {WIDE_ADVANCE, MODERN_ADVANCE})
     void aPointsEventNeedsNoScrollingInTheLargerWindows(int advance) {
         useFont(advance);
-        assertTrue(board(RACE, 194, 271).height() <= 271, "Running: " + board(RACE, 194, 271).height());
+        assertTrue(board(RACE, 194).height() <= 271, "Running: " + board(RACE, 194).height());
         for (String events : List.of(RACE, NEW_IDLE, RACED, HUNTED, GUESSED)) {
-            int height = board(events, 234, 350).height();
+            int height = board(events, 234).height();
             assertTrue(height <= 350, height + " for " + events);
         }
     }
@@ -1012,15 +1011,118 @@ class EventBoardTest {
         assertEquals(3, show(withoutPrizes(RACED).replace("\"lastScorers\":7", "\"lastWinners\":1"), 234, 350).steps().size());
     }
 
-    @Test
-    void anEmptyLastEventComesAfterThePrizesWhenNotEverythingFits() {
-        for (int[] window : WINDOWS) {
-            ViewCanvas canvas = show(NEW_IDLE, window[0], window[1]).canvas();
-            boolean prizesFirst = canvas.text("What can you win?").area().y() < canvas.text("No results yet").area().y();
-            assertEquals(window[1] < 350, prizesFirst, "In " + window[0] + "x" + window[1]);
+    @ParameterizedTest
+    @ValueSource(ints = {WIDE_ADVANCE, MODERN_ADVANCE})
+    void betweenEventsEveryKindOfEventHasACardWithLargeAmounts(int advance) {
+        useFont(advance);
+        assertTrue(prizes(NEW_IDLE, 416, 232).height() <= 232);
+        assertTrue(prizes(BARE_PLACES, 416, 192).height() <= 192, "Also beside the podium of a points event");
+        Shown shown = showPrizes(NEW_IDLE, 416, 232);
+        ViewCanvas canvas = shown.canvas();
+
+        assertEquals(Set.copyOf(kindsOfPrizes()), Set.copyOf(shown.labels()));
+        assertEquals("Lists: community goal (100 points) 100 coins, 50 XP, 2x Emerald",
+                String.join(" ", shown.target("Lists: community goal (100 points)").tip()));
+        assertEquals(3, shown.targets().stream().mapToInt(target -> target.area().x()).distinct().count(), "Three cards");
+        assertEquals(3, canvas.icons(ShopArt.Icon.COIN).stream().mapToInt(Rect::x).distinct().count(), "Coins stand under coins");
+        for (String amount : List.of("500", "250", "x5")) {
+            assertEquals(1.5F, canvas.text(amount).scale());
         }
-        ViewCanvas known = show(RACED, 364, 172).canvas();
-        assertTrue(known.text("Last event: Fishing Derby").area().y() < known.text("What can you win?").area().y());
+        assertEquals(List.of(16), shown.pictureSizes());
+        for (String title : List.of("Most points wins", "Finish the list", "Right answer")) {
+            assertEquals(UiPalette.TEXT, canvas.color(title));
+            assertEquals(1, canvas.texts.stream().filter(text -> text.value().equals(title)).count(), "Only as the title of its card");
+        }
+        assertEquals(2, canvas.texts.stream().filter(text -> text.value().equals("Group goal")).count());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"416, 232, 6", "416, 232, 5", "347, 153, 5", "364, 172, 6"})
+    void allCardsShareOneGrid(int width, int room, int advance) {
+        useFont(advance);
+        for (String events : List.of(NEW_IDLE, BARE_PLACES)) {
+            Shown shown = showPrizes(events, width, room);
+            ViewCanvas canvas = shown.canvas();
+            List<Rect> coins = canvas.icons(ShopArt.Icon.COIN);
+            assertEquals(9, coins.size());
+            assertEquals(3, coins.stream().mapToInt(Rect::x).distinct().count(), "One column of coins per card");
+            assertEquals(3, canvas.icons(ShopArt.Icon.XP).stream().mapToInt(Rect::x).distinct().count(), "One column of XP per card");
+            Set<Integer> middles = new HashSet<>(coins.stream().map(EventBoardTest::middle).toList());
+            assertTrue(canvas.stacks.stream().allMatch(stack -> middles.contains(middle(stack.area()))), "Items stand under the coins");
+            for (String label : List.of("Take part", "Group goal")) {
+                List<Rect> labels = canvas.texts.stream().filter(text -> text.value().equals(label)).map(ViewCanvas.Text::area).toList();
+                assertEquals(2, labels.size(), canvas.joined());
+                assertEquals(1, labels.stream().mapToInt(Rect::y).distinct().count(), label + " starts at one height");
+                for (Rect area : labels) {
+                    int below = coins.stream().filter(coin -> coin.x() >= area.x() && coin.x() < area.right() && coin.y() > area.y())
+                            .mapToInt(Rect::y).min().orElseThrow() - area.bottom();
+                    assertTrue(below >= 2, "Between " + label + " and its amounts: " + below);
+                }
+            }
+        }
+    }
+
+    @Test
+    void aSmallerWindowHasSmallAmountsWithTheSameSpaceAndScrolls() {
+        assertEquals(1, showPrizes(NEW_IDLE, 364, 172).canvas().text("500").scale());
+        assertEquals(prizes(NEW_IDLE, 364, Integer.MAX_VALUE).height(), prizes(NEW_IDLE, 364, 100).height());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {WIDE_ADVANCE, MODERN_ADVANCE})
+    void aCardShowsEveryEventOfItsKind(int advance) {
+        useFont(advance);
+        String known = typed("ranking fishing_derby", "finish scavenger_hunt", "answer trivia", "answer word_scramble", "finish variety_mob_bounty",
+                "finish precision_craft");
+        assertTrue(prizes(known, 416, 232).height() <= 232, "Needs " + prizes(known, 416, 232).height());
+        Shown shown = showPrizes(known, 416, 232);
+        ViewCanvas canvas = shown.canvas();
+        int first = canvas.text("500").area().y();
+        List<ViewCanvas.Stack> events = canvas.stacks.stream().filter(stack -> stack.area().bottom() <= first).toList();
+
+        assertEquals(List.of("fishing_rod", "spyglass", "iron_sword", "crafting_table", "book", "name_tag"),
+                events.stream().map(stack -> BuiltInRegistries.ITEM.getKey(stack.stack().getItem()).getPath()).toList());
+        assertEquals(1, events.stream().mapToInt(stack -> stack.area().y()).distinct().count());
+        for (int i = 1; i < events.size(); i++) {
+            assertTrue(events.get(i - 1).area().right() < events.get(i).area().x(), "The pictures stand apart");
+        }
+        assertTrue(canvas.joined().contains("Most points wins") && canvas.joined().contains("Finish the list"), canvas.joined());
+        for (String amount : List.of("300", "150")) {
+            assertTrue(canvas.texts.stream().anyMatch(text -> text.value().equals(amount) && text.area().y() == first), "The first prizes line up");
+        }
+        assertEquals(showPrizes(BARE_PLACES, 416, 232).items(), shown.items().stream().filter(List.of("apple", "emerald")::contains).toList());
+    }
+
+    @Test
+    void fourEventsOfOneKindFitBesideAShorterTitle() {
+        String known = typed("ranking fishing_derby", "ranking type_catch_contest", "ranking battle_blitz", "ranking apricorn_harvest");
+        Shown shown = showPrizes(known, 416, 232);
+        assertEquals(showPrizes(BARE_PLACES, 416, 232).items().size() + 4, shown.items().size());
+        assertTrue(shown.canvas().joined().contains("Most points"), shown.canvas().joined());
+    }
+
+    @Test
+    void eventsAreLeftOutWithoutTheirKindOrTheRoom() {
+        String known = typed("ranking fishing_derby", "finish scavenger_hunt", "finish variety_mob_bounty", "finish precision_craft",
+                "answer trivia");
+        List<String> without = showPrizes(BARE_PLACES, 416, 232).items();
+        for (String unknown : List.of(known.replaceAll(",\"mode\":\"\\w+\"}(?=[,\\]])", "}"),
+                known.replaceAll("\"id\":\"(trivia|\\w+_\\w+)\"", "\"id\":\"new\""))) {
+            assertEquals(without, showPrizes(unknown, 416, 232).items());
+        }
+        assertEquals(without, showPrizes(known, 416, 192).items(), "Not when only that makes the page scroll");
+        assertEquals(without, showPrizes(known, 364, 172).items());
+        assertEquals(without.size() + 5, showPrizes(known, 416, 100).items().size());
+    }
+
+    @Test
+    void prizesThatDoNotFitInACardStayWholeInTheList() {
+        assertWithoutBoxes(showPrizes(NEW_IDLE, 204, Integer.MAX_VALUE));
+        Shown rich = showPrizes(NEW_IDLE.replace("\"coins\":500", "\"coins\":9223372036854775807"), 416, 232);
+        assertWithoutBoxes(rich);
+        assertEquals(kindsOfPrizes(), rich.labels());
+        assertTrue(rich.canvas().shows("9,223,372,036,854,775,807"), rich.canvas().joined());
+        assertEquals(0, prizes("{}", 416, 232).height());
     }
 
     @Test
@@ -1122,23 +1224,44 @@ class EventBoardTest {
         return shown.steps().getFirst().y() - shown.canvas().icons(ShopArt.Icon.CROWN).getFirst().y() - 10;
     }
 
-    private static EventBoard board(String events, int width, int viewportHeight) {
-        return new EventBoard(host, json(events), width, viewportHeight);
+    private static EventBoard board(String events, int width) {
+        return new EventBoard(host.font(), json(events), width);
     }
 
     private static Shown show(String events, int width, int viewportHeight) {
-        return show(events, width, viewportHeight, Math.max(viewportHeight, board(events, width, viewportHeight).height()));
+        return show(events, width, viewportHeight, Math.max(viewportHeight, board(events, width).height()));
     }
 
     private static Shown show(String events, int width, int viewportHeight, int height) {
         Rect area = new Rect(20, 30, width, height);
-        return drawn(area, s -> board(events, width, viewportHeight).draw(s, area));
+        return drawn(area, s -> board(events, width).draw(s, area));
     }
 
-    private static Shown showTypes(String events, int width, int viewportHeight, int more) {
-        EventBoard board = board(events, 195, viewportHeight);
-        Rect area = new Rect(20, 30, width, board.typesHeight(width) + more);
-        return drawn(area, s -> board.drawTypes(s, area));
+    private static Part types(String events, int width, int room) {
+        return EventBoard.types(host.font(), json(events), width, room);
+    }
+
+    private static Shown showTypes(String events, int width, int room, int more) {
+        Part part = types(events, width, room);
+        Rect area = new Rect(20, 30, width, part.height() + more);
+        return drawn(area, s -> part.draw(s, area));
+    }
+
+    /** The prizes with these types of events, each written as its kind and its id. */
+    private static String typed(String... types) {
+        String sent = Stream.of(types).map(type -> type.split(" "))
+                .map(type -> "{\"name\":\"Event\",\"id\":\"" + type[1] + "\",\"mode\":\"" + type[0] + "\"}").collect(Collectors.joining(","));
+        return BARE_PLACES.replace("\"rewards\":", "\"types\":[" + sent + "],\"rewards\":");
+    }
+
+    private static Part prizes(String events, int width, int room) {
+        return EventBoard.prizes(host.font(), json(events), width, room);
+    }
+
+    private static Shown showPrizes(String events, int width, int room) {
+        Part part = prizes(events, width, room);
+        Rect area = new Rect(20, 30, width, part.height() + 9);
+        return drawn(area, s -> part.draw(s, area));
     }
 
     private static EventBoard.Gift gift(String events, int width) {

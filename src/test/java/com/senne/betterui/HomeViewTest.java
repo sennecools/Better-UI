@@ -17,7 +17,7 @@ import com.senne.betterui.HomeView.Stop;
 import com.senne.betterui.HubLayout.Rect;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -100,7 +100,7 @@ class HomeViewTest {
             {"rtp":[],"economy":7,"events":{"title":"Odd","duration":"x","remaining":"y","steps":[1,{"name":""},{"name":"Bread","kind":"block","id":":::"}]},
             "leveling":{"level":3,"xp":9,"needed":-1,"nextUnlock":[],"milestones":[{},{"level":-4,"rewards":["No"]}],"challenges":[null,"x",{"target":"many"},
             {"title":"Half","progress":"some","target":8,"subjects":[{"kind":"item","id":"nothing:here"}]}]}}""";
-    private static final int SKY = 0xFF142F3F;
+    private static final int WHITE = 0xFFFFFFFF;
     private static final String LONG_HUNT = HUNT.replace("Scavenger Hunt", LONG).replace("Quartz", LONG);
 
     private static final Font MODERN = ViewCanvas.font(new Glyphs());
@@ -764,60 +764,16 @@ class HomeViewTest {
                         WAITING, LIVE, EXTREME, UNSCORED, RANKING.replace("\"rank\":4", "\"rank\":2")).map(json -> arguments(size[0], size[1], json)));
     }
 
-    @ParameterizedTest(name = "{0}x{1} {2}")
-    @MethodSource("heroes")
-    void theLandscapeIsOneEvenSkyAboveTheGround(int width, int height, String json) {
-        HubPage page = HubPage.of(Tab.OVERVIEW, width, height).show(root(json));
-        ViewCanvas canvas = page.canvas();
+    @ParameterizedTest(name = "{0}x{1}")
+    @CsvSource({"660, 350", "551, 271"})
+    void mostOfTheLandscapeStaysInViewAroundATeleport(int width, int height) {
         Rect hero = Layout.of(width, height).hero();
-        HomeView.Banner banner = HomeView.Banner.of(hero);
-        int sky = canvas.fills.indexOf(new ViewCanvas.Fill(hero, SKY, 0));
-        assertTrue(sky >= 0, canvas.fills.toString());
+        ViewCanvas canvas = HubPage.of(Tab.OVERVIEW, width, height).show(root(RTP)).canvas();
 
-        List<Integer> layers = List.of(SKY, canvas.fills.get(sky + 2).color(), canvas.fills.get(sky + 1).color());
-        assertEquals(3, Set.copyOf(layers).size());
-        int[][] painted = painted(canvas, hero);
-        for (int x = 0; x < hero.width(); x++) {
-            int deepest = 0;
-            for (int y = 0; y < hero.height(); y++) {
-                Rect pixel = new Rect(hero.x() + x, hero.y() + y, 1, 1);
-                // The icon of a note starts one pixel above its text.
-                if (Stream.of(banner.label(), banner.middle(), banner.button()).anyMatch(part -> gap(part, pixel) < 1)) {
-                    continue;
-                }
-                int layer = layers.indexOf(painted[x][y]);
-                assertTrue(layer >= deepest, "Color " + Integer.toHexString(painted[x][y]) + " at " + pixel + " in " + hero);
-                deepest = layer;
-            }
-            assertEquals(2, deepest, "No ground at " + x + " in " + hero);
-        }
-        // Only the ring itself is no fill, so there is no glow or gradient either.
-        boolean ring = page.target("Time left").isPresent();
-        assertTrue(canvas.quads().stream().map(ViewCanvas.Quad::area).filter(area -> gap(area, hero) < 0)
-                .allMatch(area -> ring && holds(banner.ring(), area)), canvas.quads().toString());
-    }
-
-    @Test
-    void theGroundHasTheOutlineOfTheDesign() {
-        Rect hero = Layout.of(660, 350).hero();
-        ViewCanvas canvas = page(leveling(NEW), HUNT).canvas();
-
-        List<Rect> grass = canvas.fills.stream().filter(fill -> fill.color() == 0xFF304823).map(ViewCanvas.Fill::area).toList();
-        List<Integer> heights = IntStream.range(0, 27).map(column -> hero.x() + 16 * column + 8)
-                .mapToObj(x -> grass.stream().filter(area -> area.x() <= x && x < area.right()).findFirst().orElseThrow())
-                .map(area -> (hero.bottom() - area.y()) / 16).toList();
-        assertEquals(List.of(2, 2, 3, 3, 2, 2, 1, 1, 2, 2, 2, 3, 3, 4, 4, 3, 3, 2, 2, 2, 3, 3, 2, 2, 1, 1, 1), heights);
-        assertEquals(hero.right(), grass.getLast().right());
-    }
-
-    @Test
-    void theEventsPageHasTheSameLandscape() {
-        ViewCanvas banner = new ViewCanvas();
-        HomeView.eventLandscape(banner, Layout.of(660, 350).hero());
-
-        assertFalse(banner.fills.isEmpty());
-        assertTrue(Collections.indexOfSubList(page(HUNT).canvas().fills, banner.fills) >= 0, banner.fills.toString());
-        assertEquals(List.of(), banner.quads());
+        long open = Stream.of(painted(canvas, hero)).flatMapToInt(IntStream::of).filter(color -> color == WHITE).count();
+        assertTrue(2 * open > (long) hero.width() * hero.height(), open + " open pixels in " + hero);
+        Rect ring = HomeView.Banner.of(hero).ring();
+        assertTrue(canvas.fills.stream().noneMatch(fill -> gap(fill.area(), ring) < 0 && !holds(fill.area(), hero)), "the picture stands free");
     }
 
     @ParameterizedTest(name = "{0}x{1} {2}")
@@ -984,10 +940,14 @@ class HomeViewTest {
         return color >>> 24;
     }
 
-    /** The color of every pixel of this area after all fills, by x and then y. */
+    /** The color of every pixel after all fills over a white landscape, the worst one for the words, by x and then y. */
     private static int[][] painted(ViewCanvas canvas, Rect area) {
         int[][] painted = new int[area.width()][area.height()];
-        for (ViewCanvas.Fill fill : canvas.fills) {
+        for (int[] column : painted) {
+            Arrays.fill(column, WHITE);
+        }
+        // What is as large as the area is the page below it.
+        for (ViewCanvas.Fill fill : canvas.fills.stream().filter(fill -> !holds(fill.area(), area)).toList()) {
             Rect part = fill.area().intersect(area);
             for (int x = part.x(); x < part.right(); x++) {
                 for (int y = part.y(); y < part.bottom(); y++) {
