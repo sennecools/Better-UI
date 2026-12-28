@@ -21,6 +21,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ServerboundContainerClosePacket;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemLore;
@@ -30,6 +31,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.client.settings.KeyConflictContext;
@@ -143,6 +145,19 @@ public final class ClientUi {
     }
 
     @SubscribeEvent
+    static void registerReload(RegisterClientReloadListenersEvent event) {
+        event.registerReloadListener((ResourceManagerReloadListener) resources -> {
+            Scenery.clear();
+            Pictures.clear();
+        });
+    }
+
+    @SubscribeEvent
+    static void readPictureNames(ClientTickEvent.Post event) {
+        Pictures.tick();
+    }
+
+    @SubscribeEvent
     static void onClientTick(ClientTickEvent.Post event) {
         boolean pressed = false;
         while (OPEN_KEY.consumeClick()) {
@@ -187,6 +202,8 @@ public final class ClientUi {
         noticeSync = new NoticeSync(NOTICE_SERVER);
         EquippedTrail.clear();
         CURSOR.forget();
+        Scenery.clear();
+        Pictures.loggedOut();
     }
 
     // Player shops have free-form titles, so they are only recognizable once their contents arrive.

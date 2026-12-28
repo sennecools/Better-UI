@@ -59,7 +59,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     // Above item icons and their counts.
     private static final int SELECTION_Z = 200;
     private static final int NOWHERE = -1;
-    private static final int DOUBLE_CLICK_MILLIS = 250;
+    static final int DOUBLE_CLICK_MILLIS = 250;
     private static final int DOUBLE_CLICK_REACH = 4;
     private static final Set<String> OWN_SHOP = Set.of(ManageListingView.TITLE, MyShopView.TITLE);
     private static final Set<Integer> TYPED_STOCK_SLOTS = Set.of(14, 23);
@@ -151,7 +151,10 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         stockPrompt = null;
     }
 
-    private record MousePress(String title, double x, double y, long time) {
+    record MousePress(String title, double x, double y, long time) {
+        boolean near(double otherX, double otherY) {
+            return Math.abs(otherX - x) <= DOUBLE_CLICK_REACH && Math.abs(otherY - y) <= DOUBLE_CLICK_REACH;
+        }
     }
 
     private record StockPrompt(int containerId, int page) {
@@ -163,7 +166,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
                 && (OWN_SHOP.contains(openedBy.title()) || OWN_SHOP.contains(roleTitle))
                 && openedAt - openedBy.time() <= PENDING_TIMEOUT_TICKS * 50L
                 && Util.getMillis() - openedAt < DOUBLE_CLICK_MILLIS
-                && Math.abs(x - openedBy.x()) <= DOUBLE_CLICK_REACH && Math.abs(y - openedBy.y()) <= DOUBLE_CLICK_REACH;
+                && openedBy.near(x, y);
     }
 
     @Override
@@ -1246,6 +1249,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             activate(back, 0, false);
         } else if (Network.request(Tab.OVERVIEW)) {
             ClientUi.open(Tab.OVERVIEW);
+            if (mousePress != null && minecraft.screen instanceof BetterUiScreen home) {
+                home.openedBy(mousePress);
+            }
         } else {
             onClose();
         }

@@ -17,6 +17,7 @@ import net.minecraft.client.gui.font.FontSet;
 import net.minecraft.client.gui.font.glyphs.BakedGlyph;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FastColor;
@@ -39,7 +40,10 @@ final class ViewCanvas extends GuiGraphics {
     final List<Text> texts = new ArrayList<>();
     final List<Fill> fills = new ArrayList<>();
     final List<Stack> stacks = new ArrayList<>();
+    final List<Tip> tips = new ArrayList<>();
     private final Recorder recorder;
+    @Nullable
+    private final Rect viewport;
 
     record Text(String value, Rect area, int color, float scale, float z) {
     }
@@ -48,6 +52,10 @@ final class ViewCanvas extends GuiGraphics {
     }
 
     record Stack(ItemStack stack, Rect area, float z) {
+    }
+
+    /** The tooltip hangs at this point; a host draws it after its clip, so {@link #all} leaves it out. */
+    record Tip(List<String> lines, int x, int y) {
     }
 
     record Vertex(float x, float y, float z, int color) {
@@ -60,12 +68,19 @@ final class ViewCanvas extends GuiGraphics {
     }
 
     ViewCanvas() {
-        this(new Recorder());
+        this(new Recorder(), null);
     }
 
-    private ViewCanvas(Recorder recorder) {
+    /** Records only what a host draws while it clips to this viewport, so not its frame and scrollbar. */
+    ViewCanvas(Rect viewport) {
+        this(new Recorder(), viewport);
+        recorder.recording = false;
+    }
+
+    private ViewCanvas(Recorder recorder, @Nullable Rect viewport) {
         super(Minecraft.getInstance(), recorder);
         this.recorder = recorder;
+        this.viewport = viewport;
     }
 
     boolean shows(String value) {
@@ -136,7 +151,7 @@ final class ViewCanvas extends GuiGraphics {
 
     @Override
     public void fill(RenderType type, int left, int top, int right, int bottom, int z, int color) {
-        if (left != right && top != bottom) {
+        if (recorder.recording && left != right && top != bottom) {
             fills.add(new Fill(area(left, top, right, bottom), color, depth(z)));
         }
     }
@@ -187,12 +202,29 @@ final class ViewCanvas extends GuiGraphics {
     }
 
     @Override
+    public void renderComponentTooltip(Font font, List<Component> lines, int x, int y) {
+        Rect point = area(x, y, x, y);
+        tips.add(new Tip(lines.stream().map(Component::getString).toList(), point.x(), point.y()));
+    }
+
+    @Override
     public void flush() {
     }
 
     @Override
     public void enableScissor(int left, int top, int right, int bottom) {
-        throw unrecorded("Clipping");
+        if (recorder.recording || !new Rect(left, top, right - left, bottom - top).equals(viewport)) {
+            throw unrecorded("Clipping");
+        }
+        recorder.recording = true;
+    }
+
+    @Override
+    public void disableScissor() {
+        if (viewport == null || !recorder.recording) {
+            throw unrecorded("Clipping");
+        }
+        recorder.recording = false;
     }
 
     @Override
@@ -217,7 +249,7 @@ final class ViewCanvas extends GuiGraphics {
     }
 
     private int write(String value, int width, float x, float y, int color, boolean shadow) {
-        if (!value.isEmpty()) {
+        if (recorder.recording && !value.isEmpty()) {
             // The font draws a color without alpha as opaque.
             int shown = (color & 0xFC000000) == 0 ? color | 0xFF000000 : color;
             texts.add(new Text(value, area(x, y, x + width, y + GLYPH_HEIGHT), shown, pose().last().pose().m00(), depth(0)));
@@ -226,7 +258,7 @@ final class ViewCanvas extends GuiGraphics {
     }
 
     private void show(ItemStack stack, int x, int y) {
-        if (!stack.isEmpty()) {
+        if (recorder.recording && !stack.isEmpty()) {
             stacks.add(new Stack(stack, area(x, y, x + ITEM, y + ITEM), depth(ITEM_Z)));
         }
     }
@@ -254,6 +286,7 @@ final class ViewCanvas extends GuiGraphics {
 
     private static final class Recorder extends MultiBufferSource.BufferSource {
         private final List<Mesh> meshes = new ArrayList<>();
+        private boolean recording = true;
 
         private Recorder() {
             super(null, new LinkedHashMap<>());
@@ -262,7 +295,9 @@ final class ViewCanvas extends GuiGraphics {
         @Override
         public VertexConsumer getBuffer(RenderType type) {
             Mesh mesh = new Mesh(type);
-            meshes.add(mesh);
+            if (recording) {
+                meshes.add(mesh);
+            }
             return mesh;
         }
     }

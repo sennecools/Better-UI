@@ -5,13 +5,18 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.mojang.blaze3d.platform.InputConstants;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Stream;
 import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractButton;
 import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
@@ -20,6 +25,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
 
 public class BetterUiScreen extends Screen {
     private static final int BUTTON_HEIGHT = 20;
@@ -30,6 +36,8 @@ public class BetterUiScreen extends Screen {
     private static final int REFRESH_INTERVAL_TICKS = 100;
     private static final int ACTION_REFRESH_TICKS = 20;
     private static final int ITEM_SIZE = 16;
+    private static final int CHOICE_Z = 200;
+    private static final Set<Integer> ACTIVATING = Set.of(InputConstants.KEY_RETURN, InputConstants.KEY_NUMPADENTER, InputConstants.KEY_SPACE);
     private static final String ELLIPSIS = "...";
 
     private final List<Hit> hits = new ArrayList<>();
@@ -53,8 +61,25 @@ public class BetterUiScreen extends Screen {
     private GuiGraphics graphics;
     private int mouseX;
     private int mouseY;
+    @Nullable
+    private Choice choice;
+    // The activating keys that did their work and are still down, so their repeats must not do more.
+    private final Set<Integer> spentKeys = new HashSet<>();
+    private boolean returning;
+    @Nullable
+    private NativeMenuScreen.MousePress openedBy;
+    private long openedBySettles;
 
-    record Hit(HubLayout.Rect area, Runnable action) {}
+    /** The area is the visible part on the screen; content is the whole part of the page, also when scrolled out of view. */
+    record Hit(HubLayout.Rect area, HubLayout.Rect content, String label, List<String> tip, @Nullable Runnable action) {
+        Hit(HubLayout.Rect area, Runnable action) {
+            this(area, area, "", List.of(), action);
+        }
+    }
+
+    // Every frame makes the hits again, so the choice of the keyboard is a label and how many hits before it have the same one.
+    private record Choice(String label, int earlier) {
+    }
 
     public BetterUiScreen(Tab tab) {
         super(Component.literal("Better UI"));
@@ -95,6 +120,25 @@ public class BetterUiScreen extends Screen {
     public void removed() {
         pendingTicks = 0;
         refreshTicks = 0;
+        returning = true;
+        limitsView.leave();
+    }
+
+    // The key that closed the screen before this one can still be down.
+    @Override
+    public void added() {
+        long window = Minecraft.getInstance().getWindow().getWindow();
+        spentKeys.clear();
+        ACTIVATING.stream().filter(key -> InputConstants.isKeyDown(window, key)).forEach(spentKeys::add);
+    }
+
+    // The first link is Home, so its focus would let Enter leave the page that the player comes back to.
+    @Override
+    protected void setInitialFocus() {
+        if (!returning) {
+            super.setInitialFocus();
+        }
+        returning = false;
     }
 
     @Override
@@ -135,7 +179,11 @@ public class BetterUiScreen extends Screen {
             if (tab == Tab.EVENTS) {
                 eventsView.leave();
             }
+            if (tab == Tab.LIMITS) {
+                limitsView.leave();
+            }
             tab = target;
+            choice = null;
             scroll = 0;
             draggingThumb = false;
             hits.clear();
@@ -153,6 +201,16 @@ public class BetterUiScreen extends Screen {
         boolean sent = Network.request(tab);
         pendingTicks = sent ? RESPONSE_TIMEOUT_TICKS : 0;
         problem = sent ? null : "Not supported here";
+    }
+
+    /** The second half of the double-click that opened this page must not press what the page shows in that place. */
+    void openedBy(NativeMenuScreen.MousePress press) {
+        openedBy = press;
+        openedBySettles = Long.MAX_VALUE;
+    }
+
+    private boolean finishesDoubleClick(double x, double y) {
+        return openedBy != null && Util.getMillis() < openedBySettles && openedBy.near(x, y);
     }
 
     private static String shellLabel(Tab tab) {
@@ -179,6 +237,7 @@ public class BetterUiScreen extends Screen {
         this.mouseX = mouseX;
         this.mouseY = mouseY;
         hits.clear();
+        Hit chosen = null;
         HubLayout.Rect view = layout.viewport();
         g.enableScissor(view.x(), view.y(), view.right(), view.bottom());
         if (root == null) {
@@ -194,6 +253,14 @@ public class BetterUiScreen extends Screen {
             g.pose().pushPose();
             g.pose().translate(view.x(), originY, 0);
             contentHeight = drawTab(layout.contentWidth(), view.height());
+            chosen = chosen();
+            if (chosen == null) {
+                choice = null;
+            } else {
+                HubLayout.Rect area = chosen.content();
+                g.pose().translate(0, 0, CHOICE_Z);
+                g.renderOutline(area.x(), area.y(), area.width(), area.height(), UiPalette.CYAN);
+            }
             g.pose().popPose();
         }
         g.disableScissor();
@@ -203,6 +270,21 @@ public class BetterUiScreen extends Screen {
         if (root != null && problem != null) {
             g.drawString(font, fit(problem, view.width()), view.x(), view.bottom() + 1, UiPalette.RED, false);
         }
+        renderTip(g, chosen);
+        // A click that waited for the first frame was still aimed at the menu before this page.
+        if (openedBySettles == Long.MAX_VALUE) {
+            openedBySettles = Util.getMillis() + NativeMenuScreen.DOUBLE_CLICK_MILLIS;
+        }
+    }
+
+    private void renderTip(GuiGraphics g, @Nullable Hit chosen) {
+        Hit target = chosen != null ? chosen : hitAt(hits, mouseX, mouseY).orElse(null);
+        if (target == null || target.tip().isEmpty()) {
+            return;
+        }
+        HubLayout.Rect area = target.area();
+        g.renderComponentTooltip(font, target.tip().stream().<Component>map(Component::literal).toList(),
+                chosen == null ? mouseX : area.x() + area.width() / 2, chosen == null ? mouseY : area.bottom());
     }
 
     private int drawTab(int width, int height) {
@@ -229,6 +311,16 @@ public class BetterUiScreen extends Screen {
 
     Font font() {
         return font;
+    }
+
+    /** Only while a tab is drawn, with the pose already in content coordinates; clipping ignores that pose. */
+    GuiGraphics graphics() {
+        return graphics;
+    }
+
+    /** Whether the mouse is on the visible part of this area of the page. */
+    boolean pointed(HubLayout.Rect content) {
+        return layout.toScreen(content, scroll).contains(mouseX, mouseY);
     }
 
     public void text(String value, int x, int y, int maxWidth, int color) {
@@ -272,12 +364,17 @@ public class BetterUiScreen extends Screen {
     }
 
     void hit(int x, int y, int width, int height, Runnable onClick) {
-        hits.add(new Hit(layout.toScreen(new HubLayout.Rect(x, y, width, height), scroll), onClick));
+        hit(new HubLayout.Rect(x, y, width, height), "", List.of(), onClick);
+    }
+
+    /** The last of two overlapping areas gets the mouse and the keyboard skips an empty label; without an action it only explains. */
+    void hit(HubLayout.Rect content, String label, List<String> tip, @Nullable Runnable onClick) {
+        hits.add(new Hit(layout.toScreen(content, scroll), content, label, tip, onClick));
     }
 
     public void button(String label, int x, int y, int width, boolean enabled, Runnable onClick) {
-        HubLayout.Rect area = layout.toScreen(new HubLayout.Rect(x, y, width, BUTTON_HEIGHT), scroll);
-        boolean hovered = enabled && area.contains(mouseX, mouseY);
+        HubLayout.Rect area = new HubLayout.Rect(x, y, width, BUTTON_HEIGHT);
+        boolean hovered = enabled && pointed(area);
         // Cards use the resting surface, so a usable button needs the brighter one to stand out on them.
         UiPalette.tile(graphics, x, y, width, BUTTON_HEIGHT, enabled);
         if (hovered) {
@@ -287,7 +384,7 @@ public class BetterUiScreen extends Screen {
         int color = !enabled ? UiPalette.DISABLED : hovered ? UiPalette.TEXT : UiPalette.CYAN;
         graphics.drawString(font, fitted, x + (width - font.width(fitted)) / 2, y + (BUTTON_HEIGHT - font.lineHeight) / 2 + 1, color, false);
         if (enabled) {
-            hit(x, y, width, BUTTON_HEIGHT, onClick);
+            hit(area, label, List.of(), onClick);
         }
     }
 
@@ -301,7 +398,11 @@ public class BetterUiScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double x, double y, int button) {
+        choice = null;
         if (button == InputConstants.MOUSE_BUTTON_LEFT) {
+            if (finishesDoubleClick(x, y)) {
+                return true;
+            }
             if (shell.click(x, y, this::onClose, this::openSettings)) {
                 return true;
             }
@@ -320,8 +421,7 @@ public class BetterUiScreen extends Screen {
             }
             Optional<Hit> hit = hitAt(hits, x, y);
             if (hit.isPresent()) {
-                minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
-                hit.get().action().run();
+                press(hit.get());
                 return true;
             }
         }
@@ -330,6 +430,20 @@ public class BetterUiScreen extends Screen {
 
     static Optional<Hit> hitAt(List<Hit> hits, double x, double y) {
         return hits.reversed().stream().filter(hit -> hit.area().contains(x, y)).findFirst();
+    }
+
+    private void press(Hit hit) {
+        if (hit.action() == null) {
+            return;
+        }
+        minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+        hit.action().run();
+    }
+
+    @Override
+    public void mouseMoved(double x, double y) {
+        choice = null;
+        super.mouseMoved(x, y);
     }
 
     @Override
@@ -353,6 +467,7 @@ public class BetterUiScreen extends Screen {
     @Override
     public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
         if (!draggingThumb && layout.panel().contains(x, y)) {
+            choice = null;
             scroll = layout.clampScroll(scroll - scrollY * SCROLL_STEP, contentHeight);
             return true;
         }
@@ -368,6 +483,9 @@ public class BetterUiScreen extends Screen {
         if (keyCode == InputConstants.KEY_TAB && hasControlDown()) {
             Tab[] tabs = Tab.values();
             select(tabs[Math.floorMod(tab.ordinal() + (hasShiftDown() ? -1 : 1), tabs.length)]);
+            return true;
+        }
+        if (spentKeys.contains(keyCode)) {
             return true;
         }
         if (tab == Tab.EVENTS && eventsView.keyPressed(this, keyCode, scanCode, modifiers)) {
@@ -387,15 +505,120 @@ public class BetterUiScreen extends Screen {
             case InputConstants.KEY_HOME -> target = 0;
             case InputConstants.KEY_END -> target = layout.maxScroll(contentHeight);
             default -> {
+                if (choosesOrPresses(keyCode)) {
+                    return true;
+                }
+                if (getFocused() instanceof ShellLink) {
+                    spend(keyCode);
+                }
                 return super.keyPressed(keyCode, scanCode, modifiers);
             }
         }
+        // The choice would stay behind out of view, where Enter must not press it.
+        choice = null;
         scroll = layout.clampScroll(target, contentHeight);
         return true;
     }
 
+    private boolean choosesOrPresses(int keyCode) {
+        return switch (keyCode) {
+            case InputConstants.KEY_LEFT -> choose(-1, 0);
+            case InputConstants.KEY_RIGHT -> choose(1, 0);
+            case InputConstants.KEY_UP -> choose(0, -1);
+            case InputConstants.KEY_DOWN -> choose(0, 1);
+            default -> ACTIVATING.contains(keyCode) && pressChosen(keyCode);
+        };
+    }
+
+    private boolean pressChosen(int keyCode) {
+        Hit chosen = chosen();
+        if (chosen == null) {
+            return false;
+        }
+        spend(keyCode);
+        press(chosen);
+        return true;
+    }
+
+    private void spend(int keyCode) {
+        if (ACTIVATING.contains(keyCode)) {
+            spentKeys.add(keyCode);
+        }
+    }
+
+    @Nullable
+    private Hit chosen() {
+        return choice == null ? null : labelled(choice.label()).skip(choice.earlier()).findFirst().orElse(null);
+    }
+
+    private Stream<Hit> labelled(String label) {
+        return hits.stream().filter(hit -> hit.label().equals(label));
+    }
+
+    /** Moves the choice like the arrows of {@link NativeMenuScreen} do; false when the page has nothing to choose. */
+    private boolean choose(int stepX, int stepY) {
+        List<Hit> stops = hits.stream().filter(hit -> !hit.label().isEmpty()).toList();
+        if (stops.isEmpty()) {
+            return false;
+        }
+        Hit from = chosen();
+        Hit best = null;
+        if (from == null) {
+            best = stops.stream().filter(hit -> hit.area().width() > 0 && hit.area().height() > 0).findFirst().orElse(stops.getFirst());
+        } else {
+            int bestCost = Integer.MAX_VALUE;
+            for (Hit hit : stops) {
+                int dx = middleX(hit) - middleX(from);
+                int dy = middleY(hit) - middleY(from);
+                int forward = dx * stepX + dy * stepY;
+                int cost = forward + 3 * (Math.abs(dx * stepY) + Math.abs(dy * stepX));
+                if (forward > 0 && cost < bestCost) {
+                    bestCost = cost;
+                    best = hit;
+                }
+            }
+        }
+        if (best != null) {
+            choose(best);
+        }
+        return true;
+    }
+
+    private static int middleX(Hit hit) {
+        return hit.content().x() + hit.content().width() / 2;
+    }
+
+    private static int middleY(Hit hit) {
+        return hit.content().y() + hit.content().height() / 2;
+    }
+
+    private void choose(Hit hit) {
+        setFocused(null);
+        choice = new Choice(hit.label(), labelled(hit.label()).toList().indexOf(hit));
+        HubLayout.Rect area = hit.content();
+        scroll = layout.clampScroll(Math.min(area.y(), Math.max(scroll, area.bottom() - layout.viewport().height())), contentHeight);
+        minecraft.getNarrator().sayNow(String.join(". ", Stream.concat(Stream.of(hit.label()), hit.tip().stream()).toList()));
+    }
+
+    // Whatever takes the keyboard ends the choice, also the answer box, which only clears the focus of the page.
+    @Override
+    public void setFocused(@Nullable GuiEventListener listener) {
+        choice = null;
+        super.setFocused(listener);
+    }
+
+    @Override
+    public boolean keyReleased(int keyCode, int scanCode, int modifiers) {
+        spentKeys.remove(keyCode);
+        return super.keyReleased(keyCode, scanCode, modifiers);
+    }
+
     @Override
     public boolean charTyped(char character, int modifiers) {
+        // The space that pressed a button is not part of an answer.
+        if (character == ' ' && spentKeys.contains(InputConstants.KEY_SPACE)) {
+            return true;
+        }
         return tab == Tab.EVENTS && eventsView.charTyped(character, modifiers) || super.charTyped(character, modifiers);
     }
 

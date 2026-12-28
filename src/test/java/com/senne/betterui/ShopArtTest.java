@@ -1,8 +1,27 @@
 package com.senne.betterui;
 
+import com.mojang.authlib.GameProfile;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.senne.betterui.HubLayout.Rect;
+import com.senne.betterui.ShopArt.Icon;
+import com.senne.betterui.ShopArt.Look;
+import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.resources.PlayerSkin;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.AfterAll;
@@ -12,10 +31,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import sun.misc.Unsafe;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ShopArtTest {
@@ -281,6 +302,402 @@ class ShopArtTest {
         assertEquals(length, canvas.fills.stream().filter(fill -> fill.color() == UiPalette.ORANGE).mapToInt(fill -> fill.area().width()).sum());
     }
 
+    @ParameterizedTest
+    @CsvSource({"0, 0", "-1, 0", "NaN, 0", "0.001, 3", "0.25, 90", "0.72, 259.2", "1, 360", "7, 360"})
+    void ringGoesClockwiseFromTheTopOverAFullTrack(double fraction, float degrees) {
+        ShopArt.ring(canvas, 100, 80, 29, 4, fraction, UiPalette.CYAN);
+
+        canvas.assertInside(new Rect(71, 51, 58, 58));
+        assertEquals(360, sweep(UiPalette.BACKDROP), 0.1F);
+        assertEquals(degrees, sweep(UiPalette.CYAN), 0.1F);
+        List<ViewCanvas.Quad> done = quads(UiPalette.CYAN);
+        if (degrees > 0) {
+            assertEquals(100, done.getFirst().corners().getLast().x(), 0.01F);
+            assertEquals(51, done.getFirst().corners().getLast().y(), 0.01F);
+            assertTrue(done.getFirst().corners().get(2).x() > 100);
+        }
+        for (ViewCanvas.Quad quad : canvas.quads()) {
+            assertEquals(List.of(25L, 25L, 29L, 29L),
+                    quad.corners().stream().map(corner -> Math.round(Math.hypot(corner.x() - 100, corner.y() - 80))).toList());
+        }
+    }
+
+    @Test
+    void ringThatIsWiderThanItsRadiusIsADisc() {
+        ShopArt.ring(canvas, 0, 0, 5, 9, 1, UiPalette.CYAN);
+
+        canvas.assertInside(new Rect(-5, -5, 10, 10));
+        assertTrue(canvas.quads().stream().allMatch(quad -> quad.corners().getFirst().x() == 0 && quad.corners().getFirst().y() == 0));
+    }
+
+    @Test
+    void arcsMakeAMeterAboveTheMiddle() {
+        ShopArt.arc(canvas, 100, 80, 76, 11, -90, -18, UiPalette.GREEN);
+        ShopArt.arc(canvas, 100, 80, 76, 11, -16, 90, UiPalette.RED);
+
+        canvas.assertInside(new Rect(24, 4, 152, 76));
+        assertEquals(72, sweep(UiPalette.GREEN), 0.1F);
+        assertEquals(106, sweep(UiPalette.RED), 0.1F);
+        assertEquals(24, quads(UiPalette.GREEN).getFirst().corners().getLast().x(), 0.01F);
+        assertEquals(176, quads(UiPalette.RED).getLast().corners().get(2).x(), 0.01F);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"10, 10, 0", "10, -10, 0", "NaN, 10, 0", "0, NaN, 0", "0, 1, 1", "-90, 900, 360"})
+    void arcIsAtMostOneTurnAndNeverGoesBack(float from, float to, float degrees) {
+        ShopArt.arc(canvas, 0, 0, 20, 3, from, to, UiPalette.GOLD);
+
+        assertEquals(degrees, sweep(UiPalette.GOLD), 0.1F);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0, 42, 100", "0.5, 100, 42", "1, 158, 100", "-3, 42, 100", "9, 158, 100", "NaN, 42, 100"})
+    void needlePointsFromLeftOverUpToRight(double fraction, float tipX, float tipY) {
+        ShopArt.needle(canvas, 100, 100, 58, fraction);
+
+        canvas.assertInside(new Rect(42, 42, 116, 64));
+        List<ViewCanvas.Vertex> hand = canvas.quads().getFirst().corners();
+        assertEquals(tipX, (hand.get(2).x() + hand.get(3).x()) / 2, 0.01F);
+        assertEquals(tipY, (hand.get(2).y() + hand.get(3).y()) / 2, 0.01F);
+        assertEquals(3, Math.hypot(hand.get(2).x() - hand.get(3).x(), hand.get(2).y() - hand.get(3).y()), 0.01F);
+        assertTrue(canvas.quads().stream().flatMap(quad -> quad.corners().stream()).allMatch(corner -> corner.color() == UiPalette.TEXT));
+    }
+
+    @Test
+    void everyShapeFacesTheViewer() {
+        ShopArt.ring(canvas, 0, 0, 29, 4, 0.7, UiPalette.CYAN);
+        ShopArt.arc(canvas, 0, 0, 76, 11, -90, 90, UiPalette.RED);
+        for (int i = 0; i <= 10; i++) {
+            ShopArt.needle(canvas, 0, 0, 58, i / 10.0);
+        }
+        ShopArt.prism(canvas, 0, 0, 40, 26, UiPalette.ORANGE);
+
+        for (ViewCanvas.Quad quad : canvas.quads()) {
+            assertEquals(RenderType.gui(), quad.type());
+            List<ViewCanvas.Vertex> c = quad.corners();
+            float first = turn(c.get(0), c.get(1), c.get(2));
+            float second = turn(c.get(2), c.get(3), c.get(0));
+            assertTrue(first <= 0 && second <= 0 && first + second < 0, quad.toString());
+        }
+    }
+
+    @Test
+    void badgeShowsTheLevelInTheMiddle() {
+        ShopArt.badge(canvas, ViewCanvas.FONT, new Rect(100, 50, 34, 34), "63", true);
+        ShopArt.badge(canvas, ViewCanvas.FONT, new Rect(200, 50, 34, 34), "64", false);
+
+        assertEquals(new ViewCanvas.Text("63", new Rect(108, 61, 18, 12), UiPalette.CYAN, 1.5F, 0), canvas.text("63"));
+        assertEquals(UiPalette.MUTED, canvas.color("64"));
+        assertEquals(List.of(UiPalette.CYAN, UiPalette.BORDER), List.of(colorAt(101, 50), colorAt(201, 50)));
+        assertEquals(List.of(0xFF16303F, UiPalette.BACKDROP), List.of(colorAt(102, 52), colorAt(202, 52)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"999, 34, 1.5", "1000, 34, 1", "63, 16, 1", "63, 15, 0", "100000, 34, 0"})
+    void badgeNeverCutsALevel(String level, int size, float scale) {
+        Rect r = new Rect(0, 0, size, size);
+        ShopArt.badge(canvas, ViewCanvas.FONT, r, level, true);
+
+        canvas.assertInside(r);
+        assertEquals(scale == 0 ? List.of() : List.of(scale), canvas.texts.stream().map(ViewCanvas.Text::scale).toList());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"COIN, 0", "XP, 0", "CLOCK, 0", "CHECK, 1", "CROWN, 1", "FLAME, -1"})
+    void chipHasItsIconInTheMiddleOfTheLine(Icon icon, int lower) {
+        int right = ShopArt.chip(canvas, ViewCanvas.FONT, icon, "250", 40, 60, UiPalette.GREEN);
+
+        assertEquals(List.of(new Rect(40, 60 + lower, icon.width(), icon.height())), canvas.icons(icon));
+        assertEquals(new ViewCanvas.Text("250", new Rect(43 + icon.width(), 60, 18, 8), UiPalette.GREEN, 1, 0), canvas.text("250"));
+        assertEquals(canvas.text("250").area().right(), right);
+        assertEquals(40 + ShopArt.chipWidth(ViewCanvas.FONT, icon, "250"), right);
+    }
+
+    @Test
+    void heapHasTheFirstTwoBehindTheOtherFour() {
+        List<ItemStack> blocks = blocks(8);
+        ShopArt.heap(canvas, ViewCanvas.FONT, blocks, new Rect(0, 0, 229, 90));
+
+        assertEquals(blocks.subList(0, 6), canvas.stacks.stream().map(ViewCanvas.Stack::stack).toList());
+        assertEquals(List.of(new Rect(76, 14, 40, 40), new Rect(112, 14, 40, 40), new Rect(40, 36, 40, 40), new Rect(76, 36, 40, 40),
+                new Rect(112, 36, 40, 40), new Rect(148, 36, 40, 40)), canvas.stacks.stream().map(ViewCanvas.Stack::area).toList());
+        assertEquals(List.of(118.75F, 118.75F, 150F, 150F, 150F, 150F), canvas.stacks.stream().map(ViewCanvas.Stack::z).toList());
+        assertTrue(canvas.texts.isEmpty());
+        assertTrue(canvas.pose().clear());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0, 0", "1, 0", "2, 0", "3, 1", "4, 1", "5, 1", "6, 2"})
+    void heapOfFewerBlocksKeepsItsShape(int count, int behind) {
+        Rect r = new Rect(10, 20, 148, 62);
+        List<ItemStack> blocks = blocks(count);
+        blocks.add(0, ItemStack.EMPTY);
+        ShopArt.heap(canvas, ViewCanvas.FONT, blocks, r);
+
+        canvas.assertInside(r);
+        assertEquals(count, canvas.stacks.size());
+        assertEquals(behind, canvas.stacks.stream().filter(stack -> stack.z() < 150).count());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"148, 62, 40", "147, 62, 32", "148, 61, 32", "119, 50, 32", "118, 50, 24", "90, 37, 24", "89, 37, 16", "58, 25, 16", "57, 25, 0",
+            "58, 24, 0"})
+    void heapShrinksToItsPlace(int width, int height, int size) {
+        Rect r = new Rect(7, 9, width, height);
+        ShopArt.heap(canvas, ViewCanvas.FONT, blocks(6), r);
+
+        canvas.assertInside(r);
+        assertEquals(size == 0 ? 0 : 6, canvas.stacks.size());
+        assertTrue(canvas.stacks.stream().allMatch(stack -> stack.area().width() == size));
+    }
+
+    @Test
+    void placeIsTheSameItemInTheDarkWhenItIsFree() {
+        ShopArt.place(canvas, ViewCanvas.FONT, new Rect(100, 50, 30, 30), steak(1), true);
+        assertEquals(new Rect(103, 53, 24, 24), canvas.stacks.getFirst().area());
+        assertEquals(UiPalette.BACKDROP, colorAt(101, 50));
+        assertTrue(canvas.fills.stream().allMatch(fill -> fill.z() == 0));
+
+        ShopArt.place(canvas, ViewCanvas.FONT, new Rect(200, 50, 30, 30), steak(1), false);
+        assertEquals(new Rect(203, 53, 24, 24), canvas.stacks.getLast().area());
+        assertEquals(UiPalette.BORDER, colorAt(201, 50));
+        assertEquals(new ViewCanvas.Fill(new Rect(203, 53, 24, 24), 0xCC000000 | UiPalette.BACKDROP & 0xFFFFFF, 200), canvas.fills.getLast());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"3, 1", "10, 8", "17, 15", "18, 16", "25, 16", "26, 24", "33, 24", "34, 32", "50, 48"})
+    void placeShowsItsItemInHalfSteps(int size, int item) {
+        Rect r = new Rect(5, 6, size, size);
+        ShopArt.place(canvas, ViewCanvas.FONT, r, steak(3), false);
+
+        canvas.assertInside(r);
+        assertEquals(item, canvas.stacks.getFirst().area().width());
+        assertTrue(canvas.texts.isEmpty());
+    }
+
+    @Test
+    void prismStandsOnItsDiamondWithALightTop() {
+        ShopArt.prism(canvas, 100, 200, 40, 26, 0xFFFFFFFF);
+
+        assertEquals(List.of(new Rect(80, 164, 20, 36), new Rect(100, 164, 20, 36), new Rect(80, 154, 40, 20), new Rect(82, 155, 36, 18)),
+                canvas.quads().stream().map(ViewCanvas.Quad::area).toList());
+        assertEquals(List.of(0xFF9E9E9E, 0xFF737373, 0xFFB3B3B3, 0xFFF2F2F2),
+                canvas.quads().stream().map(quad -> quad.corners().getFirst().color()).toList());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, -4})
+    void prismWithoutHeightIsAFlatTile(int height) {
+        ShopArt.prism(canvas, 100, 200, 40, height, UiPalette.HOVER);
+
+        assertEquals(2, canvas.quads().size());
+        canvas.assertInside(new Rect(80, 180, 40, 20));
+    }
+
+    @Test
+    void prismsNextToEachOtherShareTheirEdge() {
+        ShopArt.prism(canvas, 100, 200, 40, 0, UiPalette.HOVER);
+        ShopArt.prism(canvas, 120, 210, 40, 0, UiPalette.HOVER);
+
+        List<ViewCanvas.Vertex> first = canvas.quads().getFirst().corners();
+        List<ViewCanvas.Vertex> second = canvas.quads().get(2).corners();
+        assertEquals(first.get(2), second.get(1));
+        assertEquals(first.get(3), second.get(0));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"52, 2, 8", "34, 2, 8", "23, 2, 5", "22, 1, 9", "15, 1, 5", "14, 0, 0"})
+    void stepHasItsNumberBelowTheEdge(int height, float scale, int top) {
+        Rect r = new Rect(20, 100, 60, height);
+        ShopArt.step(canvas, ViewCanvas.FONT, r, 1);
+
+        canvas.assertInside(r);
+        assertEquals(List.of(UiPalette.GOLD, UiPalette.GOLD, UiPalette.HOVER),
+                List.of(colorAt(20, 100), colorAt(79, 102), colorAt(20, 103)));
+        int width = Math.round(6 * scale);
+        assertEquals(scale == 0 ? List.of() : List.of(new ViewCanvas.Text("1", new Rect(50 - width / 2, 100 + top, width, Math.round(8 * scale)),
+                UiPalette.GOLD, scale, 0)), canvas.texts);
+    }
+
+    @Test
+    void everyRankHasItsOwnMetal() {
+        for (int rank = 1; rank <= 5; rank++) {
+            ShopArt.step(canvas, ViewCanvas.FONT, new Rect(100 * rank, 0, 60, 34), rank);
+        }
+
+        assertEquals(List.of(UiPalette.GOLD, 0xFFB9C4D6, 0xFFC98553, UiPalette.MUTED, UiPalette.MUTED),
+                canvas.texts.stream().map(ViewCanvas.Text::color).toList());
+        assertEquals("1 2 3 4 5", canvas.joined());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"8, 1", "12, 1", "16, 1.5", "24, 2", "32, 3", "40, 4", "7, 0"})
+    void headIsTheFirstLetterWithoutATabList(int size, float scale) {
+        Rect r = new Rect(30, 40, size, size);
+        ShopArt.head(canvas, ViewCanvas.FONT, ".alex", 30, 40, size);
+
+        canvas.assertInside(r);
+        assertEquals(UiPalette.DISABLED, colorAt(31, 41));
+        assertEquals(scale == 0 ? "" : "A", canvas.joined());
+        assertTrue(canvas.texts.stream().allMatch(text -> text.scale() == scale));
+    }
+
+    @Test
+    void headWithoutALetterOrAGameIsAPlainTile() throws Exception {
+        during(null, () -> {
+            ShopArt.head(canvas, ViewCanvas.FONT, "", 0, 0, 24);
+            ShopArt.head(canvas, ViewCanvas.FONT, "___", 30, 0, 24);
+        });
+
+        assertEquals(List.of(UiPalette.DISABLED, UiPalette.DISABLED), List.of(colorAt(12, 12), colorAt(42, 12)));
+        assertTrue(canvas.texts.isEmpty());
+    }
+
+    @Test
+    void headIsTheFaceOfAPlayerInTheTabList() throws Exception {
+        Unsafe unsafe = (Unsafe) field(Unsafe.class, "theUnsafe").get(null);
+        Online online = (Online) unsafe.allocateInstance(Online.class);
+        online.connection = (TabList) unsafe.allocateInstance(TabList.class);
+        Calls calls = new Calls();
+        during(online, () -> {
+            assertThrows(FaceDrawn.class, () -> ShopArt.head(calls, ViewCanvas.FONT, "Alex", 5, 6, 24));
+            ShopArt.head(canvas, ViewCanvas.FONT, "Kai", 5, 6, 24);
+        });
+
+        assertEquals(new Rect(5, 6, 24, 24), calls.face);
+        assertEquals(TabList.SKIN, calls.texture);
+        assertEquals("K", canvas.joined());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"214, 38, Random teleport, 2, 17, 12", "250, 34, Hand in what I have, 1.5, 39, 11", "150, 22, Join in, 1, 54, 7",
+            "80, 17, Collect, 1, 19, 5", "150, 38, Random teleport, 1.5, 7, 13"})
+    void buttonWritesAsLargeAsItsHeightAllows(int width, int height, String label, float scale, int left, int top) {
+        ShopArt.button(canvas, ViewCanvas.FONT, new Rect(100, 50, width, height), null, List.of(label), Look.PRIMARY, false);
+
+        ViewCanvas.Text text = canvas.text(label);
+        assertEquals(scale, text.scale());
+        assertEquals(List.of(100 + left, 50 + top), List.of(text.area().x(), text.area().y()));
+        canvas.assertInside(new Rect(100, 50, width, height));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"104, Swap: 40 coins, true", "103, Swap: 40 coins, false", "92, Swap: 40 coins, false", "91, Swap, true", "44, Swap, true",
+            "43, Swap, false", "32, Swap, false", "31, '', true", "16, '', true", "15, '', false"})
+    void buttonDropsItsIconBeforeItsWords(int width, String label, boolean pictured) {
+        Rect r = new Rect(3, 4, width, 17);
+        ShopArt.button(canvas, ViewCanvas.FONT, r, Icon.DICE, List.of("Swap: 40 coins", "Swap"), Look.QUIET, false);
+
+        canvas.assertInside(r);
+        assertEquals(label, canvas.joined());
+        assertEquals(pictured ? 1 : 0, canvas.icons(Icon.DICE).size());
+        if (pictured && !label.isEmpty()) {
+            assertEquals(4, canvas.text(label).area().x() - canvas.icons(Icon.DICE).getFirst().right());
+        }
+    }
+
+    @Test
+    void arrowButtonNeedsNoLabel() {
+        ShopArt.button(canvas, ViewCanvas.FONT, new Rect(10, 20, 17, 17), Icon.RIGHT, List.of(), Look.QUIET, false);
+        ShopArt.button(canvas, ViewCanvas.FONT, new Rect(100, 20, 40, 38), Icon.LEFT, List.of(), Look.QUIET, false);
+
+        assertEquals(List.of(new Rect(15, 25, 7, 7)), canvas.icons(Icon.RIGHT));
+        assertEquals(List.of(new Rect(113, 32, 14, 14)), canvas.icons(Icon.LEFT));
+        assertTrue(canvas.texts.isEmpty());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Look.class)
+    void buttonLightsUpOnlyWhenItCanBePressed(Look look) {
+        Rect r = new Rect(10, 20, 88, 17);
+        ShopArt.button(canvas, ViewCanvas.FONT, r, Icon.PIN, List.of("Show"), look, false);
+        int fill = colorAt(12, 22);
+        int color = canvas.color("Show");
+        List<ViewCanvas.Fill> resting = List.copyOf(canvas.fills);
+        assertEquals(switch (look) {
+            case PRIMARY -> UiPalette.CYAN;
+            case GOLD -> UiPalette.GOLD;
+            case DANGER -> 0xFF2A1A26;
+            case QUIET, OUTLINED, OFF -> UiPalette.BACKDROP;
+        }, fill);
+        assertEquals(switch (look) {
+            case PRIMARY, GOLD -> UiPalette.BACKDROP;
+            case QUIET -> UiPalette.TEXT;
+            case OUTLINED -> UiPalette.CYAN;
+            case DANGER -> UiPalette.RED;
+            case OFF -> UiPalette.DISABLED;
+        }, color);
+
+        canvas.fills.clear();
+        ShopArt.button(canvas, ViewCanvas.FONT, r, Icon.PIN, List.of("Show"), look, true);
+        assertEquals(look == Look.OFF, canvas.fills.equals(resting));
+        assertEquals(color, canvas.texts.getLast().color());
+        canvas.assertInside(r);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2, 3, 4, 5, 7, 9, 12, 15})
+    void newPartsStayInsideATinyPlace(int size) {
+        Rect r = new Rect(50, 50, size, size);
+        ShopArt.badge(canvas, ViewCanvas.FONT, r, "63", true);
+        ShopArt.place(canvas, ViewCanvas.FONT, r, steak(1), false);
+        ShopArt.step(canvas, ViewCanvas.FONT, r, 1);
+        ShopArt.head(canvas, ViewCanvas.FONT, "Alex", 50, 50, size);
+        ShopArt.heap(canvas, ViewCanvas.FONT, blocks(1), r);
+        for (Look look : Look.values()) {
+            ShopArt.button(canvas, ViewCanvas.FONT, r, Icon.FLAME, List.of("Show", "S"), look, true);
+        }
+        canvas.assertInside(r);
+
+        ShopArt.ring(canvas, 50, 50, size, 4, 0.5, UiPalette.CYAN);
+        ShopArt.arc(canvas, 50, 50, size, 4, -90, 90, UiPalette.CYAN);
+        ShopArt.needle(canvas, 50, 50, size, 0.3);
+        ShopArt.prism(canvas, 50, 50, size, size / 2, UiPalette.GREEN);
+        canvas.assertInside(new Rect(50 - size, 50 - size, 2 * size, 2 * size));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, -5})
+    void nothingIsDrawnWithoutASize(int size) {
+        ShopArt.ring(canvas, 50, 50, size, 4, 0.5, UiPalette.CYAN);
+        ShopArt.ring(canvas, 50, 50, 20, size, 0.5, UiPalette.CYAN);
+        ShopArt.arc(canvas, 50, 50, size, 4, -90, 90, UiPalette.CYAN);
+        ShopArt.needle(canvas, 50, 50, size, 0.3);
+        ShopArt.prism(canvas, 50, 50, size, 20, UiPalette.GREEN);
+        ShopArt.head(canvas, ViewCanvas.FONT, "Alex", 50, 50, size);
+
+        assertTrue(canvas.all().isEmpty());
+    }
+
+    @Test
+    void everyPartIsOneDrawCallPlusItsText() {
+        Calls calls = new Calls();
+        Rect r = new Rect(0, 0, 100, 40);
+
+        assertEquals(1, calls.of(() -> ShopArt.ring(calls, 0, 0, 29, 4, 0.7, UiPalette.CYAN)));
+        assertEquals(1, calls.of(() -> ShopArt.arc(calls, 0, 0, 76, 11, -90, 90, UiPalette.RED)));
+        assertEquals(1, calls.of(() -> ShopArt.needle(calls, 0, 0, 58, 0.2)));
+        assertEquals(1, calls.of(() -> ShopArt.prism(calls, 0, 0, 40, 26, UiPalette.RED)));
+        assertEquals(1, calls.of(() -> ShopArt.panel(calls, r, UiPalette.RAISED, UiPalette.CYAN)));
+        assertEquals(2, calls.of(() -> ShopArt.badge(calls, ViewCanvas.FONT, r, "63", true)));
+        assertEquals(2, calls.of(() -> ShopArt.chip(calls, ViewCanvas.FONT, Icon.COIN, "10", 0, 0, UiPalette.GOLD)));
+        assertEquals(2, calls.of(() -> ShopArt.step(calls, ViewCanvas.FONT, r, 1)));
+        assertEquals(2, calls.of(() -> ShopArt.head(calls, ViewCanvas.FONT, "Alex", 0, 0, 24)));
+        assertEquals(2, calls.of(() -> ShopArt.button(calls, ViewCanvas.FONT, r, Icon.PIN, List.of("Show"), Look.QUIET, true)));
+        assertEquals(0, calls.items);
+    }
+
+    @Test
+    void itemsAreDrawnOnceEach() {
+        Calls calls = new Calls();
+
+        assertEquals(1, calls.of(() -> ShopArt.place(calls, ViewCanvas.FONT, new Rect(0, 0, 30, 30), steak(1), true)));
+        assertEquals(2, calls.of(() -> ShopArt.place(calls, ViewCanvas.FONT, new Rect(0, 0, 30, 30), steak(1), false)));
+        assertEquals(2, calls.items);
+        assertEquals(0, calls.of(() -> ShopArt.heap(calls, ViewCanvas.FONT, blocks(6), new Rect(0, 0, 148, 62))));
+        assertEquals(8, calls.items);
+    }
+
     @Test
     void textScalesFromItsTopLeftCorner() {
         ShopArt.text(canvas, ViewCanvas.FONT, "x16", 40, 98, 2, UiPalette.TEXT);
@@ -393,6 +810,29 @@ class ShopArtTest {
         return canvas.fills.reversed().stream().filter(fill -> fill.area().contains(x, y)).mapToInt(ViewCanvas.Fill::color).findFirst().orElse(0);
     }
 
+    private List<ViewCanvas.Quad> quads(int color) {
+        return canvas.quads().stream().filter(quad -> quad.corners().getFirst().color() == color).toList();
+    }
+
+    /** The degrees that all parts of a ring in this color cover together. */
+    private double sweep(int color) {
+        return quads(color).stream().mapToDouble(quad -> {
+            ViewCanvas.Vertex end = quad.corners().get(2);
+            ViewCanvas.Vertex start = quad.corners().get(3);
+            double chord = Math.hypot(end.x() - start.x(), end.y() - start.y());
+            return Math.toDegrees(2 * Math.asin(chord / 2 / radius(quad)));
+        }).sum();
+    }
+
+    /** From three corners on the edges, because the middle is not in the quad. */
+    private static double radius(ViewCanvas.Quad quad) {
+        List<ViewCanvas.Vertex> c = quad.corners();
+        double width = Math.hypot(c.get(3).x() - c.get(0).x(), c.get(3).y() - c.get(0).y());
+        double inner = Math.hypot(c.get(1).x() - c.get(0).x(), c.get(1).y() - c.get(0).y());
+        double outer = Math.hypot(c.get(2).x() - c.get(3).x(), c.get(2).y() - c.get(3).y());
+        return width * outer / (outer - inner);
+    }
+
     private static float turn(ViewCanvas.Vertex a, ViewCanvas.Vertex b, ViewCanvas.Vertex c) {
         return (b.x() - a.x()) * (c.y() - a.y()) - (b.y() - a.y()) * (c.x() - a.x());
     }
@@ -401,7 +841,144 @@ class ShopArtTest {
         return new ItemStack(Items.COOKED_BEEF, count);
     }
 
+    private static List<ItemStack> blocks(int count) {
+        return Stream.of(Items.GRASS_BLOCK, Items.SAND, Items.SNOW_BLOCK, Items.PODZOL, Items.MYCELIUM, Items.RED_SAND, Items.STONE, Items.DIRT)
+                .limit(count).map(ItemStack::new).collect(Collectors.toCollection(ArrayList::new));
+    }
+
+    private static Field field(Class<?> owner, String name) throws NoSuchFieldException {
+        Field field = owner.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    private static void during(Minecraft client, Runnable drawing) throws Exception {
+        Field instance = field(Minecraft.class, "instance");
+        Object before = instance.get(null);
+        instance.set(null, client);
+        try {
+            drawing.run();
+        } finally {
+            instance.set(null, before);
+        }
+    }
+
     private static ShopFacts facts(String lore) {
         return ShopFacts.of(new MenuEntry(4, "§eSteak ", lore, MenuKind.Role.CARD));
+    }
+
+    /** Counts draw calls as the game makes them: one for everything of one type until the next flush. */
+    private static final class Calls extends GuiGraphics {
+        private final Batches batches;
+        private int items;
+        private Rect face;
+        private ResourceLocation texture;
+
+        private Calls() {
+            this(new Batches());
+        }
+
+        private Calls(Batches batches) {
+            super(Minecraft.getInstance(), batches);
+            this.batches = batches;
+        }
+
+        int of(Runnable drawing) {
+            batches.calls = 0;
+            drawing.run();
+            assertNull(batches.open, "Not flushed");
+            return batches.calls;
+        }
+
+        @Override
+        public void flush() {
+            batches.endBatch();
+        }
+
+        @Override
+        public int drawString(Font font, String text, float x, float y, int color, boolean shadow) {
+            if (!text.isEmpty()) {
+                batches.endBatch();
+                batches.calls++;
+            }
+            return 0;
+        }
+
+        @Override
+        public void renderItem(ItemStack stack, int x, int y) {
+            items++;
+        }
+
+        // Stops here, because the hat over the face needs a window.
+        @Override
+        public void blit(ResourceLocation location, int x, int y, int width, int height, float u, float v, int uWidth, int vHeight,
+                int textureWidth, int textureHeight) {
+            face = new Rect(x, y, width, height);
+            texture = location;
+            throw new FaceDrawn();
+        }
+    }
+
+    private static final class Batches extends MultiBufferSource.BufferSource {
+        private static final VertexConsumer NOWHERE = (VertexConsumer) Proxy.newProxyInstance(VertexConsumer.class.getClassLoader(),
+                new Class<?>[] {VertexConsumer.class}, (proxy, method, arguments) -> method.getReturnType() == VertexConsumer.class ? proxy : null);
+
+        private RenderType open;
+        private int calls;
+
+        private Batches() {
+            super(null, new LinkedHashMap<>());
+        }
+
+        @Override
+        public VertexConsumer getBuffer(RenderType type) {
+            if (open != type) {
+                endBatch();
+                open = type;
+            }
+            return NOWHERE;
+        }
+
+        @Override
+        public void endBatch() {
+            calls += open == null ? 0 : 1;
+            open = null;
+        }
+    }
+
+    private static final class FaceDrawn extends RuntimeException {
+        private static final long serialVersionUID = 1;
+    }
+
+    private static final class Online extends Minecraft {
+        private ClientPacketListener connection;
+
+        private Online() {
+            super(null);
+        }
+
+        @Override
+        public ClientPacketListener getConnection() {
+            return connection;
+        }
+    }
+
+    /** Only Alex is online. */
+    private static final class TabList extends ClientPacketListener {
+        private static final ResourceLocation SKIN = ResourceLocation.withDefaultNamespace("skins/alex");
+
+        private TabList() {
+            super(null, null, null);
+        }
+
+        @Override
+        public PlayerInfo getPlayerInfo(String name) {
+            return !name.equals("Alex") ? null : new PlayerInfo(new GameProfile(new UUID(0, 1), name), false) {
+                @Override
+                public PlayerSkin getSkin() {
+                    return new PlayerSkin(SKIN, null, null, null, PlayerSkin.Model.SLIM, true);
+                }
+            };
+        }
     }
 }

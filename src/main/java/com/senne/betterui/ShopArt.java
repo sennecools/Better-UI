@@ -4,16 +4,24 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.senne.betterui.HubLayout.Rect;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.PlayerFaceRenderer;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.util.FastColor;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 
-/** The pictures of the shop screens: pixel icons, panels, piles, slots and bars. */
+/** The drawn parts of our screens: pixel icons, panels, piles, slots, bars, rings, blocks and buttons. */
 final class ShopArt {
     private static final int GLYPH = 8;
+    private static final int CAPITAL = 7;
     private static final int ITEM = 16;
     private static final float ITEM_Z = 150;
     private static final int OVER_ITEM_Z = 200;
@@ -26,6 +34,26 @@ final class ShopArt {
     private static final int COIN_ROWS = 3;
     private static final int COIN_STEP = 12;
     private static final int COIN_ROW = 10;
+    private static final int CHIP_GAP = 3;
+    private static final float ARC_STEP = 6;
+    private static final float LEAST_TURN = 3;
+    private static final int NEEDLE_HUB = 6;
+    private static final int BADGE_FILL = 0xFF16303F;
+    private static final int HEAP = 6;
+    private static final float[] HEAP_SCALES = {2.5F, 2, 1.5F, 1};
+    private static final float HEAP_DEPTH = 12.5F;
+    private static final float EMPTY_PLACE = 0.8F;
+    private static final int PRISM_TOP = 0xFFF2F2F2;
+    private static final int PRISM_EDGE = 0xFFB3B3B3;
+    private static final int PRISM_LEFT = 0xFF9E9E9E;
+    private static final int PRISM_RIGHT = 0xFF737373;
+    private static final int STEP_EDGE = 3;
+    private static final int STEP_NUMBER = 21;
+    private static final int SILVER = 0xFFB9C4D6;
+    private static final int BRONZE = 0xFFC98553;
+    private static final int BUTTON_PAD = 4;
+    private static final float BUTTON_LINE = 18;
+    private static final float[] BUTTON_SCALES = {2, 1.5F, 1};
 
     private ShopArt() {
     }
@@ -41,7 +69,16 @@ final class ShopArt {
         PLUS("...##...", "...##...", "...##...", "########", "########", "...##...", "...##...", "...##..."),
         MAIL("#########", "##.....##", "#.#...#.#", "#..#.#..#", "#...#...#", "#.......#", "#########"),
         BACK("...#...", "..##...", ".######", "#######", ".######", "..##...", "...#..."),
-        SHOPS(".#######.", "#########", "#.#.#.#.#", "#.......#", "#.......#", "#########", "#.......#");
+        SHOPS(".#######.", "#########", "#.#.#.#.#", "#.......#", "#.......#", "#########", "#.......#"),
+        CHECK("......##", ".....##.", "#...##..", "##.##...", ".###....", "..#....."),
+        CLOCK("..####..", ".#....#.", "#..#...#", "#..#...#", "#..###.#", "#......#", ".#....#.", "..####.."),
+        PIN("..###..", "..###..", "..###..", ".#####.", "#######", "...#...", "...#..."),
+        DICE("########", "#......#", "#.#..#.#", "#......#", "#.#..#.#", "#......#", "########"),
+        XP("...##...", "..####..", ".##..##.", "##....##", ".##..##.", "..####..", "...##..."),
+        FLAME("...#....", "...##...", "..###...", ".####.#.", ".######.", "########", "###..###", "##....##", ".#....#."),
+        CROWN("#...#...#", "##.###.##", "#########", "#########", ".#######."),
+        FIND(".####...", "#....#..", "#....#..", "#....#..", ".####...", "....##..", ".....##.", "......##"),
+        LINK("..#####", "....###", "...#.##", "..#...#", ".#.....", "#......");
 
         private final int width;
         private final int height;
@@ -81,21 +118,55 @@ final class ShopArt {
         }
     }
 
+    enum Look {
+        PRIMARY(UiPalette.CYAN, 0, UiPalette.BACKDROP, UiPalette.BACKDROP, MenuPainter.alpha(UiPalette.TEXT, 0x40)),
+        GOLD(UiPalette.GOLD, 0, UiPalette.BACKDROP, UiPalette.BACKDROP, MenuPainter.alpha(UiPalette.TEXT, 0x40)),
+        QUIET(UiPalette.BACKDROP, UiPalette.BORDER, UiPalette.TEXT, UiPalette.MUTED, MenuPainter.alpha(UiPalette.CYAN, 0x30)),
+        OUTLINED(UiPalette.BACKDROP, UiPalette.CYAN, UiPalette.CYAN, UiPalette.CYAN, MenuPainter.alpha(UiPalette.CYAN, 0x30)),
+        DANGER(0xFF2A1A26, 0, UiPalette.RED, UiPalette.RED, MenuPainter.alpha(UiPalette.RED, 0x30)),
+        OFF(UiPalette.BACKDROP, 0, UiPalette.DISABLED, UiPalette.DISABLED, 0);
+
+        private final int fill;
+        private final int outline;
+        private final int text;
+        private final int icon;
+        private final int light;
+
+        Look(int fill, int outline, int text, int icon, int light) {
+            this.fill = fill;
+            this.outline = outline;
+            this.text = text;
+            this.icon = icon;
+            this.light = light;
+        }
+    }
+
+    /** What stands on a button; the label can be empty. */
+    private record Caption(@Nullable Icon icon, String label, float scale) {
+        int iconScale() {
+            return Math.max(1, (int) scale);
+        }
+
+        int iconWidth() {
+            return icon == null ? 0 : (icon.width() + (label.isEmpty() ? 0 : BUTTON_PAD)) * iconScale();
+        }
+
+        int width(Font font) {
+            return iconWidth() + Math.round(font.width(label) * scale);
+        }
+
+        float height() {
+            return Math.max(label.isEmpty() ? 0 : GLYPH * scale, icon == null ? 0 : icon.height() * iconScale());
+        }
+    }
+
     static void icon(GuiGraphics g, Icon icon, int x, int y, int scale, int color) {
         together(g, () -> runs(g, icon, x, y, scale, color));
     }
 
     /** Has cut corners; a color of 0 leaves that part out. */
     static void panel(GuiGraphics g, Rect r, int fill, int outline) {
-        together(g, () -> {
-            box(g, r.x() + 1, r.y(), r.width() - 2, r.height(), fill);
-            box(g, r.x(), r.y() + 1, 1, r.height() - 2, fill);
-            box(g, r.right() - 1, r.y() + 1, 1, r.height() - 2, fill);
-            box(g, r.x() + 1, r.y(), r.width() - 2, 1, outline);
-            box(g, r.x() + 1, r.bottom() - 1, r.width() - 2, 1, outline);
-            box(g, r.x(), r.y() + 1, 1, r.height() - 2, outline);
-            box(g, r.right() - 1, r.y() + 1, 1, r.height() - 2, outline);
-        });
+        together(g, () -> plate(g, r, fill, outline));
     }
 
     static void dashed(GuiGraphics g, Rect r, int color) {
@@ -231,6 +302,168 @@ final class ShopArt {
         });
     }
 
+    /** Clockwise from 12 o'clock over a dark track; the fraction is 0 to 1, and a little is never hidden. */
+    static void ring(GuiGraphics g, int cx, int cy, int radius, int width, double fraction, int color) {
+        float share = share(fraction);
+        together(g, () -> {
+            sector(g, cx, cy, radius - width, radius, 0, 360, UiPalette.BACKDROP);
+            sector(g, cx, cy, radius - width, radius, 0, share > 0 ? Math.max(LEAST_TURN, 360 * share) : 0, color);
+        });
+    }
+
+    /** Clockwise degrees with 0 at 12 o'clock, so a meter is -90 to 90; the width goes inwards from the radius. */
+    static void arc(GuiGraphics g, int cx, int cy, int radius, int width, float from, float to, int color) {
+        together(g, () -> sector(g, cx, cy, radius - width, radius, from, Math.min(to, from + 360), color));
+    }
+
+    /** Over the arc of -90 to 90 degrees: 0 points left, 0.5 up and 1 right. */
+    static void needle(GuiGraphics g, int cx, int cy, int length, double fraction) {
+        if (length <= 0) {
+            return;
+        }
+        float angle = (share(fraction) - 0.5F) * Mth.PI;
+        float alongX = Mth.sin(angle);
+        float alongY = -Mth.cos(angle);
+        float hub = Math.min(NEEDLE_HUB, length / 4F);
+        float sideX = -alongY * hub / 4;
+        float sideY = alongX * hub / 4;
+        float tipX = cx + alongX * length;
+        float tipY = cy + alongY * length;
+        together(g, () -> {
+            quad(g, UiPalette.TEXT, cx - sideX, cy - sideY, cx + sideX, cy + sideY, tipX + sideX, tipY + sideY, tipX - sideX, tipY - sideY);
+            sector(g, cx, cy, 0, hub, 0, 360, UiPalette.TEXT);
+        });
+    }
+
+    /** A level as a tile; a value that does not fit is left out. */
+    static void badge(GuiGraphics g, Font font, Rect r, String value, boolean on) {
+        panel(g, r, on ? BADGE_FILL : UiPalette.BACKDROP, on ? UiPalette.CYAN : UiPalette.BORDER);
+        centered(g, font, value, inset(r, 2), on ? UiPalette.CYAN : UiPalette.MUTED, 1.5F, 1);
+    }
+
+    /** The top of the text is y, with the icon in the middle of that line; returns the right edge without a gap. */
+    static int chip(GuiGraphics g, Font font, Icon icon, String value, int x, int y, int color) {
+        icon(g, icon, x, y + Math.floorDiv(GLYPH - icon.height(), 2), 1, color);
+        text(g, font, value, x + icon.width() + CHIP_GAP, y, 1, color);
+        return x + chipWidth(font, icon, value);
+    }
+
+    static int chipWidth(Font font, Icon icon, String value) {
+        return icon.width() + CHIP_GAP + font.width(value);
+    }
+
+    /** Two blocks behind and four in front; the first blocks of the list go behind. Draws nothing when they do not fit. */
+    static void heap(GuiGraphics g, Font font, List<ItemStack> blocks, Rect r) {
+        List<ItemStack> shown = blocks.stream().filter(stack -> !stack.isEmpty()).limit(HEAP).toList();
+        int behind = shown.size() / 3;
+        int front = shown.size() - behind;
+        for (float scale : HEAP_SCALES) {
+            int size = Math.round(ITEM * scale);
+            int step = Math.round(14.4F * scale);
+            int lift = behind > 0 ? Math.round(8.8F * scale) : 0;
+            int width = size + (front - 1) * step;
+            int height = size + lift;
+            if (width > r.width() || height > r.height()) {
+                continue;
+            }
+            int left = r.x() + (r.width() - width) / 2;
+            int top = r.y() + (r.height() - height) / 2;
+            g.pose().pushPose();
+            // Far enough back that no corner of these blocks cuts through the row in front.
+            g.pose().translate(0, 0, -HEAP_DEPTH * scale);
+            row(g, font, shown.subList(0, behind), left + (front - behind) * step / 2, top, step, scale);
+            g.pose().popPose();
+            row(g, font, shown.subList(behind, shown.size()), left, top + lift, step, scale);
+            return;
+        }
+    }
+
+    /** One place of a limit; an empty one shows the same item, but dark. */
+    static void place(GuiGraphics g, Font font, Rect r, ItemStack stack, boolean filled) {
+        panel(g, r, UiPalette.BACKDROP, filled ? 0 : UiPalette.BORDER);
+        int room = Math.min(r.width(), r.height()) - 2;
+        if (room <= 0) {
+            return;
+        }
+        // Half steps keep the pixels of an item even; only a place below 18 units needs less than the whole item.
+        float scale = room < ITEM ? (float) room / ITEM : room * 2 / ITEM / 2F;
+        int size = Math.round(ITEM * scale);
+        item(g, font, stack, r.x() + (r.width() - size) / 2, r.y() + (r.height() - size) / 2, scale, filled ? 0 : EMPTY_PLACE, UiPalette.BACKDROP);
+    }
+
+    /** Its ground is a diamond half as high as wide with the lowest corner at (cx, baseY); height 0 is a flat tile. */
+    static void prism(GuiGraphics g, int cx, int baseY, int width, int height, int color) {
+        if (width <= 0) {
+            return;
+        }
+        float side = width / 2F;
+        float corner = width / 4F;
+        float top = baseY - Math.max(0, height);
+        int left = FastColor.ARGB32.multiply(color, PRISM_LEFT);
+        int right = FastColor.ARGB32.multiply(color, PRISM_RIGHT);
+        together(g, () -> {
+            if (height > 0) {
+                quad(g, left, cx - side, top - corner, cx - side, baseY - corner, cx, baseY, cx, top);
+                quad(g, right, cx, top, cx, baseY, cx + side, baseY - corner, cx + side, top - corner);
+            }
+            diamond(g, cx, top - corner, side, FastColor.ARGB32.multiply(color, PRISM_EDGE));
+            diamond(g, cx, top - corner, side > 4 ? side - 2 : side, FastColor.ARGB32.multiply(color, PRISM_TOP));
+        });
+    }
+
+    /** Only the block of the podium with its number; rank 1 is the winner. */
+    static void step(GuiGraphics g, Font font, Rect r, int rank) {
+        int color = switch (rank) {
+            case 1 -> UiPalette.GOLD;
+            case 2 -> SILVER;
+            case 3 -> BRONZE;
+            default -> UiPalette.MUTED;
+        };
+        together(g, () -> {
+            box(g, r.x(), r.y(), r.width(), r.height(), UiPalette.HOVER);
+            box(g, r.x(), r.y(), r.width(), Math.min(STEP_EDGE, r.height()), color);
+        });
+        int above = STEP_EDGE + 2;
+        Rect number = new Rect(r.x() + 2, r.y() + above, r.width() - 4, Math.min(STEP_NUMBER, r.height() - above - 2));
+        centered(g, font, Integer.toString(rank), number, color, 2, 1);
+    }
+
+    /** The face from the tab list, else the first letter of the name. */
+    static void head(GuiGraphics g, Font font, String player, int x, int y, int size) {
+        if (size <= 0) {
+            return;
+        }
+        PlayerInfo listed = listed(player);
+        if (listed != null) {
+            PlayerFaceRenderer.draw(g, listed.getSkin(), x, y, size);
+            return;
+        }
+        Rect tile = new Rect(x, y, size, size);
+        panel(g, tile, UiPalette.DISABLED, 0);
+        String letter = player.codePoints().filter(Character::isLetterOrDigit).mapToObj(Character::toString).findFirst().orElse("");
+        centered(g, font, letter.toUpperCase(Locale.ROOT), inset(tile, size / 10), UiPalette.TEXT, 4, 3, 2, 1.5F, 1);
+    }
+
+    /** The labels go from long to short: the first one that fits is drawn, if need be smaller or without the icon. */
+    static void button(GuiGraphics g, Font font, Rect r, @Nullable Icon icon, List<String> labels, Look look, boolean hovered) {
+        Caption caption = caption(font, r, icon, labels);
+        int left = caption == null ? 0 : r.x() + (r.width() - caption.width(font)) / 2;
+        together(g, () -> {
+            plate(g, r, look.fill, look.outline);
+            if (hovered && look.light != 0) {
+                plate(g, r, look.light, look.light | 0xFF000000);
+            }
+            if (caption != null && caption.icon() != null) {
+                int scale = caption.iconScale();
+                int color = hovered && look == Look.QUIET ? UiPalette.CYAN : look.icon;
+                runs(g, caption.icon(), left, r.y() + (r.height() - caption.icon().height() * scale) / 2, scale, color);
+            }
+        });
+        if (caption != null && !caption.label().isEmpty()) {
+            text(g, font, caption.label(), left + caption.iconWidth(), r.y() + middle(r.height(), caption.scale()), caption.scale(), look.text);
+        }
+    }
+
     /** At the depth of the pose: lift it to z 200 for a text over an item. */
     static void text(GuiGraphics g, Font font, String value, int x, int y, float scale, int color) {
         g.pose().pushPose();
@@ -271,6 +504,16 @@ final class ShopArt {
         g.drawManaged(fills);
     }
 
+    private static void plate(GuiGraphics g, Rect r, int fill, int outline) {
+        box(g, r.x() + 1, r.y(), r.width() - 2, r.height(), fill);
+        box(g, r.x(), r.y() + 1, 1, r.height() - 2, fill);
+        box(g, r.right() - 1, r.y() + 1, 1, r.height() - 2, fill);
+        box(g, r.x() + 1, r.y(), r.width() - 2, 1, outline);
+        box(g, r.x() + 1, r.bottom() - 1, r.width() - 2, 1, outline);
+        box(g, r.x(), r.y() + 1, 1, r.height() - 2, outline);
+        box(g, r.right() - 1, r.y() + 1, 1, r.height() - 2, outline);
+    }
+
     private static void runs(GuiGraphics g, Icon icon, int x, int y, int scale, int color) {
         for (Rect run : icon.runs()) {
             box(g, x + run.x() * scale, y + run.y() * scale, run.width() * scale, scale, color);
@@ -280,6 +523,99 @@ final class ShopArt {
     private static void box(GuiGraphics g, int x, int y, int width, int height, int color) {
         if (width > 0 && height > 0 && color != 0) {
             g.fill(x, y, x + width, y + height, color);
+        }
+    }
+
+    private static Rect inset(Rect r, int by) {
+        return new Rect(r.x() + by, r.y() + by, r.width() - 2 * by, r.height() - 2 * by);
+    }
+
+    /** Not a number, as in 0 of 0, counts as nothing. */
+    private static float share(double fraction) {
+        return fraction > 0 ? (float) Math.min(fraction, 1) : 0;
+    }
+
+    private static void row(GuiGraphics g, Font font, List<ItemStack> stacks, int left, int top, int step, float scale) {
+        for (int i = 0; i < stacks.size(); i++) {
+            item(g, font, stacks.get(i), left + i * step, top, scale, 0, 0);
+        }
+    }
+
+    /** In the middle at the first scale that fits, else nothing, so a number is never cut. */
+    private static void centered(GuiGraphics g, Font font, String value, Rect room, int color, float... largestFirst) {
+        for (float scale : largestFirst) {
+            float width = font.width(value) * scale;
+            if (width <= room.width() && GLYPH * scale <= room.height()) {
+                text(g, font, value, room.x() + (int) ((room.width() - width) / 2), room.y() + middle(room.height(), scale), scale, color);
+                return;
+            }
+        }
+    }
+
+    /** The top of a line whose capitals stand in the middle, while its descenders stay inside too. */
+    private static int middle(int height, float scale) {
+        return (int) Math.min((height - CAPITAL * scale) / 2, height - GLYPH * scale);
+    }
+
+    @Nullable
+    private static Caption caption(Font font, Rect r, @Nullable Icon icon, List<String> labels) {
+        for (String label : labels) {
+            Caption full = caption(font, r, icon, label);
+            Caption shown = full == null && icon != null ? caption(font, r, null, label) : full;
+            if (shown != null) {
+                return shown;
+            }
+        }
+        return caption(font, r, icon, "");
+    }
+
+    @Nullable
+    private static Caption caption(Font font, Rect r, @Nullable Icon icon, String label) {
+        for (float scale : BUTTON_SCALES) {
+            Caption caption = new Caption(icon, label, scale);
+            if (scale <= Math.max(1, r.height() / BUTTON_LINE) && caption.height() <= r.height()
+                    && caption.width(font) <= r.width() - 2 * BUTTON_PAD) {
+                return caption;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static PlayerInfo listed(String player) {
+        Minecraft client = Minecraft.getInstance();
+        ClientPacketListener connection = client == null ? null : client.getConnection();
+        return connection == null ? null : connection.getPlayerInfo(player);
+    }
+
+    private static void sector(GuiGraphics g, float cx, float cy, float inner, float outer, float from, float to, int color) {
+        float hole = Math.max(0, inner);
+        if (outer <= hole) {
+            return;
+        }
+        int steps = Mth.ceil((to - from) / ARC_STEP);
+        for (int i = 0; i < steps; i++) {
+            float start = (from + (to - from) * i / steps) * Mth.DEG_TO_RAD;
+            float end = (from + (to - from) * (i + 1) / steps) * Mth.DEG_TO_RAD;
+            float startX = Mth.sin(start);
+            float startY = -Mth.cos(start);
+            float endX = Mth.sin(end);
+            float endY = -Mth.cos(end);
+            quad(g, color, cx + startX * hole, cy + startY * hole, cx + endX * hole, cy + endY * hole,
+                    cx + endX * outer, cy + endY * outer, cx + startX * outer, cy + startY * outer);
+        }
+    }
+
+    private static void diamond(GuiGraphics g, float cx, float cy, float side, int color) {
+        quad(g, color, cx, cy - side / 2, cx - side, cy, cx, cy + side / 2, cx + side, cy);
+    }
+
+    /** Only inside {@link #together}, with the corners counterclockwise on screen like those of {@link #rim}. */
+    private static void quad(GuiGraphics g, int color, float... corners) {
+        VertexConsumer out = g.bufferSource().getBuffer(RenderType.gui());
+        Matrix4f pose = g.pose().last().pose();
+        for (int i = 0; i < corners.length; i += 2) {
+            out.addVertex(pose, corners[i], corners[i + 1], 0).setColor(color);
         }
     }
 

@@ -241,6 +241,9 @@ final class LimitsView {
         return layout.height();
     }
 
+    void leave() {
+    }
+
     /** Nearest to a cap first, then in the server's order; unlimited groups come last. */
     static List<Group> groups(@Nullable JsonObject limits) {
         List<Group> result = new ArrayList<>();
