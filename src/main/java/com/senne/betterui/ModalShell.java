@@ -35,11 +35,11 @@ record ModalShell(int x, int y, int width, int height) {
     private static final int DOT_GAP = 3;
     private static final int BUTTON_WIDTH = 21;
     private static final int BUTTON_GAP = 3;
-    // The pills reserve room for these, so nothing moves when the values arrive or change.
+    // The bar reserves room for these, so no tab moves when the values arrive or change.
     private static final String COINS_SPACE = "$999,999.00";
     private static final int ICON_GAP = 3;
     private static final String LEVEL_SPACE = "Lv. 100";
-    private static final int PILL_PADDING = 4;
+    private static final int PILL_PADDING = 5;
     private static final int PILL_GAP = 3;
     private static final int PILL_HEIGHT = 16;
     private static final double MIN_SCALE_WITH_PILLS = 0.5;
@@ -121,6 +121,15 @@ record ModalShell(int x, int y, int width, int height) {
             tabs.add(new HubLayout.Rect(x + 1 + left, y + 1, (int) (offset * scale) - left, NAV_HEIGHT - 2));
         }
 
+        // Each pill is as wide as its value and starts at the right, so the room it does not need is empty bar.
+        HeaderStats stats = ClientUi.header();
+        String coins = amount(stats.coins());
+        if (!coins.isEmpty()) {
+            coinsWidth = Math.min(coinsWidth, ShopArt.Icon.COIN.width() + ICON_GAP + measure.applyAsInt(coins) + 2 * PILL_PADDING);
+        }
+        if (!stats.level().isEmpty()) {
+            levelWidth = Math.min(levelWidth, measure.applyAsInt(stats.level()) + 2 * PILL_PADDING);
+        }
         int levelStart = 2 * BUTTON_WIDTH + PILL_GAP;
         int coinsStart = levelStart + levelWidth + PILL_GAP;
         int pillHeight = (int) Math.round(PILL_HEIGHT * scale);

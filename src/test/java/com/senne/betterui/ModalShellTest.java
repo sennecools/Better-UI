@@ -525,6 +525,22 @@ class ModalShellTest {
     }
 
     @Test
+    void theCoinsAreAsWideAsTheirAmountAndNoTabMoves() {
+        ModalShell shell = ModalShell.of(960, 540);
+        ModalShell.Nav empty = shell.nav(label -> label.length() * 6);
+        int before = 0;
+        for (String balance : List.of("5 coins", "150 coins", "52,150 coins", "1,234,567 coins")) {
+            ClientUi.snapshot("{\"economy\":{\"balance\":\"" + balance + "\"},\"leveling\":{\"level\":64}}");
+            ModalShell.Nav nav = shell.nav(label -> label.length() * 6);
+            assertEquals(8 + 3 + balance.indexOf(' ') * 6 + 10, nav.coins().width(), balance);
+            assertEquals(nav.level().x() - 3, nav.coins().right(), balance);
+            assertEquals(empty.tabs(), nav.tabs());
+            assertTrue(nav.coins().width() > before);
+            before = nav.coins().width();
+        }
+    }
+
+    @Test
     void closeIsRedAndStandsApartFromTheSettings() {
         ModalShell shell = ModalShell.of(960, 540);
         ModalShell.Nav nav = shell.nav(UiFonts.select(minecraft.font)::width);
