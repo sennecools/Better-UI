@@ -28,6 +28,8 @@ import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.font.FontSet;
 import net.minecraft.client.gui.font.glyphs.BakedGlyph;
 import net.minecraft.network.chat.Style;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -189,7 +191,16 @@ class EventsViewTest {
     private static final List<String> LIVE = List.of(OLD_HUNT, BARE_LIVE, WORD, WORD_WRONG, WORD_RIGHT, QUESTION, LIST, LIST_1_3, POINTS,
             LONG_LEADER, POINTS_REACHED, RANKED_FIRST, RANKED_FOURTH, RANKED_UNSCORED, RANKED_EMPTY, FINISH, QUIZ);
     private static final List<String> OLD_BETWEEN = List.of(OLD_IDLE, IDLE, BARE_IDLE, "{}");
-    private static final List<String> BETWEEN = Stream.of(OLD_BETWEEN.stream(), Stream.of(NEXT), RESULTS.stream().map(last -> with(NEXT, last)))
+    /** Three items for every prize and all nine events. */
+    private static final String FULL = fullest(NEXT).replace("brew a potion.\"}", """
+            brew a potion."},
+            {"name":"Type Catch Contest","id":"type_catch_contest","mode":"ranking","about":"Catch Pokémon of one type. Most points wins."},
+            {"name":"Battle Blitz","id":"battle_blitz","mode":"ranking","about":"Win Pokémon battles. Most points wins."},
+            {"name":"Apricorn Harvest","id":"apricorn_harvest","mode":"ranking","about":"Pick apricorns. Most points wins."}""");
+    private static final List<String> FULL_BETWEEN = Stream.concat(Stream.of(FULL),
+            RESULTS.stream().map(last -> with(FULL, fullest(last)))).toList();
+    private static final List<String> BETWEEN = Stream.of(OLD_BETWEEN.stream(), Stream.of(NEXT), RESULTS.stream().map(last -> with(NEXT, last)),
+            FULL_BETWEEN.stream())
             .flatMap(states -> states).toList();
 
     @BeforeAll
@@ -246,15 +257,32 @@ class EventsViewTest {
     }
 
     @Test
-    void betweenEventsTheRowsShareTheirColumnsAndTheLowerOneIsTheLargest() {
-        Layout layout = Layout.between(660, 350, 104, 108, 187, 223, true);
-        assertEquals(new Layout(new Rect(0, 0, 416, 111), new Rect(426, 0, 234, 111),
-                new Rect(0, 121, 416, 229), new Rect(426, 121, 234, 229)), layout);
-        assertEquals(350, layout.height());
-        assertEquals(new Rect(0, 121, 660, 229), Layout.between(660, 350, 104, 108, 0, 223, true).types());
-        assertEquals(new Rect(0, 121, 660, 229), Layout.between(660, 350, 104, 108, 223, 0, true).prizes());
-        assertEquals(new Rect(0, 0, 416, 350), Layout.between(660, 350, 104, 108, 0, 0, true).stage());
-        assertEquals(400, Layout.between(660, 350, 104, 150, 187, 240, false).height());
+    void betweenEventsEachColumnFillsTheHeightByItself() {
+        Rect clock = new Rect(0, 0, 416, 90);
+        Rect prizes = new Rect(0, 100, 416, 250);
+        assertEquals(new Layout(clock, new Rect(426, 0, 234, 166), prizes, new Rect(426, 176, 234, 174)),
+                Layout.between(660, 350, 74, 151, 218, 142, false));
+        for (int results : new int[] {60, 109, 198}) {
+            Layout layout = Layout.between(660, 350, 74, results, 218, 142, false);
+            assertEquals(List.of(clock, prizes), List.of(layout.stage(), layout.prizes()), "the last result does not move the clock or the prizes");
+            assertEquals(350, layout.height());
+        }
+        assertEquals(384, Layout.between(660, 350, 74, 151, 300, 142, false).height());
+        assertEquals(384, Layout.between(660, 350, 74, 151, 300, 142, false).types().bottom());
+    }
+
+    @Test
+    void aPartThatIsNotThereLeavesItsRoomToTheOthers() {
+        Layout withoutTypes = Layout.between(660, 350, 74, 151, 218, 0, false);
+        assertEquals(List.of(new Rect(0, 100, 416, 250), new Rect(426, 0, 234, 350)), List.of(withoutTypes.prizes(), withoutTypes.board()));
+        assertEquals(0, withoutTypes.types().height());
+        Layout withoutPrizes = Layout.between(660, 350, 74, 151, 0, 142, false);
+        assertEquals(List.of(new Rect(0, 0, 416, 166), new Rect(426, 0, 234, 166), new Rect(0, 176, 660, 174)),
+                List.of(withoutPrizes.stage(), withoutPrizes.board(), withoutPrizes.types()));
+        assertEquals(0, withoutPrizes.prizes().height());
+        Layout alone = Layout.between(660, 350, 74, 151, 0, 0, false);
+        assertEquals(List.of(new Rect(0, 0, 416, 350), new Rect(426, 0, 234, 350)), List.of(alone.stage(), alone.board()));
+        assertEquals(350, alone.height());
     }
 
     @Test
@@ -270,16 +298,17 @@ class EventsViewTest {
 
     @ParameterizedTest
     @MethodSource("sizes")
-    void thePrizesAndWhatComesNextStandBelowTheClock(int width, int height, int advance) throws ReflectiveOperationException {
+    void thePrizesStandBelowTheClockAndWhatComesNextBelowTheResult(int width, int height, int advance) throws ReflectiveOperationException {
         String nobody = with(NEXT, "{\"lastTitle\":\"Fishing Derby\",\"lastMode\":\"ranking\",\"lastTop\":[],\"lastScorers\":0}");
         for (String events : Stream.concat(Stream.of(NEXT, nobody, OLD_IDLE, IDLE), RESULTS.stream().map(last -> with(NEXT, last))).toList()) {
             Layout layout = laidOut(view(page(events, width, height, advance))).layout();
             if (width >= EventsView.SIDE_BY_SIDE) {
-                assertEquals(layout.stage().height(), layout.board().height(), events);
-                assertEquals(layout.stage().width(), layout.prizes().width(), events);
-                assertEquals(layout.board().x(), layout.types().x(), events);
-                assertEquals(List.of(layout.stage().bottom() + EventsView.GAP, layout.prizes().height()),
-                        List.of(layout.types().y(), layout.types().height()), events);
+                for (List<Rect> column : List.of(List.of(layout.stage(), layout.prizes()), List.of(layout.board(), layout.types()))) {
+                    Rect above = column.getFirst();
+                    Rect below = column.getLast();
+                    assertEquals(List.of(above.x(), above.width(), above.bottom() + EventsView.GAP), List.of(below.x(), below.width(), below.y()), events);
+                    assertEquals(layout.height(), below.bottom(), events);
+                }
             } else {
                 boolean empty = EventsView.emptyLast(json(events));
                 List<Rect> order = empty ? List.of(layout.stage(), layout.prizes(), layout.types(), layout.board())
@@ -377,8 +406,10 @@ class EventsViewTest {
             assertTrue(dark ? behind == UiPalette.CYAN : SURFACES.contains(behind), () -> "Hard to read: " + text);
         }
         Rect stage = laidOut(view(page)).layout().stage();
+        List<Rect> coins = canvas.icons(ShopArt.Icon.COIN);
         for (ViewCanvas.Fill fill : canvas.fills) {
-            assertTrue(SURFACES.contains(fill.color()) || MARKS.contains(fill.color()), () -> "Not in the palette: " + fill);
+            boolean coin = ShopArt.COIN_INKS.contains(fill.color()) && coins.stream().anyMatch(area -> inside(area, fill.area()));
+            assertTrue(coin || SURFACES.contains(fill.color()) || MARKS.contains(fill.color()), () -> "Not in the palette: " + fill);
             assertTrue(fill.color() != UiPalette.CYAN || inside(stage, fill.area()), () -> "Only the stage has something to do: " + fill);
         }
         assertEquals(live, canvas.shows("LIVE"));
@@ -416,9 +447,31 @@ class EventsViewTest {
 
     @Test
     void theOwnersSizeNeedsNoScrolling() {
-        for (String events : Stream.of(LIVE, OLD_BETWEEN, List.of(NEXT)).flatMap(List::stream).toList()) {
+        for (String events : Stream.concat(LIVE.stream(), BETWEEN.stream()).toList()) {
             for (int advance : ADVANCES) {
                 assertEquals(350, page(events, 660, 350, advance).content().height(), events);
+            }
+        }
+    }
+
+    @Test
+    void theOwnersSizeStillShowsEveryPrizeAndEveryEvent() throws ReflectiveOperationException {
+        for (String events : FULL_BETWEEN) {
+            for (int advance : ADVANCES) {
+                HubPage page = page(events, 660, 350, advance);
+                ViewCanvas canvas = page.canvas();
+                Rect prizes = laidOut(view(page)).layout().prizes();
+                int rewards = json(events).getAsJsonArray("rewards").size();
+                for (ShopArt.Icon icon : List.of(ShopArt.Icon.COIN, ShopArt.Icon.XP)) {
+                    assertEquals(rewards, canvas.icons(icon).stream().filter(area -> inside(prizes, area)).count(), events);
+                }
+                for (Item item : List.of(Items.DIAMOND, Items.EMERALD, Items.GOLDEN_CARROT)) {
+                    assertEquals(rewards, canvas.stacks.stream().filter(shown -> shown.stack().is(item) && inside(prizes, shown.area())).count(), events);
+                }
+                json(events).getAsJsonArray("types").forEach(type -> {
+                    String name = type.getAsJsonObject().get("name").getAsString();
+                    assertFalse(sentence(canvas, name).isEmpty(), () -> name + " is not in " + canvas.joined());
+                });
             }
         }
     }
@@ -958,6 +1011,13 @@ class EventsViewTest {
         JsonObject rest = json(events);
         List.of(fields).forEach(rest::remove);
         return rest.toString();
+    }
+
+    /** The same with three items per reward and the longest names of players. */
+    private static String fullest(String events) {
+        return events.replaceAll("\"items\":\\[\\s*(\\{[^}]*})]",
+                        "\"items\":[$1,{\"id\":\"minecraft:emerald\",\"count\":16},{\"id\":\"minecraft:golden_carrot\",\"count\":64}]")
+                .replace("\"Mira\"", "\"LongestPlayer_16\"").replace("\"Otis\"", "\"AnotherLongName2\"").replace("\"Jun\"", "\"ThirdLongPlayer3\"");
     }
 
     private static String mode(String mode, String events) {

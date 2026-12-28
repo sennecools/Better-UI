@@ -766,7 +766,7 @@ final class HomeView {
         boolean tracked = HubData.string(challenge, "tracked").equals("true");
         boolean bonus = HubData.string(challenge, "bonus").equals("true");
         List<ItemStack> sent = HubExtras.subjects(challenge).stream().map(Pictures::subject).filter(stack -> !stack.isEmpty()).toList();
-        String reward = Stream.of(xp > 0 ? "+" + HubData.amount(xp) + " XP" : "", HubData.string(challenge, "coins"))
+        String reward = Stream.of(xp > 0 ? "+" + HubData.amount(xp) + " XP" : "", Ui.units(ShopArt.Icon.COIN, HubData.string(challenge, "coins")))
                 .filter(part -> !part.isEmpty()).collect(Collectors.joining(", "));
         List<String> tip = Stream.of(reward, HubData.string(challenge, "difficulty"), bonus ? "Bonus" : "", tracked ? "Pinned" : "").filter(line -> !line.isEmpty()).toList();
         return new Quest(title, titles(title, target), sent.isEmpty() ? List.of(Pictures.challenge(title, HubData.string(challenge, "icon"))) : sent,

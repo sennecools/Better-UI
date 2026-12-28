@@ -49,11 +49,7 @@ class CoinCreateViewTest {
         for (String help : List.of("10 to 100,000 coins", "Winner gets", "Nobody joins in 120 seconds? You get it back.")) {
             assertEquals(UiPalette.TEXT, canvas.color(help), help);
         }
-        List<String> numbers = List.of("10", "50", "250", "1,000");
-        for (int i = 0; i < numbers.size(); i++) {
-            String shown = label(canvas, 12 + i);
-            assertTrue(List.of(numbers.get(i), numbers.get(i) + " coins").contains(shown), shown);
-        }
+        assertEquals(List.of("10 coins", "50 coins", "250 coins", "1,000 coins"), presets(canvas));
         PageFrame frame = PageFrame.of(LARGE);
         assertEquals(frame.back(), box(18));
         assertEquals(frame.main(box(CREATE).width()), box(CREATE));
@@ -167,8 +163,25 @@ class CoinCreateViewTest {
         arrange(LARGE, replaced(menu("2,500 coins", "Heads", "100 coins", "200 coins"), entry(15, "500 coins", "")));
         ViewCanvas canvas = draw(-1);
 
-        assertEquals(List.of("10 coins", "50 coins", "250 coins", "500 coins"),
-                IntStream.rangeClosed(12, 15).mapToObj(slot -> label(canvas, slot)).toList());
+        assertEquals(List.of("10 coins", "50 coins", "250 coins", "500 coins"), presets(canvas));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "1,000 coins|10 coins;50 coins;250 coins;1,000 coins",
+            "100,000 coins|10;50;250;100,000",
+            "1,000 gems|10 coins;50 coins;250 coins;1,000 gems",
+            "$1,000.00|10 coins;50 coins;250 coins;$1,000.00"})
+    void allPresetsShareOneWording(String largest, String shown) {
+        arrange(LARGE, replaced(menu("2,500 coins", "Heads", "100 coins", "200 coins"), entry(15, largest, "")));
+        ViewCanvas canvas = draw(-1);
+
+        assertEquals(List.of(shown.split(";")), presets(canvas));
+        for (int slot = 12; slot <= 15; slot++) {
+            Rect box = box(slot);
+            Rect text = label(canvas, slot).area();
+            assertTrue(text.x() >= box.x() + Ui.TIGHT && text.right() <= box.right() - Ui.TIGHT, text + " in " + box);
+        }
     }
 
     @ParameterizedTest
@@ -259,10 +272,13 @@ class CoinCreateViewTest {
         return canvas;
     }
 
-    private String label(ViewCanvas canvas, int slot) {
+    private List<String> presets(ViewCanvas canvas) {
+        return IntStream.rangeClosed(12, 15).mapToObj(slot -> label(canvas, slot).value()).toList();
+    }
+
+    private ViewCanvas.Text label(ViewCanvas canvas, int slot) {
         Rect box = box(slot);
-        List<String> labels = canvas.texts.stream().filter(text -> text.area().equals(text.area().intersect(box)))
-                .map(ViewCanvas.Text::value).toList();
+        List<ViewCanvas.Text> labels = canvas.texts.stream().filter(text -> text.area().equals(text.area().intersect(box))).toList();
         assertEquals(1, labels.size(), "Slot " + slot + ": " + labels);
         return labels.getFirst();
     }

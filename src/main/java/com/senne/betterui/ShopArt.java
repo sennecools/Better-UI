@@ -5,6 +5,9 @@ import com.senne.betterui.HubLayout.Rect;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -60,6 +63,9 @@ final class ShopArt {
     private static final float BUTTON_LINE = 16;
     private static final float[] BUTTON_SCALES = {2, 1.5F, 1};
     private static final int COIN_RIM = 0xFFF7BF45;
+    /** Every color of a coin that is not grey. */
+    static final Set<Integer> COIN_INKS = Stream.concat(Stream.of(COIN_RIM), Icon.COIN.shades.stream().map(Shade::color))
+            .collect(Collectors.toUnmodifiableSet());
     private static final ResourceLocation ORB = ResourceLocation.withDefaultNamespace("textures/entity/experience_orb.png");
     /** The orb texture is grey; the game itself tints it between green and yellow. */
     private static final int ORB_TINT = 0xFFC8FF3C;

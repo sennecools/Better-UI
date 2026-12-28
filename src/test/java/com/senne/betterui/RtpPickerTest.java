@@ -60,7 +60,7 @@ class RtpPickerTest {
         assertEquals(4, layout.pages());
 
         ViewCanvas canvas = draw(NONE);
-        for (String text : List.of("Structures", "Desert Pyramid", "Igloo", "Structure from Minecraft", "25", "3m 26s", "You keep 858 coins", "Teleport",
+        for (String text : List.of("Structures", "Desert Pyramid", "Igloo", "Structure from Minecraft", "25 coins", "3m 26s", "You keep 858 coins", "Teleport",
                 "You confirm before you pay", "Back", "Mod: All")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
@@ -105,7 +105,7 @@ class RtpPickerTest {
         List<MenuEntry> menu = menu(45, PAID, 2, 3, 100);
         assertTrue(cards(arrange(area, menu, 0)).stream().map(Cell::x).distinct().count() >= 2);
         ViewCanvas canvas = draw(NONE);
-        for (String text : List.of("25", "3m 26s", "Teleport", "Back")) {
+        for (String text : List.of("25 coins", "3m 26s", "Teleport", "Back")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
         assertTrue(canvas.texts.stream().anyMatch(text -> text.value().contains("858")), canvas.joined());
@@ -115,7 +115,7 @@ class RtpPickerTest {
         canvas = draw(NONE);
         assertTrue(canvas.joined().contains("Pay 25"), canvas.joined());
         assertTrue(canvas.shows("Cancel") || canvas.shows("No"), canvas.joined());
-        assertTrue(canvas.shows("25"), "the price stays while confirming");
+        assertTrue(canvas.shows("25 coins"), "the price stays while confirming");
     }
 
     @ParameterizedTest
@@ -387,6 +387,32 @@ class RtpPickerTest {
         arrange(LARGE, priced(price, balance), 0);
         String shown = draw(NONE).joined();
         assertFalse(shown.contains("You keep") || shown.contains("You need"), shown);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"25 gems, 25 gems", "1 gem, 1 gem", "'2,500 Stars', '2,500 Stars'", "$250, $250", "25€, 25€", "25, 25 coins", "1 coin, 1 coin"})
+    void thePriceKeepsTheCurrencyOfTheServer(String price, String shown) {
+        List<MenuEntry> menu = priced(price, "loading");
+        arrange(LARGE, menu, 0);
+        ViewCanvas canvas = draw(NONE);
+        assertEquals(UiPalette.GOLD, canvas.color(shown), canvas.joined());
+        assertEquals(1, canvas.icons(Icon.COIN).size());
+        assertTrue(picker.priced());
+        for (int described : new int[]{0, RtpView.TELEPORT}) {
+            assertTrue(picker.describe(described).contains("Price: " + shown), picker.describe(described).toString());
+        }
+        picker.arrange(LARGE, menu, "", 0, picker.selected(), true);
+        assertEquals("Pay " + shown, picker.describe(RtpView.CONFIRM).getFirst());
+        assertTrue(draw(NONE).shows("Pay " + shown), draw(NONE).joined());
+    }
+
+    @Test
+    void aCurrencyThatDoesNotFitLeavesOnlyItsNumber() {
+        arrange(SMALL, priced("25 Extraordinary Adventure Tokens", "loading"), 0);
+        ViewCanvas canvas = draw(NONE);
+        assertEquals(UiPalette.GOLD, canvas.color("25"), canvas.joined());
+        assertFalse(canvas.joined().contains("25 coins"), canvas.joined());
+        assertTrue(picker.priced());
     }
 
     @Test

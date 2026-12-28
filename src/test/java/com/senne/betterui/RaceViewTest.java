@@ -80,7 +80,7 @@ class RaceViewTest {
         arrange(LARGE);
         ViewCanvas canvas = draw(-1);
         for (String text : List.of("Pick your pig", "Players in", "11", "Race starts in", "24 s", "Truffle", "Biscuit", "Hamlet", "Turbo",
-                "Your pick", "+5 more", "Total", "700 coins", "Kai", "Mila", "Finn", "Nobody yet", "In the pot", "1,100 coins", "Your stake",
+                "Your pick", "+5 more", "Total", "700 coins", "Kai", "Mila", "Finn", "Nobody yet", "In the pot", "1,100 coins", "Your stake in coins",
                 "10", "50", "100", "250", "Other", "Put 100 coins on Biscuit", "Back", "150 coins", "600 coins", "300 coins",
                 "1,200 coins")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
@@ -343,7 +343,7 @@ class RaceViewTest {
             assertEquals(-1, view.press(slot, 0, false), "Slot " + slot + " has no act");
         }
         ViewCanvas canvas = draw(-1);
-        assertTrue(canvas.shows("Take back your 100 coins") && canvas.shows("Add 100 coins to Biscuit") && canvas.shows("Add to your stake"), canvas.joined());
+        assertTrue(canvas.shows("Take back your 100 coins") && canvas.shows("Add 100 coins to Biscuit") && canvas.shows("Add to your stake in coins"), canvas.joined());
         assertEquals(UiPalette.RED, canvas.color("Take back your 100 coins"));
     }
 
@@ -435,6 +435,18 @@ class RaceViewTest {
         assertFalse(full.shows("213 coins") || full.shows("107 coins"), full.joined());
     }
 
+    @ParameterizedTest
+    @CsvSource({"660, false, Your stake in coins", "660, true, Add to your stake in coins", "400, true, Add to your stake in coins",
+            "240, false, Your stake in coins"})
+    void theTitleNamesTheUnitOfTheBareStakes(int width, boolean in, String title) {
+        joining(2, in);
+        MenuLayout layout = arrange(new Rect(13, 48, width, 350));
+        ViewCanvas canvas = draw(-1);
+        assertTrue(canvas.shows("10") && canvas.shows("250"), canvas.joined());
+        assertTrue(canvas.text(title).area().right() <= place(layout, 53).x(), "The title stays off the main button");
+        assertTrue(canvas.text(title).area().bottom() <= place(layout, 47).y(), "The title stands above the stakes");
+    }
+
     @Test
     void anOwnAmountNamesItsUnitOnlyWhenItFits() {
         joining(2, false);
@@ -455,8 +467,10 @@ class RaceViewTest {
                 arrange(area);
                 ViewCanvas canvas = draw(-1);
                 assertTrue(canvas.texts.stream().noneMatch(text -> text.value().matches(".*\\d coins?\\b.*")), canvas.joined());
+                assertFalse(canvas.joined().contains("in coins"), canvas.joined());
             }
             ViewCanvas canvas = draw(-1);
+            assertTrue(canvas.shows("Your stake"), canvas.joined());
             for (String amount : List.of("1,100", "700", "1,200", "200")) {
                 assertTrue(canvas.shows(format.formatted(amount)), "Missing " + format.formatted(amount) + " in " + canvas.joined());
             }

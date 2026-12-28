@@ -238,12 +238,32 @@ final class MyShopView implements MenuView {
         private final Font font;
         private final IntFunction<ItemStack> stacks;
         private final int pointed;
+        private final int beside;
+        private final boolean words;
 
         Painter(GuiGraphics g, Font font, IntFunction<ItemStack> stacks, int pointed) {
             this.g = g;
             this.font = font;
             this.stacks = stacks;
             this.pointed = pointed;
+            boolean loose = fitWithUnit(Ui.NORMAL);
+            words = loose || fitWithUnit(Ui.SMALL);
+            // The text of a compact card moves closer to its picture only when that makes room for the unit.
+            beside = words && !loose ? Ui.SMALL : Ui.NORMAL;
+        }
+
+        private boolean fitWithUnit(int gap) {
+            return cells.stream().filter(cell -> tiles.containsKey(cell.slot())).allMatch(cell -> {
+                Tile tile = tiles.get(cell.slot());
+                String price = tile.facts() == null ? tile.price() : tile.facts().terms().price();
+                int room = grid.full() || tile.kind() == Kind.BUY ? cell.width() - 2 * Ui.TIGHT - ShopView.PILL_EXTRA
+                        : cell.width() - PADDING - compactPicture(cell.width(), cell.height()) - gap - Ui.SMALL - Icon.COIN.width() - Ui.SMALL;
+                return ShopView.fitsWithUnit(font, price, room);
+            });
+        }
+
+        private static int compactPicture(int width, int height) {
+            return ICON * (width >= 150 && height >= 72 ? 3 : 2);
         }
 
         void draw() {
@@ -341,7 +361,7 @@ final class MyShopView implements MenuView {
         }
 
         private void compact(Tile tile, Rect box, boolean out, int fill) {
-            int size = ICON * (box.width() >= 150 && box.height() >= 72 ? 3 : 2);
+            int size = compactPicture(box.width(), box.height());
             boolean loose = box.height() >= LOOSE_FROM;
             int step = loose ? 13 : Ui.LINE;
             int below = step + GLYPH + (loose ? 3 : 0);
@@ -353,7 +373,7 @@ final class MyShopView implements MenuView {
             // Higher than the text beside it, or the two read as one line.
             count(tile, icon.right() - 1, icon.bottom() - 3, Type.BODY, size, true);
 
-            int left = icon.right() + Ui.NORMAL;
+            int left = icon.right() + beside;
             int room = box.right() - Ui.SMALL - left;
             boolean star = tile.facts() != null && tile.facts().featured() && top < box.y() + Ui.SMALL + Icon.STAR.height();
             List<String> name = Ui.wrap(font, tile.name(), room - (star ? Icon.STAR.width() : 0), 2);
@@ -367,7 +387,7 @@ final class MyShopView implements MenuView {
                 return;
             }
             Rect price = new Rect(left, y + (loose ? 3 : 0), room, GLYPH);
-            ShopView.cost(g, font, facts.terms().price(), price, Type.BODY, Align.LEFT, UiPalette.GOLD);
+            Ui.amountExact(g, font, ShopView.forms(facts.terms().price(), words), price, Type.BODY, Align.LEFT, UiPalette.GOLD);
             Ui.number(g, font, status(facts), new Rect(left, price.y() + step, room, GLYPH), Type.BODY, Align.LEFT, statusColor(facts));
             stockBar(facts, new Rect(box.x() + PADDING, top + content + COMPACT_BAR - 4, box.width() - 2 * PADDING, 4));
         }
@@ -468,7 +488,7 @@ final class MyShopView implements MenuView {
         }
 
         private void pill(String price, Rect box, int top) {
-            ShopView.pill(g, font, price, new Rect(box.x() + Ui.TIGHT, top, box.width() - 2 * Ui.TIGHT, 15), UiPalette.GOLD);
+            ShopView.pill(g, font, ShopView.forms(price, words), new Rect(box.x() + Ui.TIGHT, top, box.width() - 2 * Ui.TIGHT, 15), UiPalette.GOLD);
         }
 
         private void over(Runnable drawing) {

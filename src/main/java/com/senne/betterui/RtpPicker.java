@@ -4,7 +4,6 @@ import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.MenuPainter.Details;
 import com.senne.betterui.ShopArt.Icon;
 import com.senne.betterui.ShopArt.Look;
-import com.senne.betterui.ShopFacts.Money;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -320,7 +319,7 @@ final class RtpPicker {
 
     private static List<String> terms(Details details) {
         List<String> terms = new ArrayList<>();
-        terms.add("Price: " + (details.price().isEmpty() ? "unknown" : details.price()));
+        terms.add("Price: " + (details.price().isEmpty() ? "unknown" : Ui.units(Icon.COIN, details.price())));
         if (!details.cooldown().isEmpty()) {
             terms.add(repeats(details) ? "Cooldown: " + pause(details) : details.cooldown());
         }
@@ -341,7 +340,7 @@ final class RtpPicker {
             return List.of("Confirm: price unknown", "Confirm", "Yes");
         }
         return about.free() ? List.of("Confirm: free", "Confirm", "Yes")
-                : List.of("Pay " + price, "Pay " + Money.of(price).amount(), "Confirm", "Yes");
+                : Stream.concat(ShopView.forms(price).stream().map(form -> "Pay " + form), Stream.of("Confirm", "Yes")).toList();
     }
 
     /** A tall page has a title with the filter beside it; a lower one has the filter beside the search. */
@@ -731,7 +730,7 @@ final class RtpPicker {
             if (inner.height() < GLYPH) {
                 return false;
             }
-            return paid ? Ui.amount(g, font, List.of(Money.of(price).amount()), inner, type, Ui.Align.CENTER, UiPalette.GOLD)
+            return paid ? Ui.amountExact(g, font, ShopView.forms(price), inner, type, Ui.Align.CENTER, UiPalette.GOLD)
                     : Ui.number(g, font, unknown ? List.of("Price unknown", "Unknown") : List.of(price), inner, unknown ? Ui.Type.BODY : type,
                             Ui.Align.CENTER, unknown ? UiPalette.MUTED : UiPalette.TEXT);
         }

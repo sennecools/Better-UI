@@ -125,12 +125,13 @@ final class EventStage {
     private static final int TOGGLE_HEIGHT = 18;
     private static final int HEAD = 18;
     private static final int MIN_OWN = 112;
-    private static final int LARGE_IDLE_WINDOW = 300;
-    private static final int LARGE_IDLE_HEIGHT = 80;
     private static final int IDLE_TOGGLE = 120;
     /** How deep an item stands on the floor. */
     private static final int STANDS = 8;
     private static final int CLOCK_GAP = 12;
+    private static final int CLOCK_SCALE = 3;
+    /** Whole pixels of the item with one around it. */
+    private static final int CLOCK = CLOCK_SCALE * ITEM + 2;
     /** A wait of hours at the largest scale, in the widest font. */
     private static final int COUNTDOWN_ROOM = 126;
     private static final float[] COUNTDOWN_SCALES = {3, 2, 1.5F, 1};
@@ -228,12 +229,11 @@ final class EventStage {
     }
 
     /** Between events: a clock, the countdown and the button in one row, or the button below them in a narrow window. */
-    private record Idle(boolean beside, int clockScale, int height) {
-        static Idle of(int width, int viewportHeight) {
+    private record Idle(boolean beside, int height) {
+        static Idle of(int width) {
             int room = width - 2 * form(true).pad() - IDLE_TOGGLE - PANEL_PAD - COUNTDOWN_ROOM - CLOCK_GAP;
-            boolean large = viewportHeight >= LARGE_IDLE_WINDOW && room >= slot(4);
-            boolean beside = room >= slot(3);
-            return new Idle(beside, large ? 4 : 3, large ? LARGE_IDLE_HEIGHT : slot(3) + below(beside));
+            boolean beside = room >= CLOCK;
+            return new Idle(beside, CLOCK + below(beside));
         }
 
         private static Form form(boolean beside) {
@@ -242,11 +242,6 @@ final class EventStage {
 
         private static int below(boolean beside) {
             return beside ? 0 : form(beside).gap() + TOGGLE_HEIGHT;
-        }
-
-        /** Whole pixels of the item with one around it. */
-        private static int slot(int scale) {
-            return scale * ITEM + 2;
         }
 
         Form form() {
@@ -260,8 +255,7 @@ final class EventStage {
         }
 
         Rect clock(Rect area) {
-            int size = slot(clockScale);
-            return new Rect(area.x(), area.y() + (area.height() - below(beside) - size) / 2, size, size);
+            return new Rect(area.x(), area.y() + (area.height() - below(beside) - CLOCK) / 2, CLOCK, CLOCK);
         }
 
         int floor(int height) {
@@ -301,7 +295,7 @@ final class EventStage {
         howTip = sentences(how);
         own = own(events, answer.open());
         this.viewportHeight = viewportHeight;
-        idle = Idle.of(width, viewportHeight);
+        idle = Idle.of(width);
         plan = EventsView.live(events) ? running(s, width, viewportHeight) : idle();
     }
 
@@ -1212,7 +1206,7 @@ final class EventStage {
             Rect clock = idle.clock(area);
             int middle = clock.width() / 2;
             ShopArt.glow(g, clock.x() + middle, clock.y() + middle, middle + idle.form().pad() - 1, UiPalette.TEXT);
-            ShopArt.item(g, font, new ItemStack(Items.CLOCK), clock.x() + 1, clock.y() + 1, idle.clockScale(), 0, 0);
+            ShopArt.item(g, font, new ItemStack(Items.CLOCK), clock.x() + 1, clock.y() + 1, CLOCK_SCALE, 0, 0);
             if (next.isEmpty()) {
                 nothingPlanned(g, idle.words(area));
             } else {
@@ -1223,7 +1217,7 @@ final class EventStage {
     }
 
     private void countdown(GuiGraphics g, Rect words, String time) {
-        Lines label = fitted("Next event in", words.width(), idle.clockScale() == 4 ? 1.5F : 1, 1);
+        Lines label = fitted("Next event in", words.width(), 1);
         Lines digits = fitted(time, words.width(), COUNTDOWN_SCALES);
         int height = label.height() + PANEL_PAD + digits.height();
         int y = words.y() + (words.height() - height) / 2;

@@ -16,6 +16,7 @@ Text is never smaller than 1. A text that does not fit goes one size down, then 
 
 Use `ShopArt.Icon.COIN` for the gold coin and `XP` for the game's experience orb, at whole pixel scales.
 Keep the server's currency. Show “500 coins”, “1 coin” or “250 XP” beside the icon wherever it fits. Align digits in lists.
+Equal cards or tiles in one row or list all write their amounts in the same form: make room for the words first, and only then drop the unit for all of them.
 Use `TEXT` for key messages, `MUTED` for secondary text (at least 7:1 on `RAISED`) and `DISABLED` for unavailable actions.
 
 | Button | Height | Padding | Text | For |

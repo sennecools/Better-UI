@@ -63,7 +63,7 @@ class OrdersViewTest {
         order(1, Items.GOLDEN_CARROT, "Golden Carrot", "3 coins", 32, 32, "Noor", false);
         order(2, Items.BLAZE_ROD, "Blaze Rod", "6 coins", 24, 64, "Steve", true);
         ViewCanvas canvas = show(LARGE);
-        for (String text : List.of("Players want these", "Kai wants", "128", "0.50", "each", "Oak Log", "Got 64 of 192", "Noor wants",
+        for (String text : List.of("Players want these", "Kai wants", "128", "0.50 coins", "each", "Oak Log", "Got 64 of 192", "Noor wants",
                 "3 coins", "Nothing yet", "You want", "24", "6 coins", "Got 40 of 64", "Cancel", "Back", "New buy order", "My orders only",
                 "Click an order to sell to it")) {
             assertTrue(canvas.shows(text), "Missing: " + text + " in: " + canvas.joined());
@@ -72,7 +72,7 @@ class OrdersViewTest {
         for (Item item : List.of(Items.OAK_LOG, Items.GOLDEN_CARROT, Items.BLAZE_ROD, Items.SPYGLASS)) {
             assertTrue(canvas.stacks.stream().anyMatch(stack -> stack.stack().is(item)), "Missing: " + item);
         }
-        assertFalse(canvas.icons(ShopArt.Icon.COIN).isEmpty(), "a price without room for its unit still has its coin");
+        assertEquals(3, canvas.icons(ShopArt.Icon.COIN).size(), "every price has its coin");
         assertTrue(view.describe(0, this::stack).contains("Pays 0.50 coins each"));
     }
 
@@ -83,6 +83,42 @@ class OrdersViewTest {
         ViewCanvas canvas = show(LARGE);
         assertEquals(UiPalette.GOLD, canvas.color(price));
         assertEquals(UiPalette.MUTED, canvas.color("each"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {5, 6})
+    void everyLargeNoteShowsACoinAndTheWholePrice(int advance) {
+        List<String> prices = List.of("6 coins", "40 coins", "100,000 coins", "1 coin", "999,999 coins", "90 coins");
+        controls();
+        for (int slot = 0; slot < prices.size(); slot++) {
+            order(slot, Items.DIAMOND, "Diamond", prices.get(slot), 960, 2_048, "Kai", false);
+        }
+        List<Cell> cells = view.arrange(LARGE, entries(), "", 0).cells();
+        ViewCanvas canvas = draw(ViewCanvas.font(new Glyphs(advance)), -1);
+        canvas.assertInside(LARGE);
+        canvas.assertTextsApart();
+        assertEquals(prices.size(), canvas.icons(ShopArt.Icon.COIN).size());
+        for (int slot = 0; slot < prices.size(); slot++) {
+            int id = slot;
+            Rect card = rect(cells.stream().filter(cell -> cell.slot() == id).findFirst().orElseThrow());
+            Rect coin = canvas.icons(ShopArt.Icon.COIN).stream().filter(icon -> icon.intersect(card).equals(icon)).findFirst().orElseThrow();
+            Rect price = canvas.text(prices.get(slot)).area();
+            assertEquals(price, price.intersect(card), prices.get(slot) + " leaves its card");
+            assertTrue(coin.right() <= price.x() && coin.y() == price.y(), coin + " is not before " + price);
+            assertTrue(canvas.texts.stream().anyMatch(text -> text.value().equals("each") && text.area().x() >= price.right()
+                    && text.area().y() == price.y() && text.area().intersect(card).equals(text.area())), prices.get(slot) + " without each");
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"551, 271", "364, 172"})
+    void smallerNotesDropTheUnitTogetherAndKeepTheirCoin(int width, int height) {
+        order(0, Items.DIAMOND, "Diamond", "1 coin", 128, 128, "Kai", false);
+        order(1, Items.NAME_TAG, "Name Tag", "40 coins", 128, 128, "Noor", false);
+        ViewCanvas canvas = show(new Rect(0, 0, width, height));
+        assertEquals(2, canvas.icons(ShopArt.Icon.COIN).size());
+        assertTrue(canvas.shows("1") && canvas.shows("40"), canvas.joined());
+        assertFalse(canvas.joined().contains("coin"), canvas.joined());
     }
 
     @Test
@@ -231,8 +267,9 @@ class OrdersViewTest {
                 menu.clear();
                 order(0, Items.STONE, "Stone", price, 64, 64, "Zuri", false);
                 ViewCanvas canvas = show(area);
-                assertEquals(price.equals("$4.50"), canvas.shows(price) && canvas.shows("each"), canvas.joined());
-                assertFalse(canvas.joined().contains("1,234"), canvas.joined());
+                boolean shown = price.equals("$4.50") || area.equals(LARGE);
+                assertEquals(shown, canvas.shows(price.replace(" coins", "")) && canvas.shows("each"), canvas.joined());
+                assertEquals(shown && !price.equals("$4.50"), canvas.joined().contains("1,234"), canvas.joined());
                 assertTrue(canvas.texts.stream().allMatch(text -> text.scale() >= 1), canvas.texts.toString());
                 assertTrue(view.describe(0, this::stack).contains("Pays " + price + " each"));
             }

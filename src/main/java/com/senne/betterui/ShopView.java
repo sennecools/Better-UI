@@ -69,6 +69,8 @@ final class ShopView implements MenuView {
     private static final int NAMED_CARD = 46;
     private static final int STATE_LINE = 15;
     private static final int CARD_GLOW = 26;
+    /** What a price on a pill needs beside its text: the coin and the room around it. */
+    static final int PILL_EXTRA = Icon.COIN.width() + 3 * Ui.SMALL;
     private static final float[] CARD_SCALES = {2.5F, 2, 1.5F, 1};
     private static final float SOLD_OUT_SHADE = 0.65F;
 
@@ -587,6 +589,15 @@ final class ShopView implements MenuView {
         return Stream.of(Ui.units(Icon.COIN, price), Money.of(price).amount()).distinct().toList();
     }
 
+    /** Equal cards write their prices all with the unit, or all as the number alone. */
+    static List<String> forms(String price, boolean words) {
+        return words ? forms(price) : List.of(forms(price).getLast());
+    }
+
+    static boolean fitsWithUnit(Font font, String price, int room) {
+        return font.width(forms(price).getFirst()) <= room;
+    }
+
     /** A price with a coin before it, and with its own unit when that fits. */
     static boolean cost(GuiGraphics g, Font font, String price, Rect box, Type type, Align align, int color) {
         return Ui.amountExact(g, font, forms(price), box, type, align, color);
@@ -594,10 +605,13 @@ final class ShopView implements MenuView {
 
     /** The price of a card on a dark plate, or nothing when the whole price does not fit. */
     static void pill(GuiGraphics g, Font font, String price, Rect box, int color) {
-        int extra = Icon.COIN.width() + 3 * Ui.SMALL;
-        String value = Ui.fitting(font, forms(price), box.width() - extra);
+        pill(g, font, forms(price), box, color);
+    }
+
+    static void pill(GuiGraphics g, Font font, List<String> longestFirst, Rect box, int color) {
+        String value = Ui.fitting(font, longestFirst, box.width() - PILL_EXTRA);
         if (!value.isEmpty()) {
-            int width = font.width(value) + extra;
+            int width = font.width(value) + PILL_EXTRA;
             Rect pill = new Rect(box.x() + (box.width() - width) / 2, box.y(), width, box.height());
             ShopArt.panel(g, pill, UiPalette.BACKDROP, 0);
             Ui.amountExact(g, font, List.of(value), pill, Type.BODY, Align.CENTER, color);
@@ -609,12 +623,31 @@ final class ShopView implements MenuView {
         private final Font font;
         private final IntFunction<ItemStack> stacks;
         private final int pointed;
+        private final boolean words;
 
         Painter(GuiGraphics g, Font font, IntFunction<ItemStack> stacks, int pointed) {
             this.g = g;
             this.font = font;
             this.stacks = stacks;
             this.pointed = pointed;
+            words = layout.cells().stream().allMatch(this::hasRoomForUnit);
+        }
+
+        private boolean hasRoomForUnit(Cell cell) {
+            if (!(offers.get(cell.slot()) instanceof Offer offer)) {
+                return true;
+            }
+            Rect box = new Rect(cell.x(), cell.y(), cell.width(), cell.height());
+            int room = box.width() - 2 * Ui.TIGHT;
+            return saysSoldOut(offer, box) || fitsWithUnit(font, offer.terms().price(), full(box) ? room - PILL_EXTRA : room);
+        }
+
+        private boolean full(Rect box) {
+            return box.height() >= FULL_CARD && box.width() >= FULL_CARD;
+        }
+
+        private boolean saysSoldOut(Offer offer, Rect box) {
+            return offer.soldOut() && box.height() >= NAMED_CARD && font.width("Sold out") <= box.width() - 2 * Ui.TIGHT;
         }
 
         void draw() {
@@ -686,7 +719,7 @@ final class ShopView implements MenuView {
             Ui.State look = current ? Ui.State.CHOSEN : Ui.State.PLAIN;
             int fill = offer.slot() == pointed && !current ? UiPalette.HOVER : look.fill;
             Ui.card(g, box, look, offer.slot() == pointed);
-            boolean full = box.height() >= FULL_CARD && box.width() >= FULL_CARD;
+            boolean full = full(box);
             boolean named = box.height() >= NAMED_CARD;
             boolean out = offer.soldOut();
             int priceTop = box.bottom() - (full ? 19 : named ? 11 : 9);
@@ -709,12 +742,12 @@ final class ShopView implements MenuView {
                 line(offer.name(), inside.x(), nameTop, inside.width(), Align.CENTER, out ? UiPalette.MUTED : UiPalette.TEXT);
             }
             int color = out ? UiPalette.DISABLED : offer.missing().isEmpty() ? UiPalette.GOLD : UiPalette.ORANGE;
-            if (out && named && font.width("Sold out") <= inside.width()) {
+            if (saysSoldOut(offer, box)) {
                 line("Sold out", inside.x(), priceTop + (full ? 3 : 0), inside.width(), Align.CENTER, UiPalette.RED);
             } else if (full) {
-                pill(g, font, offer.terms().price(), new Rect(inside.x(), priceTop, inside.width(), 14), color);
+                pill(g, font, forms(offer.terms().price(), words), new Rect(inside.x(), priceTop, inside.width(), 14), color);
             } else {
-                Ui.number(g, font, forms(offer.terms().price()), inside, Type.BODY, Align.CENTER, color);
+                Ui.number(g, font, forms(offer.terms().price(), words), inside, Type.BODY, Align.CENTER, color);
             }
         }
 

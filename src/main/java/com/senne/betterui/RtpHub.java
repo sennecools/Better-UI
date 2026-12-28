@@ -59,14 +59,13 @@ final class RtpHub {
     private static final int MOST_DOTS = 22;
     private static final int DOT_PITCH = 12;
     private static final int DOT = 0xE6E8FFF8;
-    private static final int CLOUD = 0x96FFFFFF;
     private static final int PLATE = 0xBE;
-    private static final List<Rect> CLOUDS = List.of(new Rect(40, 26, 60, 7), new Rect(130, 48, 44, 7), new Rect(236, 20, 70, 7));
 
     private static final String FREE = "Free";
     private static final String EVERY = "Every ";
     private static final String READY_IN = "Ready in ";
     private static final String FROM = "from ";
+    private static final String FROM_FREE = FROM + "free";
     private static final String UNKNOWN_PRICE = "Price unknown";
     private static final String CONFIRMS = "You confirm before you pay";
     private static final String STAND_STILL = "Don't move while you teleport";
@@ -86,6 +85,10 @@ final class RtpHub {
             Details details = Details.parse(entry.lore());
             return new Offer(MenuPainter.clean(entry.name()), String.join(" ", details.notes()), worded(details.price()), details.cooldown(),
                     details.action().equals("Teleport"));
+        }
+
+        boolean free() {
+            return price.equals(FREE) || price.equals(FROM_FREE);
         }
 
         boolean paid() {
@@ -369,12 +372,7 @@ final class RtpHub {
             int rise = Math.max(0, Math.min(area.height() * 70 / SCENE_HEIGHT, Math.min(startY, pearlY) - area.y() - pearl / 2 - 2));
             Flight flight = new Flight(startX, startY, pearlX, pearlY, rise);
 
-            together(() -> {
-                if (kind == Scenery.Kind.OVERWORLD) {
-                    clouds(area, plate);
-                }
-                dots(flight, roomy ? 3 : 2, plate);
-            });
+            together(() -> dots(flight, roomy ? 3 : 2, plate));
             if (!touch(head, plate)) {
                 you(head, plate);
             }
@@ -411,19 +409,6 @@ final class RtpHub {
                 ShopArt.text(g, font, state, x + 9, line, 1, status.tone().color);
             }
             return plate;
-        }
-
-        private void clouds(Rect area, Rect plate) {
-            for (Rect cloud : CLOUDS) {
-                int x = area.x() + area.width() * cloud.x() / SCENE_WIDTH;
-                int y = area.y() + area.height() * cloud.y() / SCENE_HEIGHT;
-                Rect low = new Rect(x, y, cloud.width(), cloud.height()).intersect(area);
-                Rect high = new Rect(x + GLYPH, y - 5, cloud.width() - 3 * GLYPH, 5).intersect(area);
-                if (!touch(low, plate) && !touch(high, plate)) {
-                    fill(low, CLOUD);
-                    fill(high, CLOUD);
-                }
-            }
         }
 
         private void dots(Flight flight, int size, Rect plate) {
@@ -476,13 +461,12 @@ final class RtpHub {
                 }
                 return line != null;
             }
-            int room = side.width() - Icon.COIN.width() - Ui.SMALL;
-            String price = Ui.fitting(font, offer.prices(), room);
-            String pause = Ui.fitting(font, offer.pauses(), room);
+            String price = Ui.fitting(font, offer.prices(), side.width() - priceWidth(offer, ""));
+            String pause = Ui.fitting(font, offer.pauses(), side.width() - Icon.CLOCK.width() - Ui.SMALL);
             int pitch = price.isEmpty() || pause.isEmpty() ? 0 : Math.min(ROW_PITCH, side.height() - GLYPH);
             int y = side.y() + (side.height() - GLYPH - pitch) / 2;
             if (!price.isEmpty()) {
-                ShopArt.chip(g, font, Icon.COIN, price, side.x(), y, priceColor(offer));
+                price(offer, price, side.x(), y);
             }
             if (!pause.isEmpty()) {
                 ShopArt.chip(g, font, Icon.CLOCK, pause, side.x(), y + pitch, UiPalette.MUTED);
@@ -561,10 +545,10 @@ final class RtpHub {
                 return chips(line, offer, inner.x(), top);
             }
             int right = inner.x();
-            String price = Ui.fitting(font, offer.prices(), inner.width() - Icon.COIN.width() - Ui.SMALL);
+            String price = Ui.fitting(font, offer.prices(), inner.width() - priceWidth(offer, ""));
             String pause = Ui.fitting(font, pauses, inner.width() - Icon.CLOCK.width() - Ui.SMALL);
             if (!price.isEmpty()) {
-                ShopArt.chip(g, font, Icon.COIN, price, inner.x(), top, priceColor(offer));
+                price(offer, price, inner.x(), top);
             }
             if (!pause.isEmpty()) {
                 right = ShopArt.chip(g, font, Icon.CLOCK, pause, inner.x(), top + CARD_ROW, UiPalette.MUTED);
@@ -603,15 +587,15 @@ final class RtpHub {
 
         @Nullable
         private Chips inLine(Offer offer, List<String> pauses, int room) {
-            Chips line = inLine(offer.prices(), pauses, room);
-            return line == null ? inLine(offer.prices(), List.of(offer.sentPause()), room) : line;
+            Chips line = firstFitting(offer, pauses, room);
+            return line == null ? firstFitting(offer, List.of(offer.sentPause()), room) : line;
         }
 
         @Nullable
-        private Chips inLine(List<String> prices, List<String> pauses, int room) {
-            for (String price : prices) {
+        private Chips firstFitting(Offer offer, List<String> pauses, int room) {
+            for (String price : offer.prices()) {
                 for (String pause : pauses) {
-                    int width = (price.isEmpty() ? 0 : ShopArt.chipWidth(font, Icon.COIN, price))
+                    int width = (price.isEmpty() ? 0 : priceWidth(offer, price))
                             + (pause.isEmpty() ? 0 : ShopArt.chipWidth(font, Icon.CLOCK, pause))
                             + (price.isEmpty() || pause.isEmpty() ? 0 : Ui.NORMAL);
                     if (width <= room) {
@@ -625,7 +609,7 @@ final class RtpHub {
         private int chips(Chips line, Offer offer, int x, int y) {
             int right = x;
             if (!line.price().isEmpty()) {
-                right = ShopArt.chip(g, font, Icon.COIN, line.price(), x, y, priceColor(offer));
+                right = price(offer, line.price(), x, y);
             }
             if (!line.pause().isEmpty()) {
                 right = ShopArt.chip(g, font, Icon.CLOCK, line.pause(), line.price().isEmpty() ? x : right + Ui.NORMAL, y, UiPalette.MUTED);
@@ -633,8 +617,22 @@ final class RtpHub {
             return right;
         }
 
+        /** Returns the right edge. Only an amount has a coin, a free teleport does not. */
+        private int price(Offer offer, String shown, int x, int y) {
+            if (offer.free()) {
+                ShopArt.text(g, font, shown, x, y, 1, priceColor(offer));
+            } else {
+                ShopArt.chip(g, font, Icon.COIN, shown, x, y, priceColor(offer));
+            }
+            return x + priceWidth(offer, shown);
+        }
+
+        private int priceWidth(Offer offer, String shown) {
+            return offer.free() ? font.width(shown) : ShopArt.chipWidth(font, Icon.COIN, shown);
+        }
+
         private int priceColor(Offer offer) {
-            return offer.price().isEmpty() ? UiPalette.MUTED : lacks(balance, offer.price()) ? UiPalette.RED : UiPalette.GOLD;
+            return offer.price().isEmpty() ? UiPalette.MUTED : offer.free() ? UiPalette.TEXT : lacks(balance, offer.price()) ? UiPalette.RED : UiPalette.GOLD;
         }
 
         private void card(Rect box, boolean hovered) {
@@ -653,7 +651,7 @@ final class RtpHub {
             g.fill(box.x(), box.y(), box.right(), box.bottom(), color);
         }
 
-        // On its own every fill is a draw call; this makes the path and the clouds one.
+        // On its own every fill is a draw call; this makes the path one.
         @SuppressWarnings("deprecation")
         private void together(Runnable fills) {
             g.drawManaged(fills);

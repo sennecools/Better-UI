@@ -12,7 +12,7 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Places the parts of Events: the stage with the event itself, and the board with who is winning and what there is to win.
- * Between events the last result is beside the clock, with the prizes and what could come next below them.
+ * Between events the prizes are below the clock, and what could come next is below the last result.
  */
 final class EventsView {
     static final int GAP = 10;
@@ -77,25 +77,38 @@ final class EventsView {
             return new Layout(stage, board, none, none);
         }
 
-        /** Two rows with the same columns, or everything below each other, where an empty result comes last. */
+        /** Two columns that each fill the height, or everything below each other, where an empty result comes last. */
         static Layout between(int width, int height, int stage, int results, int prizes, int types, boolean resultsLast) {
             if (width < SIDE_BY_SIDE) {
                 return stacked(width, height, stage, results, prizes, types, resultsLast);
             }
+            if (prizes == 0 && types > 0) {
+                return onlyTypes(width, height, Math.max(stage, results), types);
+            }
+            int total = Math.max(height, Math.max(column(stage, prizes), column(results, types)));
             int left = stageWidth(width);
-            int right = boardWidth(width);
-            int top = Math.max(stage, results);
-            int bottom = Math.max(prizes, types);
-            int spare = Math.max(0, height - top - (bottom > 0 ? GAP + bottom : 0));
-            // Most of what is left goes to the prizes.
-            int share = bottom > 0 ? spare / 3 : spare;
-            Rect clock = new Rect(0, 0, left, top + share);
-            Rect board = new Rect(left + GAP, 0, right, clock.height());
-            int y = bottom > 0 ? clock.bottom() + GAP : clock.bottom();
-            int row = bottom > 0 ? bottom + spare - share : 0;
-            // One of them alone takes the whole row.
-            return new Layout(clock, board, new Rect(0, y, types > 0 ? left : width, prizes > 0 ? row : 0),
-                    new Rect(prizes > 0 ? left + GAP : 0, y, prizes > 0 ? right : width, types > 0 ? row : 0));
+            Rect clock = new Rect(0, 0, left, upper(total, stage, prizes));
+            Rect board = new Rect(left + GAP, 0, boardWidth(width), upper(total, results, types));
+            return new Layout(clock, board, below(clock, total - clock.height() - (prizes > 0 ? GAP : 0)),
+                    below(board, total - board.height() - (types > 0 ? GAP : 0)));
+        }
+
+        /** Without prizes what could come next takes the whole width. */
+        private static Layout onlyTypes(int width, int height, int top, int types) {
+            int total = Math.max(height, column(top, types));
+            Rect clock = new Rect(0, 0, stageWidth(width), upper(total, top, types));
+            Rect board = new Rect(clock.right() + GAP, 0, boardWidth(width), clock.height());
+            int y = clock.bottom() + GAP;
+            return new Layout(clock, board, new Rect(0, y, width, 0), new Rect(0, y, width, total - y));
+        }
+
+        private static int column(int upper, int lower) {
+            return upper + (lower > 0 ? GAP + lower : 0);
+        }
+
+        /** Most of what is left goes to the lower part; without one the upper part has the whole column. */
+        private static int upper(int total, int upper, int lower) {
+            return lower > 0 ? upper + (total - column(upper, lower)) / 3 : total;
         }
 
         /** The lowest part takes the room that is left. */
@@ -110,7 +123,7 @@ final class EventsView {
         }
 
         private static Rect below(Rect above, int height) {
-            return new Rect(0, above.bottom() + (height > 0 ? GAP : 0), above.width(), height);
+            return new Rect(above.x(), above.bottom() + (height > 0 ? GAP : 0), above.width(), height);
         }
 
         int height() {
@@ -132,9 +145,12 @@ final class EventsView {
             }
             Part results = EventBoard.results(font, events, right);
             // Parts below each other scroll anyway.
-            int room = width < SIDE_BY_SIDE ? Integer.MAX_VALUE : height - Math.max(stage.height(), results.height()) - GAP;
-            Part prizes = EventBoard.prizes(font, events, EventBoard.hasTypes(events) ? left : width, room);
-            Part types = EventBoard.types(font, events, prizes == Part.NOTHING ? width : right, prizes.height() > room ? Integer.MAX_VALUE : room);
+            boolean beside = width >= SIDE_BY_SIDE;
+            Part prizes = EventBoard.prizes(font, events, left, beside ? height - stage.height() - GAP : Integer.MAX_VALUE);
+            boolean alone = prizes == Part.NOTHING;
+            int above = alone ? Math.max(stage.height(), results.height()) : results.height();
+            int column = Math.max(height, Layout.column(stage.height(), prizes.height()));
+            Part types = EventBoard.types(font, events, alone ? width : right, beside ? column - above - GAP : Integer.MAX_VALUE);
             return new Page(events, width, height, font, stage, results, prizes, types,
                     Layout.between(width, height, stage.height(), results.height(), prizes.height(), types.height(), emptyLast(events)));
         }

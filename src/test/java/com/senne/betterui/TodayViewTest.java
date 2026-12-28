@@ -87,6 +87,9 @@ class TodayViewTest {
     private static final String NAMED = SENT
             .replace("\"id\":\"2026-12-27:0:0\"", "\"id\":\"2026-12-27:0:0\",\"subjects\":[{\"kind\":\"item\",\"id\":\"minecraft:wheat\"}]")
             .replace("\"id\":\"2026-12-27:2:0\"", "\"id\":\"2026-12-27:2:0\",\"subjects\":[{\"kind\":\"block\",\"id\":\"minecraft:deepslate\"},{\"kind\":\"block\",\"id\":\"minecraft:tuff\"}]");
+    private static final String PAID = NAMED.replace("\"75 coins\"", "\"1,250 coins\"").replace("\"150 coins\"", "\"2,500 coins\"")
+            .replace("\"300 coins\"", "\"9,750 coins\"").replace("\"xp\":50,", "\"xp\":1050,").replace("\"xp\":90,", "\"xp\":1090,")
+            .replace("\"xp\":160,", "\"xp\":1160,");
     private static final String RESET = ",\"resetIn\":15600";
 
     private static final String READY = """
@@ -617,6 +620,58 @@ class TodayViewTest {
         assertEquals(1, titles.stream().map(Text::scale).distinct().count());
         assertEquals(1, Stream.of("Collect 128 Wheat", "Mine 2560 Deepslate or Tuff")
                 .map(title -> page.target("Swap: " + title).orElseThrow().area().y()).distinct().count());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void fourDigitRewardsKeepTheirUnitsBelowTheProgress(boolean modern) throws ReflectiveOperationException {
+        Rect view = HubLayout.of(960, 540).viewport();
+        HubPage page = open(view.width(), view.height(), modern).show(root(day(PAID), READY));
+
+        List<Rect> progress = Stream.of("100 of 128", "4 of 4", "640 of 2,560").map(text -> page.canvas().text(text).area()).toList();
+        List<Rect> coins = Stream.of("1,250 coins", "2,500 coins", "9,750 coins").map(text -> page.canvas().text(text).area()).toList();
+        List<Rect> xp = Stream.of("+1,050 XP", "+1,090 XP", "+1,160 XP").map(text -> page.canvas().text(text).area()).toList();
+        assertEquals(1, progress.stream().map(Rect::y).distinct().count());
+        assertEquals(1, Stream.concat(coins.stream(), xp.stream()).map(Rect::y).distinct().count());
+        assertTrue(coins.getFirst().y() >= progress.getFirst().bottom());
+        assertTrue(page.content().height() <= view.height());
+        assertEquals(64, stack(page, "minecraft:wheat").area().width());
+        assertTidy(page, "modern " + modern);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"660, 350", "551, 271", "524, 238", "480, 200", "479, 200", "364, 172", "325, 150", "320, 160", "319, 160", "304, 194", "244, 150", "204, 90"})
+    void equalCardsWordTheirCoinsAlikeAndASwapMovesNoReward(int width, int height) throws ReflectiveOperationException {
+        String mixed = NAMED.replace("\"75 coins\"", "\"5 coins\"").replace("\"300 coins\"", "\"9,750 coins\"");
+        for (boolean modern : new boolean[] {false, true}) {
+            for (String challenges : List.of(mixed, mixed + "," + BONUS_A + "," + BONUS_B, PAID)) {
+                at(10_000);
+                HubPage page = open(width, height, modern).show(root(day(challenges), READY));
+                String name = width + " modern " + modern + " with " + challenges;
+                List<Text> rewards = rewards(page);
+                if (!challenges.equals(PAID)) {
+                    assertEquals(page.canvas().shows("5 coins"), page.canvas().shows("9,750 coins"), name);
+                    assertEquals(page.canvas().shows("5"), page.canvas().shows("9,750"), name);
+                }
+                assertTidy(page, name);
+
+                page.click("Swap: Mine 2560 Deepslate or Tuff");
+                assertTrue(page.canvas().shows("Loses progress"), name);
+                assertEquals(rewards, rewards(page), name);
+                assertTidy(page, name);
+            }
+        }
+    }
+
+    @Test
+    void progressAndRewardsShareALineWhereThatSavesScrolling() {
+        String day = day(REGULAR + "," + OPEN_BONUS);
+        HubPage low = show(day, 524, 238);
+        assertEquals(low.canvas().text("3 of 10").area().y(), low.canvas().text("+40 XP").area().y());
+        assertTrue(low.content().height() <= 238);
+
+        HubPage high = show(day, 660, 350);
+        assertTrue(high.canvas().text("+40 XP").area().y() >= high.canvas().text("3 of 10").area().bottom());
     }
 
     @Test
@@ -1183,6 +1238,10 @@ class TodayViewTest {
     /** All lines in one color as one text. */
     private static String joined(HubPage page, int color) {
         return page.canvas().texts.stream().filter(text -> text.color() == color).map(Text::value).collect(Collectors.joining(" "));
+    }
+
+    private static List<Text> rewards(HubPage page) {
+        return page.canvas().texts.stream().filter(text -> text.value().matches("\\+[\\d,]+ XP|[\\d,]+( coins)?")).toList();
     }
 
     private static List<Target> buttons(HubPage page) {

@@ -200,13 +200,46 @@ class SceneryTest {
         plantTrees();
         try (NativeImage image = Scenery.bake(Kind.OVERWORLD, Size.of(AREA), null, sprites)) {
             assertEquals(new Rect(340, 25, 16, 16), span(image, SUN));
-            for (int column : new int[] {1, 9, 19}) {
+            for (int column : new int[] {2, 9, 19}) {
                 int foot = Scenery.ground(Kind.OVERWORLD, AREA, AREA.x() + column * 16) - AREA.y();
                 assertEquals(TREE, argb(image, column * 16, foot - 1));
                 assertEquals(TREE, argb(image, column * 16 + 15, foot - 48));
-                assertEquals(LEAVES, argb(image, Math.max(0, column * 16 - 32), foot - 49));
+                assertEquals(LEAVES, argb(image, column * 16 - 32, foot - 49));
                 assertEquals(LEAVES, argb(image, column * 16 + 47, foot - 80));
                 assertEquals(LEAVES, argb(image, column * 16 + 31, foot - 112));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"112, 7", "196, 16", "230, 16", "350, 16"})
+    void everyTreeOfAPlainLandscapeIsWhole(int height, int leaves) {
+        for (int width : new int[] {200, 240, 288, 300, 408, 417, 421, 660}) {
+            try (NativeImage image = Scenery.bake(Kind.OVERWORLD, Size.of(new Rect(0, 0, width, height)), null, sprites)) {
+                int trees = width < 288 ? 2 : 3;
+                assertEquals(trees * leaves * 16 * 16, count(image, LEAVES), width + " x " + height);
+            }
+        }
+    }
+
+    @Test
+    void hasNoTreeWithoutRoomForItsCrown() {
+        try (NativeImage image = Scenery.bake(Kind.OVERWORLD, Size.of(new Rect(0, 0, 79, 196)), null, sprites)) {
+            assertTrue(!contains(image, LEAVES));
+        }
+    }
+
+    @Test
+    void theCloudsAreBehindTheTreesOfTheOverworld() {
+        int y = 50;
+        for (Kind kind : List.of(Kind.OVERWORLD, Kind.END)) {
+            try (NativeImage image = Scenery.bake(kind, Size.of(AREA), null, sprites)) {
+                int sky = FastColor.ARGB32.lerp(y / (AREA.height() - 1F), kind.skyTop, kind.skyBottom);
+                int cloud = FastColor.ARGB32.lerp(0x96 / 255F, sky, 0xFFFFFFFF);
+                assertEquals(kind == Kind.OVERWORLD ? cloud : sky, argb(image, 190, y), "beside the tree");
+                if (kind == Kind.OVERWORLD) {
+                    assertEquals(LEAVES, argb(image, 165, y), "the same cloud behind the tree");
+                }
             }
         }
     }
@@ -352,6 +385,31 @@ class SceneryTest {
                 }
             }
             assertTrue(pools >= 16, pools + " columns of " + liquid);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"NETHER, lava_still", "OVERWORLD, water_still"})
+    void thePoolIsWideAndLevelWithTheGroundOnBothSides(Kind kind, String liquid) {
+        int blue = 0xFF0000FF;
+        int color = kind == Kind.NETHER ? blue : FastColor.ARGB32.multiply(blue, LEAVES);
+        sprites.solid(liquid, blue);
+        for (int width : new int[] {240, 288, 300, 408, 417, 421, 660}) {
+            for (int height : new int[] {96, 112, 196, 217, 230, 350}) {
+                Rect area = new Rect(0, 0, width, height);
+                String where = width + " x " + height;
+                try (NativeImage image = Scenery.bake(kind, Size.of(area), null, sprites)) {
+                    int[] pool = IntStream.range(0, width).filter(x -> argb(image, x, Scenery.ground(kind, area, x)) == color).toArray();
+                    assertTrue(pool.length >= 3 * 16, where);
+                    int from = pool[0];
+                    int to = from + pool.length;
+                    assertEquals(to - 1, pool[pool.length - 1], where + " has one pool");
+                    assertTrue(from >= 16 && to + 16 <= width, where + " cuts the pool off");
+                    int surface = Scenery.ground(kind, area, from);
+                    assertEquals(surface, Scenery.ground(kind, area, from - 1), where);
+                    assertEquals(surface, Scenery.ground(kind, area, to), where);
+                }
+            }
         }
     }
 

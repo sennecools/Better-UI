@@ -600,13 +600,13 @@ class EventStageTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"416, 350, 104", "346, 271, 74", "364, 172, 74", "308, 220, 89", "244, 150, 89", "204, 90, 89"})
+    @CsvSource({"416, 350, 74", "346, 271, 74", "364, 172, 74", "308, 220, 89", "244, 150, 89", "204, 90, 89"})
     void theCountdownIsTheLargestText(int width, int viewport, int height) {
         for (Font font : List.of(ViewCanvas.FONT, MODERN_WIDTH, GAME_WIDTH)) {
             Host host = new Host(IDLE, width, viewport, font);
             ViewCanvas.Text time = host.canvas.text("1:10:10");
             assertEquals(3, time.scale());
-            assertTrue(host.canvas.texts.stream().allMatch(text -> text == time || text.scale() <= 1.5F), host.canvas.joined());
+            assertTrue(host.canvas.texts.stream().allMatch(text -> text == time || text.scale() == 1), host.canvas.joined());
             assertEquals(height, host.stage.height());
         }
     }
@@ -657,7 +657,7 @@ class EventStageTest {
                         host.draw(host.stage.height() + extra);
                         assertEquals(1, host.canvas.stacks.size());
                         Rect clock = pictures(host, CLOCK).getFirst();
-                        assertEquals(size[0] == WIDTH ? 64 : 48, clock.width(), "whole pixels");
+                        assertEquals(48, clock.width(), "whole pixels");
                         assertFalse(meets(clock, host.hit(EventStage.BAR).area()));
                         assertTrue(host.canvas.texts.stream().noneMatch(text -> meets(clock, text.area())), host.canvas.joined());
                         Rect panel = new Rect(host.area.x() + 1, host.area.y(), host.area.width() - 2, host.area.height());

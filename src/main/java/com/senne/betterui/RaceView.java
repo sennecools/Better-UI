@@ -162,6 +162,23 @@ final class RaceView implements MenuView {
             return wide ? 108 : pot.width() >= 300 ? 66 : 48;
         }
 
+        int presetWidth() {
+            return pot.width() >= 480 ? 44 : pot.width() >= 300 ? 30 : 26;
+        }
+
+        int presetGap() {
+            return wide ? Ui.SMALL : Ui.TIGHT;
+        }
+
+        int otherWidth() {
+            return wide ? 72 : pot.width() >= 300 ? 44 : 22;
+        }
+
+        /** From the first preset up to and including the other amount. */
+        int stakesWidth() {
+            return PRESET_COUNT * (presetWidth() + presetGap()) + otherWidth();
+        }
+
         Rect track(int lane) {
             Rect row = lanes.get(lane);
             return new Rect(row.x() + nameWidth(), row.y() + 1, row.width() - nameWidth() - backersWidth(), row.height() - 2);
@@ -511,9 +528,9 @@ final class RaceView implements MenuView {
 
     private void stakes(List<Cell> cells) {
         Rect pot = frame.pot();
-        int width = pot.width() >= 480 ? 44 : pot.width() >= 300 ? 30 : 26;
-        int gap = frame.wide() ? Ui.SMALL : Ui.TIGHT;
-        int other = frame.wide() ? 72 : pot.width() >= 300 ? 44 : 22;
+        int width = frame.presetWidth();
+        int gap = frame.presetGap();
+        int other = frame.otherWidth();
         int height = Ui.Button.SMALL.height;
         int top = pot.y() + (frame.tall() ? 24 : 4);
         int left = pot.x() + frame.potWidth();
@@ -931,8 +948,15 @@ final class RaceView implements MenuView {
             if (!race.phase().joinable()) {
                 outcome(rest);
             } else if (frame.tall()) {
-                line(race.you() > 0 ? "Add to your stake" : "Your stake", rest, pot.y() + Ui.NORMAL, Ui.Type.BODY, Ui.Align.LEFT, UiPalette.MUTED);
+                Rect stakes = new Rect(rest.x(), rest.y(), Math.min(rest.width(), frame.stakesWidth()), rest.height());
+                line(Ui.fitting(font, stakeTitles(), stakes.width()), stakes, pot.y() + Ui.NORMAL, Ui.Type.BODY, Ui.Align.LEFT, UiPalette.MUTED);
             }
+        }
+
+        /** The presets are often bare numbers, so the title names the unit, but only when it is coins. */
+        private List<String> stakeTitles() {
+            String unit = currency.isEmpty() ? " in coins" : "";
+            return Stream.of("Add to your stake", "Your stake").skip(race.you() > 0 ? 0 : 1).map(title -> title + unit).toList();
         }
 
         private void outcome(Rect rest) {

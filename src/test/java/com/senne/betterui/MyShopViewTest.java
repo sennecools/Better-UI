@@ -12,7 +12,9 @@ import com.senne.betterui.ShopArt.Icon;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeSet;
+import java.util.function.IntFunction;
 import java.util.stream.IntStream;
+import net.minecraft.client.gui.Font;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.AfterAll;
@@ -243,6 +245,19 @@ class MyShopViewTest {
     }
 
     @ParameterizedTest
+    @CsvSource(delimiter = ';', value = {"5; 9; 100,000 coins", "9; 9; 100,000 coins", "9; 9; 999,999 gems", "12; 12; 100,000 coins",
+            "14; 14; 100,000 coins", "19; 19; 100,000 coins", "19; 19; 999,999 gems"})
+    void everyCardOfTheLargeWindowHasTheCoinAndTheUnitOfSixDigits(int listings, int places, String price) {
+        assertPrices(listings, places, slot -> slot == 0 ? "20 coins" : price, slot -> slot == 0 ? "20 coins" : price);
+    }
+
+    @Test
+    void cardsDropTheUnitTogether() {
+        assertPrices(9, 9, slot -> slot == 0 ? "123,456,789,012.50 coins" : "20 coins", slot -> slot == 0 ? "123,456,789,012.50" : "20");
+        assertPrices(24, 27, slot -> slot == 0 ? "100,000 coins" : "20 coins", slot -> slot == 0 ? "100,000" : "20");
+    }
+
+    @ParameterizedTest
     @ValueSource(ints = {9, 14, 27})
     void whatACardSaysStaysInsideTheCard(int places) {
         String terms = "Price: 9,999,999,999,999.99 coins for 123456 items, 1 coin each\nPer purchase: 123456 items\n"
@@ -387,9 +402,34 @@ class MyShopViewTest {
         return ShopBoardTest.entry(slot, name, terms + "\nStock: " + stock + "\nSold: 0\nClick to manage");
     }
 
+    private void assertPrices(int listings, int places, IntFunction<String> prices, IntFunction<String> expected) {
+        List<MenuEntry> entries = ShopBoardTest.shop(listings, places, true);
+        entries.replaceAll(entry -> entry.slot() >= listings ? entry
+                : ShopBoardTest.entry(entry.slot(), "Steak", "Price: " + prices.apply(entry.slot()) + " each\nStock: 64\nSold: 2"));
+        List<Cell> cards = view.arrange(LARGE, entries, "", 0).cells().stream().filter(cell -> cell.slot() < listings).toList();
+        assertEquals(listings, cards.size());
+        for (Font font : ShopViewTest.REAL_FONTS) {
+            ViewCanvas canvas = draw(-1, font);
+            List<Rect> coins = canvas.icons(Icon.COIN);
+            for (Cell cell : cards) {
+                Rect card = rect(cell);
+                List<String> shown = canvas.texts.stream().filter(text -> text.area().equals(text.area().intersect(card)))
+                        .map(ViewCanvas.Text::value).toList();
+                assertTrue(shown.contains(expected.apply(cell.slot())), cell.slot() + ": " + expected.apply(cell.slot()) + " in " + shown);
+                assertTrue(coins.stream().anyMatch(coin -> coin.equals(coin.intersect(card))), cell.slot() + " has no coin");
+            }
+            canvas.assertInside(LARGE);
+            canvas.assertTextsApart();
+        }
+    }
+
     private ViewCanvas draw(int pointed) {
+        return draw(pointed, ViewCanvas.FONT);
+    }
+
+    private ViewCanvas draw(int pointed, Font font) {
         ViewCanvas canvas = new ViewCanvas();
-        view.draw(canvas, ViewCanvas.FONT, slot -> new ItemStack(Items.COOKED_BEEF), pointed);
+        view.draw(canvas, font, slot -> new ItemStack(Items.COOKED_BEEF), pointed);
         return canvas;
     }
 

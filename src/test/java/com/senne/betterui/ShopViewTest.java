@@ -19,7 +19,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Function;
+import java.util.function.IntFunction;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.font.FontSet;
@@ -42,6 +44,8 @@ class ShopViewTest {
     private static final int TOOLTIP_Z = 400;
     // Both a narrower and a wider font than the one of the canvas, as the player can choose another.
     private static final List<Font> FONTS = List.of(ViewCanvas.FONT, font(5), font(7));
+    /** The letter widths of the two fonts of the mod: Minecraft's own and Noto Sans at size 9. */
+    static final List<Font> REAL_FONTS = List.of(font(ShopViewTest::gameWidth), font(ShopViewTest::modernWidth));
     private static final Map<Integer, String> CONTROLS = Map.ofEntries(
             Map.entry(36, "Browse shops"), Map.entry(37, "Categories"), Map.entry(38, "Sort: Newest"), Map.entry(SEARCH, "Search"),
             Map.entry(40, "Favorites only: off"), Map.entry(41, "Featured only: off"), Map.entry(42, "Buy orders"),
@@ -473,6 +477,46 @@ class ShopViewTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"100,000 coins", "999,999 coins", "999,999 gems", "$100,000.00"})
+    void everyFullCardHasTheCoinAndTheUnitOfSixDigits(String price) {
+        List<MenuEntry> entries = new ArrayList<>();
+        IntStream.range(0, 12).forEach(slot -> entries.add(offer(slot, "Oak Log", price, 1, "64", "Wares (Alex)")));
+        for (Font font : REAL_FONTS) {
+            assertPrices(LARGE, entries, font, slot -> price);
+        }
+    }
+
+    @Test
+    void fullCardsDropTheUnitTogether() {
+        List<MenuEntry> entries = new ArrayList<>();
+        entries.add(offer(0, "Elytra", "123,456,789.50 coins", 1, "3", "Wares (Alex)"));
+        IntStream.range(1, 12).forEach(slot -> entries.add(offer(slot, "Oak Log", "20 coins", 1, "64", "Wares (Alex)")));
+        for (Font font : REAL_FONTS) {
+            assertPrices(LARGE, entries, font, slot -> slot == 0 ? "123,456,789.50" : "20");
+        }
+        entries.set(0, offer(0, "Elytra", "123,456,789.50 coins", 1, "0", "Wares (Alex)"));
+        for (Font font : REAL_FONTS) {
+            assertPrices(LARGE, entries, font, slot -> slot == 0 ? "" : "20 coins");
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"524, 238", "524, 218", "364, 152", "300, 150", "244, 130"})
+    void smallCardsNeverMixPricesWithAndWithoutTheUnit(int width, int height) {
+        List<MenuEntry> entries = new ArrayList<>();
+        IntStream.range(0, 12).forEach(slot -> entries.add(offer(slot, "Oak Log", slot % 2 == 0 ? "20 coins" : "100,000 coins", 1, "64", "Wares (Alex)")));
+        MenuLayout layout = view.arrange(new Rect(0, 0, width, height), entries, "", 0);
+        List<Rect> cards = layout.cells().stream().filter(cell -> cell.slot() < 36).map(ShopViewTest::rect).toList();
+        for (Font font : Stream.concat(FONTS.stream(), REAL_FONTS.stream()).toList()) {
+            ViewCanvas canvas = draw(-1, font);
+            List<String> prices = canvas.texts.stream().filter(text -> cards.stream().anyMatch(card -> on(card, text)))
+                    .map(ViewCanvas.Text::value).filter(text -> text.matches("[\\d,]+( coins)?")).toList();
+            assertFalse(prices.isEmpty(), canvas.joined());
+            assertEquals(1, prices.stream().map(text -> text.endsWith(" coins")).distinct().count(), prices.toString());
+        }
+    }
+
     @Test
     void theSmallestWindowShowsTheAmountAndTheWholePriceBeforeConfirming() {
         view.arrange(new Rect(0, 0, 244, 130), List.of(bundle(0, "12,345.50 coins", 1000, "about 12.35 coins", "5000")), "", 0);
@@ -718,6 +762,21 @@ class ShopViewTest {
         assertTrue(view.confirming());
     }
 
+    private void assertPrices(Rect area, List<MenuEntry> entries, Font font, IntFunction<String> expected) {
+        MenuLayout layout = view.arrange(area, entries, "", 0);
+        ViewCanvas canvas = draw(-1, font);
+        List<Rect> coins = canvas.icons(Icon.COIN);
+        for (int slot = 0; slot < entries.size(); slot++) {
+            Rect card = rect(cell(layout, slot));
+            String price = expected.apply(slot);
+            List<String> shown = canvas.texts.stream().filter(text -> on(card, text)).map(ViewCanvas.Text::value).toList();
+            assertEquals(!price.isEmpty(), shown.contains(price), slot + ": " + price + " in " + shown);
+            assertEquals(!price.isEmpty(), inside(coins, card) > 0, slot + " has a coin beside its price");
+        }
+        canvas.assertInside(area);
+        canvas.assertTextsApart();
+    }
+
     private List<String> describe(int id) {
         return view.describe(id, slot -> ItemStack.EMPTY);
     }
@@ -845,20 +904,33 @@ class ShopViewTest {
     }
 
     private static Font font(float advance) {
+        return font((int character) -> advance);
+    }
+
+    private static Font font(IntFunction<Float> advance) {
         return ViewCanvas.font(new Glyphs(advance));
     }
 
-    private static final class Glyphs extends FontSet {
-        private final float advance;
+    private static float gameWidth(int character) {
+        return "i.,:!'".indexOf(character) >= 0 ? 2 : character == 'l' ? 3 : "tI ".indexOf(character) >= 0 ? 4 : "fk".indexOf(character) >= 0 ? 5 : 6;
+    }
 
-        private Glyphs(float advance) {
+    private static float modernWidth(int character) {
+        return 9 * ("il.,:' ".indexOf(character) >= 0 ? 0.272F : "cs".indexOf(character) >= 0 ? 0.491F
+                : character == 'm' ? 0.947F : character >= '0' && character <= '9' ? 0.572F : 0.627F);
+    }
+
+    private static final class Glyphs extends FontSet {
+        private final IntFunction<Float> advance;
+
+        private Glyphs(IntFunction<Float> advance) {
             super(null, Style.DEFAULT_FONT);
             this.advance = advance;
         }
 
         @Override
         public GlyphInfo getGlyphInfo(int character, boolean filterFishyGlyphs) {
-            return new Glyph(advance);
+            return new Glyph(advance.apply(character));
         }
     }
 

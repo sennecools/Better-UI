@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -426,22 +427,34 @@ final class CoinCreateView implements MenuView {
 
         private void chips() {
             boolean other = terms != null;
-            int room = chips.stream().mapToInt(Rect::width).min().orElse(0) - 2 * Ui.SMALL;
-            int beside = room - Icon.COIN.width() - Ui.SMALL;
-            int widest = offer.presets().stream().mapToInt(amount -> font.width(amount.text())).max().orElse(0);
-            // One look for the whole row: the word matters more than the coin.
-            boolean words = widest > beside && widest <= room;
+            int room = chips.stream().mapToInt(Rect::width).min().orElse(0) - 2 * Ui.TIGHT;
+            int beside = room - 2 * Ui.TIGHT - Icon.COIN.width() - Ui.SMALL;
+            // One look for the whole row: the word matters more than the coin and the padding.
+            boolean words = widest(Amount::text) <= room;
+            Function<Amount, String> wording = words ? Amount::text : Amount::number;
+            int widest = widest(wording);
+            Icon icon = widest > beside && widest <= room ? null : Icon.COIN;
             for (int i = 0; i < offer.presets().size(); i++) {
                 Amount amount = offer.presets().get(i);
                 boolean chosen = terms != null && amount.text().equals(terms.stake().text());
                 other &= !chosen;
-                chip(i, words ? null : Icon.COIN, amount.fitting(font, words ? room : beside), chosen);
+                chip(i, icon, wording.apply(amount), chosen);
             }
             chip(chips.size() - 1, Icon.PEN, "Other", other);
         }
 
+        private int widest(Function<Amount, String> wording) {
+            return offer.presets().stream().mapToInt(amount -> font.width(wording.apply(amount))).max().orElse(0);
+        }
+
         private void chip(int index, @Nullable Icon icon, String label, boolean chosen) {
-            Ui.button(g, font, chips.get(index), icon, List.of(label), chosen ? Look.OUTLINED : Look.QUIET, pointed == CoinCreateView.this.chip(index));
+            Rect box = chips.get(index);
+            Look look = chosen ? Look.OUTLINED : Look.QUIET;
+            // A button keeps more padding than a label without a picture may need here.
+            Ui.button(g, font, box, icon, List.of(icon == null ? "" : label), look, pointed == CoinCreateView.this.chip(index));
+            if (icon == null) {
+                Ui.text(g, font, label, box, Ui.Type.BODY, Ui.Align.CENTER, look.text());
+            }
         }
 
         /** Only pictures and the terms of the server: the piles are always the same. */

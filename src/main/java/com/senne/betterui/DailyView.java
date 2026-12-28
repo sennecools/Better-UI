@@ -49,6 +49,7 @@ final class DailyView implements MenuView {
     private static final String STREAK_LOST = "Streak lost, your next claim starts at day 1";
     private static final int CLAIMED_SHADE = 0x73;
     private static final int LATER_SHADE = 0x4D;
+    private static final List<Ui.Type> AMOUNT_SIZES = List.of(Ui.Type.TITLE, Ui.Type.HEADING, Ui.Type.BODY);
     private static final List<Rect> SHIELD = List.of(new Rect(0, 0, 4, 1), new Rect(5, 0, 4, 1), new Rect(4, 1, 1, 1),
             new Rect(0, 1, 1, 3), new Rect(8, 1, 1, 3), new Rect(1, 4, 1, 1), new Rect(7, 4, 1, 1),
             new Rect(2, 5, 1, 1), new Rect(6, 5, 1, 1), new Rect(3, 6, 3, 1));
@@ -151,6 +152,26 @@ final class DailyView implements MenuView {
         int room() {
             return right - left - 2;
         }
+    }
+
+    /** How the amounts below the days are written, the fullest first. */
+    private enum Wording {
+        COIN_AND_UNIT(true, true), UNIT(false, true), COIN(true, false), NUMBER(false, false);
+
+        private final boolean coin;
+        private final boolean unit;
+
+        Wording(boolean coin, boolean unit) {
+            this.coin = coin;
+            this.unit = unit;
+        }
+
+        private String of(Money money) {
+            return unit ? Ui.units(Icon.COIN, money.text()) : money.number();
+        }
+    }
+
+    private record Amount(Tile tile, String value, boolean coin, float scale, int left, int right) {
     }
 
     private static final Rect NOWHERE = new Rect(0, 0, 0, 0);
@@ -703,6 +724,11 @@ final class DailyView implements MenuView {
             for (Tile tile : tiles) {
                 tile(tile);
             }
+            if (road.height() >= AMOUNT_ROAD) {
+                for (Amount amount : amounts()) {
+                    amount(amount);
+                }
+            }
         }
 
         @SuppressWarnings("deprecation")
@@ -737,7 +763,7 @@ final class DailyView implements MenuView {
             if (state == Ui.State.GOLD) {
                 ShopArt.panel(g, inset(box, 1), 0, state.border);
             }
-            picture(day, box, state.fill, done && !today ? CLAIMED_SHADE : done || gold ? 0 : LATER_SHADE);
+            picture(day, box, state.fill, done && !today ? CLAIMED_SHADE : today && !stale || day.milestone() ? 0 : LATER_SHADE);
             if (done) {
                 badge(box);
             }
@@ -746,11 +772,6 @@ final class DailyView implements MenuView {
                 pill(tile, named ? TODAY_PILL : PRIZE_PILL, done ? UiPalette.GREEN : UiPalette.GOLD, roomy ? 13 : 11);
             }
             name(tile, box.y() - (roomy ? 12 : 11), named, gold ? UiPalette.TEXT : UiPalette.MUTED);
-            if (!stale && road.height() >= AMOUNT_ROAD) {
-                amount(tile, box.bottom() + (roomy ? 8 : 3), roomy && day.milestone() ? Ui.Type.TITLE
-                                : roomy && today ? Ui.Type.HEADING : Ui.Type.BODY,
-                        !done || today ? UiPalette.GOLD : UiPalette.MUTED);
-            }
         }
 
         private void picture(Day day, Rect box, int fill, int shade) {
@@ -799,28 +820,61 @@ final class DailyView implements MenuView {
             }
         }
 
-        private void amount(Tile tile, int y, Ui.Type type, int color) {
-            Money total = tile.day().total();
-            if (total == null) {
-                return;
-            }
-            for (String value : List.of(Ui.units(Icon.COIN, total.text()), total.number())) {
-                int width = ShopArt.chipWidth(font, Icon.COIN, value);
-                // The coin grows with the text, so the text gets its share of the room.
-                float scale = type.in(font, value, tile.room() * font.width(value) / width);
-                if (scale > 0) {
-                    g.pose().pushPose();
-                    g.pose().translate(tile.center() - (int) (width * scale / 2), y, 0);
-                    g.pose().scale(scale, scale, 1);
-                    ShopArt.chip(g, font, Icon.COIN, value, 0, 0, color);
-                    g.pose().popPose();
-                    return;
+        /** All days in the fullest wording that fits the whole row; a smaller size goes before a shorter wording. */
+        private List<Amount> amounts() {
+            List<Tile> paid = tiles.stream().filter(tile -> !stale(tile.day()) && tile.day().total() != null).toList();
+            for (Wording wording : Wording.values()) {
+                for (Ui.Type largest : AMOUNT_SIZES) {
+                    List<Amount> row = paid.stream().map(tile -> amount(tile, wording, largest)).toList();
+                    if (apart(row)) {
+                        return row;
+                    }
                 }
             }
-            int bare = font.width(total.number());
-            if (bare <= tile.room()) {
-                ShopArt.text(g, font, total.number(), tile.center() - bare / 2, y, 1, color);
+            return paid.stream().map(tile -> amount(tile, Wording.NUMBER, Ui.Type.BODY))
+                    .filter(amount -> amount.right() - amount.left() <= amount.tile().room()).toList();
+        }
+
+        private Amount amount(Tile tile, Wording wording, Ui.Type largest) {
+            boolean roomy = road.height() >= ROOMY_ROAD;
+            Ui.Type type = roomy && tile.day().milestone() ? Ui.Type.TITLE : roomy && isToday(tile.day()) ? Ui.Type.HEADING : Ui.Type.BODY;
+            float scale = (float) Math.min(type.height(), largest.height()) / GLYPH;
+            String value = wording.of(tile.day().total());
+            float width = (wording.coin ? ShopArt.chipWidth(font, Icon.COIN, value) : font.width(value)) * scale;
+            int left = tile.center() - (int) (width / 2);
+            return new Amount(tile, value, wording.coin, scale, left, left + (int) Math.ceil(width));
+        }
+
+        /** An amount may be wider than its day, but stays on the road and clear of the other days and amounts. */
+        private boolean apart(List<Amount> row) {
+            for (int i = 0; i < row.size(); i++) {
+                Amount amount = row.get(i);
+                if (amount.left() < road.x() + Ui.TIGHT || amount.right() > road.right() - Ui.TIGHT
+                        || i > 0 && amount.left() < row.get(i - 1).right() + Ui.SMALL) {
+                    return false;
+                }
+                for (Tile other : tiles) {
+                    if (other != amount.tile() && amount.left() < other.box().right() + Ui.SMALL
+                            && amount.right() > other.box().x() - Ui.SMALL) {
+                        return false;
+                    }
+                }
             }
+            return true;
+        }
+
+        private void amount(Amount amount) {
+            Tile tile = amount.tile();
+            int color = !claimed(tile) || isToday(tile.day()) ? UiPalette.GOLD : UiPalette.MUTED;
+            g.pose().pushPose();
+            g.pose().translate(amount.left(), tile.box().bottom() + (road.height() >= ROOMY_ROAD ? 8 : 3), 0);
+            g.pose().scale(amount.scale(), amount.scale(), 1);
+            if (amount.coin()) {
+                ShopArt.chip(g, font, Icon.COIN, amount.value(), 0, 0, color);
+            } else {
+                ShopArt.text(g, font, amount.value(), 0, 0, 1, color);
+            }
+            g.pose().popPose();
         }
 
         private boolean stale(Day day) {

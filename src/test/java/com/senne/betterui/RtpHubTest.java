@@ -59,7 +59,7 @@ class RtpHubTest {
         for (String large : List.of("Overworld", "Random teleport", "Biomes", "Structures", "?")) {
             assertEquals(2, canvas.text(large).scale(), large);
         }
-        assertEquals(3, canvas.icons(Icon.COIN).size());
+        assertEquals(2, canvas.icons(Icon.COIN).size(), "free has no coin");
         assertEquals(3, canvas.icons(Icon.CLOCK).size());
         assertEquals(1, canvas.icons(Icon.FIND).size());
         assertEquals(2, canvas.icons(Icon.RIGHT).size());
@@ -77,7 +77,7 @@ class RtpHubTest {
         for (Rect area : List.of(LARGE, new Rect(7, 9, 300, 208))) {
             MenuLayout layout = hub.arrange(area, menu(READY, FREE, "Pick the biome you land in", "Teleport near a structure"), false);
             ViewCanvas canvas = draw(NOTHING);
-            assertEquals(1, canvas.icons(Icon.COIN).size(), "only the random teleport has a price");
+            assertTrue(canvas.shows("Free") && canvas.icons(Icon.COIN).isEmpty(), "only the random teleport has a price, and it is free");
             assertEquals(1, canvas.icons(Icon.CLOCK).size());
             assertEquals(2, canvas.icons(Icon.RIGHT).size());
             assertFalse(canvas.joined().toLowerCase().contains("unknown"), "a card does not guess what was not sent");
@@ -97,7 +97,7 @@ class RtpHubTest {
         for (String random : List.of(FREE, PAID)) {
             hub.arrange(area, menu(READY.replace("883", "9,883"), random, biomes, structures), false);
             ViewCanvas canvas = draw(NOTHING);
-            assertEquals(3, canvas.icons(Icon.COIN).size(), canvas.joined());
+            assertEquals(random.equals(FREE) ? 2 : 3, canvas.icons(Icon.COIN).size(), canvas.joined());
             assertEquals(3, canvas.icons(Icon.CLOCK).size(), canvas.joined());
             assertTrue(canvas.shows("10 coins") || canvas.shows("10"), canvas.joined());
             assertTrue(canvas.shows("from 2,500 coins") || canvas.shows("from 2,500"), canvas.joined());
@@ -223,6 +223,22 @@ class RtpHubTest {
         assertEquals("Ready in 3 min", hub.describe(RtpHub.RANDOM).get(1));
     }
 
+    @ParameterizedTest
+    @CsvSource({"660, 350", "524, 238", "460, 220", "364, 172", "300, 208", "300, 160"})
+    void nothingFreeHasACoin(int width, int height) {
+        Rect area = new Rect(17, 23, width, height);
+        hub.arrange(area, menu(READY, FREE, BIOMES.replace("10 coins", "free"), STRUCTURES.replace("15 coins", "free")), false);
+        ViewCanvas canvas = draw(NOTHING);
+        assertEquals(2, canvas.texts.stream().filter(text -> text.value().equals("Free")).count(), canvas.joined());
+        assertEquals(UiPalette.TEXT, canvas.color("Free"));
+        assertEquals(UiPalette.TEXT, canvas.color("from free"));
+        assertEquals(List.of(), canvas.icons(Icon.COIN));
+        assertEquals(3, canvas.icons(Icon.CLOCK).size(), canvas.joined());
+        assertTrue(hub.open());
+        canvas.assertInside(area);
+        canvas.assertTextsApart();
+    }
+
     @Test
     void aSmallCardShortensThePriceBeforeTheMinutes() {
         hub.arrange(new Rect(17, 23, 364, 172), menu(READY, FREE, BIOMES, STRUCTURES), false);
@@ -312,14 +328,14 @@ class RtpHubTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"minecraft:overworld, Overworld, true", "minecraft:the_nether, The Nether, false", "minecraft:the_end, The End, false",
-            "allthemodium:mining, Mining, false", "'', Unknown dimension, false", "not a dimension, Not a dimension, false"})
-    void theLandscapeIsOfTheDimensionYouAreIn(String dimension, String name, boolean clouds) {
+    @CsvSource({"minecraft:overworld, Overworld", "minecraft:the_nether, The Nether", "minecraft:the_end, The End",
+            "allthemodium:mining, Mining", "'', Unknown dimension", "not a dimension, Not a dimension"})
+    void theLandscapeIsOfTheDimensionYouAreIn(String dimension, String name) {
         hub.arrange(LARGE, menu(READY, FREE, BIOMES, STRUCTURES), false);
         ViewCanvas canvas = new ViewCanvas();
         hub.draw(canvas, ViewCanvas.FONT, NOTHING, dimension);
         assertTrue(canvas.shows(name), canvas.joined());
-        assertEquals(clouds, canvas.fills.stream().anyMatch(fill -> fill.color() == CLOUD));
+        assertTrue(canvas.fills.stream().noneMatch(fill -> fill.color() == CLOUD), "clouds are a part of the scene, not drawn over its trees");
     }
 
     @Test

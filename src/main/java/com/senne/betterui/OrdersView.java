@@ -121,6 +121,8 @@ final class OrdersView implements MenuView {
     private record Note(Order order, Rect box) {
         private static final int LARGE_FROM = 120;
         private static final int ROOMY_FROM = 80;
+        private static final int LARGE_PLATE = 16;
+        private static final int PLATE_INSET = 3;
 
         boolean large() {
             return box.height() >= LARGE_FROM;
@@ -152,9 +154,14 @@ final class OrdersView implements MenuView {
             return bar().y() - GLYPH - (large() ? 5 : roomy() ? 3 : 2);
         }
 
+        // Only a large note has the height for a price over its whole width.
+        private Rect plate() {
+            return new Rect(box.x() + pad(), name() - 2 - LARGE_PLATE, box.width() - 2 * pad(), LARGE_PLATE);
+        }
+
         private Rect between(int left, int right) {
             int top = box.y() + pad() + face() + 2;
-            return new Rect(left, top, right - left, name() - 2 - top);
+            return new Rect(left, top, right - left, (large() ? plate().y() : name()) - 2 - top);
         }
 
         private int split() {
@@ -167,6 +174,37 @@ final class OrdersView implements MenuView {
 
         Rect terms() {
             return between(split(), box.right() - pad());
+        }
+
+        int priceRoom() {
+            return (large() ? plate() : terms()).width() - (roomy() ? 2 * PLATE_INSET : 0);
+        }
+    }
+
+    /** How the notes write their price, the best first. It always says "each": a bare amount would read as the total. */
+    private enum Pricing {
+        COIN_AND_UNIT, COIN, AMOUNT;
+
+        String amount(Money price) {
+            return this == COIN_AND_UNIT ? FormFrame.words(price).getFirst() : price.amount();
+        }
+
+        int lead() {
+            return this == AMOUNT ? 0 : Icon.COIN.width() + PRICE_GAP;
+        }
+
+        int width(Font font, Money price) {
+            return lead() + font.width(amount(price) + " each");
+        }
+
+        boolean fits(Font font, Note note) {
+            return width(font, Money.of(note.order().price())) <= note.priceRoom();
+        }
+
+        /** The same for all notes; a price that fits in no way is only in the tooltip and does not count. */
+        static Pricing of(Font font, List<Note> notes) {
+            List<Note> priced = notes.stream().filter(note -> AMOUNT.fits(font, note)).toList();
+            return Stream.of(values()).filter(pricing -> priced.stream().allMatch(note -> pricing.fits(font, note))).findFirst().orElse(AMOUNT);
         }
     }
 
@@ -345,12 +383,14 @@ final class OrdersView implements MenuView {
         private final Font font;
         private final IntFunction<ItemStack> stacks;
         private final int pointed;
+        private final Pricing pricing;
 
         Painter(GuiGraphics g, Font font, IntFunction<ItemStack> stacks, int pointed) {
             this.g = g;
             this.font = font;
             this.stacks = stacks;
             this.pointed = pointed;
+            this.pricing = Pricing.of(font, notes);
         }
 
         void draw() {
@@ -467,8 +507,8 @@ final class OrdersView implements MenuView {
             if (room.width() <= 6 || room.height() == 0) {
                 return;
             }
-            int plate = note.large() ? 18 : note.roomy() ? 14 : GLYPH;
-            int gap = note.large() ? 5 : note.roomy() ? 3 : 2;
+            int plate = note.large() ? 0 : note.roomy() ? 14 : GLYPH;
+            int gap = note.large() ? 0 : note.roomy() ? 3 : 2;
             String left = number(note.order().left());
             float scale = 0;
             for (float larger : NUMBERS) {
@@ -483,28 +523,23 @@ final class OrdersView implements MenuView {
                 int width = Math.round(font.width(left) * scale);
                 ShopArt.text(g, font, left, room.x() + (room.width() - width) / 2, top, scale, UiPalette.TEXT);
             }
-            price(Money.of(note.order().price()), new Rect(room.x(), top + number + gap, room.width(), plate), note.roomy());
+            price(note, note.large() ? note.plate() : new Rect(room.x(), top + number + gap, room.width(), plate));
         }
 
-        // It always says "each": next to the number of items a bare amount would read as the total. Without room the tooltip says it.
-        private void price(Money price, Rect plate, boolean framed) {
-            int inset = framed ? 3 : 0;
-            int room = plate.width() - 2 * inset;
-            String amount = FormFrame.wording(font, price, room - font.width(" each"));
-            int width = font.width(amount + " each");
-            if (width > room) {
+        private void price(Note note, Rect plate) {
+            if (!pricing.fits(font, note)) {
                 return;
             }
-            if (framed) {
+            if (note.roomy()) {
                 ShopArt.panel(g, plate, UiPalette.BACKDROP, 0);
             }
-            int coin = Icon.COIN.width() + PRICE_GAP;
-            boolean pictured = coin + width <= room;
-            int left = plate.x() + (plate.width() - width - (pictured ? coin : 0)) / 2;
+            Money price = Money.of(note.order().price());
+            String amount = pricing.amount(price);
+            int left = plate.x() + (plate.width() - pricing.width(font, price)) / 2;
             int top = plate.y() + (plate.height() - GLYPH) / 2;
-            if (pictured) {
+            if (pricing.lead() > 0) {
                 ShopArt.icon(g, Icon.COIN, left, top, 1, UiPalette.GOLD);
-                left += coin;
+                left += pricing.lead();
             }
             ShopArt.text(g, font, amount, left, top, 1, UiPalette.GOLD);
             ShopArt.text(g, font, "each", left + font.width(amount + " "), top, 1, UiPalette.MUTED);

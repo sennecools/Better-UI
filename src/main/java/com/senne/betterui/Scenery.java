@@ -36,14 +36,25 @@ final class Scenery {
     private static final int SMALL_BLOCK = 8;
     private static final int SMALL_BELOW = 96;
     // Heights in blocks for a landscape of 16 blocks high, stretched over the whole width.
-    private static final int[] GROUND = {4, 4, 4, 5, 5, 5, 5, 4, 4, 3, 3, 3, 4, 4, 4, 5, 5, 6,
-            6, 6, 6, 5, 5, 5, 4, 4, 4, 4, 5, 5, 4, 3, 3, 4, 4};
+    private static final int[] GROUND = {4, 4, 4, 5, 5, 5, 5, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 6,
+            6, 6, 6, 5, 5, 5, 4, 4, 4, 4, 5, 5, 4, 4, 4, 4, 4};
     private static final int[] CEILING = {3, 2, 2, 1, 1, 2, 3, 3, 4, 3, 2, 1, 1, 2, 2, 3, 2, 1, 1, 1, 2, 3, 4, 3, 2, 2};
     private static final int GROUND_HEIGHT = 16 * BLOCK;
     private static final int POOL = 4;
+    private static final int POOL_FROM = 9;
+    private static final int POOL_TO = 12;
+    private static final int LEAST_POOL = 3;
+    // Left of the pool there is room for its bank and the first tree.
+    private static final int LEAST_SHORE = 3;
     private static final int[] TREES = {2, 13, 26};
     private static final int TREE_SPACE = 6;
     private static final int SUN_ROOM = 24;
+    // In a landscape of 408 by 196; only the height of a cloud is always the same.
+    private static final int CLOUDS_WIDTH = 408;
+    private static final int CLOUDS_HEIGHT = 196;
+    private static final List<Rect> CLOUDS = List.of(new Rect(160, 48, 44, 7), new Rect(236, 20, 70, 7));
+    private static final int CLOUD_TOP = 5;
+    private static final int CLOUD = 0x96FFFFFF;
     private static final int[] PLANTS = {5, 8, 15, 21, 23, 30};
     private static final int PLANT_SPACE = 4;
     private static final ResourceLocation SUN = ResourceLocation.withDefaultNamespace("textures/environment/sun.png");
@@ -116,8 +127,24 @@ final class Scenery {
             return Math.max(1, Math.ceilDiv(width, BLOCK));
         }
 
+        /** The pool is one block deep, and the ground on both sides is as high as its surface. */
         private int ground(int column) {
+            int surface = blocks(POOL);
+            int from = poolFrom();
+            int to = poolTo();
+            if (surface > 1 && from >= LEAST_SHORE && column >= from - 1 && column <= to) {
+                return column < from || column == to ? surface : surface - 1;
+            }
             return blocks(GROUND[column * GROUND.length / columns()]);
+        }
+
+        private int poolFrom() {
+            return Math.min(Math.ceilDiv(POOL_FROM * columns(), GROUND.length), poolTo() - LEAST_POOL);
+        }
+
+        /** The first column of ground after the pool. */
+        private int poolTo() {
+            return Math.ceilDiv(POOL_TO * columns(), GROUND.length);
         }
 
         private int sunY() {
@@ -295,6 +322,7 @@ final class Scenery {
             case OVERWORLD -> {
                 List<Layer> grass = List.of(new Layer("short_grass", Blocks.GRASS_BLOCK));
                 painter.sun();
+                painter.clouds();
                 painter.ground(List.of(new Layer("grass_block_side"), new Layer("grass_block_side_overlay", Blocks.GRASS_BLOCK)),
                         plain("dirt"), plain("stone"));
                 painter.pools(List.of(new Layer("water_still", Blocks.WATER)), plain("dirt"));
@@ -426,6 +454,28 @@ final class Scenery {
             }
         }
 
+        /** None in a banner or in a landscape too low for trees. */
+        private void clouds() {
+            if (plan != null || trunkLength() == 0) {
+                return;
+            }
+            for (Rect cloud : CLOUDS) {
+                int x = cloud.x() * width / CLOUDS_WIDTH;
+                int y = cloud.y() * height / CLOUDS_HEIGHT;
+                int wide = cloud.width() * width / CLOUDS_WIDTH;
+                fill(new Rect(x, y, wide, cloud.height()), CLOUD);
+                fill(new Rect(x + wide / 5, y - CLOUD_TOP, wide * 3 / 5, CLOUD_TOP), CLOUD);
+            }
+        }
+
+        private void fill(Rect area, int color) {
+            for (int y = area.y(); y < area.bottom(); y++) {
+                for (int x = area.x(); x < area.right(); x++) {
+                    blend(x, y, color);
+                }
+            }
+        }
+
         private void ground(List<Layer> top, List<Layer> middle, List<Layer> low) {
             for (int column = 0; column < size.columns(); column++) {
                 int blocks = levels[column];
@@ -483,8 +533,14 @@ final class Scenery {
                 return;
             }
             int length = trunkLength();
-            for (int column : places(length)) {
-                tree(column, length, length == MAX_TRUNK ? FULL_CROWN : SMALL_CROWN, trunk, crown);
+            int[] sides = length == MAX_TRUNK ? FULL_CROWN : SMALL_CROWN;
+            int last = width / BLOCK - 1 - sides[0];
+            if (last < sides[0]) {
+                return;
+            }
+            for (int place : places(length)) {
+                int column = Math.clamp(place, sides[0], last);
+                tree(levels[column] < size.blocks(POOL) ? size.poolTo() : column, length, sides, trunk, crown);
             }
         }
 

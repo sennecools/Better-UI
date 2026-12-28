@@ -13,7 +13,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.OptionalDouble;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
@@ -310,20 +312,24 @@ final class TodayView {
         }
     }
 
+    /** The same for all cards of a page: the width of buttons beside a row, rewards on a line of their own, and coins with their unit. */
+    private record Plan(int actions, boolean apart, boolean worded) {
+    }
+
     /** Where the parts of one card go. */
     private record Spots(int artX, int artY, int textX, int headerY, int textY, int textWidth, Rect bar, Rect facts, Rect actions) {
     }
 
-    /** The content of one card, wrapped for its width. The chip line is the line of text that has the rewards at its right, or -1. */
+    /** The content of one card, wrapped for its width. The chip line is the text line with the rewards, or -1; roomy means the coins fit with their unit. */
     private record Body(Quest quest, Shape shape, boolean headed, int pad, float scale, int art, List<String> title, boolean large, String corner,
                         List<String> details, int textWidth, int actionsWidth, int barWidth, List<List<Fact>> calm, List<List<Fact>> warning,
-                        List<Fact> rewards, int chipLine) {
-        static Body of(Font font, Quest quest, Shape shape, boolean headed, int actions, int width, float scale, boolean large) {
+                        List<Fact> rewards, int chipLine, boolean stacked, boolean roomy) {
+        static Body of(Font font, Quest quest, Shape shape, boolean headed, Plan plan, int width, float scale, boolean large) {
             int pad = shape == Shape.ROW && width >= WIDE || shape == Shape.POSTER && width >= ROOMY ? WIDE_PAD : PAD;
             int inner = width - 2 * pad;
             int front = Math.round(ITEM * scale);
             int art = quest.pictures().isEmpty() ? 0 : front + (quest.pictures().size() - 1) * step(front);
-            int actionsWidth = shape == Shape.ROW ? actions : inner;
+            int actionsWidth = shape == Shape.ROW ? plan.actions() : inner;
             int textWidth = shape == Shape.POSTER ? inner : inner - (art == 0 ? 0 : art + PAD) - (shape == Shape.ROW ? actionsWidth + PAD : 0);
             List<String> title = balanced(font, quest.shown(), large ? (int) (textWidth / LARGE) : textWidth);
 
@@ -331,22 +337,28 @@ final class TodayView {
             List<String> details = Stream.concat(Stream.of(cornered ? "" : quest.difficulty()), quest.notes().stream())
                     .filter(line -> !line.isEmpty()).flatMap(line -> split(font, line, textWidth).stream()).toList();
 
-            int label = Math.max(font.width(quest.progress()), quest.offer() == null ? 0 : font.width(WARNING));
+            int label = label(font, quest);
             boolean labelled = shape == Shape.ROW && quest.fraction() >= 0 && textWidth - label - FACT_GAP >= LEAST_BAR;
             boolean free = labelled || quest.progress().isEmpty() && quest.offer() == null;
             List<Fact> bare = chips(quest, false);
             List<Fact> worded = chips(quest, true);
             int chipLine = shape == Shape.ROW && free ? chipLine(font, bare, title, large, details, textWidth) : -1;
             int factWidth = shape == Shape.ROW ? textWidth : inner;
+            boolean stacked = shape != Shape.ROW && plan.apart();
             // The unit of the coins never moves another part of the card.
             boolean roomy = chipLine >= 0 ? chipLine(font, worded, title, large, details, textWidth) == chipLine
-                    : Stream.of(false, true).allMatch(warn -> facts(font, quest, warn, !labelled, worded, factWidth).size()
-                            == facts(font, quest, warn, !labelled, bare, factWidth).size());
-            List<Fact> rewards = roomy ? worded : bare;
+                    : Stream.of(false, true).allMatch(warn -> facts(font, quest, warn, !labelled, stacked, worded, factWidth).size()
+                            == facts(font, quest, warn, !labelled, stacked, bare, factWidth).size());
+            List<Fact> rewards = plan.worded() && roomy ? worded : bare;
             List<Fact> below = chipLine < 0 ? rewards : List.of();
             return new Body(quest, shape, headed, pad, scale, art, title, large, cornered ? quest.difficulty() : "", details, textWidth, actionsWidth,
-                    labelled ? textWidth - label - FACT_GAP : factWidth, facts(font, quest, false, !labelled, below, factWidth),
-                    facts(font, quest, true, !labelled, below, factWidth), rewards, chipLine);
+                    labelled ? textWidth - label - FACT_GAP : factWidth, facts(font, quest, false, !labelled, stacked, below, factWidth),
+                    facts(font, quest, true, !labelled, stacked, below, factWidth), rewards, chipLine, stacked, roomy);
+        }
+
+        /** Holds the progress and the warning of a swap, so that nothing beside or below it moves. */
+        private static int label(Font font, Quest quest) {
+            return Math.max(font.width(quest.progress()), quest.offer() == null ? 0 : font.width(WARNING));
         }
 
         /** Beside a title of one line, else beside the last line of the text. */
@@ -358,13 +370,21 @@ final class TodayView {
             return !details.isEmpty() && font.width(details.getLast()) <= room ? title.size() + details.size() - 1 : -1;
         }
 
-        private static List<List<Fact>> facts(Font font, Quest quest, boolean warn, boolean progress, List<Fact> chips, int width) {
-            List<Fact> facts = new ArrayList<>();
-            if (progress) {
-                facts.add(progress(quest, warn && quest.offer() != null));
+        private static List<List<Fact>> facts(Font font, Quest quest, boolean warn, boolean progress, boolean stacked, List<Fact> chips, int width) {
+            if (!progress || quest.progress().isEmpty() && quest.offer() == null) {
+                return wrap(font, chips, width);
             }
-            facts.addAll(chips);
-            return wrap(font, facts, width);
+            List<List<Fact>> lines = wrap(font, List.of(progress(quest, warn && quest.offer() != null)), width);
+            if (lines.isEmpty()) {
+                lines.add(new ArrayList<>());
+            }
+            int beside = chips.stream().mapToInt(chip -> FACT_GAP + chip.width(font)).sum();
+            if (!stacked && label(font, quest) + beside <= width) {
+                lines.getLast().addAll(chips);
+            } else {
+                lines.addAll(wrap(font, chips, width));
+            }
+            return lines;
         }
 
         /** How far each picture at the back stands out beside the one in front. */
@@ -450,23 +470,26 @@ final class TodayView {
 
     /** The cards beside each other: with one size for their pictures and titles, and their bars and buttons on one line. */
     private record Deck(List<Body> bodies, int text, int facts) {
-        static Deck of(Font font, List<Quest> quests, Shape shape, boolean headed, int actions, List<Rect> areas, float scale, boolean large) {
+        static Deck of(Font font, List<Quest> quests, Shape shape, boolean headed, Plan plan, List<Rect> areas, float scale, boolean large) {
             List<Body> bodies = IntStream.range(0, quests.size())
-                    .mapToObj(i -> Body.of(font, quests.get(i), shape, headed, actions, areas.get(i).width(), scale, large)).toList();
+                    .mapToObj(i -> Body.of(font, quests.get(i), shape, headed, plan, areas.get(i).width(), scale, large)).toList();
+            if (shape != Shape.ROW && !plan.apart() && bodies.stream().anyMatch(body -> body.factsHeight() > GLYPH)) {
+                return of(font, quests, shape, headed, new Plan(plan.actions(), true, plan.worded()), areas, scale, large);
+            }
             int text = bodies.stream().mapToInt(Body::textHeight).max().orElseThrow();
             return new Deck(bodies, text, bodies.stream().mapToInt(Body::factsHeight).max().orElseThrow());
         }
 
-        static Deck smallest(Font font, List<Quest> quests, Shape shape, boolean headed, int actions, List<Rect> areas) {
-            return of(font, quests, shape, headed, actions, areas, shape.scales[shape.scales.length - 1], false);
+        static Deck smallest(Font font, List<Quest> quests, Shape shape, boolean headed, Plan plan, List<Rect> areas) {
+            return of(font, quests, shape, headed, plan, areas, shape.scales[shape.scales.length - 1], false);
         }
 
         /** The largest pictures and titles that fit in the areas, or null when even the smallest do not. */
         @Nullable
-        static Deck fitting(Font font, List<Quest> quests, Shape shape, boolean headed, int actions, List<Rect> areas) {
+        static Deck fitting(Font font, List<Quest> quests, Shape shape, boolean headed, Plan plan, List<Rect> areas) {
             for (float scale : shape.scales) {
                 for (boolean large : new boolean[] {true, false}) {
-                    Deck deck = of(font, quests, shape, headed, actions, areas, scale, large);
+                    Deck deck = of(font, quests, shape, headed, plan, areas, scale, large);
                     boolean calm = !large || deck.bodies.stream().allMatch(body -> body.title().size() <= shape.titleLines());
                     boolean narrow = !shape.side() || deck.bodies.stream().allMatch(body -> body.art() <= areas.getFirst().width() / 3);
                     if (calm && narrow && deck.height() <= areas.getFirst().height()) {
@@ -685,7 +708,7 @@ final class TodayView {
             boolean none = left.isPresent() && left.getAsLong() == 0 && quests.stream().anyMatch(Quest::open);
             String noSwaps = none ? swapsLeft(left, OptionalLong.empty()) : "";
             boolean streak = HubData.number(leveling, "streak").isPresent() || !HubData.string(leveling, "claimed").isEmpty();
-            Layout layout = Layout.of(width, height, streak, regular.size(), bonus.size(),
+            Function<Boolean, Layout> layouts = apart -> Layout.of(width, height, streak, regular.size(), bonus.size(),
                     blockHeight(hints.stream().mapToInt(hint -> hint.lines().size()).sum()), blockHeight(footLines(font, reset, noSwaps, width)), new Measure() {
                 @Override
                 public int coins(int area) {
@@ -700,16 +723,30 @@ final class TodayView {
                 @Override
                 public int row(boolean extra, int first, List<Rect> cells) {
                     List<Quest> own = (extra ? bonus : regular).subList(first, first + cells.size());
-                    return Deck.smallest(font, own, Shape.of(extra, cells.getFirst().width(), width), extra && headed, actions, cells).height();
+                    return Deck.smallest(font, own, Shape.of(extra, cells.getFirst().width(), width), extra && headed,
+                            new Plan(actions, apart, false), cells).height();
                 }
             });
-            List<Card> cards = Stream.concat(cards(font, regular, false, false, actions, layout.regular(), width),
-                    cards(font, bonus, true, headed, actions, layout.bonus(), width)).toList();
+            // One line for progress and rewards only where that saves the player from scrolling.
+            boolean apart = layouts.apply(true).height() <= height || layouts.apply(false).height() > height;
+            Layout layout = layouts.apply(apart);
+            Function<Boolean, List<Card>> decks = worded -> {
+                Plan plan = new Plan(actions, apart, worded);
+                return Stream.concat(cards(font, regular, false, false, plan, layout.regular(), width),
+                        cards(font, bonus, true, headed, plan, layout.bonus(), width)).toList();
+            };
+            List<Card> cards = alike(decks.apply(true), decks.apply(false));
             List<String> note = split(font, experience.note(), Experience.textWidth(layout.xp().width()));
             Coins coins = daily == null ? null : Coins.fitting(font, daily, layout.coins());
             boolean listed = leveling != null && leveling.get("challenges") instanceof JsonArray;
             return new Page(root, width, height, font, ChatConfig.modern(), barOff, leveling, listed, paid, finished, coins, experience, note, hints,
                     reset, noSwaps, layout, cards);
+        }
+
+        /** Cards of one shape all name the unit of their coins, or none of them does. */
+        private static List<Card> alike(List<Card> worded, List<Card> bare) {
+            Set<Shape> tight = worded.stream().map(Card::body).filter(body -> !body.roomy()).map(Body::shape).collect(Collectors.toSet());
+            return IntStream.range(0, worded.size()).mapToObj(i -> (tight.contains(worded.get(i).body().shape()) ? bare : worded).get(i)).toList();
         }
 
         /** One width for the buttons beside a whole row, so that they line up below each other. */
@@ -719,21 +756,21 @@ final class TodayView {
                     .reduce(width >= WIDE ? 122 : 100, Math::max);
         }
 
-        private static Stream<Card> cards(Font font, List<Quest> quests, boolean bonus, boolean headed, int actions, List<Rect> areas, int width) {
+        private static Stream<Card> cards(Font font, List<Quest> quests, boolean bonus, boolean headed, Plan plan, List<Rect> areas, int width) {
             Map<Integer, List<Integer>> rows = IntStream.range(0, areas.size()).boxed()
                     .collect(Collectors.groupingBy(i -> areas.get(i).y(), TreeMap::new, Collectors.toList()));
             return rows.values().stream().flatMap(row -> {
                 List<Quest> own = row.stream().map(quests::get).toList();
                 List<Rect> places = row.stream().map(areas::get).toList();
-                return deck(font, own, Shape.of(bonus, places.getFirst().width(), width), headed, actions, places).cards(bonus, places);
+                return deck(font, own, Shape.of(bonus, places.getFirst().width(), width), headed, plan, places).cards(bonus, places);
             });
         }
 
-        private static Deck deck(Font font, List<Quest> quests, Shape shape, boolean headed, int actions, List<Rect> areas) {
+        private static Deck deck(Font font, List<Quest> quests, Shape shape, boolean headed, Plan plan, List<Rect> areas) {
             boolean pictured = quests.stream().noneMatch(quest -> quest.pictures().isEmpty());
-            Deck posters = shape == Shape.SIDE && pictured ? Deck.fitting(font, quests, Shape.POSTER, false, actions, areas) : null;
-            Deck deck = posters != null ? posters : Deck.fitting(font, quests, shape, headed, actions, areas);
-            return deck != null ? deck : Deck.smallest(font, quests, shape, headed, actions, areas);
+            Deck posters = shape == Shape.SIDE && pictured ? Deck.fitting(font, quests, Shape.POSTER, false, plan, areas) : null;
+            Deck deck = posters != null ? posters : Deck.fitting(font, quests, shape, headed, plan, areas);
+            return deck != null ? deck : Deck.smallest(font, quests, shape, headed, plan, areas);
         }
     }
 
@@ -1185,7 +1222,9 @@ final class TodayView {
         }
         int lineY = at.facts().y();
         for (List<Fact> line : warn ? body.warning() : body.calm()) {
-            facts(g, font, line, at.facts().x(), lineY, at.facts().width());
+            int used = body.stacked() ? line.stream().mapToInt(fact -> fact.width(font) + FACT_GAP).sum() - FACT_GAP : at.facts().width();
+            int indent = body.shape() == Shape.POSTER ? (at.facts().width() - used) / 2 : 0;
+            facts(g, font, line, at.facts().x() + indent, lineY, used);
             lineY += LINE;
         }
         actions(s, quest, card.bonus() && paid, body.shape() == Shape.ROW, at.actions());
@@ -1193,7 +1232,7 @@ final class TodayView {
             Rect area = card.area();
             detail(s, switch (body.shape()) {
                 case POSTER -> area;
-                case SIDE, SMALL_SIDE -> new Rect(area.x(), area.y(), area.width() / 2, area.height());
+                case SIDE, SMALL_SIDE -> new Rect(area.x(), area.y(), area.width() / 2, at.actions().y() - area.y());
                 case ROW -> at.actions();
             }, quest.name(), quest.summary());
         }

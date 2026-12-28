@@ -185,6 +185,45 @@ class DailyViewTest {
         assertTrue(above.stream().anyMatch(fill -> fill.color() == UiPalette.GREEN && fill.area().right() > box.right()));
     }
 
+    @ParameterizedTest
+    @CsvSource({"ready, false", "claimed, false", "claimed, true"})
+    void aBigRewardThatIsNotCollectedIsFullyLit(String state, boolean late) {
+        arrange(LARGE, menu(COVERED, 7, 13, state));
+        now = late ? Instant.parse("2026-12-28T23:00:00Z") : now;
+        ViewCanvas canvas = draw(-1);
+        ViewCanvas.Stack chest = canvas.stacks.stream().filter(drawn -> drawn.stack().is(Items.CHEST)).findFirst().orElseThrow();
+        assertFalse(canvas.fills.stream().filter(fill -> fill.z() > chest.z()).map(fill -> fill.area().intersect(chest.area()))
+                .anyMatch(shared -> shared.width() > 0 && shared.height() > 0));
+    }
+
+    @Test
+    void allDaysWriteTheirAmountInTheSameForm() {
+        for (Rect area : AREAS) {
+            for (Font font : List.of(ViewCanvas.FONT, NARROW)) {
+                for (int day : new int[]{3, 7, 13, 14}) {
+                    for (String state : List.of("ready", "claimed")) {
+                        arrange(area, menu(COVERED, 7, day, state));
+                        List<String> amounts = draw(font, -1).texts.stream().map(ViewCanvas.Text::value)
+                                .filter(text -> text.matches("(\\d,)?\\d{3}( coins)?")).toList();
+                        assertEquals(7, amounts.size(), area + " " + amounts);
+                        assertEquals(1, amounts.stream().map(text -> text.endsWith(" coins")).distinct().count(), area + " " + amounts);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void theCoinGoesBeforeTheUnitAndTheUnitGoesForAllDays() {
+        arrange(content(480, 270), menu(COVERED, 7, 13, "ready"));
+        ViewCanvas words = draw(NARROW, -1);
+        assertShows(words, "100 coins", "350 coins", "1,900 coins");
+        assertEquals(0, words.icons(Icon.COIN).size());
+        ViewCanvas numbers = draw(-1);
+        assertShows(numbers, "100", "350", "1,900");
+        assertEquals(7, numbers.icons(Icon.COIN).size());
+    }
+
     @Test
     void aRewardOverTheLimitWarnsInEveryWindowAndPromisesNothing() {
         for (Rect area : AREAS) {

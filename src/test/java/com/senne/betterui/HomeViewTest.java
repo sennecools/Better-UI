@@ -735,7 +735,9 @@ class HomeViewTest {
         for (ViewCanvas canvas : List.of(unlocks("{\"kind\":\"COINS\"}"), page(leveling(LEVEL + old)).canvas())) {
             List<Rect> coins = canvas.icons(ShopArt.Icon.COIN);
             assertEquals(6, coins.size());
-            assertTrue(coins.stream().allMatch(coin -> canvas.fills.stream().anyMatch(fill -> holds(coin, fill.area()) && fill.color() == UiPalette.GOLD)));
+            for (Rect coin : coins) {
+                assertEquals(ShopArt.COIN_INKS, canvas.fills.stream().filter(fill -> holds(coin, fill.area())).map(ViewCanvas.Fill::color).collect(Collectors.toSet()));
+            }
         }
     }
 
