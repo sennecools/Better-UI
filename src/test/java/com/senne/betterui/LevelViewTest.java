@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.AfterAll;
@@ -27,6 +28,9 @@ class LevelViewTest {
     private static final String GIFTS = "Coins: 650 coins\nCosmetic: Unbroken";
     private static final String EVERY_GIFT = "Coins: 100,000 coins\nCosmetic: Mythic\nCosmetic: Mythic Badge\nCosmetic: Mythic Effect\n"
             + "+2 claim chunks\n+1 force-load chunks\n+1 homes";
+
+    private static final List<Item> BLOCKS = List.of(Items.END_STONE, Items.PURPUR_BLOCK, Items.END_STONE_BRICKS, Items.GOLD_BLOCK,
+            Items.QUARTZ_BLOCK);
 
     private LevelView view;
     private MenuLayout layout;
@@ -56,6 +60,115 @@ class LevelViewTest {
         assertEquals(PINK, canvas.color("63"), "The star of the server gives the color");
         assertEquals(UiPalette.GOLD, canvas.color("65"));
         assertTrue(view.ownHeading());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"960, 540, 40", "667, 393, 32", "480, 270, 24"})
+    void theStarsAndTheChestAreRealItemsOnTheirBlocks(int width, int height, int starSize) {
+        arrange(content(width, height), menu());
+        ViewCanvas canvas = draw(-1);
+        Rect stairs = rect(cell(11));
+        Rect large = onlyItem(canvas, Items.NETHER_STAR, rect(cell(4)));
+        Rect next = onlyItem(canvas, Items.NETHER_STAR, stairs);
+        Rect chest = onlyItem(canvas, Items.CHEST, stairs);
+        onlyItem(canvas, Items.NETHER_STAR, rect(cell(13)));
+        assertEquals(0, large.width() % 16, "Whole texture pixels: " + large);
+        assertEquals(starSize, next.width());
+        assertTrue(large.right() <= canvas.text("63").area().x(), "The level stands beside its star");
+        assertStandsOn(chest, onlyItem(canvas, Items.GOLD_BLOCK, stairs));
+        assertStandsOn(onlyItem(canvas, Items.PLAYER_HEAD, stairs), onlyItem(canvas, Items.END_STONE, stairs));
+        Rect quartz = onlyItem(canvas, Items.QUARTZ_BLOCK, stairs);
+        assertTrue(next.bottom() <= quartz.y() && next.bottom() >= quartz.y() - 5, next + " floats just above " + quartz);
+        assertTrue(next.y() >= stairs.y() && next.right() <= stairs.right(), next + " is cut off by " + stairs);
+    }
+
+    @Test
+    void theStarAndTheChestShareABlock() {
+        List<MenuEntry> entries = replaced(menu(), entry(4, "[✬69] Steve", "Level 69\nTotal XP: 70000"));
+        entries = replaced(entries, entry(11, "Progress", "||||.... 40%\n10 / 2500 XP to level 70\nNext star in 1 level"));
+        entries = replaced(entries, entry(15, "Next milestone: level 70", GIFTS));
+        for (Rect area : List.of(LARGE, content(667, 393), content(480, 270))) {
+            arrange(area, entries);
+            ViewCanvas canvas = draw(-1);
+            Rect stairs = rect(cell(11));
+            Rect star = onlyItem(canvas, Items.NETHER_STAR, stairs);
+            Rect chest = onlyItem(canvas, Items.CHEST, stairs);
+            // The picture of a chest leaves the top of its square empty.
+            assertTrue(star.bottom() <= chest.y() + chest.height() / 8 + 1, star + " covers " + chest);
+            assertStandsOn(chest, onlyItem(canvas, Items.GOLD_BLOCK, stairs));
+            assertEquals(8, blocks(canvas).size());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"960, 540", "667, 393", "480, 270"})
+    void eightRealBlocksRiseEvenlyWithoutTouching(int width, int height) {
+        arrange(content(width, height), menu());
+        ViewCanvas canvas = draw(-1);
+        List<ViewCanvas.Stack> blocks = blocks(canvas);
+        assertEquals(List.of(Items.END_STONE, Items.PURPUR_BLOCK, Items.GOLD_BLOCK, Items.END_STONE_BRICKS, Items.PURPUR_BLOCK,
+                Items.END_STONE_BRICKS, Items.PURPUR_BLOCK, Items.QUARTZ_BLOCK),
+                blocks.stream().map(block -> block.stack().getItem()).toList());
+        int rise = blocks.get(0).area().y() - blocks.get(1).area().y();
+        assertTrue(rise > 0);
+        for (int i = 1; i < blocks.size(); i++) {
+            Rect before = blocks.get(i - 1).area();
+            Rect block = blocks.get(i).area();
+            assertTrue(before.right() <= block.x(), before + " touches " + block);
+            assertTrue(Math.abs(before.y() - block.y() - rise) <= 1, before + " to " + block);
+            assertTrue(Math.abs(before.width() - block.width()) <= 1);
+        }
+    }
+
+    @Test
+    void aNarrowWindowDropsOnlyLevelsInBetween() {
+        arrange(content(320, 240), menu());
+        ViewCanvas canvas = draw(-1);
+        List<Item> blocks = blocks(canvas).stream().map(block -> block.stack().getItem()).toList();
+        assertTrue(blocks.size() < 8, blocks.toString());
+        assertTrue(blocks.containsAll(List.of(Items.END_STONE, Items.GOLD_BLOCK, Items.QUARTZ_BLOCK)), blocks.toString());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"960, 540", "667, 393", "480, 270"})
+    void everyNumberStandsOnAnEqualPlateInTheMiddleOfItsBlock(int width, int height) {
+        arrange(content(width, height), menu());
+        ViewCanvas canvas = draw(-1);
+        List<Rect> plates = canvas.fills.stream().filter(fill -> fill.color() == MenuPainter.alpha(UiPalette.BACKDROP, 0xD7))
+                .map(ViewCanvas.Fill::area).toList();
+        List<ViewCanvas.Stack> blocks = blocks(canvas);
+        assertEquals(blocks.size(), plates.size());
+        for (int i = 0; i < plates.size(); i++) {
+            Rect plate = plates.get(i);
+            Rect block = blocks.get(i).area();
+            assertEquals(plates.getFirst().width(), plate.width());
+            assertEquals(plates.getFirst().height(), plate.height());
+            assertTrue(Math.abs(2 * plate.x() + plate.width() - 2 * block.x() - block.width()) <= 3, plate + " on " + block);
+            assertEquals(block.intersect(plate), plate);
+        }
+        for (String level : List.of("64", "66", "67", "68", "69")) {
+            assertEquals(0xFFC8D0E0, canvas.color(level));
+        }
+        assertEquals(UiPalette.TEXT, canvas.color("70"));
+    }
+
+    @Test
+    void aMilestoneWithoutRewardsHasNoChest() {
+        arrange(LARGE, replaced(menu(), entry(15, "Next milestone: level 65", "")));
+        ViewCanvas canvas = draw(-1);
+        onlyItem(canvas, Items.GOLD_BLOCK, rect(cell(11)));
+        assertFalse(canvas.stacks.stream().anyMatch(shown -> shown.stack().is(Items.CHEST)));
+        assertShows(canvas, "Next milestone in 2 levels");
+    }
+
+    @Test
+    void theBonusStarIsAsDimAsTheOtherSourcesWithoutXp() {
+        arrange(LARGE, menu());
+        ViewCanvas canvas = draw(-1);
+        Rect sources = rect(cell(13));
+        int shade = MenuPainter.alpha(UiPalette.BACKDROP, 153);
+        assertTrue(canvas.fills(onlyItem(canvas, Items.NETHER_STAR, sources), shade));
+        assertTrue(canvas.fills(onlyItem(canvas, Items.EXPERIENCE_BOTTLE, sources), shade));
     }
 
     @Test
@@ -98,6 +211,10 @@ class LevelViewTest {
         ViewCanvas canvas = draw(-1);
         assertShows(canvas, "100", "93", "Maximum level reached", "Maximum star reached", "All milestones reached");
         assertFalse(canvas.shows("101"));
+        List<Item> blocks = blocks(canvas).stream().map(block -> block.stack().getItem()).toList();
+        assertEquals(8, blocks.size());
+        assertEquals(Items.END_STONE, blocks.getLast());
+        assertFalse(blocks.contains(Items.GOLD_BLOCK) || blocks.contains(Items.QUARTZ_BLOCK));
         assertFalse(canvas.joined().contains("Next"));
     }
 
@@ -216,6 +333,28 @@ class LevelViewTest {
         for (String text : texts) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
+    }
+
+    private Cell cell(int slot) {
+        return layout.cells().stream().filter(cell -> cell.slot() == slot).findFirst().orElseThrow();
+    }
+
+    private static Rect onlyItem(ViewCanvas canvas, Item item, Rect frame) {
+        List<Rect> found = canvas.stacks.stream().filter(shown -> shown.stack().is(item)).map(ViewCanvas.Stack::area)
+                .filter(area -> area.intersect(frame).equals(area)).toList();
+        assertEquals(1, found.size(), item + " in " + frame);
+        return found.getFirst();
+    }
+
+    private List<ViewCanvas.Stack> blocks(ViewCanvas canvas) {
+        Rect stairs = rect(cell(11));
+        return canvas.stacks.stream().filter(shown -> BLOCKS.contains(shown.stack().getItem()))
+                .filter(shown -> shown.area().intersect(stairs).equals(shown.area())).toList();
+    }
+
+    private static void assertStandsOn(Rect item, Rect block) {
+        assertTrue(Math.abs(2 * item.x() + item.width() - 2 * block.x() - block.width()) <= 3, item + " beside " + block);
+        assertTrue(item.bottom() > block.y() && item.bottom() <= block.y() + block.height() / 2, item + " on " + block);
     }
 
     private static Rect rect(Cell cell) {

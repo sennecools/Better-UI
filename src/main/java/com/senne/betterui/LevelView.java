@@ -1,6 +1,10 @@
 package com.senne.betterui;
 
+import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.math.Axis;
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.MenuLayout.Cell;
 import com.senne.betterui.ShopArt.Icon;
@@ -19,15 +23,21 @@ import java.util.regex.Pattern;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.multiplayer.ClientPacketListener;
-import net.minecraft.client.multiplayer.PlayerInfo;
-import net.minecraft.client.resources.PlayerSkin;
+import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Matrix4f;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 /** The level menu: your level, the climb to the next reward and star, today's XP and what your levels gave you. */
 final class LevelView implements MenuView {
@@ -54,45 +64,48 @@ final class LevelView implements MenuView {
 
     private static final int MOST_STEPS = 8;
     private static final int LEAST_STEPS = 4;
-    private static final int STEP_WIDTH = 30;
-    private static final int LOWEST_STEP = 13;
-    private static final int SKY_BANDS = 12;
-    private static final int SKY_TOP = 0xFF14314F;
-    private static final int SKY_BOTTOM = 0xFF3C8794;
-    private static final int TREAD = 0xFF5A6680;
-    private static final int BRICK_WIDTH = 16;
-    private static final int BRICK_HEIGHT = 8;
-    private static final Wall LIT = new Wall(0xFF626264, 0xFF757577, 0xFF414144);
-    private static final Wall DARK = new Wall(0xFF404247, 0xFF4C4E54, 0xFF2A2B30);
-    private static final int STEP_SHADE = 0x5A000000;
+    private static final int LEAST_BLOCK = 20;
+    private static final int MOST_BLOCK = 48;
+    private static final int TINY_BLOCK = 8;
+    private static final int ITEM_Z = 150;
+    private static final int LARGE_PLATE_FROM = 32;
+    private static final int DIGIT = 7;
+    private static final int PLATE = 0xD7;
+    private static final int REST = 0xFFC8D0E0;
+    private static final int STAR_LIGHT = 0xFFD2E1FF;
+    private static final int SOFT_CELLS = 16;
+
+    // Shares of the width of a block that is drawn like an item in a slot: turned by 45 and tilted by 30 degrees.
+    private static final float BLOCK_SCALE = 0.0707F;
+    private static final float BLOCK_HEIGHT = 1.112F;
+    private static final float BLOCK_FACE = 0.25F;
+    private static final float BLOCK_GAP = 0.2F;
+    private static final float SHADOW_ROOM = 0.2F;
+    private static final float MOST_RISE = 0.2F;
+    private static final float LEAST_RISE = 0.1F;
+    private static final float CHEST_SHARE = 0.75F;
+    private static final float CHEST_MIDDLE = 0.23F;
+    private static final float CHEST_ABOVE = 0.32F;
+    private static final float CHEST_FORWARD = 0.31F;
+
+    // The star itself fills three quarters of its square, so it becomes about two thirds of the block.
+    private static final float STAR_SHARE = 0.89F;
+    private static final float STAR_AIR = 0.06F;
+
+    private static final float FIGURE_SCALE = 0.6F;
+    private static final float FIGURE_ABOVE = 0.88F;
+    private static final float SHORT_FIGURE_ABOVE = 0.7F;
+    // In blocks, so it grows with the scale of the player.
+    private static final float FIGURE_TALL = 1.9F;
+    private static final float BODY_TURN = -22;
+    private static final float HEAD_TURN = -44;
+    // Turned along with the player, whose face the usual lights of a menu would leave dark.
+    private static final Vector3f FRONT_LIGHT = new Vector3f(0.45F, -0.45F, 1).normalize();
+    private static final Vector3f SIDE_LIGHT = new Vector3f(-0.5F, -1, 0).normalize();
 
     private static final int GIFT_COINS = 8;
     private static final int GIFT_ROW = 9;
-    private static final int CHEST_WIDTH = 36;
-    private static final int CHEST_HEIGHT = 32;
-    private static final int SKIN = 64;
-    private static final int BONUS_EDGE = 0xFF8A4F14;
-    private static final int[] BALL_INKS = {0xFF20242E, 0xFFD8433B, 0xFFE8ECF5};
-
-    private static final List<Dab> LARGE_STAR = star(33);
-    private static final List<Dab> SMALL_STAR = star(17);
-    private static final List<Dab> BALL = dabs(
-            "................",
-            ".....aaaaaa.....",
-            "...aabbbbbbaa...",
-            "..abbbbbbbbbba..",
-            "..abbbbbbbbbba..",
-            ".abbbbbbbbbbbba.",
-            ".abbbbaaaabbbba.",
-            ".aaaaaccccaaaaa.",
-            ".aaaaaccccaaaaa.",
-            ".accccaaaacccca.",
-            ".acccccccccccca.",
-            "..acccccccccca..",
-            "..acccccccccca..",
-            "...aaccccccaa...",
-            ".....aaaaaa.....",
-            "................");
+    private static final ResourceLocation POKE_BALL = ResourceLocation.fromNamespaceAndPath("cobblemon", "poke_ball");
 
     private static final Pattern LEVEL_TEXT = Pattern.compile("Level (\\d{1,9})\nTotal XP: (\\d{1,18})");
     private static final Pattern XP_TEXT = Pattern.compile("(\\d{1,18}) / (\\d{1,18}) XP to level (\\d{1,9})");
@@ -104,13 +117,6 @@ final class LevelView implements MenuView {
     private static final String TOP_STAR = "Maximum star reached";
     private static final String NO_MILESTONE = "All milestones reached";
 
-    private record Wall(int face, int light, int mortar) {
-    }
-
-    /** A horizontal line of pixel art; the ink is a place in the colors that it is painted with. */
-    private record Dab(int x, int y, int width, int ink) {
-    }
-
     /** Where XP comes from. The daily cap does not count the last two. */
     private enum Origin {
         LOGIN("Login", Items.OAK_DOOR, false, "Login"),
@@ -120,7 +126,7 @@ final class LevelView implements MenuView {
         COMBAT("Combat", Items.DIAMOND_SWORD, false, "Combat", "Fight"),
         COBBLEMON("Cobblemon", null, false, "Cobblemon", "Cobble", "Mons"),
         CHALLENGES("Daily challenge", Items.WRITABLE_BOOK, true, "Challenges", "Daily"),
-        BONUS("Daily bonus", null, true, "Bonus");
+        BONUS("Daily bonus", Items.NETHER_STAR, true, "Bonus");
 
         private final String sent;
         @Nullable
@@ -348,6 +354,151 @@ final class LevelView implements MenuView {
         }
     }
 
+    /** Floating blocks from left to right that rise evenly, below or beside the two lines at the top left. */
+    private record Trail(Rect frame, Climb climb, List<Integer> levels, int size, float rise) {
+        static Trail of(Rect frame, Climb climb) {
+            List<Integer> goals = new ArrayList<>();
+            if (climb.way() != null) {
+                goals.add(climb.way().level());
+            }
+            if (climb.milestone() != null) {
+                goals.add(climb.milestone().level());
+            }
+            if (climb.star() > climb.level()) {
+                goals.add(climb.star());
+            }
+            int count = MOST_STEPS;
+            while (count > LEAST_STEPS && widest(frame, count) < LEAST_BLOCK) {
+                count--;
+            }
+            List<Integer> levels = steps(climb.level(), goals, count);
+            int size = Math.clamp(widest(frame, levels.size()), 1, MOST_BLOCK);
+            Trail trail = new Trail(frame, climb, levels, size, 0);
+            while (size > TINY_BLOCK && trail.highestRise() < size * LEAST_RISE) {
+                trail = new Trail(frame, climb, levels, --size, 0);
+            }
+            return new Trail(frame, climb, levels, size, Math.max(0, trail.highestRise()));
+        }
+
+        private static int widest(Rect frame, int count) {
+            return (int) ((frame.width() - 2 * margin(frame)) / (count + BLOCK_GAP * (count - 1)));
+        }
+
+        private static int margin(Rect frame) {
+            return Math.max(3, frame.width() / 68);
+        }
+
+        /** Below 0 when the first block has no room either. */
+        private float highestRise() {
+            float rise = size * MOST_RISE;
+            for (int i = 0; i < levels.size(); i++) {
+                float free = lowestTop() - above(i) - ceiling(i);
+                if (i > 0) {
+                    rise = Math.min(rise, free / i);
+                } else if (free < 0) {
+                    return -1;
+                }
+            }
+            return rise;
+        }
+
+        private float lowestTop() {
+            return frame.bottom() - size * (SHADOW_ROOM + BLOCK_HEIGHT);
+        }
+
+        private float pitch() {
+            return (float) (frame.width() - 2 * margin(frame) - size) / Math.max(1, levels.size() - 1);
+        }
+
+        private float middle(int index) {
+            return frame.x() + margin(frame) + size / 2F + index * pitch();
+        }
+
+        private float top(int index) {
+            return lowestTop() - index * rise;
+        }
+
+        private float face(int index) {
+            return top(index) + size * BLOCK_FACE;
+        }
+
+        private int pad() {
+            return frame.height() >= LARGE_FROM ? 12 : 5;
+        }
+
+        private int secondLine() {
+            return frame.y() + pad() + (pad() > 5 ? 15 : 11);
+        }
+
+        /** The first half stays below the lines, the rest may stand beside them. */
+        private boolean underLines(int index) {
+            return index <= levels.size() / 2;
+        }
+
+        private int ceiling(int index) {
+            return underLines(index) ? secondLine() + GLYPH + 1 : frame.y() + 2;
+        }
+
+        /** How far the things on this block reach above it. */
+        private float above(int index) {
+            float above = now(index) ? size * (underLines(index) ? SHORT_FIGURE_ABOVE : FIGURE_ABOVE) : 0;
+            return above + (chest(index) ? size * CHEST_ABOVE : 0) + (star(index) ? starSize() + size * STAR_AIR : 0);
+        }
+
+        /** In half steps of an item, so the pixels stay even. */
+        private int starSize() {
+            return Math.max(ITEM, Math.round(size * STAR_SHARE / GLYPH) * GLYPH);
+        }
+
+        private float starBottom(int index) {
+            return top(index) - size * (STAR_AIR + (chest(index) ? CHEST_ABOVE : 0));
+        }
+
+        private int lineRoom() {
+            float right = frame.right() - pad();
+            for (int i = 0; i < levels.size(); i++) {
+                if (!underLines(i) && top(i) - above(i) < secondLine() + GLYPH + 1) {
+                    right = Math.min(right, middle(i) - size / 2F - 2);
+                }
+            }
+            return (int) right - frame.x() - pad();
+        }
+
+        private boolean now(int index) {
+            return levels.get(index) == climb.level();
+        }
+
+        private boolean reward(int index) {
+            return climb.milestone() != null && levels.get(index) == climb.milestone().level();
+        }
+
+        private boolean chest(int index) {
+            return reward(index) && !climb.milestone().rewards().isEmpty();
+        }
+
+        private boolean star(int index) {
+            return climb.star() > climb.level() && levels.get(index) == climb.star();
+        }
+
+        private int color(int index) {
+            return now(index) ? UiPalette.CYAN : reward(index) ? UiPalette.GOLD : star(index) ? UiPalette.TEXT : REST;
+        }
+
+        private List<Item> blocks() {
+            List<Item> blocks = new ArrayList<>();
+            boolean purpur = true;
+            for (int i = 0; i < levels.size(); i++) {
+                if (now(i) || reward(i) || star(i)) {
+                    blocks.add(now(i) ? Items.END_STONE : reward(i) ? Items.GOLD_BLOCK : Items.QUARTZ_BLOCK);
+                } else {
+                    blocks.add(purpur ? Items.PURPUR_BLOCK : Items.END_STONE_BRICKS);
+                    purpur = !purpur;
+                }
+            }
+            return blocks;
+        }
+    }
+
     private static final Rect NOWHERE = new Rect(0, 0, 0, 0);
     private static final MenuLayout EMPTY = new MenuLayout(List.of(), 0, 1, null);
 
@@ -360,7 +511,8 @@ final class LevelView implements MenuView {
 
     @Nullable
     private Climb climb;
-    private List<Integer> steps = List.of();
+    @Nullable
+    private Trail trail;
     // Read from the item once after every change; 0 is not read yet.
     private int starColor;
     private Rect me = NOWHERE;
@@ -377,6 +529,7 @@ final class LevelView implements MenuView {
                 tools.put(origin, new ItemStack(origin.item));
             }
         }
+        BuiltInRegistries.ITEM.getOptional(POKE_BALL).ifPresent(ball -> tools.put(Origin.COBBLEMON, new ItemStack(ball)));
     }
 
     /** Whether these are the items of the level menu in the words of a known server. */
@@ -418,17 +571,7 @@ final class LevelView implements MenuView {
             return EMPTY;
         }
         place(area);
-        List<Integer> goals = new ArrayList<>();
-        if (climb.way() != null) {
-            goals.add(climb.way().level());
-        }
-        if (climb.milestone() != null) {
-            goals.add(climb.milestone().level());
-        }
-        if (climb.star() > climb.level()) {
-            goals.add(climb.star());
-        }
-        steps = steps(climb.level(), goals, Math.clamp(stairs.width() / STEP_WIDTH, LEAST_STEPS, MOST_STEPS));
+        trail = Trail.of(stairs, climb);
 
         List<Cell> cells = new ArrayList<>();
         cell(cells, CHALLENGES, challenges);
@@ -516,7 +659,7 @@ final class LevelView implements MenuView {
                 starColor = head.getHoverName().visit((style, text) -> Optional.ofNullable(style.getColor())
                         .map(color -> 0xFF000000 | color.getValue()), Style.EMPTY).orElse(UiPalette.GOLD);
             }
-            new Painter(g, UiFonts.select(font), climb, head, pointed).draw();
+            new Painter(g, UiFonts.select(font), climb, trail, head, pointed).draw();
         }
     }
 
@@ -528,83 +671,29 @@ final class LevelView implements MenuView {
         return count + (count == 1 ? " level" : " levels");
     }
 
+    /** The largest whole number of times an item, so its pixels are equally large. */
+    private static int whole(int size) {
+        return Math.max(0, size / ITEM * ITEM);
+    }
+
     /** In half steps, so the pixels stay even. */
     private static float halves(float scale) {
         return (int) (scale * 2) / 2F;
-    }
-
-    private static int mix(int from, int to, float share) {
-        int color = 0xFF;
-        for (int shift = 16; shift >= 0; shift -= 8) {
-            int start = from >> shift & 0xFF;
-            color = color << 8 | Math.round(start + ((to >> shift & 0xFF) - start) * share);
-        }
-        return color;
-    }
-
-    /** Ink 0 is the star and ink 1 its edge. */
-    private static List<Dab> star(int size) {
-        String[] rows = new String[size];
-        for (int y = 0; y < size; y++) {
-            StringBuilder row = new StringBuilder();
-            for (int x = 0; x < size; x++) {
-                row.append(inStar(x, y, size, 0.76F) ? 'a' : inStar(x, y, size, 1) ? 'b' : '.');
-            }
-            rows[y] = row.toString();
-        }
-        return dabs(rows);
-    }
-
-    // Folds the star into half a point: the side runs from the tip to the dent at 36 degrees and half the radius.
-    private static boolean inStar(int x, int y, int size, float part) {
-        double dx = x + 0.5 - size / 2.0;
-        double dy = size / 2.0 * 1.05 - (y + 0.5);
-        double fifth = Math.PI * 2 / 5;
-        double angle = Math.abs(Math.IEEEremainder(Math.atan2(dx, dy), fifth));
-        double radius = size / 2.0 * part;
-        double across = Math.hypot(dx, dy) * Math.sin(angle);
-        double along = Math.hypot(dx, dy) * Math.cos(angle);
-        double dentAcross = radius / 2 * Math.sin(fifth / 2);
-        double dentAlong = radius / 2 * Math.cos(fifth / 2);
-        return dentAcross * (along - radius) - (dentAlong - radius) * across <= 0;
-    }
-
-    private static List<Dab> dabs(String... rows) {
-        List<Dab> dabs = new ArrayList<>();
-        for (int y = 0; y < rows.length; y++) {
-            String row = rows[y];
-            for (int x = 0; x < row.length(); ) {
-                char ink = row.charAt(x);
-                int start = x;
-                while (x < row.length() && row.charAt(x) == ink) {
-                    x++;
-                }
-                if (ink != '.') {
-                    dabs.add(new Dab(start, y, x - start, ink - 'a'));
-                }
-            }
-        }
-        return List.copyOf(dabs);
-    }
-
-    @Nullable
-    private static PlayerSkin skin(String player) {
-        ClientPacketListener connection = Minecraft.getInstance().getConnection();
-        PlayerInfo listed = connection == null ? null : connection.getPlayerInfo(player);
-        return listed == null ? null : listed.getSkin();
     }
 
     private final class Painter {
         private final GuiGraphics g;
         private final Font font;
         private final Climb shown;
+        private final Trail trail;
         private final ItemStack head;
         private final int pointed;
 
-        Painter(GuiGraphics g, Font font, Climb shown, ItemStack head, int pointed) {
+        Painter(GuiGraphics g, Font font, Climb shown, Trail trail, ItemStack head, int pointed) {
             this.g = g;
             this.font = font;
             this.shown = shown;
+            this.trail = trail;
             this.head = head;
             this.pointed = pointed;
         }
@@ -645,11 +734,11 @@ final class LevelView implements MenuView {
         }
 
         private void level(Rect area) {
-            int size = Math.min(area.height(), area.width() / 3);
+            int size = whole(Math.min(area.height(), area.width() / 3));
             int cx = area.x() + size / 2;
             int cy = area.y() + area.height() / 2;
             glow(me, cx, cy, size * 2 / 3, starColor);
-            star(cx, cy, size, starColor, mix(0xFF000000, starColor, 0.48F));
+            GameArt.netherStar(g, new Rect(area.x(), cy - size / 2, size, size), false);
 
             int left = area.x() + size + (area.height() >= 60 ? 10 : 6);
             int room = area.right() - left;
@@ -676,161 +765,169 @@ final class LevelView implements MenuView {
         }
 
         private void stairs() {
-            Rect r = stairs;
-            int count = steps.size();
-            int lowest = Math.max(LOWEST_STEP, r.height() * 30 / TOP_SHARE);
-            int rise = Math.max(1, r.height() * 8 / TOP_SHARE);
-            int edge = r.height() >= LARGE_FROM ? 3 : 2;
-            int milestone = shown.milestone() == null ? 0 : shown.milestone().level();
-            together(() -> {
-                for (int band = 0; band < SKY_BANDS; band++) {
-                    g.fill(r.x(), r.y() + r.height() * band / SKY_BANDS, r.right(), r.y() + r.height() * (band + 1) / SKY_BANDS,
-                            mix(SKY_TOP, SKY_BOTTOM, band / (SKY_BANDS - 1F)));
-                }
-                for (int i = 0; i < count; i++) {
-                    Rect step = step(i, lowest + i * rise);
-                    int color = color(steps.get(i), milestone);
-                    wall(step, color == 0 ? DARK : LIT);
-                    g.fill(step.right() - 1, step.y(), step.right(), step.bottom(), STEP_SHADE);
-                    g.fill(step.x(), step.y(), step.right(), step.y() + edge, color == 0 ? TREAD : color);
-                }
-            });
+            GameArt.end(g, stairs);
+            int size = trail.size();
+            int count = trail.levels().size();
             for (int i = 0; i < count; i++) {
-                Rect step = step(i, lowest + i * rise);
-                int color = color(steps.get(i), milestone);
-                String number = Ui.fitting(font, List.of(Integer.toString(steps.get(i))), step.width());
-                centered(number, step.x() + step.width() / 2, step.y() + edge + Math.min(8, (step.height() - edge - GLYPH) / 2),
-                        color == 0 ? UiPalette.MUTED : color);
-            }
-
-            int pad = r.height() >= LARGE_FROM ? 12 : 5;
-            int room = step(count - 1, lowest).x() - r.x() - pad;
-            int under = r.y() + pad + (pad > 5 ? 15 : 11);
-            String reward = Ui.fitting(font, reward(), room);
-            String star = Ui.fitting(font, shown.star() == 0 ? List.of(TOP_STAR, "Maximum star") : List.of(
-                    "Next star in " + levels(shown.star() - shown.level()), "Star in " + levels(shown.star() - shown.level())), room);
-            ShopArt.text(g, font, reward, r.x() + pad, r.y() + pad, 1, UiPalette.GOLD);
-            ShopArt.text(g, font, star, r.x() + pad, under, 1, UiPalette.TEXT);
-
-            int textRight = r.x() + pad + Math.max(font.width(reward), font.width(star));
-            for (int i = 0; i < count; i++) {
-                int level = steps.get(i);
-                Rect step = step(i, lowest + i * rise);
-                int ceiling = step.x() < textRight ? under + GLYPH + 1 : r.y() + 2;
-                Rect above = new Rect(step.x() + 1, ceiling, step.width() - 2, step.y() - ceiling);
-                boolean chest = level == milestone && !shown.milestone().rewards().isEmpty();
-                boolean next = level == shown.star() && level > shown.level();
-                if (level == shown.level()) {
-                    figure(above, r.height() * 48 / TOP_SHARE);
+                float cx = trail.middle(i);
+                float top = trail.top(i);
+                soft(cx, top + size * (BLOCK_HEIGHT + 0.04F), size * 0.5F, size * 0.16F, 0, 0xC8);
+                if (trail.now(i)) {
+                    soft(cx, top - size * 0.12F, size * 1.07F, size * 1.07F, UiPalette.CYAN, 0x5A);
                 }
-                if (next) {
-                    nextStar(chest ? new Rect(above.x(), above.y(), above.width(), above.height() * 2 / 5) : above);
+                if (trail.chest(i)) {
+                    soft(cx, top - size * 0.05F, size * 1.3F, size * 1.3F, UiPalette.GOLD, 0xAA);
                 }
-                if (chest) {
-                    chest(next ? new Rect(above.x(), above.y() + above.height() * 2 / 5, above.width(), above.height() * 3 / 5) : above,
-                            step.y());
+                if (trail.star(i)) {
+                    soft(cx, trail.starBottom(i) - trail.starSize() / 2F, size * 2.26F, size * 2.26F, STAR_LIGHT, 0x96);
                 }
             }
+            g.flush();
+
+            List<Item> blocks = trail.blocks();
+            for (int i = 0; i < count; i++) {
+                float cx = trail.middle(i);
+                float top = trail.top(i);
+                solid(new ItemStack(blocks.get(i)), cx, top + size * BLOCK_HEIGHT / 2, size * BLOCK_SCALE, 0);
+                if (trail.now(i)) {
+                    figure(cx, trail.face(i), trail.ceiling(i));
+                }
+                if (trail.chest(i)) {
+                    solid(new ItemStack(Items.CHEST), cx, trail.face(i) - size * CHEST_MIDDLE, size * BLOCK_SCALE * CHEST_SHARE,
+                            size * CHEST_FORWARD + 1);
+                }
+                if (trail.star(i)) {
+                    int star = trail.starSize();
+                    ShopArt.item(g, font, finished, Math.round(cx - star / 2F), Math.round(trail.starBottom(i)) - star,
+                            (float) star / ITEM, 0, 0);
+                }
+            }
+            numbers();
+
+            int left = stairs.x() + trail.pad();
+            int room = trail.lineRoom();
+            ShopArt.text(g, font, Ui.fitting(font, reward(), room), left, stairs.y() + trail.pad(), 1, UiPalette.GOLD);
+            ShopArt.text(g, font, Ui.fitting(font, star(), room), left, trail.secondLine(), 1, UiPalette.TEXT);
+        }
+
+        /** Equally large plates low on the front edge of every block. */
+        private void numbers() {
+            int around = trail.size() >= LARGE_PLATE_FROM ? 2 : 1;
+            int beside = around + 1;
+            int room = (int) trail.pitch() - 2 * beside;
+            List<String> numbers = trail.levels().stream().map(level -> trail.levels().size() == 1 ? Integer.toString(level)
+                    : Ui.fitting(font, List.of(Integer.toString(level)), room)).toList();
+            // The last pixel of a text is its spacing.
+            int width = numbers.stream().mapToInt(font::width).max().orElse(1) - 1 + 2 * beside;
+            int height = DIGIT + 2 * around;
+            g.pose().pushPose();
+            g.pose().translate(0, 0, OVER_ITEMS);
+            for (int i = 0; i < numbers.size(); i++) {
+                String number = numbers.get(i);
+                if (!number.isEmpty()) {
+                    int x = Math.round(trail.middle(i) - width / 2F);
+                    int y = Math.round(trail.top(i)) + trail.size() - height;
+                    g.fill(x, y, x + width, y + height, MenuPainter.alpha(UiPalette.BACKDROP, PLATE));
+                    ShopArt.text(g, font, number, x + (width - font.width(number) + 1) / 2, y + around, 1, trail.color(i));
+                }
+            }
+            g.pose().popPose();
         }
 
         private List<String> reward() {
             if (shown.milestone() == null) {
                 return List.of(NO_MILESTONE, "All rewards");
             }
-            String ahead = " in " + levels(shown.milestone().level() - shown.level());
-            return shown.milestone().rewards().isEmpty() ? List.of("Next milestone" + ahead, "Milestone" + ahead)
-                    : List.of("Next reward" + ahead, "Reward" + ahead);
+            int left = shown.milestone().level() - shown.level();
+            String name = shown.milestone().rewards().isEmpty() ? "milestone" : "reward";
+            return ahead(name, left);
         }
 
-        private Rect step(int index, int height) {
-            int left = stairs.x() + stairs.width() * index / steps.size();
-            int right = stairs.x() + stairs.width() * (index + 1) / steps.size();
-            return new Rect(left, stairs.bottom() - height, right - left, height);
+        private List<String> star() {
+            return shown.star() == 0 ? List.of(TOP_STAR, "Maximum star", "Max star") : ahead("star", shown.star() - shown.level());
         }
 
-        /** 0 for a level where nothing special happens. */
-        private int color(int level, int milestone) {
-            return level == shown.level() ? UiPalette.CYAN : level == milestone ? UiPalette.GOLD
-                    : level == shown.star() ? UiPalette.TEXT : 0;
+        private static List<String> ahead(String name, int left) {
+            String alone = Character.toUpperCase(name.charAt(0)) + name.substring(1) + " in ";
+            return List.of("Next " + name + " in " + levels(left), alone + levels(left), alone + left);
         }
 
-        private void wall(Rect r, Wall wall) {
-            g.fill(r.x(), r.y(), r.right(), r.bottom(), wall.mortar());
-            for (int row = 0; row * BRICK_HEIGHT < r.height(); row++) {
-                int top = r.y() + row * BRICK_HEIGHT;
-                int bottom = Math.min(r.bottom(), top + BRICK_HEIGHT - 1);
-                for (int x = r.x() - row % 2 * BRICK_WIDTH / 2; x < r.right(); x += BRICK_WIDTH) {
-                    int left = Math.max(r.x(), x);
-                    int right = Math.min(r.right(), x + BRICK_WIDTH - 1);
-                    if (left < right) {
-                        g.fill(left, top, right, bottom, wall.face());
-                        g.fill(left, top, right, top + 1, wall.light());
-                    }
+        /** The player as in the wardrobe, turned to the higher blocks; before the game has one, the head that the server sent. */
+        private void figure(float cx, float feet, int ceiling) {
+            LivingEntity player = Minecraft.getInstance().player;
+            if (player == null) {
+                float size = Math.min(trail.size() * CHEST_SHARE, feet - ceiling);
+                if (size > 0) {
+                    solid(head, cx, feet - size / 2, size / ITEM, trail.size() * CHEST_FORWARD);
                 }
-            }
-        }
-
-        /** The player with their own skin; without room only the face, and without a skin the head that the server sent. */
-        private void figure(Rect room, int height) {
-            float scale = halves(Math.min(Math.min(room.height(), height) / 32F, room.width() / 16F));
-            int cx = room.x() + room.width() / 2;
-            PlayerSkin skin = skin(shown.player());
-            if (skin != null && scale >= 1) {
-                body(skin, cx - 8 * scale, room.bottom() - 32 * scale, scale);
                 return;
             }
-            int size = Math.min(Math.min(room.height(), room.width()), 32) / 8 * 8;
-            if (size > 0 && skin != null) {
-                ShopArt.head(g, font, shown.player(), cx - size / 2, room.bottom() - size, size);
-            } else if (size > 0) {
-                ShopArt.item(g, font, head, cx - size / 2, room.bottom() - size, (float) size / ITEM, 0, 0);
+            int scale = (int) Math.min(trail.size() * FIGURE_SCALE, (feet - ceiling) / FIGURE_TALL);
+            if (scale <= 0) {
+                return;
             }
+            float body = player.yBodyRot;
+            float yaw = player.getYRot();
+            float pitch = player.getXRot();
+            float headBefore = player.yHeadRotO;
+            float headNow = player.yHeadRot;
+            player.yBodyRot = 180 + BODY_TURN;
+            player.setYRot(180 + HEAD_TURN);
+            player.setXRot(0);
+            player.yHeadRot = player.getYRot();
+            player.yHeadRotO = player.getYRot();
+            render(player, cx, feet, scale / player.getScale());
+            player.yBodyRot = body;
+            player.setYRot(yaw);
+            player.setXRot(pitch);
+            player.yHeadRotO = headBefore;
+            player.yHeadRot = headNow;
         }
 
-        private void body(PlayerSkin skin, float x, float y, float scale) {
-            int arm = skin.model() == PlayerSkin.Model.SLIM ? 3 : 4;
+        // Like InventoryScreen, which always sets its own lights.
+        private void render(LivingEntity player, float cx, float feet, float scale) {
+            EntityRenderDispatcher entities = Minecraft.getInstance().getEntityRenderDispatcher();
+            PoseStack pose = g.pose();
+            g.enableScissor(stairs.x(), stairs.y(), stairs.right(), stairs.bottom());
+            pose.pushPose();
+            pose.translate(cx, feet, ITEM_Z + trail.size());
+            pose.scale(scale, scale, -scale);
+            pose.mulPose(Axis.ZP.rotationDegrees(180));
+            g.flush();
+            RenderSystem.setShaderLights(FRONT_LIGHT, SIDE_LIGHT);
+            entities.overrideCameraOrientation(new Quaternionf().rotateY(Mth.PI));
+            entities.setRenderShadow(false);
+            RenderSystem.runAsFancy(() -> entities.render(player, 0, 0, 0, 0, 1, pose, g.bufferSource(), LightTexture.FULL_BRIGHT));
+            g.flush();
+            entities.setRenderShadow(true);
+            Lighting.setupFor3DItems();
+            pose.popPose();
+            g.disableScissor();
+        }
+
+        /** An item around this middle at any scale, brought forward to stand in front of the block below it. */
+        private void solid(ItemStack stack, float cx, float cy, float scale, float forward) {
             g.pose().pushPose();
-            g.pose().translate(x, y, 0);
-            g.pose().scale(scale, scale, 1);
-            part(skin.texture(), 4, 0, 8, 8, 8, 8);
-            part(skin.texture(), 4, 8, 8, 12, 20, 20);
-            part(skin.texture(), 4 - arm, 8, arm, 12, 44, 20);
-            part(skin.texture(), 12, 8, arm, 12, 36, 52);
-            part(skin.texture(), 4, 20, 4, 12, 4, 20);
-            part(skin.texture(), 8, 20, 4, 12, 20, 52);
-            RenderSystem.enableBlend();
-            part(skin.texture(), 4, 0, 8, 8, 40, 8);
-            part(skin.texture(), 4, 8, 8, 12, 20, 36);
-            part(skin.texture(), 4 - arm, 8, arm, 12, 44, 36);
-            part(skin.texture(), 12, 8, arm, 12, 52, 52);
-            part(skin.texture(), 4, 20, 4, 12, 4, 36);
-            part(skin.texture(), 8, 20, 4, 12, 4, 52);
-            RenderSystem.disableBlend();
+            g.pose().translate(cx - ITEM * scale / 2, cy - ITEM * scale / 2, forward);
+            ShopArt.item(g, font, stack, 0, 0, scale, 0, 0);
             g.pose().popPose();
         }
 
-        private void part(ResourceLocation texture, int x, int y, int width, int height, int u, int v) {
-            g.blit(texture, x, y, width, height, u, v, width, height, SKIN, SKIN);
-        }
-
-        private void chest(Rect room, int floor) {
-            float scale = Math.min(Math.min((float) room.width() / CHEST_WIDTH, (float) room.height() / CHEST_HEIGHT),
-                    stairs.height() * 1.2F / TOP_SHARE);
-            scale = scale < 1 ? scale : halves(scale);
-            int width = (int) (CHEST_WIDTH * scale);
-            int height = (int) (CHEST_HEIGHT * scale);
-            if (height >= GLYPH) {
-                CounterArt.chest(g, new Rect(room.x() + (room.width() - width) / 2, floor - height, width, height), true);
-            }
-        }
-
-        private void nextStar(Rect room) {
-            int size = Math.min(Math.min(room.width(), room.height() - 2), Math.max(17, stairs.height() * 36 / TOP_SHARE));
-            if (size >= GLYPH) {
-                int cx = room.x() + room.width() / 2;
-                int cy = room.bottom() - 2 - size / 2;
-                glow(stairs, cx, cy, size, UiPalette.TEXT);
-                star(cx, cy, size, UiPalette.PANEL_BOTTOM, UiPalette.TEXT);
+        /** Light or shadow that fades out towards its rim and stops at the edge of the stairs. */
+        private void soft(float cx, float cy, float radiusX, float radiusY, int color, int alpha) {
+            VertexConsumer out = g.bufferSource().getBuffer(RenderType.gui());
+            Matrix4f pose = g.pose().last().pose();
+            for (int row = 0; row < SOFT_CELLS; row++) {
+                for (int column = 0; column < SOFT_CELLS; column++) {
+                    for (int corner = 0; corner < 4; corner++) {
+                        float across = (column + corner / 2) * 2F / SOFT_CELLS - 1;
+                        float down = (row + (corner == 1 || corner == 2 ? 1 : 0)) * 2F / SOFT_CELLS - 1;
+                        float x = Math.clamp(cx + across * radiusX, stairs.x(), stairs.right());
+                        float y = Math.clamp(cy + down * radiusY, stairs.y(), stairs.bottom());
+                        double fade = Math.max(0, 1 - Math.hypot((x - cx) / radiusX, (y - cy) / radiusY));
+                        out.addVertex(pose, x, y, 0).setColor(MenuPainter.alpha(color, (int) Math.round(alpha * fade * fade)));
+                    }
+                }
             }
         }
 
@@ -904,18 +1001,8 @@ final class LevelView implements MenuView {
                 int size = Math.round(ITEM * scale);
                 int x = r.x() + (r.width() - size) / 2;
                 int y = r.y() + (r.height() - size) / 2;
-                float shade = source.any() ? 0 : 0.6F;
-                if (source.origin() == Origin.COBBLEMON) {
-                    paint(BALL, x, y, scale, BALL_INKS);
-                } else if (source.origin() == Origin.BONUS) {
-                    star(x + size / 2, y + size / 2, size, UiPalette.GOLD, BONUS_EDGE);
-                } else {
-                    ShopArt.item(g, font, source.origin() == null ? unknown : tools.get(source.origin()), x, y, scale, shade, UiPalette.BACKDROP);
-                    shade = 0;
-                }
-                if (shade > 0) {
-                    g.fill(x, y, x + size, y + size, MenuPainter.alpha(UiPalette.BACKDROP, Math.round(255 * shade)));
-                }
+                ItemStack tool = source.origin() == null ? unknown : tools.getOrDefault(source.origin(), unknown);
+                ShopArt.item(g, font, tool, x, y, scale, source.any() ? 0 : 0.6F, UiPalette.BACKDROP);
             }
             if (full && r.width() >= 26) {
                 Rect badge = new Rect(r.right() - 10, r.bottom() - 9, 12, 10);
@@ -1071,27 +1158,6 @@ final class LevelView implements MenuView {
             }
         }
 
-        private void star(int cx, int cy, int size, int fill, int edge) {
-            float large = size >= 33 ? halves(size / 33F) : 0;
-            float small = size >= 17 ? halves(size / 17F) : size / 17F;
-            boolean detailed = large * 33 >= small * 17 * 0.9F;
-            float scale = detailed ? large : small;
-            float drawn = (detailed ? 33 : 17) * scale;
-            paint(detailed ? LARGE_STAR : SMALL_STAR, cx - drawn / 2, cy - drawn / 2, scale, fill, edge);
-        }
-
-        private void paint(List<Dab> art, float x, float y, float scale, int... colors) {
-            g.pose().pushPose();
-            g.pose().translate((int) x, (int) y, 0);
-            g.pose().scale(scale, scale, 1);
-            together(() -> {
-                for (Dab dab : art) {
-                    g.fill(dab.x(), dab.y(), dab.x() + dab.width(), dab.y() + 1, colors[dab.ink()]);
-                }
-            });
-            g.pose().popPose();
-        }
-
         /** Stays inside this frame. */
         private void glow(Rect frame, int cx, int cy, int radius, int color) {
             int most = Math.min(Math.min(cx - frame.x(), frame.right() - cx), Math.min(cy - frame.y(), frame.bottom() - cy));
@@ -1102,12 +1168,6 @@ final class LevelView implements MenuView {
 
         private void centered(String value, int cx, int y, int color) {
             ShopArt.text(g, font, value, cx - font.width(value) / 2, y, 1, color);
-        }
-
-        // On its own every fill is a draw call; this makes it one for the whole picture.
-        @SuppressWarnings("deprecation")
-        private void together(Runnable fills) {
-            g.drawManaged(fills);
         }
     }
 }

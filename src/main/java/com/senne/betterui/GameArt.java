@@ -1,14 +1,20 @@
 package com.senne.betterui;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import com.senne.betterui.HubLayout.Rect;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
+import net.minecraft.client.renderer.blockentity.TheEndPortalRenderer;
 import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -33,6 +39,8 @@ final class GameArt {
     private static final int PIXELS = 16;
     private static final int ITEM_Z = 150;
     private static final float DIM = 0.4F;
+    private static final int END_TOP = 0xFF110A21;
+    private static final int END_BOTTOM = 0xFF3F1C63;
 
     private GameArt() {
     }
@@ -96,6 +104,17 @@ final class GameArt {
     /** One smooth gradient from the top to the bottom color, both ARGB. */
     static void sky(GuiGraphics g, Rect area, int top, int bottom) {
         g.fillGradient(area.x(), area.y(), area.right(), area.bottom(), top, bottom);
+    }
+
+    /** The purple starry sky of the End, its layers drifting apart; it stands still while the animations are off. */
+    static void end(GuiGraphics g, Rect area) {
+        long now = ChatConfig.chatAnimations() ? Util.getMillis() : 0;
+        sky(g, area, END_TOP, END_BOTTOM);
+        End.SKY.draw(g, area, now);
+        End.FAR.draw(g, area, now);
+        End.NEAR.draw(g, area, now);
+        // A scissor only cuts off what is flushed before it ends.
+        g.flush();
     }
 
     /** Repeats a texture such as {@code block/stone_bricks} from the top left; the right and bottom edges cut it off. */
@@ -172,5 +191,47 @@ final class GameArt {
         }
         TextureAtlasSprite sprite = models.getAtlas(InventoryMenu.BLOCK_ATLAS).getSprite(id);
         return sprite.contents().name().equals(MissingTextureAtlasSprite.getLocation()) ? null : sprite;
+    }
+
+    /** A repeating texture whose light is added to what is behind it; it moves by one whole texture per loop, so it never jumps. */
+    private enum End {
+        SKY(TheEndPortalRenderer.END_SKY_LOCATION, 128, 0xFF271C36, 85_000, 0, 0),
+        FAR(TheEndPortalRenderer.END_PORTAL_LOCATION, 256, 0xFF4A4C80, 83_000, 0, 0),
+        NEAR(TheEndPortalRenderer.END_PORTAL_LOCATION, 512, 0xFFA8A0F0, 90_000, 0.31F, 0.62F);
+
+        private final RenderType type;
+        private final float size;
+        private final int tint;
+        private final int loopMillis;
+        private final float startU;
+        private final float startV;
+
+        End(ResourceLocation texture, float size, int tint, int loopMillis, float startU, float startV) {
+            type = RenderType.create("betterui_end", DefaultVertexFormat.POSITION_TEX_COLOR, VertexFormat.Mode.QUADS,
+                    RenderType.TRANSIENT_BUFFER_SIZE, RenderType.CompositeState.builder()
+                            .setShaderState(new RenderStateShard.ShaderStateShard(GameRenderer::getPositionTexColorShader))
+                            .setTextureState(new RenderStateShard.TextureStateShard(texture, false, false))
+                            .setTransparencyState(RenderStateShard.ADDITIVE_TRANSPARENCY)
+                            .createCompositeState(false));
+            this.size = size;
+            this.tint = tint;
+            this.loopMillis = loopMillis;
+            this.startU = startU;
+            this.startV = startV;
+        }
+
+        private void draw(GuiGraphics g, Rect area, long now) {
+            float moved = (float) Math.floorMod(now, loopMillis) / loopMillis;
+            float left = startU + moved;
+            float top = startV - moved;
+            float right = left + area.width() / size;
+            float bottom = top + area.height() / size;
+            VertexConsumer out = g.bufferSource().getBuffer(type);
+            Matrix4f pose = g.pose().last().pose();
+            out.addVertex(pose, area.x(), area.y(), 0).setUv(left, top).setColor(tint);
+            out.addVertex(pose, area.x(), area.bottom(), 0).setUv(left, bottom).setColor(tint);
+            out.addVertex(pose, area.right(), area.bottom(), 0).setUv(right, bottom).setColor(tint);
+            out.addVertex(pose, area.right(), area.y(), 0).setUv(right, top).setColor(tint);
+        }
     }
 }
