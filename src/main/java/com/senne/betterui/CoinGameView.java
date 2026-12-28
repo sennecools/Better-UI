@@ -42,10 +42,8 @@ final class CoinGameView implements MenuView {
     private static final List<String> TOLD = List.of("The result is also in chat", "Also in chat");
     private static final List<String> OWN_SIDE = List.of("You win on", "Wins on");
     private static final List<String> OTHER_SIDE = List.of("Wins on");
-    private static final List<String> BACK_LABELS = List.of(BACK_NAME, "Back");
 
     private static final int GLYPH = 8;
-    private static final int ITEM = 16;
     private static final int CARD_PERCENT = 26;
     private static final int NARROW_CARD_PERCENT = 30;
     private static final int WIDE_FROM = 500;
@@ -69,7 +67,6 @@ final class CoinGameView implements MenuView {
     private static final float TURN_MILLIS = 90;
     private static final float SLIDE_MILLIS = 350;
 
-    private static final int WON_FILL = 0xFF17302A;
     private static final int LOST_SHADE = 0x99;
     private static final int WALL = 0xFF1C1817;
     private static final int WALL_LINE = 0xFF151112;
@@ -166,14 +163,17 @@ final class CoinGameView implements MenuView {
     }
 
     /** The sizes that go with a height of the stage. */
-    private record Size(int most, float name, int coin, float side, boolean labelled, int gap, int foot, int caption, int table,
-                        int lane, float pile, float arrow) {
-        private static final Size LARGE = new Size(72, 2, 40, 2, true, 7, 13, 32, 10, 22, 2, 2);
-        private static final Size MEDIUM = new Size(64, 1, 24, 1, true, 4, 5, 18, 6, 14, 1.5F, 1);
-        private static final Size SMALL = new Size(48, 1, 16, 1, false, 3, 3, 14, 4, 10, 1, 1);
+    private record Size(int most, Ui.Type text, int coin, int gap, int foot, int caption, int table, int lane, float pile) {
+        private static final Size LARGE = new Size(72, Ui.Type.TITLE, 40, Ui.NORMAL, Ui.WIDE, 32, 10, 22, 2);
+        private static final Size MEDIUM = new Size(64, Ui.Type.BODY, 24, Ui.SMALL, Ui.SMALL, 18, 6, 14, 1.5F);
+        private static final Size SMALL = new Size(48, Ui.Type.BODY, 16, Ui.SMALL, Ui.TIGHT, 14, 4, 10, 1);
 
         static Size in(int stage) {
-            return stage >= 188 ? LARGE : stage >= 110 ? MEDIUM : SMALL;
+            return stage >= 180 ? LARGE : stage >= 110 ? MEDIUM : SMALL;
+        }
+
+        int arrow() {
+            return this == LARGE ? 2 : 1;
         }
 
         /** The height of a card above its line. */
@@ -182,12 +182,13 @@ final class CoinGameView implements MenuView {
         }
 
         int belowHead() {
-            return gap + Math.round(GLYPH * name) + gap + coin;
+            return gap + text.height() + gap + coin;
         }
 
-        /** In half steps of an item, so its pixels stay even. */
+        /** The width of a head, which is a little higher than wide. */
         int head(int stage, int width) {
-            int room = Math.min(width - 2 * gap, body(stage) - belowHead() - gap);
+            int high = Math.max(1, body(stage) - belowHead() - gap);
+            int room = Math.min(width - 2 * gap, high * high / ShopArt.cubeHeight(high));
             return Math.clamp(room / GLYPH * GLYPH, 0, most);
         }
     }
@@ -200,12 +201,13 @@ final class CoinGameView implements MenuView {
     private String headline = "";
     private String amount = "";
     private long since;
-    private Rect area = NOWHERE;
+    private Rect heading = NOWHERE;
+    private Rect note = NOWHERE;
     private Rect stage = NOWHERE;
     private Rect left = NOWHERE;
     private Rect right = NOWHERE;
     private Rect back = NOWHERE;
-    private float title = 1;
+    private Ui.Type title = Ui.Type.TITLE;
     private Size size = Size.SMALL;
 
     CoinGameView() {
@@ -216,7 +218,7 @@ final class CoinGameView implements MenuView {
         this.self = self;
     }
 
-    private static String playing() {
+    static String playing() {
         User user = Minecraft.getInstance().getUser();
         // Null only in a unit test.
         return user == null ? "" : user.getName();
@@ -276,22 +278,20 @@ final class CoinGameView implements MenuView {
     }
 
     private void place(Rect area) {
-        this.area = area;
-        boolean tall = area.height() >= 300;
-        boolean low = area.height() < 160;
-        title = tall ? 3 : low ? 1.5F : 2;
-        int gap = tall ? 12 : low ? 5 : 7;
-        int button = tall ? 36 : low ? FlatButton.HEIGHT : 24;
-        int top = area.y() + Math.round(GLYPH * title) + gap;
-        int height = Math.max(0, Math.min(MOST_STAGE, area.bottom() - button - gap - top));
-        stage = new Rect(area.x(), top, area.width(), height);
+        PageFrame frame = PageFrame.of(area);
+        int gap = frame.size().gap;
+        title = frame.size() == PageFrame.Size.LARGE ? Ui.Type.HERO : Ui.Type.TITLE;
+        heading = new Rect(area.x(), area.y(), area.width(), title.height());
+        note = frame.answers().note();
+        back = frame.answer();
+        int top = heading.bottom() + gap;
+        int room = Math.max(0, note.y() - gap - top);
+        int height = Math.min(MOST_STAGE, room);
+        stage = new Rect(area.x(), top + (room - height) / 2, area.width(), height);
         size = Size.in(height);
         int card = area.width() * (area.width() >= WIDE_FROM ? CARD_PERCENT : NARROW_CARD_PERCENT) / 100;
-        left = new Rect(area.x(), top, card, height);
-        right = new Rect(area.right() - card, top, card, height);
-        int width = Math.min(area.width(), tall ? 260 : low ? 120 : 180);
-        back = new Rect(area.x() + (area.width() - width) / 2,
-                stage.bottom() + (area.bottom() - stage.bottom() - button) / 2, width, button);
+        left = new Rect(area.x(), stage.y(), card, height);
+        right = new Rect(area.right() - card, stage.y(), card, height);
     }
 
     private Rect middle() {
@@ -338,7 +338,7 @@ final class CoinGameView implements MenuView {
     @Override
     public void draw(GuiGraphics g, Font font, IntFunction<ItemStack> stacks, int pointed) {
         if (match != null) {
-            new Painter(g, UiFonts.select(font), match, Util.getMillis() - since).draw(stacks, pointed);
+            new Painter(g, UiFonts.select(font), match, Util.getMillis() - since).draw(pointed);
         }
     }
 
@@ -359,75 +359,73 @@ final class CoinGameView implements MenuView {
             this.age = age;
         }
 
-        void draw(IntFunction<ItemStack> stacks, int pointed) {
+        void draw(int pointed) {
             boolean settled = shown.winner() != null;
             int color = !settled || own == null ? UiPalette.GOLD : own == shown.winner() ? UiPalette.GREEN : UiPalette.RED;
-            centered(headline, area, area.y(), color, title, 2, 1.5F, 1);
-            card(Seat.LEFT, left, stacks.apply(CREATOR));
-            card(Seat.RIGHT, right, stacks.apply(ACCEPTOR));
+            Ui.text(g, font, headline, heading, title, Ui.Align.CENTER, color);
+            card(Seat.LEFT, left);
+            card(Seat.RIGHT, right);
             table(middle());
             if (shown.back()) {
-                ShopArt.button(g, font, back, null, BACK_LABELS, Look.PRIMARY, pointed == BACK);
+                Ui.button(g, font, back, null, List.of(BACK_NAME, "Back"), Look.PRIMARY, pointed == BACK);
             } else {
-                String note = ShopArt.fitting(font, NOTES, area.width());
-                centered(note, area, back.y() + (back.height() - GLYPH) / 2, UiPalette.MUTED, 1);
+                line(NOTES, note, note.y(), UiPalette.MUTED);
             }
         }
 
-        private void card(Seat seat, Rect card, ItemStack head) {
+        private void card(Seat seat, Rect card) {
             Player player = shown.player(seat);
             boolean won = seat == shown.winner();
             boolean lost = shown.winner() != null && !won;
-            ShopArt.panel(g, card, won ? WON_FILL : UiPalette.RAISED, won ? UiPalette.GREEN : 0);
+            Ui.card(g, card, won ? Ui.State.DONE : Ui.State.PLAIN, false);
 
             int face = size.head(card.height(), card.width());
-            int y = card.y() + (size.body(card.height()) - face - size.belowHead()) / 2;
+            int high = ShopArt.cubeHeight(face);
+            int y = card.y() + (size.body(card.height()) - high - size.belowHead()) / 2;
             int center = card.x() + card.width() / 2;
             if (won) {
-                int radius = Math.min(card.width() / 2 - 1, y + face / 2 - card.y() - 1);
+                int radius = Math.min(card.width() / 2 - 1, y + high / 2 - card.y() - 1);
                 if (radius > 0) {
-                    ShopArt.glow(g, center, y + face / 2, radius, UiPalette.GREEN);
+                    ShopArt.glow(g, center, y + high / 2, radius, UiPalette.GREEN);
                 }
             }
-            if (face > 0) {
-                ShopArt.item(g, font, head, center - face / 2, y, (float) face / ITEM, lost ? LOST_SHADE / 255F : 0, UiPalette.RAISED);
+            Rect head = new Rect(center - face / 2, y, face, high);
+            ShopArt.cube(g, font, player.name(), head.x(), y, face, seat == Seat.LEFT);
+            if (lost) {
+                shade(head);
             }
-            y += face + size.gap();
+            y += high + size.gap();
             int text = lost ? UiPalette.MUTED : UiPalette.TEXT;
-            name(seat == own ? "You" : player.name(), card, y, text);
-            y += Math.round(GLYPH * size.name()) + size.gap();
+            Ui.text(g, font, seat == own ? "You" : player.name(), new Rect(card.x() + size.gap(), y, card.width() - 2 * size.gap(),
+                    size.text().height()), size.text(), Ui.Align.CENTER, text);
+            y += size.text().height() + size.gap();
             side(player, seat == own, card, y, text, lost);
 
             int foot = card.bottom() - size.foot() - GLYPH;
             g.fill(card.x() + size.gap(), foot - size.foot() - 1, card.right() - size.gap(), foot - size.foot(), UiPalette.BORDER);
             if (won) {
-                centered(WINNER, card, foot, UiPalette.GREEN, 1);
+                line(List.of(WINNER), card, foot, UiPalette.GREEN);
             } else if (lost) {
-                Rect row = new Rect(card.x() + size.gap(), foot, card.width() - 2 * size.gap(), GLYPH);
-                String whole = "Lost " + shown.stake();
-                centered(font.width(whole) <= row.width() ? whole : "Lost " + amount, row, foot, UiPalette.MUTED, 1, 0.75F);
+                line(List.of("Lost " + shown.stake(), "Lost " + amount, "-" + amount), card, foot, UiPalette.MUTED);
             } else {
                 stake(card, foot);
             }
         }
 
-        private void name(String name, Rect card, int y, int color) {
-            int room = card.width() - 2 * size.gap();
-            float least = 0.75F;
-            String fitting = font.width(name) * least <= room ? name : font.plainSubstrByWidth(name, (int) (room / least));
-            centered(fitting, card, y, color, size.name(), 1.5F, 1, least);
+        private void shade(Rect box) {
+            g.fill(box.x(), box.y(), box.right(), box.bottom(), MenuPainter.alpha(UiPalette.RAISED, LOST_SHADE));
         }
 
         private void side(Player player, boolean mine, Rect card, int y, int color, boolean lost) {
-            int gap = 2 * size.gap() - 2;
+            int gap = size.gap();
             int room = card.width() - 2 * size.gap() - size.coin() - gap;
-            String label = size.labelled() ? ShopArt.fitting(font, mine ? OWN_SIDE : OTHER_SIDE, room) : "";
-            float scale = ShopArt.scaleFor(font, player.side(), room, size.side(), 1);
+            String label = size != Size.SMALL ? Ui.fitting(font, mine ? OWN_SIDE : OTHER_SIDE, room) : "";
+            float scale = size.text().in(font, player.side(), room);
             int width = size.coin() + gap + Math.max(font.width(label), (int) (font.width(player.side()) * scale));
             Rect coin = new Rect(card.x() + (card.width() - width) / 2, y, size.coin(), size.coin());
             FlipArt.coin(g, coin, player.heads());
             if (lost) {
-                g.fill(coin.x(), coin.y(), coin.right(), coin.bottom(), MenuPainter.alpha(UiPalette.RAISED, LOST_SHADE));
+                shade(coin);
             }
             int height = (label.isEmpty() ? 0 : GLYPH + size.gap() / 2) + Math.round(GLYPH * scale);
             int top = y + (size.coin() - height) / 2;
@@ -445,7 +443,7 @@ final class CoinGameView implements MenuView {
             int chip = ShopArt.chipWidth(font, Icon.COIN, amount);
             int label = font.width("Stake") + GLYPH;
             if (chip > room) {
-                centered(amount, card, y, UiPalette.GOLD, 1, Math.min(1, (float) room / font.width(amount)));
+                line(List.of(amount), card, y, UiPalette.GOLD);
                 return;
             }
             boolean named = label + chip <= room;
@@ -491,19 +489,14 @@ final class CoinGameView implements MenuView {
         }
 
         private void caption(Rect row) {
-            int room = row.width() - 2 * size.gap();
-            int y = row.y() + (row.height() - GLYPH) / 2;
             if (shown.winner() != null) {
-                List<String> texts = own == shown.winner() ? PAID : TOLD;
-                centered(ShopArt.fitting(font, texts, room), row, y, UiPalette.MUTED, 1);
+                line(own == shown.winner() ? PAID : TOLD, row, row.y() + (row.height() - GLYPH) / 2, UiPalette.MUTED);
                 return;
             }
             // Not the sum: the server can keep a part of it.
-            String each = shown.stake() + " each";
-            float scale = ShopArt.scaleFor(font, each, room, size == Size.LARGE ? 1.5F : 1, 1, 0.75F);
-            if (scale > 0) {
-                centered(each, row, row.y() + (int) ((row.height() - GLYPH * scale) / 2), UiPalette.GOLD, scale);
-            }
+            Rect room = new Rect(row.x() + size.gap(), row.y(), row.width() - 2 * size.gap(), row.height());
+            Ui.number(g, font, List.of(shown.stake() + " each", amount + " each", amount), room,
+                    size == Size.LARGE ? Ui.Type.HEADING : Ui.Type.BODY, Ui.Align.CENTER, UiPalette.GOLD);
         }
 
         /** Both stakes in the middle, and with the winner after the result; the number of coins says nothing. */
@@ -581,7 +574,7 @@ final class CoinGameView implements MenuView {
 
         private void arrow(Rect lane, int fromCenter) {
             boolean toLeft = shown.winner() == Seat.LEFT;
-            int head = Math.round(Icon.RIGHT.width() * size.arrow());
+            int head = Icon.RIGHT.width() * size.arrow();
             int center = lane.x() + lane.width() / 2;
             int near = center + (toLeft ? -fromCenter : fromCenter);
             int far = toLeft ? lane.x() + size.gap() : lane.right() - size.gap();
@@ -589,8 +582,8 @@ final class CoinGameView implements MenuView {
             if (length < 0) {
                 return;
             }
-            int dash = 3 * (int) size.arrow();
-            int thick = 2 * (int) size.arrow();
+            int dash = 3 * size.arrow();
+            int thick = 2 * size.arrow();
             int y = lane.y() + (lane.height() - thick) / 2;
             together(() -> {
                 for (int at = 0; at + dash <= length; at += dash * 3 / 2) {
@@ -608,15 +601,10 @@ final class CoinGameView implements MenuView {
             return 1 - left * left;
         }
 
-        /** At the first scale that fits, else at the last one. */
-        private void centered(String value, Rect room, int y, int color, float... largestFirst) {
-            if (value.isEmpty()) {
-                return;
-            }
-            float fitting = ShopArt.scaleFor(font, value, room.width(), largestFirst);
-            float scale = fitting > 0 ? fitting : Math.min(largestFirst[largestFirst.length - 1], (float) room.width() / font.width(value));
-            int down = Math.round(GLYPH * (largestFirst[0] - scale) / 2);
-            ShopArt.text(g, font, value, room.x() + (int) ((room.width() - font.width(value) * scale) / 2), y + down, scale, color);
+        /** The first wording that fits between the sides of the box, else nothing. */
+        private void line(List<String> longestFirst, Rect box, int y, int color) {
+            Rect room = new Rect(box.x() + size.gap(), y, box.width() - 2 * size.gap(), GLYPH);
+            Ui.text(g, font, Ui.fitting(font, longestFirst, room.width()), room, Ui.Type.BODY, Ui.Align.CENTER, color);
         }
 
         // On its own every fill is a draw call; this makes it one for the whole part.

@@ -116,7 +116,7 @@ class RaceViewTest {
         arrange(LARGE);
         ViewCanvas canvas = draw(-1);
         for (String text : List.of("Biscuit wins!", "1st, yours", "2nd", "3rd", "4th", "Lost 150", "Lost 200", "Lost 100", "get", "400", "gets",
-                "200", "You got 400 coins", "New race", "Back")) {
+                "200", "You got 400 coins", "New race", "Back to lobby")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
         assertEquals(UiPalette.GREEN, canvas.color("Biscuit wins!"));
@@ -239,6 +239,28 @@ class RaceViewTest {
         ViewCanvas canvas = draw(-1);
         assertTrue(canvas.shows("Take back your 100 coins") && canvas.shows("Add 100 to Biscuit") && canvas.shows("Add to your stake"), canvas.joined());
         assertEquals(UiPalette.RED, canvas.color("Take back your 100 coins"));
+    }
+
+    @Test
+    void theAnswersAndTheWayBackHaveTheirFixedPlaces() {
+        PageFrame page = PageFrame.of(LARGE);
+        joining(2, true);
+        assertEquals(page.back(), place(arrange(LARGE), 45));
+        finish("won", 2);
+        MenuLayout done = arrange(LARGE);
+        assertEquals(page.answers().yes(), place(done, 53));
+        assertEquals(page.answers().no(), place(done, 45));
+    }
+
+    @Test
+    void aStakeIsNotPaidWhileItsPriceHasNoRoom() {
+        crowded();
+        arrange(LARGE);
+        assertTrue(draw(-1).joined().contains("Put 92233720368547.75"), draw(-1).joined());
+        assertEquals(53, view.press(53, 0, false));
+        arrange(new Rect(0, 0, 230, 150));
+        draw(-1);
+        assertEquals(-1, view.press(53, 0, false));
     }
 
     @Test
@@ -477,6 +499,11 @@ class RaceViewTest {
 
     private static long count(ViewCanvas canvas, String value) {
         return canvas.texts.stream().filter(text -> text.value().equals(value)).count();
+    }
+
+    private static Rect place(MenuLayout layout, int slot) {
+        return layout.cells().stream().filter(cell -> cell.slot() == slot).map(cell -> new Rect(cell.x(), cell.y(), cell.width(), cell.height()))
+                .findFirst().orElseThrow();
     }
 
     private static void assertApart(Rect area, List<Cell> cells) {

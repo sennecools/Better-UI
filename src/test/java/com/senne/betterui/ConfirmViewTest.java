@@ -111,7 +111,7 @@ class ConfirmViewTest {
         for (Rect area : List.of(LARGE, MEDIUM)) {
             ViewCanvas canvas = draw(area, BUY);
             assertShows(canvas, "Buy 32x Oak Log?", "You get", "x32", "2 purchases", "You pay", "40", "coins", "Ally's Wares", "by Ally", "40 in stock",
-                    area == LARGE ? "20 coins for 16 items" : "20 for 16", "You", "Your coins", "915 coins", TIP, "Confirm for 40 coins", "Cancel");
+                    area == LARGE ? "20 coins for 16 items" : "20 for 16", "You", "Your coins", "915", "875", TIP, "Confirm for 40 coins", "Cancel");
             assertEquals(3, canvas.text("Buy 32x Oak Log?").scale());
             assertTrue(canvas.texts.stream().anyMatch(text -> text.value().equals("40") && text.scale() == 3));
             assertEquals(UiPalette.GREEN, canvas.color("40 in stock"));
@@ -149,7 +149,7 @@ class ConfirmViewTest {
     @Test
     void saleToAShopShowsTheShopAndItsBudget() {
         ViewCanvas canvas = draw(LARGE, SELL);
-        assertShows(canvas, "Sell 200x Oak Log?", "You receive", "600", "915 coins", "Ally's Wares", "by Ally", "Budget 5000 coins", "3 coins per item",
+        assertShows(canvas, "Sell 200x Oak Log?", "You receive", "600", "915", "1515", "Ally's Wares", "by Ally", "Budget 5000 coins", "3 coins per item",
                 "Sell for 600 coins");
         assertFalse(canvas.shows("40 in stock"), "the stock says nothing about a sale");
         assertFalse(canvas.shows("Tax"), "the server sent no tax");
@@ -159,12 +159,28 @@ class ConfirmViewTest {
     @Test
     void amountsTheServerDidNotSendAreNotWorkedOut() {
         for (Rect area : ALL) {
-            String purchase = draw(area, BUY).joined();
-            assertFalse(purchase.contains("875"), purchase);
-            String sale = draw(area, SELL).joined();
-            assertFalse(sale.contains("1515") || sale.contains("1,515"), sale);
             String order = draw(area, ORDER_TERMS).joined();
             assertFalse(order.contains("1000") || order.contains("1,000") || order.contains("Your coins"), order);
+        }
+    }
+
+    @Test
+    void theCoinsAfterwardsAreShownOnlyWhenTheyAreCertain() {
+        for (Rect area : PICTURES) {
+            assertEquals(UiPalette.GOLD, draw(area, BUY).color("875"));
+            assertEquals(UiPalette.GOLD, draw(area, SELL).color("1515"));
+            assertEquals(UiPalette.RED, draw(area, BUY_CHANGED).color("15"));
+        }
+        assertFalse(draw(LARGE, BUY.replace("Total: 40 coins", "Total: 40 tokens")).shows("875"));
+    }
+
+    @Test
+    void theAnswersAndTheNoteStandWhereEveryQuestionHasThem() {
+        for (Rect area : ALL) {
+            PageFrame.Answers answers = PageFrame.of(area).answers();
+            MenuLayout layout = view.arrange(area, entries(BUY), "", 0);
+            assertEquals(List.of(answers.yes(), answers.no()), List.of(rect(cell(layout, 11)), rect(cell(layout, 15))));
+            assertTrue(!PICTURES.contains(area) || draw(-1).text(TIP).area().y() == answers.note().y());
         }
     }
 
@@ -181,7 +197,7 @@ class ConfirmViewTest {
     void saleWithTaxAsksForTheAmountAfterTax() {
         for (Rect area : ALL) {
             ViewCanvas canvas = draw(area, ORDER_TERMS);
-            assertTrue(canvas.shows("Sell for 950 coins"), canvas.joined());
+            assertTrue(canvas.shows("Sell for 950 coins") || canvas.shows("Sell for 950"), canvas.joined());
             assertTrue(canvas.shows("Tax"), canvas.joined());
         }
     }
@@ -241,7 +257,7 @@ class ConfirmViewTest {
     @Test
     void changedPriceAndReasonStandOut() {
         for (Rect area : ALL) {
-            assertEquals("Price changed. Now: 20 coins for 16 items You need 25 coins more", red(draw(area, BUY_CHANGED)));
+            assertTrue(red(draw(area, BUY_CHANGED)).endsWith("Price changed. Now: 20 coins for 16 items You need 25 coins more"));
         }
     }
 
@@ -251,7 +267,7 @@ class ConfirmViewTest {
             Rect confirm = rect(cell(view.arrange(area, entries(BUY), "", 0), 11));
             Rect face = new Rect(confirm.x() + 1, confirm.y(), confirm.width() - 2, confirm.height());
             assertTrue(draw(-1).fills(face, UiPalette.CYAN));
-            assertEquals(UiPalette.BACKDROP, draw(-1).color("Confirm for 40 coins"));
+            assertEquals(UiPalette.BACKDROP, draw(-1).color(PICTURES.contains(area) ? "Confirm for 40 coins" : "Confirm for 40"));
             assertNotEquals(draw(-1).fills, draw(11).fills);
             assertNotEquals(draw(-1).fills, draw(15).fills);
             assertEquals(List.of(11, 15), Stream.of(11, 15).map(slot -> view.press(slot, 0, false)).toList());
@@ -343,15 +359,17 @@ class ConfirmViewTest {
     }
 
     @Test
-    void anAmountIsNeverCutOff() {
+    void anAmountIsWholeOrNotThereAndThenNobodyCanPay() {
         String most = "9,223,372,036,854,775,807";
         for (Rect area : PICTURES) {
             ViewCanvas purchase = draw(area, BUY.replace("Total: 40 ", "Total: " + most + " ").replace("915", most)
                     .replace("Stock: 40", "Stock: 9223372036854775807"));
-            assertTrue(purchase.shows(most) && purchase.joined().contains("9223372036854775807"), purchase.joined());
             assertTrue(purchase.texts.stream().noneMatch(text -> text.value().endsWith("...")), purchase.joined());
+            assertEquals(purchase.shows(most) ? 11 : -1, view.press(11, 0, false));
+            assertEquals(purchase.shows(most), !view.describe(11, slot -> ItemStack.EMPTY).contains(DecisionView.HIDDEN));
+            assertTrue(purchase.shows(most) || area == LOW, purchase.joined());
             ViewCanvas sale = draw(area, ORDER_TERMS.replace("50 coins", most + " coins").replace("Selling: 200", "Selling: 9223372036854775807"));
-            assertTrue(sale.shows("-" + most) && sale.shows("x9223372036854775807"), sale.joined());
+            assertEquals(sale.shows("Sell") || sale.joined().contains("Sell for"), view.press(11, 0, false) == 11, sale.joined());
             for (ViewCanvas canvas : List.of(purchase, sale)) {
                 canvas.assertInside(area);
                 canvas.assertTextsApart();
@@ -365,7 +383,7 @@ class ConfirmViewTest {
         for (Rect area : ALL) {
             ViewCanvas canvas = draw(area, bare);
             assertFalse(canvas.joined().contains("Your coins") || canvas.joined().contains("by "), canvas.joined());
-            assertTrue(canvas.shows("$80.00") && canvas.shows("Confirm for $80.00"), canvas.joined());
+            assertTrue(canvas.shows("$80.00") && canvas.shows(PICTURES.contains(area) ? "Confirm for $80.00" : "Confirm"), canvas.joined());
         }
         assertShows(draw(LARGE, bare), "Shop", "Unlimited stock", "$5.00 each");
     }
@@ -455,9 +473,10 @@ class ConfirmViewTest {
 
     // The item goes to the right and the coins go to the left, on both sides of each.
     private static void assertLanes(ViewCanvas canvas) {
-        assertEquals(2, canvas.icons(Icon.RIGHT).size());
+        List<Rect> right = canvas.icons(Icon.RIGHT).stream().filter(arrow -> arrow.width() > Icon.RIGHT.width()).toList();
+        assertEquals(2, right.size(), "the arrow between your coins is small");
         assertEquals(2, canvas.icons(Icon.LEFT).size());
-        int items = canvas.icons(Icon.RIGHT).getFirst().y();
+        int items = right.getFirst().y();
         assertTrue(canvas.icons(Icon.LEFT).stream().allMatch(arrow -> arrow.y() > items));
     }
 

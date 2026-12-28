@@ -13,8 +13,6 @@ import java.util.regex.Pattern;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.network.chat.FormattedText;
-import net.minecraft.network.chat.Style;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
@@ -30,15 +28,11 @@ final class GamesView implements MenuView {
     private static final int TICKS = 20;
     private static final int LAST_SECONDS = 10;
     private static final String FREE_ONLY = "Free games only";
-    private static final String ELLIPSIS = "...";
     private static final Pattern STAKE = Pattern.compile("stake:(\\d{1,18})");
 
-    private static final int GLYPH = 8;
-    private static final int LINE = 10;
-    private static final int PAD = 4;
-    private static final int LARGE_FROM = 300;
     private static final int CARD_FROM = 100;
-    private static final int SWITCH = 20;
+    private static final int INVITES = 120;
+    private static final int SEND = 280;
     private static final int ARROW = 11;
     private static final int LONGEST_NAME = 96;
     private static final int LEAST_TILE = 8;
@@ -49,7 +43,6 @@ final class GamesView implements MenuView {
     private static final int UPRIGHT_TEXT = 28;
     private static final int MAX_FACE = 64;
     private static final int MAX_ROW_FACE = 32;
-    private static final int PICKED = 0xFF16303F;
 
     private enum Game {
         COINFLIP("coinflip", 20, "Coinflip", "Heads or tails, one against one", "Heads or tails"),
@@ -117,21 +110,16 @@ final class GamesView implements MenuView {
     @Nullable
     private Item info;
     private boolean lobby;
-    private boolean large;
+    private boolean priceShown = true;
     private boolean knownInvites;
     private boolean heardInvites;
     private String heardRace = "";
     private String announcement = "";
 
-    private Rect area = new Rect(0, 0, 0, 0);
-    private Rect header = area;
-    private Rect invites = area;
-    private Rect back = area;
-    private Rect previous = area;
-    private Rect next = area;
-    private Rect pageLabel = area;
-    private Rect send = area;
-    private Rect stakeLine = area;
+    private PageFrame frame = PageFrame.of(new Rect(0, 0, 0, 0));
+    private Rect invites = frame.area();
+    private Rect send = frame.area();
+    private Rect line = frame.area();
     private List<Card> cards = List.of();
     private List<Tile> tiles = List.of();
     private List<Choice> choices = List.of();
@@ -157,7 +145,7 @@ final class GamesView implements MenuView {
     public MenuLayout arrange(Rect area, List<MenuEntry> entries, String query, int page) {
         items = read(entries);
         info = info(items);
-        this.area = area;
+        frame = PageFrame.of(area);
         cards = List.of();
         tiles = List.of();
         choices = List.of();
@@ -166,7 +154,6 @@ final class GamesView implements MenuView {
             announcement = "";
         } else {
             lobby = GameData.string(info.tag(), "game").equals("lobby");
-            large = area.height() >= LARGE_FROM && area.width() >= LARGE_FROM;
             if (lobby) {
                 arrangeLobby(cells);
                 hearLobby();
@@ -175,7 +162,7 @@ final class GamesView implements MenuView {
                 announcement = pickerNews();
             }
         }
-        layout = new MenuLayout(cells, 0, 1, null);
+        layout = new MenuLayout(cells, 0, 1, info != null && !lobby && paged() ? frame.pager() : null);
         return layout;
     }
 
@@ -192,9 +179,17 @@ final class GamesView implements MenuView {
 
     @Override
     public int press(int slot, int button, boolean shift) {
-        boolean shown = layout.cells().stream().anyMatch(cell -> cell.slot() == slot);
+        boolean shown = layout.cells().stream().anyMatch(cell -> cell.slot() == slot)
+                || layout.pager() != null && (slot == serverPage(false) || slot == serverPage(true));
         boolean person = tiles.stream().anyMatch(tile -> tile.person().item().slot() == slot && !tile.person().enabled());
-        return shown && !shift && !person && items.stream().anyMatch(item -> item.slot() == slot && item.enabled()) ? slot : NONE;
+        boolean active = items.stream().anyMatch(item -> item.slot() == slot && item.enabled() && (priceShown || !item.act().equals("send")));
+        return shown && !shift && !person && active ? slot : NONE;
+    }
+
+    @Override
+    public int serverPage(boolean next) {
+        Item item = button(next ? "next" : "prev");
+        return item == null ? NONE : item.slot();
     }
 
     @Override
@@ -255,23 +250,25 @@ final class GamesView implements MenuView {
     }
 
     private void arrangeLobby(List<Cell> cells) {
-        int gap = large ? 6 : PAD;
-        int bar = large ? 24 : FlatButton.HEIGHT;
-        header = new Rect(area.x(), area.y(), area.width(), bar);
-        int invitesWidth = Math.min(area.width() / 2 + 24, large ? 170 : 146);
-        invites = new Rect(area.right() - invitesWidth, area.y(), invitesWidth, bar);
-        back = new Rect(area.x(), area.bottom() - bar, large ? 72 : 48, bar);
-        Rect room = new Rect(area.x(), header.bottom() + gap, area.width(), back.y() - header.bottom() - 2 * gap);
+        Rect title = frame.title();
+        int gap = frame.size().gap;
+        int invitesWidth = Math.min(title.width() * 2 / 3, INVITES);
+        invites = new Rect(title.right() - invitesWidth, title.y(), invitesWidth, title.height());
+        Rect room = room(frame.foot().y() - gap);
         Game[] games = Game.values();
-        boolean beside = (room.width() + gap) / games.length - gap >= CARD_FROM;
+        int cardWidth = (room.width() + gap) / games.length - gap;
+        boolean beside = cardWidth >= CARD_FROM;
+        int words = large() ? 70 : 50;
+        int cardHeight = Math.min(room.height(), cardWidth * 3 / 5 + 2 + words);
+        int cardTop = room.y() + (room.height() - cardHeight) / 2;
         List<Card> placed = new ArrayList<>();
         for (int i = 0; i < games.length; i++) {
             Item item = button(games[i].act, games[i].slot);
-            Rect card = beside ? new Rect(edge(room.x(), room.width(), gap, games.length, i), room.y(), 0, room.height())
+            Rect card = beside ? new Rect(edge(room.x(), room.width(), gap, games.length, i), cardTop, 0, cardHeight)
                     : new Rect(room.x(), edge(room.y(), room.height(), gap, games.length, i), room.width(), 0);
             card = beside ? new Rect(card.x(), card.y(), edge(room.x(), room.width(), gap, games.length, i + 1) - gap - card.x(), card.height())
                     : new Rect(card.x(), card.y(), card.width(), edge(room.y(), room.height(), gap, games.length, i + 1) - gap - card.y());
-            Rect art = beside ? new Rect(card.x() + 1, card.y() + 1, card.width() - 2, card.height() - 2 - (large ? 70 : 50))
+            Rect art = beside ? new Rect(card.x() + 1, card.y() + 1, card.width() - 2, card.height() - 2 - words)
                     : new Rect(card.x() + 1, card.y() + 1, Math.min(64, card.width() / 3), card.height() - 2);
             placed.add(new Card(games[i], item, card, art));
             if (item != null) {
@@ -280,45 +277,44 @@ final class GamesView implements MenuView {
         }
         cards = List.copyOf(placed);
         addCell(cells, button("invites"), invites);
-        addCell(cells, button("back"), back);
+        addCell(cells, button("back"), frame.back());
     }
 
     private void arrangePicker(List<Cell> cells) {
-        int gap = large ? 6 : PAD;
-        int bar = large ? 24 : FlatButton.HEIGHT;
-        header = new Rect(area.x(), area.y(), area.width(), refusal().isEmpty() ? bar : Math.max(bar, 2 * LINE));
-        int footer = area.bottom() - bar;
-        back = new Rect(area.x(), footer, large ? 72 : 48, bar);
-        int turn = large ? 24 : 16;
-        int label = large ? 84 : 32;
-        previous = new Rect(back.right() + gap, footer, turn, bar);
-        pageLabel = new Rect(previous.right(), footer, label, bar);
-        next = new Rect(pageLabel.right(), footer, turn, bar);
-        int sendLeft = Math.max(paged() ? next.right() + gap : back.right() + gap, area.right() - (large ? 260 : 170));
-        send = new Rect(sendLeft, footer, area.right() - sendLeft, bar);
-
-        int choiceTop = footer - gap - bar;
-        stakeLine = new Rect(area.x(), choiceTop - (large ? 14 : 0), area.width(), large ? LINE : 0);
+        int gap = frame.size().gap;
+        Rect area = frame.area();
+        int right = paged() ? frame.pager().x() - gap : area.right();
+        Rect main = frame.main(Math.min(SEND, right - frame.back().right() - gap));
+        send = new Rect(right - main.width(), main.y(), main.width(), main.height());
+        int choiceTop = send.y() - gap - Ui.Button.SMALL.height;
+        line = new Rect(area.x(), choiceTop - Ui.SMALL - Ui.LINE, area.width(), Ui.LINE);
         List<Stake> stakes = stakes();
         List<Choice> placed = new ArrayList<>();
         int places = Math.max(ROWS, stakes.size());
         for (int i = 0; i < stakes.size(); i++) {
             int left = edge(area.x(), area.width(), gap, places, i);
-            placed.add(new Choice(stakes.get(i), new Rect(left, choiceTop, edge(area.x(), area.width(), gap, places, i + 1) - gap - left, bar)));
+            int width = edge(area.x(), area.width(), gap, places, i + 1) - gap - left;
+            placed.add(new Choice(stakes.get(i), new Rect(left, choiceTop, width, Ui.Button.SMALL.height)));
         }
         choices = List.copyOf(placed);
 
-        Rect room = new Rect(area.x(), header.bottom() + gap, area.width(), stakeLine.y() - header.bottom() - 2 * gap);
-        placePeople(people(), room, large ? 4 : 2);
-        cells.add(cell(info, header));
+        placePeople(people(), room(line.y() - gap), large() ? Ui.SMALL : Ui.TIGHT);
+        cells.add(cell(info, line));
         tiles.forEach(tile -> cells.add(cell(tile.person().item(), tile.area())));
         choices.forEach(choice -> cells.add(cell(choice.stake().item(), choice.area())));
-        addCell(cells, button("back"), back);
-        if (paged()) {
-            addCell(cells, button("prev"), previous);
-            addCell(cells, button("next"), next);
-        }
+        addCell(cells, button("back"), frame.back());
         addCell(cells, button("send", SEND_SLOT), send);
+    }
+
+    private boolean large() {
+        return frame.size() == PageFrame.Size.LARGE;
+    }
+
+    /** From below the title to this height. */
+    private Rect room(int bottom) {
+        Rect title = frame.title();
+        int top = title.bottom() + frame.size().gap;
+        return new Rect(title.x(), top, title.width(), bottom - top);
     }
 
     private void placePeople(List<Person> people, Rect room, int gap) {
@@ -326,12 +322,9 @@ final class GamesView implements MenuView {
             return;
         }
         grid = grid(people.size(), room, gap);
-        int rows = Math.ceilDiv(people.size(), grid.columns());
-        int left = room.x() + (room.width() - grid.columns() * (grid.width() + gap) + gap) / 2;
-        int top = room.y() + Math.max(0, (room.height() - rows * (grid.height() + gap) + gap) / 2);
         List<Tile> placed = new ArrayList<>();
         for (int i = 0; i < people.size(); i++) {
-            Rect tile = new Rect(left + i % grid.columns() * (grid.width() + gap), top + i / grid.columns() * (grid.height() + gap),
+            Rect tile = new Rect(room.x() + i % grid.columns() * (grid.width() + gap), room.y() + i / grid.columns() * (grid.height() + gap),
                     grid.width(), grid.height()).intersect(room);
             if (tile.width() > 0 && tile.height() > 0) {
                 placed.add(new Tile(people.get(i), tile));
@@ -349,10 +342,10 @@ final class GamesView implements MenuView {
             int width = Math.min(MAX_TILE_WIDTH, (room.width() + gap) / columns - gap);
             int height = Math.min(MAX_TILE_HEIGHT, (room.height() + gap) / rows - gap);
             boolean upright = width >= UPRIGHT_WIDTH && height >= UPRIGHT_HEIGHT;
-            int face = upright ? Math.min(MAX_FACE, Math.min(height - UPRIGHT_TEXT, width - 2 * PAD))
+            int face = upright ? Math.min(MAX_FACE, Math.min(height - UPRIGHT_TEXT, width - 2 * Ui.SMALL))
                     : Math.min(MAX_ROW_FACE, Math.min(height, width / 3));
             face = Math.max(LEAST_TILE, face / 8 * 8);
-            int nameRoom = upright ? width - 2 * PAD : width - face - 3 * PAD;
+            int nameRoom = upright ? width - 2 * Ui.SMALL : width - face - 3 * Ui.SMALL;
             int score = 2 * Math.clamp(nameRoom, 0, LONGEST_NAME) + face;
             if (height >= LEAST_TILE && score >= bestScore) {
                 bestScore = score;
@@ -396,13 +389,6 @@ final class GamesView implements MenuView {
 
     private boolean paged() {
         return GameData.number(info.tag(), "pages") > 1 || button("prev") != null || button("next") != null;
-    }
-
-    /** From long to short; empty when the server sent no usable page. */
-    private List<String> pageLabels() {
-        long page = GameData.number(info.tag(), "page");
-        long pages = GameData.number(info.tag(), "pages");
-        return page < 0 || page >= pages ? List.of() : List.of("Page " + (page + 1) + " of " + pages, page + 1 + "/" + pages);
     }
 
     private int seconds() {
@@ -459,8 +445,9 @@ final class GamesView implements MenuView {
         if (people().isEmpty()) {
             return "Nobody else is online";
         }
-        List<String> pages = pageLabels();
-        return info.name() + (paged() && !pages.isEmpty() ? ". " + pages.getFirst() : "");
+        long page = GameData.number(info.tag(), "page");
+        long pages = GameData.number(info.tag(), "pages");
+        return info.name() + (paged() && page >= 0 && page < pages ? ". Page " + (page + 1) + " of " + pages : "");
     }
 
     private static int edge(int start, int length, int gap, int count, int index) {
@@ -491,83 +478,62 @@ final class GamesView implements MenuView {
         }
 
         void lobby() {
+            Rect title = frame.title();
+            Rect foot = frame.foot();
+            Ui.text(g, font, LOBBY, title, Ui.Type.TITLE, Ui.Align.LEFT, UiPalette.TEXT);
             Item toggle = button("invites");
-            int right = toggle == null ? header.right() : invites.x() - PAD;
-            heading("Games", "Play against other players", UiPalette.MUTED, right - header.x());
             if (toggle != null) {
-                toggle(toggle);
+                toggle(hovered(toggle));
             }
             cards.forEach(this::card);
             backButton();
-            String hint = "Invites come in chat. Click one to join.";
-            if (font.width(hint) <= area.right() - back.right() - PAD) {
-                text(hint, area.right() - font.width(hint), middle(back), UiPalette.MUTED);
-            }
+            int left = frame.back().right() + Ui.NORMAL;
+            Ui.text(g, font, "Invites come in chat. Click one to join.", new Rect(left, foot.y(), foot.right() - left, foot.height()),
+                    Ui.Type.BODY, Ui.Align.RIGHT, UiPalette.MUTED);
         }
 
         void picker() {
-            String refusal = refusal();
-            heading(PICKER, refusal.isEmpty() ? info.name() : refusal, refusal.isEmpty() ? UiPalette.GOLD : UiPalette.RED, header.width());
+            Ui.text(g, font, PICKER, frame.title(), Ui.Type.TITLE, Ui.Align.LEFT, UiPalette.TEXT);
             if (tiles.isEmpty()) {
-                String nobody = "Nobody else is online";
-                text(nobody, area.x() + (area.width() - font.width(nobody)) / 2, (header.bottom() + stakeLine.y() - GLYPH) / 2, UiPalette.MUTED);
+                Ui.text(g, font, "Nobody else is online", room(line.y()), Ui.Type.HEADING, Ui.Align.CENTER, UiPalette.MUTED);
             }
             tiles.forEach(this::person);
-            stakes();
+            help();
+            choices.forEach(this::choice);
             backButton();
-            if (paged()) {
-                turn("prev", previous, Icon.LEFT);
-                turn("next", next, Icon.RIGHT);
-                String label = ShopArt.fitting(font, pageLabels(), pageLabel.width() - 2);
-                text(label, pageLabel.x() + (pageLabel.width() - font.width(label)) / 2, middle(pageLabel), UiPalette.MUTED);
-            }
             Item item = button("send", SEND_SLOT);
             if (item != null) {
-                List<String> labels = item.enabled() ? List.of(item.name(), "Send request", "Send") : List.of(item.name(), "Pick first");
-                ShopArt.button(g, font, send, null, labels, item.enabled() ? Look.PRIMARY : Look.OFF, hovered(item));
+                String name = item.name();
+                int price = name.lastIndexOf(" for ");
+                List<String> labels = !item.enabled() ? List.of(name, "Pick first") : price < 0 ? List.of(name)
+                        : List.of(name, "Ask" + name.substring(price), name.substring(price + " for ".length()));
+                priceShown = !Ui.fitting(font, labels, send.width() - 2 * Ui.SMALL).isEmpty();
+                boolean active = item.enabled() && priceShown;
+                Ui.button(g, font, send, null, labels, active ? Look.PRIMARY : Look.OFF, active && hovered(item));
             }
         }
 
-        // The menu's name makes way for a line that says more.
-        private void heading(String title, String line, int color, int room) {
-            float scale = large ? 2 : 1;
-            int width = Math.round(font.width(title) * scale);
-            boolean both = width + 2 * PAD + font.width(line) <= room;
-            boolean news = !lobby && !line.isEmpty();
-            if (both || !news) {
-                int top = header.y() + (int) (header.height() - GLYPH * scale) / 2;
-                ShopArt.text(g, font, title, header.x(), top, scale, UiPalette.TEXT);
-                if (both) {
-                    text(line, header.x() + width + 2 * PAD, header.y() + (header.height() + (int) (GLYPH * scale)) / 2 - GLYPH, color);
-                }
-                return;
-            }
-            List<String> lines = wrap(line, room, header.height() / LINE);
-            int top = header.y() + (header.height() - lines.size() * LINE + LINE - GLYPH) / 2;
-            for (int i = 0; i < lines.size(); i++) {
-                text(lines.get(i), header.x(), top + i * LINE, color);
-            }
+        // A refusal needs the whole line above the stakes.
+        private void help() {
+            String refusal = refusal();
+            String label = refusal.isEmpty() ? "Stake per player" : refusal;
+            Ui.text(g, font, label, line, Ui.Type.BODY, Ui.Align.LEFT, refusal.isEmpty() ? UiPalette.TEXT : UiPalette.RED);
+            Item other = button("other");
+            String limits = info.lore().contains(FREE_ONLY) ? FREE_ONLY : other == null ? "" : String.join("  ", other.lore().stream()
+                    .filter(text -> text.startsWith("Min: ") || text.startsWith("Max: ")).toList());
+            int left = Math.min(line.right(), line.x() + font.width(label) + Ui.NORMAL);
+            Rect rest = new Rect(left, line.y(), line.right() - left, line.height());
+            Ui.text(g, font, Ui.fitting(font, List.of(limits), rest.width()), rest, Ui.Type.BODY, Ui.Align.RIGHT, UiPalette.MUTED);
         }
 
-        private void toggle(Item item) {
-            boolean on = GameData.flag(info.tag(), "invites");
-            String state = on ? "On" : "Off";
-            ShopArt.panel(g, invites, hovered(item) ? UiPalette.HOVER : UiPalette.RAISED, hovered(item) ? UiPalette.CYAN : 0);
-            int height = Math.min(10, invites.height() - 4);
-            int track = invites.right() - PAD - SWITCH;
-            int top = invites.y() + (invites.height() - height) / 2;
-            int stateLeft = track - PAD - font.width(state);
-            g.fill(track, top, track + SWITCH, top + height, on ? UiPalette.CYAN : UiPalette.BORDER);
-            int knob = on ? track + SWITCH - height + 1 : track + 1;
-            g.fill(knob, top + 1, knob + height - 2, top + height - 1, UiPalette.TEXT);
-            text(state, stateLeft, middle(invites), on ? UiPalette.CYAN : UiPalette.MUTED);
-            int left = invites.x() + PAD;
-            int room = stateLeft - PAD - left;
-            String label = ShopArt.fitting(font, List.of("Chat invites", "Invites"), room - Icon.MAIL.width() - PAD);
-            if (Icon.MAIL.width() <= room) {
-                ShopArt.icon(g, Icon.MAIL, left, invites.y() + (invites.height() - Icon.MAIL.height()) / 2, 1, UiPalette.CYAN);
-                text(label, left + Icon.MAIL.width() + PAD, middle(invites), UiPalette.TEXT);
-            }
+        private void toggle(boolean hovered) {
+            Rect track = new Rect(invites.right() - Ui.SWITCH_WIDTH, invites.y() + (invites.height() - Ui.SWITCH_HEIGHT) / 2,
+                    Ui.SWITCH_WIDTH, Ui.SWITCH_HEIGHT);
+            Ui.toggle(g, track, GameData.flag(info.tag(), "invites"), true, hovered);
+            ShopArt.icon(g, Icon.MAIL, invites.x(), invites.y() + (invites.height() - Icon.MAIL.height()) / 2, 1, UiPalette.CYAN);
+            int left = invites.x() + Icon.MAIL.width() + Ui.SMALL;
+            Ui.text(g, font, "Chat invites", new Rect(left, invites.y(), track.x() - Ui.SMALL - left, invites.height()),
+                    Ui.Type.BODY, Ui.Align.LEFT, UiPalette.TEXT);
         }
 
         private void card(Card card) {
@@ -575,43 +541,41 @@ final class GamesView implements MenuView {
             Rect art = card.art();
             boolean on = card.enabled();
             boolean hovered = on && hovered(card.item());
-            ShopArt.panel(g, box, hovered ? UiPalette.HOVER : UiPalette.RAISED, hovered ? UiPalette.CYAN : UiPalette.BORDER);
+            Ui.card(g, box, Ui.State.PLAIN, hovered);
             new GameArt(g, art).draw(card.game());
             if (!on) {
                 g.fill(art.x(), art.y(), art.right(), art.bottom(), MenuPainter.alpha(UiPalette.BACKDROP, 0xB0));
             }
             boolean under = art.bottom() < box.bottom() - 1;
-            int pad = large ? 8 : PAD;
+            int pad = frame.size().gap;
             int left = under ? box.x() + pad : art.right() + pad;
             int room = box.right() - pad - left;
-            float[] scales = large ? new float[] {2, 1.5F, 1} : new float[] {1};
-            float scale = Math.max(1, ShopArt.scaleFor(font, card.game().title, room, scales));
-            int y = under ? art.bottom() + (large ? 6 : 5) : box.y() + Math.max(1, (box.height() - 3 * LINE + 2) / 2);
-            ShopArt.text(g, font, fit(card.game().title, (int) (room / scale)), left, y, scale, on ? UiPalette.TEXT : UiPalette.DISABLED);
-            y += Math.round(GLYPH * scale) + (large ? 5 : under ? 3 : 2);
+            Ui.Type type = large() ? Ui.Type.TITLE : Ui.Type.HEADING;
+            Rect title = new Rect(left, under ? art.bottom() + Ui.SMALL : box.y() + 1, room, type.height());
+            Ui.text(g, font, card.game().title, title, type, Ui.Align.LEFT, on ? UiPalette.TEXT : UiPalette.DISABLED);
+            int y = title.bottom() + pad / 2;
             int bottom = under ? box.bottom() - pad : box.bottom() - 1;
             if (!on) {
-                lines(wrap(reason(card), room, Math.max(1, (bottom - y + 2) / LINE)), left, y, UiPalette.RED);
+                lines(Ui.wrap(font, reason(card), room, Math.max(1, (bottom - y + 2) / Ui.LINE)), left, y, room, UiPalette.RED);
                 return;
             }
             // Keeps the state clear of the arrow.
             int narrow = room - ARROW;
-            int stateTop = under ? bottom - GLYPH : y + LINE;
-            List<String> about = under ? wrap(card.game().about.getFirst(), room, Math.max(0, (stateTop - y) / LINE))
-                    : List.of(ShopArt.fitting(font, card.game().about, narrow));
-            lines(about, left, y, UiPalette.MUTED);
-            text(state(card, narrow), left, stateTop, UiPalette.GOLD);
-            int arrow = large ? 2 : 1;
-            ShopArt.icon(g, Icon.RIGHT, box.right() - pad - Icon.RIGHT.width() * arrow, stateTop + GLYPH - Icon.RIGHT.height() * arrow, arrow,
-                    UiPalette.CYAN);
+            int stateTop = under ? bottom - Ui.Type.BODY.height() : y + Ui.LINE;
+            List<String> about = under ? Ui.wrap(font, card.game().about.getFirst(), room, Math.max(0, (stateTop - y) / Ui.LINE))
+                    : List.of(Ui.fitting(font, card.game().about, narrow));
+            lines(about, left, y, room, UiPalette.MUTED);
+            lines(state(card, narrow), left, stateTop, narrow, UiPalette.GOLD);
+            int arrow = large() ? 2 : 1;
+            ShopArt.icon(g, Icon.RIGHT, box.right() - pad - Icon.RIGHT.width() * arrow, bottom - Icon.RIGHT.height() * arrow, arrow, UiPalette.CYAN);
         }
 
-        private String state(Card card, int room) {
+        private List<String> state(Card card, int room) {
             List<String> states = card.game() == Game.RACE ? raceStates(card.item())
                     : card.game() == Game.FOUR && GameData.flag(info.tag(), "playing") ? List.of("Back to your game", "Your game")
                     : card.item().lore();
-            String shown = ShopArt.fitting(font, states, room);
-            return shown.isEmpty() && !states.isEmpty() ? fit(states.getFirst(), room) : shown;
+            String shown = Ui.fitting(font, states, room);
+            return shown.isEmpty() ? states.stream().limit(1).toList() : List.of(shown);
         }
 
         private static String reason(Card card) {
@@ -627,30 +591,27 @@ final class GamesView implements MenuView {
             Rect box = tile.area();
             boolean on = person.enabled();
             boolean hovered = on && hovered(person.item());
-            ShopArt.panel(g, box, person.picked() ? PICKED : hovered ? UiPalette.HOVER : UiPalette.RAISED,
-                    person.picked() || hovered ? UiPalette.CYAN : 0);
-            int fill = person.picked() ? PICKED : UiPalette.RAISED;
+            Ui.card(g, box, person.picked() ? Ui.State.CHOSEN : Ui.State.PLAIN, hovered);
+            int fill = person.picked() ? UiPalette.CHOSEN_FILL : UiPalette.RAISED;
             int face = grid.face();
             int color = person.picked() ? UiPalette.CYAN : on ? UiPalette.TEXT : UiPalette.DISABLED;
             String state = person.picked() ? "Picked" : on ? "" : String.join(" ", person.item().lore());
             int stateColor = person.picked() ? UiPalette.CYAN : UiPalette.MUTED;
             if (grid.upright()) {
-                int room = box.width() - 2 * PAD;
+                int room = box.width() - 2 * Ui.SMALL;
                 face(person, box.x() + (box.width() - face) / 2, box.y() + (box.height() - UPRIGHT_TEXT - face) / 2 + 2, face, on, fill);
-                String name = fit(person.name(), room);
-                text(name, box.x() + (box.width() - font.width(name)) / 2, box.bottom() - 2 * LINE - 4, color);
-                String line = fit(state, room);
-                text(line, box.x() + (box.width() - font.width(line)) / 2, box.bottom() - LINE - 3, stateColor);
+                line(person.name(), box.x() + Ui.SMALL, box.bottom() - 2 * Ui.LINE - 4, room, Ui.Align.CENTER, color);
+                line(state, box.x() + Ui.SMALL, box.bottom() - Ui.LINE - 3, room, Ui.Align.CENTER, stateColor);
                 return;
             }
-            face(person, box.x() + PAD, box.y() + (box.height() - face) / 2, face, on, fill);
-            int left = box.x() + face + 2 * PAD;
-            int room = box.right() - PAD - left;
-            boolean two = !state.isEmpty() && box.height() >= 2 * LINE;
-            int top = box.y() + (box.height() - (two ? LINE + GLYPH : GLYPH)) / 2;
-            text(fit(person.name(), room), left, top, color);
+            face(person, box.x() + Ui.SMALL, box.y() + (box.height() - face) / 2, face, on, fill);
+            int left = box.x() + face + 2 * Ui.SMALL;
+            int room = box.right() - Ui.SMALL - left;
+            boolean two = !state.isEmpty() && box.height() >= 2 * Ui.LINE;
+            int top = box.y() + (box.height() - (two ? Ui.LINE : 0) - Ui.Type.BODY.height()) / 2;
+            line(person.name(), left, top, room, Ui.Align.LEFT, color);
             if (two) {
-                text(fit(state, room), left, top + LINE, stateColor);
+                line(state, left, top + Ui.LINE, room, Ui.Align.LEFT, stateColor);
             }
         }
 
@@ -665,122 +626,36 @@ final class GamesView implements MenuView {
             }
         }
 
-        private void stakes() {
-            Item other = button("other");
-            if (large) {
-                text("You each put in", stakeLine.x(), stakeLine.y(), UiPalette.TEXT);
-                String limits = other == null ? "" : String.join("  ", other.lore().stream()
-                        .filter(line -> line.startsWith("Min: ") || line.startsWith("Max: ")).toList());
-                if (font.width(limits) + font.width("You each put in") + 2 * PAD <= stakeLine.width()) {
-                    text(limits, stakeLine.right() - font.width(limits), stakeLine.y(), UiPalette.MUTED);
-                }
-            }
-            choices.forEach(this::choice);
-            boolean freeOnly = choices.stream().allMatch(choice -> choice.stake().amount().orElse(1) == 0);
-            if (freeOnly && !choices.isEmpty()) {
-                Rect last = choices.getLast().area();
-                text(fit(FREE_ONLY, area.right() - last.right() - 2 * PAD), last.right() + 2 * PAD, middle(last), UiPalette.MUTED);
-            }
-        }
-
         private void choice(Choice choice) {
             Stake stake = choice.stake();
-            Rect box = choice.area();
-            boolean hovered = hovered(stake.item());
-            ShopArt.panel(g, box, stake.chosen() ? PICKED : hovered ? UiPalette.HOVER : UiPalette.RAISED,
-                    stake.chosen() || hovered ? UiPalette.CYAN : 0);
-            List<String> labels = labels(stake);
-            String fitting = ShopArt.fitting(font, labels, box.width() - 2);
-            // Never a part of an amount: the tooltip has the whole one.
-            String label = fitting.isEmpty() ? ELLIPSIS : fitting;
-            boolean money = stake.amount().orElse(stake.chosen() ? 1 : 0) > 0;
-            text(label, box.x() + (box.width() - font.width(label)) / 2, middle(box),
-                    stake.chosen() ? UiPalette.CYAN : money ? UiPalette.GOLD : UiPalette.TEXT);
-        }
-
-        private List<String> labels(Stake stake) {
-            if (stake.amount().isEmpty()) {
-                List<String> labels = new ArrayList<>();
-                if (stake.chosen()) {
-                    stake.item().lore().stream().filter(line -> line.startsWith("Chosen: ")).findFirst()
-                            .ifPresent(line -> labels.add(line.substring("Chosen: ".length())));
-                    labels.addAll(numbers(GameData.number(info.tag(), "stake")));
-                }
-                labels.addAll(List.of("Other amount", "Other"));
-                return labels;
-            }
-            long units = stake.amount().getAsLong();
-            if (units == 0) {
-                return List.of("Free game", "Free");
-            }
-            List<String> labels = new ArrayList<>(List.of(stake.item().name()));
-            labels.addAll(numbers(units));
-            return labels;
-        }
-
-        /** Exact numbers without the currency, from long to short; empty when the server's decimals are invalid. */
-        private List<String> numbers(long units) {
-            String full = GameData.amount(units, GameData.decimals(info.tag()));
-            if (full.isEmpty()) {
-                return List.of();
-            }
-            if (full.endsWith(",000,000")) {
-                return List.of(full, full.substring(0, full.length() - ",000,000".length()) + "m");
-            }
-            return full.endsWith(",000") ? List.of(full, full.substring(0, full.length() - ",000".length()) + "k") : List.of(full);
+            boolean other = stake.amount().isEmpty();
+            long units = stake.amount().orElse(stake.chosen() ? GameData.number(info.tag(), "stake") : 0);
+            // An amount that does not fit leaves only its coin: the tooltip has it.
+            List<String> labels = units > 0 ? List.of(GameData.amount(units, GameData.decimals(info.tag())))
+                    : other ? List.of("Other amount", "Other") : List.of("Free game", "Free");
+            Ui.button(g, font, choice.area(), other ? Icon.PEN : units > 0 ? Icon.COIN : null, labels,
+                    stake.chosen() ? Look.OUTLINED : Look.QUIET, hovered(stake.item()));
         }
 
         private void backButton() {
             Item item = button("back");
             if (item != null) {
-                ShopArt.button(g, font, back, Icon.BACK, List.of("Back"), Look.QUIET, hovered(item));
+                Ui.back(g, font, frame.back(), hovered(item));
             }
-        }
-
-        private void turn(String act, Rect box, Icon icon) {
-            Item item = button(act);
-            ShopArt.button(g, font, box, icon, List.of(""), item == null ? Look.OFF : Look.QUIET, item != null && hovered(item));
         }
 
         private boolean hovered(Item item) {
             return item.slot() == pointed;
         }
 
-        private static int middle(Rect box) {
-            return box.y() + (box.height() - GLYPH + 1) / 2;
-        }
-
-        private void lines(List<String> lines, int x, int y, int color) {
+        private void lines(List<String> lines, int x, int y, int room, int color) {
             for (int i = 0; i < lines.size(); i++) {
-                text(lines.get(i), x, y + i * LINE, color);
+                line(lines.get(i), x, y + i * Ui.LINE, room, Ui.Align.LEFT, color);
             }
         }
 
-        private void text(String value, int x, int y, int color) {
-            if (!value.isEmpty()) {
-                ShopArt.text(g, font, value, x, y, 1, color);
-            }
-        }
-
-        private String fit(String value, int width) {
-            if (font.width(value) <= width) {
-                return value;
-            }
-            int head = width - font.width(ELLIPSIS);
-            return head < 0 ? "" : font.plainSubstrByWidth(value, head).stripTrailing() + ELLIPSIS;
-        }
-
-        private List<String> wrap(String value, int width, int most) {
-            if (most <= 0) {
-                return List.of();
-            }
-            List<String> lines = font.getSplitter().splitLines(value, Math.max(1, width), Style.EMPTY).stream().map(FormattedText::getString).toList();
-            if (lines.size() <= most) {
-                return lines;
-            }
-            List<String> shown = new ArrayList<>(lines.subList(0, most - 1));
-            shown.add(fit(String.join(" ", lines.subList(most - 1, lines.size())), width));
-            return shown;
+        private void line(String value, int x, int y, int room, Ui.Align align, int color) {
+            Ui.text(g, font, value, new Rect(x, y, room, Ui.Type.BODY.height()), Ui.Type.BODY, align, color);
         }
     }
 
@@ -796,8 +671,6 @@ final class GamesView implements MenuView {
             ".PPPPPPPPPP.....",
             ".PP.PP..PP.PP...",
             ".DD.DD..DD.DD..."};
-        private static final String[] FACE = {
-            "HHHHHHHH", "HHHHHHHH", "HKKKKKKH", "KKKKKKKK", "KWBKKBWK", "KKKMMKKK", "KKHHHHKK", "KKHHHHKK"};
         private static final String[] CROSS = {"X.X", ".X.", "X.X"};
         private static final String[] PLUS = {".Y.", "YYY", ".Y."};
         private static final String[] BOARD = {"...R...", "..RG...", "..GGR..", ".RGRGR."};
@@ -814,7 +687,6 @@ final class GamesView implements MenuView {
         private static final int BLUE_EDGE = 0xFF5C8ADB;
         private static final int HOLE = 0xFF0F1830;
         private static final int RIM = 0xFFF7CB5C;
-        private static final int COIN = 0xFFE5A22E;
         private static final int COIN_DARK = 0xFFB87418;
         private static final int MARK = 0xFF7A4A12;
         private static final int RED_PIECE = 0xFFD9414E;
@@ -830,7 +702,11 @@ final class GamesView implements MenuView {
             }
             together(this::wall);
             ShopArt.glow(g, r.x() + r.width() / 2, r.y() + r.height() / 2, Math.min(r.width(), r.height()) / 2, UiPalette.GOLD);
-            together(game == Game.COINFLIP ? this::coins : this::board);
+            if (game == Game.COINFLIP) {
+                coins();
+            } else {
+                together(this::board);
+            }
         }
 
         // On its own every fill is a draw call; this makes it one for the whole part.
@@ -856,23 +732,10 @@ final class GamesView implements MenuView {
         private void coins() {
             int shelf = shelf();
             int space = Math.min(r.width() / 5, (r.height() - shelf) * 2 / 5);
-            int pixel = Math.max(1, space / 12);
-            int radius = Math.max(4, space / pixel);
-            int cy = r.bottom() - shelf - radius * pixel;
-            int step = r.width() / 4;
-            for (int side = -1; side <= 1; side += 2) {
-                int cx = r.x() + r.width() / 2 + side * step;
-                disc(cx, cy, radius, pixel, COIN_DARK);
-                disc(cx, cy, radius - 1, pixel, RIM);
-                disc(cx, cy, radius - 2, pixel, COIN);
-                if (side < 0) {
-                    int scale = Math.max(1, radius * pixel / 8);
-                    sprite(FACE, cx - 4 * scale, cy - 4 * scale, scale, 0);
-                } else {
-                    int scale = Math.max(1, radius * pixel / 9);
-                    Icon.STAR.runs().forEach(run -> box(cx - Icon.STAR.width() * scale / 2 + run.x() * scale,
-                            cy - Icon.STAR.height() * scale / 2 + run.y() * scale, run.width() * scale, scale, MARK));
-                }
+            // The coin grows in steps of 12, so this keeps it on the shelf.
+            int size = space < 12 ? 2 * space : space / 6 * 12;
+            for (int side = 1; side <= 3; side += 2) {
+                FlipArt.coin(g, new Rect(r.x() + side * r.width() / 4 - size / 2, r.bottom() - shelf - size, size, size), side == 1);
             }
         }
 
@@ -959,10 +822,6 @@ final class GamesView implements MenuView {
                 case 'S' -> saddle;
                 case 'W' -> 0xFFFFFFFF;
                 case 'E' -> 0xFF20140F;
-                case 'H' -> 0xFF3B2414;
-                case 'K' -> 0xFFB98567;
-                case 'B' -> 0xFF4C4FA8;
-                case 'M' -> 0xFF8A5A40;
                 case 'X' -> RED_DARK;
                 case 'Y' -> MARK;
                 default -> 0;

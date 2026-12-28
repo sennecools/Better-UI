@@ -60,7 +60,7 @@ class CoinGameViewTest {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
         assertEquals(2, canvas.texts.stream().filter(text -> text.value().equals("100")).count());
-        assertEquals(2, canvas.stacks.size(), "the heads of both players");
+        assertTrue(canvas.shows("S") && canvas.shows("A"), "the heads of both players");
         assertFalse(canvas.shows("Back to lobby"));
         assertTrue(view.ownHeading());
     }
@@ -148,6 +148,8 @@ class CoinGameViewTest {
         assertEquals(-1, view.press(BACK, 0, false));
 
         assertEquals(List.of(11, 13, 15, BACK), slots(view.arrange(LARGE, result(true, STAKE), "", 0)));
+        Cell back = view.arrange(LARGE, result(true, STAKE), "", 0).cells().getLast();
+        assertEquals(PageFrame.of(LARGE).answer(), new Rect(back.x(), back.y(), back.width(), back.height()));
         assertEquals(BACK, view.press(BACK, 0, false));
         assertEquals(-1, view.press(BACK, 0, true));
         for (int slot : new int[] {2, 11, 13, 15, 20}) {
@@ -228,7 +230,7 @@ class CoinGameViewTest {
 
     /** Between the first and the last line of the large coin, which has the only light edge in the upper half of the wall. */
     private int coinHeight() {
-        Rect wall = new Rect(LARGE.x() + LARGE.width() / 3, LARGE.y() + 30, LARGE.width() / 3, 110);
+        Rect wall = new Rect(LARGE.x() + LARGE.width() / 3, LARGE.y() + 60, LARGE.width() / 3, 110);
         List<Rect> lines = draw().fills.stream().filter(fill -> fill.color() == 0xFFE9A733).map(ViewCanvas.Fill::area)
                 .filter(line -> line.equals(line.intersect(wall))).toList();
         return lines.stream().mapToInt(Rect::bottom).max().orElseThrow() - lines.stream().mapToInt(Rect::y).min().orElseThrow();

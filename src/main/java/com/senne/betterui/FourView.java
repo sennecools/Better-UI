@@ -20,7 +20,6 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.Style;
 import net.minecraft.util.FastColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -33,7 +32,6 @@ final class FourView implements MenuView {
     static final int COLUMNS = 7;
     static final int ROWS = 6;
     static final int WALL = 0xFF17120F;
-    static final int WON = 0xFF17302A;
     static final int HOLE = 0xFF0E1830;
     static final int LAST = 0xFFFFFFFF;
 
@@ -47,19 +45,17 @@ final class FourView implements MenuView {
     private static final int TICKS_PER_SECOND = 20;
 
     private static final int TALL_FROM = 300;
-    private static final int MEDIUM_FROM = 200;
     private static final int LARGE_STAGE = 230;
     private static final int LARGE_SIDE = 130;
     private static final int LEAST_SIDE = 60;
     private static final int WANTED_SIDE = 72;
     private static final int LEAST_CELL = 8;
     private static final int MOST_CELL = 40;
-    private static final int GLYPH = 8;
-    private static final int GAP = 4;
+    private static final int GLYPH = Ui.Type.BODY.height();
+    private static final int GAP = Ui.SMALL;
     private static final int ITEM = 16;
     private static final int PLANK = 8;
     private static final float FADED = 0.4F;
-    private static final String ELLIPSIS = "...";
 
     private static final int FRAME = 0xFF2C5CAB;
     private static final int FRAME_TOP = 0xFF6EA2EC;
@@ -155,15 +151,13 @@ final class FourView implements MenuView {
         }
     }
 
-    /** Where everything stands; the stage is the part between the headline and the buttons. */
-    private record Plan(Rect headline, Rect left, Rect scene, Rect right, Rect rack, int cell, int disc, int rim, int floor, Rect caption, Rect foot) {
+    /** Where everything stands; the stage always leaves room for the answers, so the board stays the same after the last move. */
+    private record Plan(PageFrame page, Rect headline, Rect left, Rect scene, Rect right, Rect rack, int cell, int disc, int rim, int floor,
+            Rect caption) {
         static Plan of(Rect area) {
-            boolean tall = area.height() >= TALL_FROM;
-            boolean medium = area.height() >= MEDIUM_FROM;
-            int head = tall ? 38 : medium ? 22 : 14;
-            int foot = tall ? 26 : medium ? 20 : FlatButton.HEIGHT;
-            int gap = tall ? 10 : medium ? 6 : GAP;
-            Rect stage = new Rect(area.x(), area.y() + head, area.width(), area.height() - head - foot - gap);
+            PageFrame page = PageFrame.of(area);
+            int head = area.height() >= TALL_FROM ? 38 : page.size() == PageFrame.Size.LARGE ? 22 : 14;
+            Rect stage = new Rect(area.x(), area.y() + head, area.width(), page.answers().note().y() - page.size().gap - area.y() - head);
             boolean large = stage.height() >= LARGE_STAGE;
             int caption = large ? 22 : 12;
             int below = caption + (large ? 8 : 3);
@@ -177,10 +171,9 @@ final class FourView implements MenuView {
             Rect scene = new Rect(stage.x() + side, stage.y(), stage.width() - 2 * side, stage.height());
             int floor = stage.bottom() - below;
             Rect rack = new Rect(scene.x() + (scene.width() - rackWidth(cell)) / 2, floor - rackHeight(cell), rackWidth(cell), rackHeight(cell));
-            return new Plan(new Rect(area.x(), area.y(), area.width(), head), new Rect(stage.x(), stage.y(), side, stage.height()), scene,
+            return new Plan(page, new Rect(area.x(), area.y(), area.width(), head), new Rect(stage.x(), stage.y(), side, stage.height()), scene,
                     new Rect(scene.right(), stage.y(), side, stage.height()), rack, cell, disc(cell), rim(cell), floor,
-                    new Rect(scene.x(), stage.bottom() - caption, scene.width(), caption),
-                    new Rect(area.x(), area.bottom() - foot, area.width(), foot));
+                    new Rect(scene.x(), stage.bottom() - caption, scene.width(), caption));
         }
 
         private static int disc(int cell) {
@@ -483,30 +476,30 @@ final class FourView implements MenuView {
     }
 
     private void placeButtons(List<MenuEntry> entries) {
-        Rect foot = plan.foot();
-        int left = foot.x();
+        PageFrame page = plan.page();
+        Rect first = page.back();
         Integer giveUp = game.acts().get("giveup");
         Integer back = game.acts().get("back");
-        boolean roomy = foot.width() >= 420;
-        int third = foot.width() / 3;
+        boolean rules = entries.stream().anyMatch(entry -> entry.slot() == RULES);
         if (giveUp != null) {
             // The question is longer than the button, which only grows away from the pointer.
-            int width = Math.min(third, name(items.apply(giveUp)).equals("Give up") ? 80 : 144);
-            buttons.put(giveUp, new Rect(left, foot.y(), width, foot.height()));
-            left += width + 2 * GAP;
-        }
-        if (back != null) {
-            int width = roomy ? 96 : Math.min(third, 90);
-            buttons.put(back, new Rect(left, foot.y(), width, foot.height()));
-            left += width + 2 * GAP;
-        }
-        if (entries.stream().noneMatch(entry -> entry.slot() == RULES)) {
-            return;
+            int width = name(items.apply(giveUp)).equals("Give up") ? 80 : 144;
+            buttons.put(giveUp, new Rect(first.x(), first.y(), Math.min(page.area().width() / 3, width), first.height()));
         }
         if (game.phase() == Phase.DONE) {
-            buttons.put(RULES, new Rect(left, foot.y(), roomy ? 120 : Math.min(third, 104), foot.height()));
-        } else if (game.phase() == Phase.PLAYING) {
-            buttons.put(RULES, new Rect(left, foot.y(), foot.right() - left, foot.height()));
+            if (back != null) {
+                buttons.put(back, rules ? page.answers().yes() : page.answer());
+            }
+            if (rules) {
+                buttons.put(RULES, page.answers().no());
+            }
+            return;
+        }
+        if (back != null) {
+            buttons.put(back, first);
+        }
+        if (rules && game.phase() == Phase.PLAYING) {
+            buttons.put(RULES, page.answers().note());
         }
     }
 
@@ -536,10 +529,7 @@ final class FourView implements MenuView {
     }
 
     /** One centred line; the first text that fits is drawn, the last one is cut if none does. */
-    private record Line(List<String> texts, int color, float[] scales) {
-        static Line of(int color, List<String> texts, float... largestFirst) {
-            return new Line(texts, color, largestFirst);
-        }
+    private record Line(List<String> texts, int color, Ui.Type type) {
     }
 
     private final class Painter {
@@ -555,8 +545,8 @@ final class FourView implements MenuView {
 
         void draw() {
             Rect top = plan.headline();
-            float[] scales = top.height() > 30 ? new float[] {3, 2, 1.5F, 1} : top.height() > 20 ? new float[] {2, 1.5F, 1} : new float[] {1.5F, 1};
-            line(Line.of(headlineColor(), headlines(), scales), new Rect(top.x(), top.y(), top.width(), top.height() - 2));
+            Ui.Type type = top.height() > 30 ? Ui.Type.HERO : top.height() > 20 ? Ui.Type.TITLE : Ui.Type.HEADING;
+            line(new Line(headlines(), headlineColor(), type), new Rect(top.x(), top.y(), top.width(), top.height() - 2));
             side(plan.left(), game.other(), false);
             side(plan.right(), game.you(), true);
             scene();
@@ -583,7 +573,7 @@ final class FourView implements MenuView {
             together(this::rack);
             int color = !game.winning().isEmpty() ? youConnected() ? UiPalette.GREEN : UiPalette.RED
                     : game.money() == null || game.phase() == Phase.DONE ? UiPalette.TEXT : UiPalette.GOLD;
-            line(Line.of(color, captions(), plan.caption().height() > 20 ? new float[] {1.5F, 1} : new float[] {1}), plan.caption());
+            line(new Line(captions(), color, plan.caption().height() > 20 ? Ui.Type.HEADING : Ui.Type.BODY), plan.caption());
         }
 
         private void rack() {
@@ -678,7 +668,7 @@ final class FourView implements MenuView {
             boolean lost = over && game.result().equals(you ? "lost" : "won");
             boolean turn = game.phase() == Phase.PLAYING && side.turn();
             int lit = won ? UiPalette.GREEN : turn ? you ? turnColor() : UiPalette.MUTED : 0;
-            int back = won ? WON : UiPalette.RAISED;
+            int back = won ? UiPalette.DONE_FILL : UiPalette.RAISED;
             int ink = lost ? UiPalette.MUTED : UiPalette.TEXT;
             ShopArt.panel(g, r, back, lit);
 
@@ -695,7 +685,7 @@ final class FourView implements MenuView {
             }
             ShopArt.item(g, font, side.head(), middle - size / 2, y, scale, lost ? 1 - FADED : 0, back);
             y += size + (large ? 8 : 1);
-            y = row(room, y, large ? 18 : 10, Line.of(ink, List.of(side.name()), large ? new float[] {2, 1.5F, 1} : new float[] {1}));
+            y = row(room, y, large ? 18 : 10, new Line(List.of(side.name()), ink, large ? Ui.Type.TITLE : Ui.Type.BODY));
             y = plays(room, y, side.piece(), you, large, ink, lost ? FADED : 1, back);
             if (game.money() != null) {
                 y = stake(room, y, large);
@@ -734,34 +724,33 @@ final class FourView implements MenuView {
         }
 
         private int stake(Rect room, int y, boolean large) {
-            String amount = game.money().shortStake();
             if (large) {
                 rule(room, y);
             }
-            int top = large ? y + 11 : y + 1;
-            int chip = ShopArt.chipWidth(font, Icon.COIN, amount);
-            int label = font.width("Stake") + (large ? 12 : 5);
-            if (!amount.isEmpty() && chip <= room.width()) {
-                boolean labelled = label + chip <= room.width();
-                int left = room.x() + (room.width() - chip - (labelled ? label : 0)) / 2;
+            Rect row = new Rect(room.x(), large ? y + 11 : y + 1, room.width(), GLYPH);
+            List<String> amount = List.of(game.money().shortStake());
+            int chip = Icon.COIN.width() + Ui.SMALL + font.width(amount.getFirst());
+            int label = font.width("Stake") + (large ? Ui.WIDE : Ui.SMALL);
+            if (!amount.getFirst().isEmpty()) {
+                int left = room.x() + (room.width() - chip - label) / 2;
+                boolean labelled = left >= room.x();
                 if (labelled) {
-                    ShopArt.text(g, font, "Stake", left, top, 1, UiPalette.MUTED);
-                    left += label;
+                    ShopArt.text(g, font, "Stake", left, row.y(), 1, UiPalette.MUTED);
                 }
-                ShopArt.chip(g, font, Icon.COIN, amount, left, top, UiPalette.GOLD);
+                Rect place = labelled ? new Rect(left + label, row.y(), chip, GLYPH) : row;
+                Ui.amount(g, font, amount, place, Ui.Type.BODY, Ui.Align.CENTER, UiPalette.GOLD);
             }
             return y + (large ? 29 : 11);
         }
 
         private void status(Rect room, Side side, boolean you, boolean large, boolean won, boolean lost) {
             Clock clock = game.clock();
-            float[] plain = {1};
-            float[] big = large ? new float[] {2, 1.5F, 1} : plain;
+            Ui.Type plain = Ui.Type.BODY;
             if (game.phase() == Phase.DONE) {
                 Money money = game.money() == null ? new Money("", "", "", "") : game.money();
-                Line line = won ? Line.of(UiPalette.GREEN, amounts("Won", you ? money.shortWon() : money.prize()), big)
-                        : lost ? Line.of(UiPalette.MUTED, amounts("Lost", money.stake(), money.shortStake()), plain)
-                        : Line.of(UiPalette.MUTED, returned(money), plain);
+                Line line = won ? new Line(amounts("Won", you ? money.shortWon() : money.prize()), UiPalette.GREEN, large ? Ui.Type.TITLE : plain)
+                        : lost ? new Line(amounts("Lost", money.stake(), money.shortStake()), UiPalette.MUTED, plain)
+                        : new Line(returned(money), UiPalette.MUTED, plain);
                 stack(room, List.of(line), 0);
             } else if (game.phase() == Phase.HALTED) {
                 if (you && !side.notes().isEmpty()) {
@@ -772,12 +761,12 @@ final class FourView implements MenuView {
                 return;
             } else if (side.offline() || side.turn() && clock != null && clock.grace() >= 0) {
                 List<Line> lines = new ArrayList<>();
-                lines.add(Line.of(UiPalette.ORANGE, List.of("Lost connection", "Offline"), plain));
+                lines.add(new Line(List.of("Lost connection", "Offline"), UiPalette.ORANGE, plain));
                 if (side.turn() && clock != null && clock.grace() > 0) {
                     int seconds = Math.ceilDiv(clock.grace(), TICKS_PER_SECOND);
-                    lines.add(Line.of(UiPalette.MUTED, List.of(seconds + " s to come back", seconds + " s left"), plain));
+                    lines.add(new Line(List.of(seconds + " s to come back", seconds + " s left"), UiPalette.MUTED, plain));
                 } else if (side.turn() && clock != null) {
-                    lines.add(Line.of(UiPalette.MUTED, List.of(clock.seconds() + " s left"), plain));
+                    lines.add(new Line(List.of(clock.seconds() + " s left"), UiPalette.MUTED, plain));
                 }
                 stack(room, lines, large ? 8 : 3);
             } else if (side.turn() && clock != null) {
@@ -789,10 +778,10 @@ final class FourView implements MenuView {
 
         private void clock(Rect room, Clock clock, boolean you, boolean large) {
             int color = clock.warning() ? UiPalette.RED : you ? UiPalette.GOLD : UiPalette.TEXT;
-            float[] scales = !large ? new float[] {2, 1} : game.money() == null ? new float[] {5, 3, 2} : new float[] {3, 2};
-            Line time = Line.of(color, List.of(clock.seconds() + " s"), scales);
-            Line hint = clock.warning() && you ? Line.of(color, List.of("Drop a piece now!", "Drop now!"), 1)
-                    : Line.of(UiPalette.MUTED, List.of(clock.turnSeconds() + " seconds per turn", clock.turnSeconds() + " s per turn", ""), 1);
+            Line time = new Line(List.of(clock.seconds() + " s"), color, large ? Ui.Type.HERO : Ui.Type.TITLE);
+            Line hint = clock.warning() && you ? new Line(List.of("Drop a piece now!", "Drop now!"), color, Ui.Type.BODY)
+                    : new Line(List.of(clock.turnSeconds() + " seconds per turn", clock.turnSeconds() + " s per turn", ""),
+                            UiPalette.MUTED, Ui.Type.BODY);
             int bar = large ? 6 : 3;
             int gap = large ? 8 : 2;
             int tall = height(time, room.width());
@@ -818,7 +807,7 @@ final class FourView implements MenuView {
             int ring = 9;
             int width = ring + 4 + font.width(label);
             boolean legend = game.last() != null && width <= room.width();
-            Line waiting = Line.of(UiPalette.MUTED, List.of("Waiting"), large ? new float[] {1.5F, 1} : new float[] {1});
+            Line waiting = new Line(List.of("Waiting"), UiPalette.MUTED, large ? Ui.Type.HEADING : Ui.Type.BODY);
             int tall = height(waiting, room.width());
             int gap = large ? 13 : 3;
             int y = room.y() + Math.max(0, (room.height() - tall - (legend ? gap + ring : 0)) / 2);
@@ -835,53 +824,28 @@ final class FourView implements MenuView {
         }
 
         private void foot() {
-            Rect foot = plan.foot();
-            int left = foot.x();
-            for (Map.Entry<Integer, Rect> button : buttons.entrySet()) {
-                int slot = button.getKey();
-                Rect box = button.getValue();
+            boolean done = game.phase() == Phase.DONE;
+            buttons.forEach((slot, box) -> {
+                boolean works = game.acts().containsValue(slot);
                 boolean hovered = slot == pointed;
                 String name = name(items.apply(slot));
-                if (slot == RULES && game.phase() == Phase.PLAYING) {
-                    note(box, List.of(List.of("You can close this, but your turn clock keeps running.", "Closing leaves the clock running.",
-                            "The clock keeps running.", "Rules"), playRules()), hovered ? UiPalette.CYAN : UiPalette.TEXT);
-                    continue;
-                }
-                boolean works = game.acts().containsValue(slot);
-                if (slot == RULES) {
-                    ShopArt.button(g, font, box, null, works ? List.of("Rematch") : List.of(name, name.split(" ")[0]), works ? Look.QUIET : Look.OFF,
+                if (slot == RULES && !done) {
+                    line(new Line(List.of("You can close this, but your turn clock keeps running.", "Closing leaves the clock running.",
+                            "The clock keeps running."), hovered ? UiPalette.TEXT : UiPalette.MUTED, Ui.Type.BODY), box);
+                } else if (slot == RULES) {
+                    Ui.button(g, font, box, null, works ? List.of("Rematch") : List.of(name, name.split(" ")[0]), works ? Look.QUIET : Look.OFF,
                             hovered && works);
                 } else if (game.acts().containsKey("giveup")) {
-                    ShopArt.button(g, font, box, null, List.of(name, "Click again", "Sure?"), Look.DANGER, hovered);
+                    Ui.button(g, font, box, null, List.of(name, "Click again", "Sure?"), Look.DANGER, hovered);
+                } else if (done) {
+                    Ui.button(g, font, box, null, List.of("Back to lobby", "Lobby"), Look.PRIMARY, hovered);
                 } else {
-                    ShopArt.button(g, font, box, null, List.of("Back to lobby", "Lobby"), Look.PRIMARY, hovered);
+                    Ui.back(g, font, box, hovered);
                 }
-                left = box.right() + 2 * GAP;
-            }
-            if (game.phase() == Phase.DONE && game.acts().containsKey("rematch")) {
-                List<String> lore = lore(items.apply(RULES));
-                note(new Rect(left, foot.y(), foot.right() - left, foot.height()), lore.reversed().stream().map(List::of).toList(), UiPalette.TEXT);
-            }
-        }
-
-        private List<String> playRules() {
-            String late = "Too late? You lose.";
-            if (game.money() == null) {
-                return List.of(late + " Full board? It is a draw.", late);
-            }
-            String stake = game.money().shortStake();
-            return stake.isEmpty() ? List.of(late) : List.of(late + " Full board? You both get " + stake + " back.", late);
-        }
-
-        // At the right edge, as many lines as the row is high.
-        private void note(Rect box, List<List<String>> lines, int first) {
-            int shown = Math.min(lines.size(), (box.height() + GAP) / (GLYPH + GAP));
-            int y = box.y() + (box.height() - shown * (GLYPH + GAP) + GAP) / 2;
-            for (int i = 0; i < shown; i++) {
-                String text = ShopArt.fitting(font, lines.get(i), box.width());
-                if (!text.isEmpty()) {
-                    ShopArt.text(g, font, text, box.right() - font.width(text), y + i * (GLYPH + GAP), 1, i == 0 ? first : UiPalette.MUTED);
-                }
+            });
+            List<String> lore = lore(items.apply(RULES));
+            if (done && game.acts().containsKey("rematch") && !lore.isEmpty()) {
+                line(new Line(List.of(String.join(". ", lore), lore.getLast()), UiPalette.MUTED, Ui.Type.BODY), plan.page().answers().note());
             }
         }
 
@@ -895,8 +859,8 @@ final class FourView implements MenuView {
         }
 
         private List<Line> wrapped(String text, Rect room) {
-            return font.getSplitter().splitLines(text, Math.max(1, room.width()), Style.EMPTY).stream()
-                    .map(part -> Line.of(UiPalette.MUTED, List.of(part.getString()), 1)).toList();
+            return Ui.wrap(font, text, room.width(), Integer.MAX_VALUE).stream()
+                    .map(part -> new Line(List.of(part), UiPalette.MUTED, Ui.Type.BODY)).toList();
         }
 
         private void stack(Rect room, List<Line> lines, int gap) {
@@ -918,32 +882,16 @@ final class FourView implements MenuView {
         }
 
         private int height(Line line, int room) {
-            return Math.round(GLYPH * scale(line, room));
+            return Math.round(GLYPH * Math.max(1, line.type().in(font, shown(line, room), room)));
         }
 
-        private float scale(Line line, int room) {
-            for (String text : line.texts()) {
-                float scale = ShopArt.scaleFor(font, text, room, line.scales());
-                if (scale > 0) {
-                    return scale;
-                }
-            }
-            return 1;
+        private String shown(Line line, int room) {
+            String fitting = Ui.fitting(font, line.texts(), room);
+            return fitting.isEmpty() ? line.texts().getLast() : fitting;
         }
 
         private void line(Line line, Rect box) {
-            float scale = scale(line, box.width());
-            String text = line.texts().stream().filter(value -> font.width(value) * scale <= box.width()).findFirst()
-                    .orElseGet(() -> cut(line.texts().getLast(), box.width()));
-            if (!text.isEmpty()) {
-                ShopArt.text(g, font, text, box.x() + (int) ((box.width() - font.width(text) * scale) / 2),
-                        box.y() + Math.max(0, (int) ((box.height() - GLYPH * scale) / 2)), scale, line.color());
-            }
-        }
-
-        private String cut(String text, int room) {
-            int head = room - font.width(ELLIPSIS);
-            return head < 0 ? "" : font.plainSubstrByWidth(text, head).stripTrailing() + ELLIPSIS;
+            Ui.text(g, font, shown(line, box.width()), box, line.type(), Ui.Align.CENTER, line.color());
         }
 
         private void rule(Rect room, int y) {

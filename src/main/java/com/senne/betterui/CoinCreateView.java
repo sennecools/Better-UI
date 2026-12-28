@@ -16,7 +16,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
-/** A new coinflip: your side of the coin, what you both put in, and what the winner gets for it. */
+/** A new coinflip: your side of the coin, the stake of both players, and what the winner gets for it. */
 final class CoinCreateView implements MenuView {
     /** The side you already have; pressing it changes nothing. */
     static final int CHOSEN_SIDE = FIRST_VIRTUAL;
@@ -33,11 +33,9 @@ final class CoinCreateView implements MenuView {
     private static final Pattern EXPIRES = Pattern.compile("Expires after (\\d{1,18})s");
 
     private static final int GLYPH = 8;
-    private static final int ITEM = 16;
-    private static final int GAP = 4;
-    private static final int COIN_STEP = 11;
-    private static final int TALL_FROM = 300;
-    private static final int MEDIUM_FROM = 240;
+    private static final int LEAST_CHIP = 40;
+    private static final int CREATE_WIDTH = 264;
+    private static final int SMALL_CREATE_WIDTH = 190;
     // The widths of the two panels of the sketch.
     private static final int SIDE_SHARE = 262;
     private static final int ALL_SHARES = 639;
@@ -47,7 +45,6 @@ final class CoinCreateView implements MenuView {
     private static final int TABLE_FOOT = 26;
     private static final int ONE_STACK = 3;
 
-    private static final int CHOSEN_FILL = 0xFF16303F;
     private static final int WALL = 0xFF1A130E;
     private static final int WALL_LINE = 0xFF120D09;
     private static final int WALL_BOARD = 8;
@@ -145,15 +142,16 @@ final class CoinCreateView implements MenuView {
     @Nullable
     private Terms terms;
 
-    private boolean tall;
-    private int pad;
+    // Without its amount in full on the page nobody can agree to pay it.
+    private boolean priced = true;
+    private boolean large;
     private Rect heading = NOWHERE;
     private Rect sidePanel = NOWHERE;
     private Rect headsBox = NOWHERE;
     private Rect tailsBox = NOWHERE;
     private Rect stakePanel = NOWHERE;
     private Rect stakeBox = NOWHERE;
-    private final List<Rect> presetBoxes = new ArrayList<>();
+    private final List<Rect> chips = new ArrayList<>();
     private Rect scene = NOWHERE;
     private Rect note = NOWHERE;
     private Rect create = NOWHERE;
@@ -200,9 +198,8 @@ final class CoinCreateView implements MenuView {
         List<Cell> cells = new ArrayList<>();
         cells.add(cell(offer.heads() ? CHOSEN_SIDE : SIDE, headsBox));
         cells.add(cell(offer.heads() ? SIDE : CHOSEN_SIDE, tailsBox));
-        cells.add(cell(CUSTOM, stakeBox));
-        for (int i = 0; i < presetBoxes.size(); i++) {
-            cells.add(cell(FIRST_PRESET + i, presetBoxes.get(i)));
+        for (int i = 0; i < chips.size(); i++) {
+            cells.add(cell(chip(i), chips.get(i)));
         }
         cells.add(cell(CREATE, create));
         cells.add(cell(BACK, back));
@@ -210,25 +207,17 @@ final class CoinCreateView implements MenuView {
     }
 
     private void place(Rect area) {
-        tall = area.height() >= TALL_FROM;
-        boolean medium = area.height() >= MEDIUM_FROM;
-        int gap = tall ? 8 : medium ? 6 : GAP;
-        int foot = medium ? 26 : FlatButton.HEIGHT;
-        heading = new Rect(area.x(), area.y(), area.width(), tall ? 20 : GLYPH);
-        back = new Rect(area.x(), area.bottom() - foot, Math.min(tall ? 70 : 50, area.width() / 4), foot);
-        if (tall) {
-            int width = Math.min(257, area.width() * 45 / 100);
-            create = new Rect(area.right() - width, back.y() - gap - 36, width, 36);
-            note = new Rect(area.x(), create.y(), create.x() - 2 * gap - area.x(), create.height());
-        } else {
-            int width = Math.min(190, area.width() * 45 / 100);
-            create = new Rect(area.right() - width, back.y(), width, foot);
-            note = new Rect(back.right() + 2 * GAP, back.y(), create.x() - back.right() - 4 * GAP, foot);
-        }
+        PageFrame frame = PageFrame.of(area);
+        large = frame.size() == PageFrame.Size.LARGE;
+        int gap = frame.size().gap;
+        heading = large ? frame.title() : new Rect(area.x(), area.y(), area.width(), GLYPH);
+        back = frame.back();
+        create = frame.main(Math.min(large ? CREATE_WIDTH : SMALL_CREATE_WIDTH, area.width() * 45 / 100));
+        note = new Rect(back.right() + gap, create.y(), create.x() - back.right() - 2 * gap, create.height());
 
-        int top = heading.bottom() + (tall ? 5 : GAP);
+        int top = heading.bottom() + gap;
         int room = create.y() - gap - top - gap;
-        int table = tall ? room * 40 / 100 : room >= 180 ? room * 42 / 100 : room >= 100 ? room * 36 / 100 : 22;
+        int table = room >= 100 ? room * (large ? 40 : 36) / 100 : 22;
         scene = new Rect(area.x(), create.y() - gap - table, area.width(), table);
         int panel = room - table;
         int left = (area.width() - gap) * SIDE_SHARE / ALL_SHARES;
@@ -238,23 +227,29 @@ final class CoinCreateView implements MenuView {
     }
 
     private void placePanels(int gap) {
-        pad = tall ? 10 : 5;
-        int top = sidePanel.y() + pad + GLYPH + (tall ? 6 : 3);
-        int height = sidePanel.bottom() - pad - top;
-        int side = (sidePanel.width() - 2 * pad - gap) / 2;
-        headsBox = new Rect(sidePanel.x() + pad, top, side, height);
-        tailsBox = new Rect(sidePanel.right() - pad - side, top, side, height);
+        int top = sidePanel.y() + gap + GLYPH + Ui.SMALL;
+        int height = sidePanel.bottom() - gap - top;
+        int side = (sidePanel.width() - 3 * gap) / 2;
+        headsBox = new Rect(sidePanel.x() + gap, top, side, height);
+        tailsBox = new Rect(sidePanel.right() - gap - side, top, side, height);
 
-        int row = height >= 100 ? 30 : height >= 80 ? 24 : 14;
-        int width = stakePanel.width() - 2 * pad;
-        stakeBox = new Rect(stakePanel.x() + pad, top, width, height - row - gap);
-        presetBoxes.clear();
-        int count = offer.presets().size();
+        int count = offer.presets().size() + 1;
+        int width = stakePanel.width() - 2 * gap + Ui.SMALL;
+        int columns = width / count - Ui.SMALL >= LEAST_CHIP ? count : Math.ceilDiv(count, 2);
+        int step = Ui.Button.SMALL.height + Ui.TIGHT;
+        int first = top + height + Ui.TIGHT - Math.ceilDiv(count, columns) * step;
+        stakeBox = new Rect(stakePanel.x() + gap, top, width - Ui.SMALL, first - Ui.SMALL - top);
+        chips.clear();
         for (int i = 0; i < count; i++) {
-            int from = i * (width + gap) / count;
-            int to = (i + 1) * (width + gap) / count - gap;
-            presetBoxes.add(new Rect(stakeBox.x() + from, stakeBox.bottom() + gap, to - from, row));
+            int from = i % columns * width / columns;
+            int to = (i % columns + 1) * width / columns - Ui.SMALL;
+            chips.add(new Rect(stakeBox.x() + from, first + i / columns * step, to - from, Ui.Button.SMALL.height));
         }
+    }
+
+    /** The amounts of the server and then any other amount. */
+    private int chip(int index) {
+        return index < offer.presets().size() ? FIRST_PRESET + index : CUSTOM;
     }
 
     private static Cell cell(int slot, Rect area) {
@@ -276,7 +271,7 @@ final class CoinCreateView implements MenuView {
         if (slot == BACK) {
             return slot;
         }
-        boolean offered = slot == SIDE || slot == CUSTOM || slot == CREATE && button == 0
+        boolean offered = slot == SIDE || slot == CUSTOM || slot == CREATE && button == 0 && priced
                 || slot >= FIRST_PRESET && slot < FIRST_PRESET + offer.presets().size();
         return offered && offer.terms() != null ? slot : NONE;
     }
@@ -301,14 +296,14 @@ final class CoinCreateView implements MenuView {
         }
         return switch (id) {
             case SIDE -> List.of(side(!offer.heads()), "Click to pick this side");
-            case CUSTOM -> List.of("You each put in " + terms.stake().text(), "Click to type an amount", offer.range().getFirst(),
+            case CUSTOM -> List.of("Stake: " + terms.stake().text() + " each", "Click to type an amount", offer.range().getFirst(),
                     "You have " + offer.balance().text());
             case CREATE -> List.of("Create for " + terms.stake().text(), "Your side: " + side(offer.heads()),
                     "Winner gets " + terms.winner().text(), refund());
             default -> {
                 int preset = id - FIRST_PRESET;
                 yield preset < 0 || preset >= offer.presets().size() ? List.of()
-                        : List.of("Put in " + offer.presets().get(preset).text());
+                        : List.of("Stake " + offer.presets().get(preset).text());
             }
         };
     }
@@ -324,31 +319,34 @@ final class CoinCreateView implements MenuView {
     @Override
     public void draw(GuiGraphics g, Font font, IntFunction<ItemStack> stacks, int pointed) {
         if (offer != null) {
-            new Painter(g, UiFonts.select(font), stacks.apply(BALANCE), offer.terms() == null && pointed != BACK ? NONE : pointed).draw();
+            new Painter(g, UiFonts.select(font), offer.terms() == null && pointed != BACK ? NONE : pointed).draw();
         }
+    }
+
+    private static Ui.Type numbers(int height) {
+        return height >= Ui.Type.HERO.height() ? Ui.Type.HERO : height >= Ui.Type.TITLE.height() ? Ui.Type.TITLE : Ui.Type.BODY;
     }
 
     private final class Painter {
         private final GuiGraphics g;
         private final Font font;
-        private final ItemStack head;
         private final int pointed;
 
-        Painter(GuiGraphics g, Font font, ItemStack head, int pointed) {
+        Painter(GuiGraphics g, Font font, int pointed) {
             this.g = g;
             this.font = font;
-            this.head = head;
             this.pointed = pointed;
         }
 
         void draw() {
-            pair(heading, List.of("New coinflip"), tall ? 2 : 1, UiPalette.TEXT, List.of("Any player can accept", "Open to anyone"));
+            Ui.text(g, font, "New coinflip", heading, large ? Ui.Type.TITLE : Ui.Type.BODY, Ui.Align.LEFT, UiPalette.TEXT);
+            Ui.card(g, sidePanel, Ui.State.PLAIN, false);
+            line(List.of("Your side"), new Rect(headsBox.x(), headsBox.y() - Ui.SMALL - GLYPH, tailsBox.right() - headsBox.x(), GLYPH),
+                    Ui.Align.LEFT, UiPalette.TEXT);
             side(headsBox, true);
             side(tailsBox, false);
             stake();
-            for (int i = 0; i < presetBoxes.size(); i++) {
-                preset(presetBoxes.get(i), offer.presets().get(i), pointed == FIRST_PRESET + i);
-            }
+            chips();
             if (scene.height() >= TABLE_FROM && scene.width() >= WIDE_TABLE_FROM) {
                 table();
             } else {
@@ -356,93 +354,75 @@ final class CoinCreateView implements MenuView {
             }
             note();
             boolean ready = offer.terms() != null;
-            ShopArt.button(g, font, create, null, ready ? List.of("Create for " + terms.stake().text(),
-                    "Create for " + terms.stake().number(), "Create") : List.of(CREATING), ready ? Look.PRIMARY : Look.OFF, pointed == CREATE);
-            ShopArt.button(g, font, back, Icon.BACK, List.of("Back"), Look.QUIET, pointed == BACK);
+            Ui.button(g, font, create, null, ready ? List.of("Create for " + terms.stake().text(), "Create for " + terms.stake().number(), "Create")
+                    : List.of(CREATING), ready && priced ? Look.PRIMARY : Look.OFF, pointed == CREATE);
+            Ui.back(g, font, back, pointed == BACK);
         }
 
         private void side(Rect box, boolean heads) {
-            if (heads) {
-                ShopArt.panel(g, sidePanel, UiPalette.RAISED, 0);
-                line(List.of("Your side"), new Rect(headsBox.x(), sidePanel.y() + pad - 1, sidePanel.width() - 2 * pad, GLYPH), 0,
-                        UiPalette.TEXT, 1);
-            }
             boolean chosen = heads == offer.heads();
             boolean hovered = !chosen && pointed == SIDE;
-            ShopArt.panel(g, box, chosen ? CHOSEN_FILL : UiPalette.BACKDROP, chosen || hovered ? UiPalette.CYAN : UiPalette.BORDER);
-            boolean large = box.height() >= 80;
-            int name = large ? 12 : GLYPH;
-            int below = name + (large ? 8 : GAP);
+            Ui.card(g, box, chosen ? Ui.State.CHOSEN : Ui.State.FIELD, hovered);
+            Ui.Type type = box.height() >= 80 ? Ui.Type.HEADING : Ui.Type.BODY;
+            int below = type.height() + Ui.SMALL;
             Rect coin = new Rect(box.x() + 3, box.y() + 3, box.width() - 6, box.height() - below - 5);
             if (chosen) {
                 glow(coin);
             }
             FlipArt.coin(g, coin, heads);
             if (chosen) {
-                ShopArt.icon(g, Icon.CHECK, box.right() - Icon.CHECK.width() - 3, box.y() + GAP, 1, UiPalette.CYAN);
+                ShopArt.icon(g, Icon.CHECK, box.right() - Icon.CHECK.width() - Ui.SMALL, box.y() + Ui.SMALL, 1, UiPalette.CYAN);
             } else {
                 g.fill(coin.x(), coin.y(), coin.right(), coin.bottom(),
                         MenuPainter.alpha(UiPalette.BACKDROP, hovered ? POINTED_SHADE : UNCHOSEN_SHADE));
             }
-            line(List.of(CoinCreateView.side(heads)), new Rect(box.x() + 2, box.bottom() - below, box.width() - 4, name), 0.5F,
-                    chosen || hovered ? UiPalette.TEXT : UiPalette.MUTED, 1.5F, 1);
+            Ui.text(g, font, CoinCreateView.side(heads), new Rect(box.x() + 2, box.bottom() - below, box.width() - 4, type.height()), type,
+                    Ui.Align.CENTER, chosen || hovered ? UiPalette.TEXT : UiPalette.MUTED);
         }
 
         private void stake() {
-            ShopArt.panel(g, stakePanel, UiPalette.RAISED, 0);
-            pair(new Rect(stakeBox.x(), stakePanel.y() + pad - 1, stakeBox.width(), GLYPH), List.of("You each put in", "Each puts in", "Stake"), 1,
-                    UiPalette.TEXT, offer.range());
-            ShopArt.panel(g, stakeBox, pointed == CUSTOM ? UiPalette.HOVER : UiPalette.BACKDROP, UiPalette.CYAN);
-            int side = Icon.PEN.width() + 2 * GAP;
-            if (offer.terms() != null) {
-                ShopArt.icon(g, Icon.PEN, stakeBox.right() - side + GAP, stakeBox.y() + GAP, 1, UiPalette.CYAN);
-            }
-            Rect room = new Rect(stakeBox.x() + side, stakeBox.y() + 3, stakeBox.width() - 2 * side, stakeBox.height() - 6);
+            Ui.card(g, stakePanel, Ui.State.PLAIN, false);
+            Rect row = new Rect(stakeBox.x(), stakeBox.y() - Ui.SMALL - GLYPH, stakeBox.width(), GLYPH);
+            int label = font.width("Stake") + Ui.NORMAL;
+            line(List.of("Stake"), row, Ui.Align.LEFT, UiPalette.TEXT);
+            line(offer.range(), new Rect(row.x() + label, row.y(), row.width() - label, GLYPH), Ui.Align.RIGHT, UiPalette.MUTED);
             if (terms == null) {
-                line(List.of(CREATING), room, 0.5F, UiPalette.MUTED, 1.5F, 1);
+                line(List.of(CREATING), stakeBox, Ui.Align.CENTER, UiPalette.MUTED);
                 return;
             }
-            int coins = Math.min(4, (room.height() - 12) / 12);
-            int pile = coins < 2 ? 0 : 12 * coins + 5 * GAP;
-            Amount stake = terms.stake();
-            for (float scale : new float[]{4, 3, 2, 1.5F, 1}) {
-                float width = stakeWidth(stake, scale);
-                if (GLYPH * scale <= room.height() - 4 && width <= room.width()) {
-                    boolean pictured = pile > 0 && width + pile <= room.width();
-                    int left = room.x() + (int) ((room.width() - width - (pictured ? pile : 0)) / 2);
-                    if (pictured) {
-                        stack(left + 6 * coins, room.y() + room.height() / 2 + 6 * coins, coins);
-                        left += pile;
-                    }
-                    int y = room.y() + (int) ((room.height() - GLYPH * scale) / 2);
-                    ShopArt.text(g, font, stake.number(), left, y, scale, UiPalette.GOLD);
-                    float unit = unitScale(scale);
-                    ShopArt.text(g, font, stake.unit(), left + (int) (font.width(stake.number()) * scale + GAP * unit),
-                            y + (int) ((GLYPH - 1) * (scale - unit)), unit, UiPalette.GOLD);
-                    return;
-                }
+            String amount = terms.stake().text();
+            Ui.Type type = numbers(stakeBox.height());
+            int coins = Math.clamp((stakeBox.height() - Ui.WIDE) / 12, 0, 4);
+            int pile = 12 * coins + Ui.WIDE;
+            int width = Math.round(font.width(amount) * type.in(font, amount, stakeBox.width() - pile));
+            Rect room = stakeBox;
+            if (coins > 1 && width > 0) {
+                int left = stakeBox.x() + (stakeBox.width() - pile - width) / 2;
+                stack(left + 6 * coins, stakeBox.y() + stakeBox.height() / 2 + 6 * coins, coins);
+                room = new Rect(left + pile, stakeBox.y(), width, stakeBox.height());
             }
-            line(List.of(stake.text()), room, 0.5F, UiPalette.GOLD, 1);
+            priced = Ui.number(g, font, List.of(amount, terms.stake().number()), room, type, Ui.Align.CENTER, UiPalette.GOLD);
         }
 
-        private float stakeWidth(Amount stake, float scale) {
-            return font.width(stake.number()) * scale + (stake.unit().isEmpty() ? 0 : (GAP + font.width(stake.unit())) * unitScale(scale));
+        private void chips() {
+            boolean other = terms != null;
+            for (int i = 0; i < offer.presets().size(); i++) {
+                Amount amount = offer.presets().get(i);
+                boolean chosen = terms != null && amount.text().equals(terms.stake().text());
+                other &= !chosen;
+                chip(i, Icon.COIN, amount.number(), chosen);
+            }
+            chip(chips.size() - 1, Icon.PEN, "Other", other);
         }
 
-        private static float unitScale(float scale) {
-            return scale >= 3 ? 1.5F : 1;
-        }
-
-        private void preset(Rect box, Amount amount, boolean hovered) {
-            boolean chosen = terms != null && amount.text().equals(terms.stake().text());
-            ShopArt.panel(g, box, chosen ? CHOSEN_FILL : hovered ? UiPalette.BORDER : UiPalette.HOVER, chosen || hovered ? UiPalette.CYAN : 0);
-            amount(amount, new Rect(box.x() + 2, box.y() + 1, box.width() - 4, box.height() - 2), 1);
+        private void chip(int index, Icon icon, String label, boolean chosen) {
+            Ui.button(g, font, chips.get(index), icon, List.of(label), chosen ? Look.OUTLINED : Look.QUIET, pointed == CoinCreateView.this.chip(index));
         }
 
         /** Only pictures and the terms of the server: the piles are always the same. */
         private void table() {
             int wall = scene.height() - TABLE_FOOT;
-            ShopArt.panel(g, scene, UiPalette.RAISED, 0);
+            Ui.card(g, scene, Ui.State.PLAIN, false);
             together(() -> {
                 g.fill(scene.x() + 1, scene.y() + 1, scene.right() - 1, scene.y() + wall, WALL);
                 for (int y = scene.y() + WALL_BOARD; y < scene.y() + wall; y += WALL_BOARD) {
@@ -464,9 +444,8 @@ final class CoinCreateView implements MenuView {
 
         private void player(int middle, int inwards, int floor, int size, boolean you, boolean stakes) {
             if (you) {
-                float scale = size * 2 / ITEM / 2F;
-                int width = Math.round(ITEM * scale);
-                ShopArt.item(g, font, head, middle - width / 2, floor - width, scale, 0, 0);
+                int width = size * size / ShopArt.cubeHeight(size) / 8 * 8;
+                ShopArt.cube(g, font, CoinGameView.playing(), middle - width / 2, floor - ShopArt.cubeHeight(width), width, true);
             } else {
                 stranger(middle, floor, size * 7 / 8);
             }
@@ -475,12 +454,12 @@ final class CoinCreateView implements MenuView {
             int coin = size * 5 / 6;
             FlipArt.coin(g, new Rect(token - coin / 2, floor - coin, coin, coin), heads);
             int y = scene.bottom() - GLYPH - 5;
-            line(List.of(you ? "You" : "Any player"), new Rect(middle - 32, y, 64, GLYPH), 0.5F, UiPalette.TEXT, 1);
-            line(List.of(CoinCreateView.side(heads)), new Rect(token - 20, y, 40, GLYPH), 0.5F, UiPalette.TEXT, 1);
+            line(List.of(you ? "You" : "Any player"), new Rect(middle - 32, y, 64, GLYPH), Ui.Align.CENTER, UiPalette.TEXT);
+            line(List.of(CoinCreateView.side(heads)), new Rect(token - 20, y, 40, GLYPH), Ui.Align.CENTER, UiPalette.TEXT);
             if (stakes) {
                 int pile = middle + inwards * 116;
                 stack(pile, floor, Math.max(1, size / 24));
-                line(List.of(terms.stake().number()), new Rect(pile - 29, y, 58, GLYPH), 0.5F, UiPalette.GOLD, 1);
+                line(List.of(terms.stake().number()), new Rect(pile - 29, y, 58, GLYPH), Ui.Align.CENTER, UiPalette.GOLD);
             }
         }
 
@@ -494,100 +473,55 @@ final class CoinCreateView implements MenuView {
 
         /** The same without room for a table. */
         private void strip() {
-            ShopArt.panel(g, scene, UiPalette.RAISED, 0);
+            Ui.card(g, scene, Ui.State.PLAIN, false);
             int coin = Math.min(scene.height() - 6, 36);
             int third = scene.width() * 3 / 10;
-            int label = third - coin - 3 * GAP;
+            int label = third - coin - Ui.WIDE;
             int top = scene.y() + (scene.height() - coin) / 2;
-            FlipArt.coin(g, new Rect(scene.x() + GAP, top, coin, coin), offer.heads());
-            FlipArt.coin(g, new Rect(scene.right() - GAP - coin, top, coin, coin), !offer.heads());
-            int y = scene.y() + (scene.height() - GLYPH) / 2;
-            line(List.of("You"), new Rect(scene.x() + coin + 2 * GAP, y, label, GLYPH), 0, UiPalette.TEXT, 1);
-            line(List.of("Any player", "Anyone"), new Rect(scene.right() - 2 * GAP - coin - label, y, label, GLYPH), 1, UiPalette.TEXT, 1);
+            FlipArt.coin(g, new Rect(scene.x() + Ui.SMALL, top, coin, coin), offer.heads());
+            FlipArt.coin(g, new Rect(scene.right() - Ui.SMALL - coin, top, coin, coin), !offer.heads());
+            line(List.of("You"), new Rect(scene.x() + coin + Ui.NORMAL, scene.y(), label, scene.height()), Ui.Align.LEFT, UiPalette.TEXT);
+            line(List.of("Any player", "Anyone"), new Rect(scene.right() - Ui.NORMAL - coin - label, scene.y(), label, scene.height()),
+                    Ui.Align.RIGHT, UiPalette.TEXT);
             winner(new Rect(scene.x() + third, scene.y() + 3, scene.width() - 2 * third, scene.height() - 6));
         }
 
         private void winner(Rect area) {
             if (terms == null) {
-                line(List.of(CREATING), area, 0.5F, UiPalette.MUTED, 1);
+                line(List.of(CREATING), area, Ui.Align.CENTER, UiPalette.MUTED);
             } else if (area.height() < 26) {
                 line(List.of("Winner gets " + terms.winner().text(), "Winner gets " + terms.winner().number(), "Wins " + terms.winner().number()),
-                        area, 0.5F, UiPalette.GOLD, 1);
+                        area, Ui.Align.CENTER, UiPalette.GOLD);
             } else {
-                int above = area.height() >= 46 ? 16 : GLYPH + 2;
-                line(List.of("Winner gets"), new Rect(area.x(), area.y() + above - GLYPH - 2, area.width(), GLYPH), 0.5F, UiPalette.MUTED, 1);
-                amount(terms.winner(), new Rect(area.x(), area.y() + above, area.width(), area.height() - above), 3, 2, 1.5F, 1);
+                int above = area.height() >= 46 ? 16 : GLYPH + Ui.TIGHT;
+                line(List.of("Winner gets"), new Rect(area.x(), area.y() + above - GLYPH - Ui.TIGHT, area.width(), GLYPH), Ui.Align.CENTER,
+                        UiPalette.MUTED);
+                Rect room = new Rect(area.x(), area.y() + above, area.width(), area.height() - above);
+                Ui.amount(g, font, List.of(terms.winner().number()), room, numbers(room.height()), Ui.Align.CENTER, UiPalette.GOLD);
             }
         }
 
         private void note() {
-            boolean known = terms != null;
-            boolean poor = known && offer.balance().lessThan(terms.stake());
-            List<String> balance = List.of("You only have " + offer.balance().text(), "You have " + offer.balance().number());
-            List<String> refund = !known ? List.of(CREATING) : List.of(refund(), "Open for " + terms.time(), terms.seconds() + " s");
-            int scale = note.height() >= 36 ? 2 : 1;
-            int icon = Icon.CLOCK.width() * scale;
+            boolean poor = terms != null && offer.balance().lessThan(terms.stake());
+            String owned = offer.balance().number();
+            List<String> balance = List.of("You only have " + offer.balance().text(), "You have " + owned, "Only " + owned);
+            List<String> refund = terms == null ? List.of(CREATING) : List.of(refund(), "Open for " + terms.time(), terms.seconds() + " s");
+            int scale = large ? 2 : 1;
+            int icon = Icon.CLOCK.width() * scale + Ui.NORMAL;
             ShopArt.icon(g, Icon.CLOCK, note.x(), note.y() + (note.height() - Icon.CLOCK.height() * scale) / 2, scale, UiPalette.MUTED);
-            Rect text = new Rect(note.x() + icon + 2 * GAP, note.y(), note.width() - icon - 2 * GAP, note.height());
-            if (known && note.height() >= 36) {
-                Rect first = new Rect(text.x(), text.y() + 5, text.width(), GLYPH);
+            Rect text = new Rect(note.x() + icon, note.y(), note.width() - icon, note.height());
+            if (terms != null && large) {
                 line(poor ? balance : List.of("You set aside " + terms.stake().text() + " until the flip.", "Set aside until the flip."),
-                        first, 0, poor ? UiPalette.ORANGE : UiPalette.TEXT, 1);
-                line(refund, new Rect(text.x(), text.y() + 19, text.width(), GLYPH), 0, UiPalette.MUTED, 1);
+                        new Rect(text.x(), text.y(), text.width(), text.height() / 2), Ui.Align.LEFT, poor ? UiPalette.ORANGE : UiPalette.TEXT);
+                line(refund, new Rect(text.x(), text.y() + text.height() / 2, text.width(), text.height() / 2), Ui.Align.LEFT, UiPalette.MUTED);
             } else {
-                line(poor ? balance : refund, text, 0, poor ? UiPalette.ORANGE : UiPalette.MUTED, 1);
+                line(poor ? balance : refund, text, Ui.Align.LEFT, poor ? UiPalette.ORANGE : UiPalette.MUTED);
             }
         }
 
-        /** Two texts on one line; the right one is left out when even its shortest form does not fit. */
-        private void pair(Rect area, List<String> left, float scale, int color, List<String> right) {
-            for (String name : left) {
-                int room = area.width() - (int) (font.width(name) * scale) - 2 * GAP;
-                String other = ShopArt.fitting(font, right, room);
-                if (!other.isEmpty() || name.equals(left.getLast())) {
-                    line(List.of(name), area, 0, color, scale, 1);
-                    ShopArt.text(g, font, other, area.right() - font.width(other), area.bottom() - GLYPH, 1, UiPalette.MUTED);
-                    return;
-                }
-            }
-        }
-
-        private void amount(Amount amount, Rect room, float... largestFirst) {
-            int number = font.width(amount.number());
-            for (float scale : largestFirst) {
-                float width = (COIN_STEP + number) * scale;
-                if (width <= room.width() && GLYPH * scale <= room.height()) {
-                    g.pose().pushPose();
-                    g.pose().translate(room.x() + (int) ((room.width() - width) / 2), room.y() + (int) ((room.height() - GLYPH * scale) / 2), 0);
-                    g.pose().scale(scale, scale, 1);
-                    ShopArt.icon(g, Icon.COIN, 0, 0, 1, UiPalette.GOLD);
-                    ShopArt.text(g, font, amount.number(), COIN_STEP, 0, 1, UiPalette.GOLD);
-                    g.pose().popPose();
-                    return;
-                }
-            }
-            line(List.of(amount.number()), room, 0.5F, UiPalette.GOLD, 1);
-        }
-
-        /** The first text that fits, from long to short; the last one is made smaller rather than cut. */
-        private void line(List<String> longestFirst, Rect room, float align, int color, float... largestFirst) {
-            for (String value : longestFirst) {
-                for (float scale : largestFirst) {
-                    if (font.width(value) * scale <= room.width() && GLYPH * scale <= room.height()) {
-                        write(value, room, align, color, scale);
-                        return;
-                    }
-                }
-            }
-            String last = longestFirst.getLast();
-            write(last, room, align, color, Math.min(1, (float) room.width() / Math.max(1, font.width(last))));
-        }
-
-        private void write(String value, Rect room, float align, int color, float scale) {
-            if (scale > 0) {
-                ShopArt.text(g, font, value, room.x() + (int) ((room.width() - font.width(value) * scale) * align),
-                        room.y() + (int) ((room.height() - GLYPH * scale) / 2), scale, color);
-            }
+        /** The first wording that fits, else nothing, so a number is never cut. */
+        private void line(List<String> longestFirst, Rect room, Ui.Align align, int color) {
+            Ui.text(g, font, Ui.fitting(font, longestFirst, room.width()), room, Ui.Type.BODY, align, color);
         }
 
         /** One tower of coins that stands on the floor; its frame in the art is wider and higher than the tower. */

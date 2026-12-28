@@ -44,7 +44,7 @@ class CoinAcceptViewTest {
         for (Rect area : SIZES) {
             ViewCanvas canvas = draw(area, open("Alex", TERMS), -1);
             for (String text : List.of("Flip a coin against Alex?", "Alex", "You", "Heads", "Tails", "100", "Winner gets", "190", "coins",
-                    "Already in", "Accept for 100 coins", "Back")) {
+                    "Already in", "Accept for 100 coins", "Cancel")) {
                 assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
             }
             assertFalse(canvas.joined().contains("200"), "the server keeps a fee, so the prize is not twice the stake");
@@ -66,6 +66,9 @@ class CoinAcceptViewTest {
     void onlyAPlainClickOnAButtonIsForwarded() {
         MenuLayout layout = view.arrange(LARGE, open("Alex", TERMS), "", 0);
         assertEquals(List.of(13, 11, 15), layout.cells().stream().map(Cell::slot).toList());
+        PageFrame.Answers answers = PageFrame.of(LARGE).answers();
+        assertEquals(List.of(answers.yes(), answers.no()), layout.cells().stream().skip(1)
+                .map(cell -> new Rect(cell.x(), cell.y(), cell.width(), cell.height())).toList());
         assertEquals(List.of(11, 15), Stream.of(11, 15).map(slot -> view.press(slot, 0, false)).toList());
         for (int slot : List.of(13, 12, -1, MenuView.FIRST_VIRTUAL)) {
             assertEquals(-1, view.press(slot, 0, false));
@@ -94,6 +97,7 @@ class CoinAcceptViewTest {
             draw(area, open("Alex", TERMS), -1);
             ViewCanvas canvas = draw(area, List.of(entry(13, GONE, ""), entry(15, "Back", "")), -1);
             assertEquals(UiPalette.RED, canvas.color(GONE));
+            assertTrue(canvas.shows("Back to lobby") || canvas.shows("Back"), canvas.joined());
             assertFalse(canvas.shows("Alex") || canvas.shows("190"), canvas.joined());
             assertEquals(List.of(-1, 15), Stream.of(11, 15).map(slot -> view.press(slot, 0, false)).toList());
             canvas.assertInside(area);
@@ -114,7 +118,7 @@ class CoinAcceptViewTest {
         view.arrange(LARGE, open("Alex", TERMS), "", 0);
         assertEquals(List.of("Accept for 100 coins", "Flip a coin against Alex?", "You win on Tails", "Winner gets 190 coins"),
                 view.describe(11, slot -> ItemStack.EMPTY));
-        assertEquals(List.of(), view.describe(15, slot -> ItemStack.EMPTY));
+        assertEquals(List.of("Cancel"), view.describe(15, slot -> ItemStack.EMPTY));
     }
 
     @Test
@@ -128,7 +132,8 @@ class CoinAcceptViewTest {
                     ViewCanvas canvas = draw(area, open(name, lore), 11);
                     canvas.assertInside(area);
                     canvas.assertTextsApart();
-                    assertTrue(!lore.contains(large) || canvas.shows(large), canvas.joined());
+                    assertFalse(lore.contains(large) && canvas.joined().contains("9,223") && !canvas.shows(large), canvas.joined());
+                    assertEquals(lore.contains(large) && area != LARGE ? -1 : 11, view.press(11, 0, false));
                     assertTrue(!lore.contains("House fee") || canvas.shows("House fee: 5%"), canvas.joined());
                 }
             }

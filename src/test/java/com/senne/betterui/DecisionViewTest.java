@@ -76,7 +76,7 @@ class DecisionViewTest {
         assertShows(canvas, "Remove listing?", "Your shop", "Diamond x16 for 320 coins", "No longer for sale", "In stock now", "x128",
                 "Your inbox", "Claim them there", "You keep everything that is not sold", "Remove listing", "Cancel");
         assertEquals(List.of(Items.BARREL, Items.ENDER_CHEST, Items.DIAMOND), canvas.stacks.stream().map(stack -> stack.stack().getItem()).toList());
-        assertTrue(canvas.fills.stream().anyMatch(fill -> fill.color() == UiPalette.RED));
+        assertEquals(UiPalette.RED, canvas.color("Remove listing"));
     }
 
     @Test
@@ -141,6 +141,17 @@ class DecisionViewTest {
         assertEquals(11, view.press(11, 0, false));
         ViewCanvas small = show(SMALL, DecisionView.SLOT, "Extra shop slot", PLACE.replace("2,500", "999"));
         assertTrue(small.joined().contains("Not enough, you have 999 coins"), small.joined());
+    }
+
+    @Test
+    void aPriceThatDoesNotFitCannotBePaid() {
+        String most = "9,223,372,036,854,775,807 coins";
+        show(LARGE, DecisionView.SLOT, "Extra shop slot", PLACE.replace("1,000 coins", most));
+        assertEquals(11, view.press(11, 0, false));
+        ViewCanvas canvas = show(new Rect(37, 21, 325, 150), DecisionView.SLOT, "Extra shop slot", PLACE.replace("1,000 coins", most));
+        assertFalse(canvas.joined().contains("9,223"), canvas.joined());
+        assertEquals(List.of(-1, 15), Stream.of(11, 15).map(slot -> view.press(slot, 0, false)).toList());
+        assertEquals(List.of("Buy for " + most, DecisionView.HIDDEN), view.describe(11, slot -> ItemStack.EMPTY));
     }
 
     @Test
@@ -241,8 +252,10 @@ class DecisionViewTest {
         for (Case bundle : List.of(new Case(DecisionView.REMOVE, "Diamond", listing + INBOX), new Case(DecisionView.REMOVE, "Diamond", listing),
                 new Case(DecisionView.FEATURE, "Diamond", FEATURE.replace("320 coins", price)))) {
             ViewCanvas canvas = show(area, bundle.title(), bundle.name(), bundle.lore());
-            assertTrue(canvas.texts.stream().anyMatch(text -> text.value().endsWith(shown) || text.value().endsWith("16 for " + price)),
+            boolean fits = 6 * ("16 for " + price.replace(" coins", "")).length() <= width * 285 / 1000 - 8;
+            assertEquals(fits, canvas.texts.stream().anyMatch(text -> text.value().endsWith(shown) || text.value().endsWith("16 for " + price)),
                     canvas.joined());
+            assertTrue(view.describe(13, slot -> ItemStack.EMPTY).contains("Diamond x16 for " + price));
             assertHides(canvas, price, price.replace(" coins", ""));
         }
     }
@@ -279,7 +292,7 @@ class DecisionViewTest {
     @Test
     void narratorHearsTheConsequence() {
         show(LARGE, DecisionView.REMOVE, "Diamond", OWN);
-        assertEquals(List.of("Remove listing?", "Diamond", "Unsold items go to your inbox", "128 items in stock now", "No longer for sale",
+        assertEquals(List.of("Remove listing?", "Diamond x16 for 320 coins", "Unsold items go to your inbox", "128 items in stock now", "No longer for sale",
                 "You keep everything that is not sold"), view.describe(13, slot -> ItemStack.EMPTY));
         show(LARGE, DecisionView.REMOVE, "Remove Iron Ingot", "");
         assertEquals(List.of("Remove listing", "Remaining stock is cleared"), view.describe(11, slot -> ItemStack.EMPTY));
@@ -304,6 +317,7 @@ class DecisionViewTest {
     })
     void balanceAfterwardsIsOnlyToldWhenItIsCertain(String balance, String cost, String now, String after, boolean enough) {
         assertEquals(new Purse(now, after, enough), Purse.of(balance, cost));
+        assertEquals(new Purse("2,500", "3,000", true), Purse.of("2,500 coins", "500 coins", false));
     }
 
     @ParameterizedTest

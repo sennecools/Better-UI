@@ -48,8 +48,7 @@ class FourViewTest {
         MenuLayout layout = menu.arrange(LARGE);
         ViewCanvas canvas = menu.draw(-1);
         for (String text : List.of("Your turn", "Jade", "Plays", "Red", "You", "You play", "Gold", "Stake", "100", "Waiting", "Last move", "22 s",
-                "30 seconds per turn", "Winner gets 200 coins", "Give up", "You can close this, but your turn clock keeps running.",
-                "Too late? You lose. Full board? You both get 100 back.")) {
+                "30 seconds per turn", "Winner gets 200 coins", "Give up", "You can close this, but your turn clock keeps running.")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
         assertEquals(3, canvas.text("Your turn").scale());
@@ -69,7 +68,7 @@ class FourViewTest {
         ViewCanvas canvas = menu.draw(-1);
         assertEquals(UiPalette.RED, canvas.color("Hurry! 7 seconds left"));
         assertEquals(UiPalette.RED, canvas.color("Drop a piece now!"));
-        assertEquals(5, canvas.text("7 s").scale());
+        assertEquals(3, canvas.text("7 s").scale());
         assertTrue(canvas.shows("Free game"));
         assertFalse(canvas.joined().contains("coins") || canvas.shows("Stake"), canvas.joined());
         menu.clock(26, 20, true).arrange(LARGE);
@@ -82,11 +81,13 @@ class FourViewTest {
         MenuLayout layout = menu.arrange(LARGE);
         ViewCanvas canvas = menu.draw(-1);
         for (String text : List.of("Four in a row! You won 200 coins", "You connected four", "Won 200", "Lost 100 coins", "Back to lobby",
-                "Rematch", "Jade must accept in chat")) {
+                "Rematch", "Same stake: 100 coins. Jade must accept in chat")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
         assertEquals(UiPalette.GREEN, canvas.color("Four in a row! You won 200 coins"));
         assertEquals(List.of(45, 53), layout.cells().stream().map(Cell::slot).toList());
+        PageFrame.Answers answers = PageFrame.of(LARGE).answers();
+        assertEquals(List.of(answers.yes(), answers.no()), layout.cells().stream().map(FourViewTest::rect).toList());
         assertEquals(List.of(45, 53), Stream.of(45, 53).map(slot -> menu.view.press(slot, 0, false)).toList());
         assertEquals(4, rings(canvas, UiPalette.GREEN));
         assertEquals(0, rings(canvas, FourView.LAST));
@@ -340,7 +341,7 @@ class FourViewTest {
 
     // The widest run of a ring is as wide as the ring, and only the holes of the board are this large.
     private static long rings(ViewCanvas canvas, int color) {
-        return canvas.fills.stream().filter(fill -> fill.color() == color && fill.area().width() == 31 && fill.area().height() > 1).count();
+        return canvas.fills.stream().filter(fill -> fill.color() == color && fill.area().width() == 29 && fill.area().height() > 1).count();
     }
 
     /** The items the server puts in the chest, as in chest-layout.md. */

@@ -39,12 +39,15 @@ class CoinCreateViewTest {
         arrange(LARGE, menu("2,500 coins", "Heads", "100 coins", "200 coins"));
         ViewCanvas canvas = draw(-1);
 
-        for (String text : List.of("New coinflip", "Any player can accept", "Your side", "Heads", "Tails", "You each put in",
-                "10 to 100,000 coins", "100", "coins", "10", "50", "250", "1,000", "Winner gets", "200", "You", "Any player",
+        for (String text : List.of("New coinflip", "Your side", "Heads", "Tails", "Stake",
+                "10 to 100,000 coins", "100 coins", "10", "50", "250", "1,000", "Other", "Winner gets", "200", "You", "Any player",
                 "You set aside 100 coins until the flip.", "Nobody joins in 120 seconds? You get it back.", "Create for 100 coins", "Back")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
-        assertEquals(1, canvas.stacks.size());
+        PageFrame frame = PageFrame.of(LARGE);
+        assertEquals(frame.back(), box(18));
+        assertEquals(frame.main(box(CREATE).width()), box(CREATE));
+        assertTrue(box(15).right() < box(16).x(), "Any other amount comes last");
         assertTrue(view.ownHeading());
     }
 
@@ -93,7 +96,7 @@ class CoinCreateViewTest {
         ViewCanvas canvas = draw(CREATE);
 
         assertTrue(canvas.shows("Creating..."));
-        assertTrue(canvas.shows("75") && canvas.shows("150"));
+        assertTrue(canvas.shows("75 coins") && canvas.shows("150"));
         for (int slot : new int[] {10, 12, 16, CREATE}) {
             assertEquals(-1, view.press(slot, 0, false));
         }
@@ -129,7 +132,8 @@ class CoinCreateViewTest {
                 ViewCanvas canvas = draw(-1);
                 canvas.assertInside(area);
                 canvas.assertTextsApart();
-                assertTrue(canvas.joined().contains(stake.replace(" coins", "")));
+                assertTrue(canvas.joined().contains(stake.replace(" coins", "")) || view.press(CREATE, 0, false) == -1,
+                        "Nobody pays an amount that is not shown");
                 assertCellsApart(area);
             }
         }
@@ -143,7 +147,8 @@ class CoinCreateViewTest {
         entries.removeIf(entry -> entry.slot() > 12 && entry.slot() < 16);
         arrange(LARGE, entries);
 
-        assertEquals(box(16).width(), box(12).width());
+        assertEquals(box(16).width(), box(12).width(), 1);
+        assertEquals(box(12).right() + Ui.SMALL, box(16).x());
         assertEquals(-1, view.press(13, 0, false));
     }
 

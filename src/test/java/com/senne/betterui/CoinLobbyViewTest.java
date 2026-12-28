@@ -30,7 +30,7 @@ class CoinLobbyViewTest {
     private static final int REFRESH = 53;
 
     private String balance = "2,500 coins";
-    private final CoinLobbyView view = new CoinLobbyView(() -> balance, () -> new ItemStack(Items.PLAYER_HEAD));
+    private final CoinLobbyView view = new CoinLobbyView(() -> balance, () -> "Steve");
     private long millis;
 
     @BeforeAll
@@ -58,13 +58,12 @@ class CoinLobbyViewTest {
     void theLobbyShowsTheSketchWithTheValuesOfTheServer() {
         view.arrange(LARGE, sketch(), "", 0);
         ViewCanvas canvas = draw(-1);
-        for (String text : List.of("Jade invites you", "200", "total pot", "Jade", "You", "Heads", "Tails", "puts in 100", "put in 100",
+        for (String text : List.of("Coinflip", "Jade invites you", "200", "total pot", "Jade", "You", "Heads", "Tails", "Stake 100",
                 "Play for 100", "Open for 96 seconds", "More coinflips", "New coinflip", "10 to 100,000 coins", "Yours", "71 s",
                 "You picked tails", "50 each", "Cancel, 50 back", "Kai picked heads", "10 each", "Play", "5,000 each", "2,500 short",
                 "Back", "Refresh")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
-        assertEquals(6, canvas.stacks.size());
     }
 
     // The content of a window of 960x540, 667x393 and 480x270.
@@ -80,18 +79,21 @@ class CoinLobbyViewTest {
         entries.addAll(controls());
         entries.addAll(List.of(entry(PREVIOUS, "Previous page", ""), entry(NEXT, "Next page", "")));
         List<Integer> reached = new ArrayList<>();
+        view.arrange(area, sketch(), "", 0);
+        assertEquals(-1, view.serverPage(true));
         int pages = view.arrange(area, entries, "", 0).pages();
         for (int page = 0; page < pages; page++) {
             MenuLayout layout = view.arrange(area, entries, "", page);
             assertNotNull(layout.pager());
             List<Integer> slots = layout.cells().stream().map(Cell::slot).toList();
             assertTrue(slots.contains(BACK) && slots.contains(REFRESH));
-            assertEquals(page == 0, slots.contains(PREVIOUS));
-            assertEquals(page == pages - 1, slots.contains(NEXT));
+            assertFalse(slots.contains(PREVIOUS) || slots.contains(NEXT), "The host draws the pages");
             reached.addAll(slots.stream().filter(slot -> slot < 45).toList());
             assertApart(area, layout);
             assertFits(area);
         }
+        assertEquals(PREVIOUS, view.press(view.serverPage(false), 0, false));
+        assertEquals(NEXT, view.press(view.serverPage(true), 0, false));
         assertEquals(IntStream.range(0, 45).boxed().toList(), reached.stream().sorted().toList());
         for (List<MenuEntry> lobby : List.of(sketch(), lobby(), lobby(own(0, "50 coins", "Kai", 60)))) {
             assertApart(area, view.arrange(area, lobby, "", 0));
@@ -113,7 +115,8 @@ class CoinLobbyViewTest {
     @Test
     void onlyTheButtonOfAnOwnGameCancelsIt() {
         MenuLayout layout = view.arrange(LARGE, sketch(), "", 0);
-        assertEquals(20, box(layout, 1).height());
+        assertEquals(Ui.Button.SMALL.height, box(layout, 1).height());
+        assertEquals(PageFrame.of(LARGE).back(), box(layout, BACK));
         assertTrue(box(layout, 2).height() > 100);
         assertEquals("Press to cancel and get 50 coins back", describe(1).getLast());
     }

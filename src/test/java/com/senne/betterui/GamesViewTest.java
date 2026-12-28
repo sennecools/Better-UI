@@ -188,9 +188,10 @@ class GamesViewTest {
         lobby("JOINING", 781, false, true);
         arrange(960, 540);
         ViewCanvas canvas = draw(-1);
-        for (String text : List.of("Coinflip", "Pig race", "Race starts in 40 s", "Connect four", "Back to your game", "Off", "Back")) {
+        for (String text : List.of("Coinflip", "Pig race", "Race starts in 40 s", "Connect four", "Back to your game", "Chat invites", "Back")) {
             assertTrue(canvas.shows(text), text + " in: " + canvas.joined());
         }
+        assertEquals("Chat invites: Off", view.describe(53, slot -> ItemStack.EMPTY).getFirst());
     }
 
     @Test
@@ -238,26 +239,51 @@ class GamesViewTest {
         picker(2);
         arrange(960, 540);
         assertEquals(UiPalette.CYAN, draw(-1).color("Free game"));
-        assertEquals(UiPalette.GOLD, draw(-1).color("100 coins"));
+        assertEquals(UiPalette.TEXT, draw(-1).color("100"));
         info("stake:10000L,page:0,pages:1", "Pick a player");
         arrange(960, 540);
-        assertEquals(UiPalette.CYAN, draw(-1).color("100 coins"));
+        assertEquals(UiPalette.CYAN, draw(-1).color("100"));
         assertEquals(39, view.press(39, 0, false));
         info("stake:7700L,page:0,pages:1", "Pick a player");
         menu.put(42, stack(Items.NAME_TAG, act("other"), "Other amount", "Chosen: 77 coins"));
         arrange(960, 540);
-        assertEquals(UiPalette.CYAN, draw(-1).color("77 coins"));
+        assertEquals(UiPalette.CYAN, draw(-1).color("77"));
     }
 
     @ParameterizedTest
-    @CsvSource({"'decimals:2,',1000000,'10,000'", "'decimals:0,',10000000,'10m'", "'decimals:-1,',1000000,'...'"})
-    void aShortStakeFollowsTheDecimalsOfTheServer(String decimals, long units, String expected) {
+    @CsvSource({"'decimals:2,',1000000,'10,000'", "'decimals:0,',10000000,", "'decimals:-1,',1000000,"})
+    void aStakeIsShownWholeOrNotAtAll(String decimals, long units, String expected) {
         picker(2);
         menu.put(4, stack(Items.PAPER, "{v:1," + decimals + "game:'picker',stake:0L,page:0,pages:1}", "Pick a player"));
         menu.put(41, stack(Items.GOLD_NUGGET, act("stake:" + units), "An amount in a currency with a long name"));
         Rect box = rect(cell(arrange(480, 270), 41));
-        String label = draw(-1).texts.stream().filter(text -> box.contains(text.area().x(), text.area().y())).findFirst().orElseThrow().value();
-        assertEquals(expected, label);
+        List<String> labels = draw(-1).texts.stream().filter(text -> box.contains(text.area().x(), text.area().y())).map(ViewCanvas.Text::value).toList();
+        assertEquals(expected == null ? List.of() : List.of(expected), labels);
+    }
+
+    @Test
+    void peopleStartAtTheTopLeftAndTheStakesStandAboveTheMainButton() {
+        picker(1);
+        Rect area = ModalShell.of(960, 540).content();
+        MenuLayout layout = arrange(area);
+        PageFrame frame = PageFrame.of(area);
+        Rect person = rect(cell(layout, 9));
+        assertEquals(area.x(), person.x());
+        assertEquals(frame.title().bottom() + frame.size().gap, person.y());
+        assertEquals(frame.back(), rect(cell(layout, 45)));
+        assertEquals(area.right(), rect(cell(layout, 53)).right());
+        assertTrue(rect(cell(layout, 36)).bottom() < rect(cell(layout, 53)).y());
+    }
+
+    @Test
+    void aRequestShowsItsWholePriceOrCannotBeSent() {
+        hardPicker();
+        arrange(480, 270);
+        assertTrue(draw(-1).shows("Ask for 12,345,678.00 coins"), draw(-1).joined());
+        assertEquals(53, view.press(53, 0, false));
+        arrange(new Rect(0, 0, 220, 150));
+        assertFalse(draw(-1).joined().contains("12,345"), draw(-1).joined());
+        assertEquals(-1, view.press(53, 0, false));
     }
 
     @Test
@@ -268,8 +294,13 @@ class GamesViewTest {
         assertEquals(-1, view.press(53, 0, false));
         hardPicker();
         menu.remove(50);
-        arrange(960, 540);
-        assertTrue(draw(-1).shows("Page 2 of 12"));
+        Rect area = ModalShell.of(960, 540).content();
+        MenuLayout layout = arrange(area);
+        assertEquals(PageFrame.of(area).pager(), layout.pager());
+        assertTrue(view.announcement().endsWith("Page 2 of 12"));
+        assertEquals(48, view.serverPage(false));
+        assertEquals(-1, view.serverPage(true));
+        draw(-1);
         assertEquals(53, view.press(53, 0, false));
         assertEquals(48, view.press(48, 0, false));
         assertEquals(-1, view.press(50, 0, false));

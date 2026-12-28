@@ -33,8 +33,6 @@ import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.network.chat.FormattedText;
-import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FastColor;
 import net.minecraft.util.Mth;
@@ -54,6 +52,7 @@ final class RaceView implements MenuView {
     static final int RUN_OUT_MILLIS = 600;
 
     // Places without a tag of their own, fixed in chest-layout.md.
+    private static final int POT = 36;
     private static final int YOU = 40;
     private static final int RULES = 46;
     private static final int PRESETS = 47;
@@ -66,10 +65,7 @@ final class RaceView implements MenuView {
     private static final int VERSION = 1;
     private static final int TICKS_PER_SECOND = 20;
     private static final int LAST_TICKS = 10 * TICKS_PER_SECOND;
-    private static final int GLYPH = 8;
-    private static final int PICKED_FILL = 0xFF16303F;
-    private static final int WINNER_FILL = 0xFF17302A;
-    private static final int POT_FILL = 0xFF2A2618;
+    private static final int GLYPH = Ui.Type.BODY.height();
     private static final int SHADOW = 0x5A000000;
     private static final int DUST = 0xFFD8C7A8;
     private static final int LOSER_SHADE = 0x5F;
@@ -77,7 +73,6 @@ final class RaceView implements MenuView {
     private static final int OVER_PIG_Z = 120;
     private static final int[] LANES = {0xFFE0503F, UiPalette.CYAN, UiPalette.GREEN, UiPalette.GOLD};
     private static final int[] CONFETTI = {UiPalette.GOLD, UiPalette.CYAN, UiPalette.GREEN, UiPalette.RED, UiPalette.TEXT};
-    private static final String ELLIPSIS = "...";
     private static final Pattern NUMBER = Pattern.compile("\\d[\\d,]*(?:\\.\\d+)?");
     private static final Map<String, String> SHORT = Map.of("Pick a pig first", "Pick a pig", "One moment...", "Wait...",
             "Choose another amount", "Change stake", "You have the maximum stake", "At the max");
@@ -130,23 +125,20 @@ final class RaceView implements MenuView {
         }
     }
 
-    private record Frame(boolean tall, boolean wide, Rect header, List<Rect> lanes, Rect pot, Rect controls) {
-        static Frame of(Rect area) {
+    private record Frame(PageFrame page, boolean tall, boolean wide, Rect header, List<Rect> lanes, Rect pot) {
+        static Frame of(Rect area, boolean done) {
+            PageFrame page = PageFrame.of(area);
             boolean tall = area.height() >= 300;
-            boolean mid = area.height() >= 165;
-            int header = tall ? 40 : mid ? 14 : 12;
-            int pot = tall ? 48 : mid ? 22 : 20;
-            int controls = tall ? 30 : mid ? 14 : 12;
-            int gap = tall ? 5 : 2;
-            int between = tall ? 3 : 2;
-            int pitch = Math.max(0, (area.height() - header - pot - controls - 2 * gap + between) / PIGS);
+            int header = tall ? 40 : area.height() >= 165 ? 14 : 12;
+            int pot = tall ? 48 : 24;
+            int bottom = (done ? page.answer() : page.foot()).y() - page.size().gap - pot;
+            int pitch = Math.max(0, (bottom - area.y() - header) / PIGS);
             List<Rect> lanes = new ArrayList<>();
             for (int lane = 0; lane < PIGS; lane++) {
-                lanes.add(new Rect(area.x(), area.y() + header + lane * pitch, area.width(), pitch - between));
+                lanes.add(new Rect(area.x(), area.y() + header + lane * pitch, area.width(), pitch - Ui.TIGHT));
             }
-            int bottom = area.bottom() - controls;
-            return new Frame(tall, area.width() >= 560, new Rect(area.x(), area.y(), area.width(), header), lanes,
-                    new Rect(area.x(), bottom - gap - pot, area.width(), pot), new Rect(area.x(), bottom, area.width(), controls));
+            return new Frame(page, tall, area.width() >= 560, new Rect(area.x(), area.y(), area.width(), header), lanes,
+                    new Rect(area.x(), bottom, area.width(), pot));
         }
 
         int nameWidth() {
@@ -210,8 +202,8 @@ final class RaceView implements MenuView {
     private final Motion motion = new Motion();
     private Map<Integer, MenuEntry> entries = Map.of();
     private MenuLayout layout = new MenuLayout(List.of(), 0, 1, null);
-    private Frame frame = Frame.of(new Rect(0, 0, 0, 0));
-    private Rect area = new Rect(0, 0, 0, 0);
+    private Frame frame = Frame.of(new Rect(0, 0, 0, 0), false);
+    private boolean priceShown = true;
     private int decimals;
     @Nullable
     private Race race;
@@ -253,12 +245,11 @@ final class RaceView implements MenuView {
 
     @Override
     public MenuLayout arrange(Rect area, List<MenuEntry> shown, String query, int page) {
-        this.area = area;
-        frame = Frame.of(area);
         entries = new HashMap<>();
         shown.stream().filter(entry -> entry.slot() < ROWS * 9).forEach(entry -> entries.put(entry.slot(), entry));
         MenuEntry info = info(shown);
         race = info == null ? null : read(info);
+        frame = Frame.of(area, race != null && race.phase() == Phase.DONE);
         layout = new MenuLayout(race == null ? List.of() : cells(), 0, 1, null);
         return layout;
     }
@@ -333,51 +324,47 @@ final class RaceView implements MenuView {
 
     private List<Cell> cells() {
         List<Cell> cells = new ArrayList<>();
-        Rect row = frame.controls();
-        int gap = frame.wide() ? 8 : 4;
+        PageFrame page = frame.page();
         int back = race.slot("back");
         if (race.phase() == Phase.HALTED) {
-            add(cells, back, new Rect(row.x(), row.y(), frame.wide() ? 81 : 48, row.height()));
+            add(cells, back, page.back());
             return cells;
         }
         for (int lane = 0; lane < PIGS; lane++) {
             add(cells, FIRST_VIRTUAL + lane, frame.lanes().get(lane));
         }
+        Rect pot = frame.pot();
+        if (entries.containsKey(POT)) {
+            add(cells, POT, new Rect(pot.x(), pot.y(), frame.potWidth(), pot.height()));
+        }
         if (race.phase() == Phase.DONE) {
-            int next = frame.wide() ? 170 : 96;
-            int leave = frame.wide() ? 81 : 48;
-            int left = row.x() + (row.width() - next - gap - leave) / 2;
-            add(cells, race.slot("new"), new Rect(left, row.y(), next, row.height()));
-            add(cells, back, new Rect(left + next + gap, row.y(), leave, row.height()));
+            int again = race.slot("new");
+            add(cells, again, page.answers().yes());
+            add(cells, back, again == NONE ? page.answer() : page.answers().no());
             return cells;
         }
         if (race.phase().joinable()) {
             stakes(cells);
         }
-        int left = row.x();
-        int width = frame.wide() ? 70 : 44;
+        Rect last = page.back();
+        add(cells, back, last);
         if (entries.containsKey(LEAVE)) {
-            int wide = frame.wide() ? 170 : 66;
-            add(cells, LEAVE, new Rect(left + width + gap, row.y(), wide, row.height()));
-            add(cells, back, new Rect(left, row.y(), width, row.height()));
-            left += wide + gap;
-        } else {
-            add(cells, back, new Rect(left, row.y(), width, row.height()));
+            last = page.after(last, frame.wide() ? 170 : 66);
+            add(cells, LEAVE, last);
         }
-        left += width + gap;
         if (entries.containsKey(RULES)) {
-            add(cells, RULES, new Rect(left, row.y(), row.right() - left, row.height()));
+            add(cells, RULES, page.after(last, page.area().right() - last.right() - page.size().gap));
         }
         return cells;
     }
 
     private void stakes(List<Cell> cells) {
         Rect pot = frame.pot();
-        int width = frame.wide() ? 44 : pot.width() >= 300 ? 24 : 20;
-        int gap = frame.wide() ? 4 : 2;
+        int width = pot.width() >= 480 ? 44 : pot.width() >= 300 ? 30 : 26;
+        int gap = frame.wide() ? Ui.SMALL : Ui.TIGHT;
         int other = frame.wide() ? 72 : pot.width() >= 300 ? 44 : 22;
-        int height = frame.tall() ? 18 : pot.height() - 6;
-        int top = frame.tall() ? pot.y() + 22 : pot.y() + 3;
+        int height = Ui.Button.SMALL.height;
+        int top = pot.y() + (frame.tall() ? 24 : 4);
         int left = pot.x() + frame.potWidth();
         for (int i = 0; i < PRESET_COUNT; i++) {
             // A preset outside the limits leaves its place free, so the others stay where they are.
@@ -389,9 +376,9 @@ final class RaceView implements MenuView {
         if (entries.containsKey(OTHER)) {
             add(cells, OTHER, new Rect(left, top, other, height));
         }
-        left += other + (frame.wide() ? 14 : 4);
+        left += other + (frame.wide() ? Ui.WIDE : Ui.SMALL);
         if (entries.containsKey(ENTER)) {
-            int inset = frame.tall() ? 7 : 3;
+            int inset = frame.tall() ? Ui.NORMAL : Ui.TIGHT;
             add(cells, ENTER, new Rect(left, pot.y() + inset, pot.right() - inset - left, pot.height() - 2 * inset));
         }
     }
@@ -412,7 +399,7 @@ final class RaceView implements MenuView {
 
     @Override
     public int press(int id, int button, boolean shift) {
-        if (shift || race == null || layout.cells().stream().noneMatch(cell -> cell.slot() == id)) {
+        if (shift || race == null || layout.cells().stream().noneMatch(cell -> cell.slot() == id) || id == ENTER && !priceShown) {
             return NONE;
         }
         return id >= FIRST_VIRTUAL ? race.slot("pick:" + (id - FIRST_VIRTUAL + 1)) : race.acts().containsValue(id) ? id : NONE;
@@ -475,7 +462,7 @@ final class RaceView implements MenuView {
             }
             painter.pot();
         }
-        layout.cells().stream().filter(cell -> cell.slot() < FIRST_VIRTUAL).forEach(painter::control);
+        layout.cells().stream().filter(cell -> cell.slot() < FIRST_VIRTUAL && cell.slot() != POT).forEach(painter::control);
     }
 
     private final class Painter {
@@ -493,33 +480,29 @@ final class RaceView implements MenuView {
         }
 
         void halted() {
-            Rect panel = new Rect(area.x(), area.y(), area.width(), frame.pot().bottom() - area.y());
-            ShopArt.panel(g, panel, UiPalette.RAISED, UiPalette.BORDER);
-            int room = panel.width() - 16;
-            List<String> lines = race.lines().stream().flatMap(line -> wrap(line, room, 2).stream()).toList();
-            float scale = ShopArt.scaleFor(font, race.title(), room, frame.tall() ? 3 : 2, 1);
-            int y = panel.y() + Math.max(2, (panel.height() - Math.round(GLYPH * scale) - 8 - lines.size() * 12) / 2);
-            centered(race.title(), panel, y, UiPalette.RED, scale);
-            y += Math.round(GLYPH * scale) + 8;
+            Rect whole = frame.page().body();
+            Ui.card(g, whole, Ui.State.STOPPED, false);
+            Rect panel = new Rect(whole.x() + Ui.NORMAL, whole.y(), whole.width() - 2 * Ui.NORMAL, whole.height());
+            List<String> lines = race.lines().stream().flatMap(line -> Ui.wrap(font, line, panel.width(), 2).stream()).toList();
+            Ui.Type type = frame.tall() ? Ui.Type.HERO : Ui.Type.TITLE;
+            int y = panel.y() + Math.max(Ui.TIGHT, (panel.height() - type.height() - Ui.NORMAL - lines.size() * Ui.WIDE) / 2);
+            line(race.title(), panel, y, type, Ui.Align.CENTER, UiPalette.RED);
+            y += type.height() + Ui.NORMAL;
             for (String line : lines) {
                 if (y + GLYPH <= panel.bottom()) {
-                    centered(line, panel, y, UiPalette.MUTED, 1);
+                    line(line, panel, y, Ui.Type.BODY, Ui.Align.CENTER, UiPalette.MUTED);
                 }
-                y += 12;
+                y += Ui.WIDE;
             }
         }
 
         void header() {
             Rect header = frame.header();
             boolean joining = race.phase() == Phase.JOINING;
-            boolean counting = joining || race.phase() == Phase.RUNNING;
             String time = Math.ceilDiv(race.ticks(), TICKS_PER_SECOND) + " s";
-            int side = 0;
-            if (joining) {
-                side = Math.max(side, side(Integer.toString(race.players()), "Players in", " in", false));
-            }
-            if (counting) {
-                side = Math.max(side, side(time, joining ? "Race starts in" : "Time left", "", true));
+            int side = joining ? side(Integer.toString(race.players()), "Players in", " in", Ui.Align.LEFT) : 0;
+            if (joining || race.phase() == Phase.RUNNING) {
+                side = Math.max(side, side(time, joining ? "Race starts in" : "Time left", "", Ui.Align.RIGHT));
             }
             String title = switch (race.phase()) {
                 case JOINING -> race.you() > 0 ? "You are in!" : "Pick your pig";
@@ -529,9 +512,8 @@ final class RaceView implements MenuView {
             };
             boolean won = race.phase() == Phase.DONE && race.finished() && !race.result().equals("lost");
             Rect room = new Rect(header.x() + side, header.y(), header.width() - 2 * side, header.height());
-            float[] scales = frame.tall() ? new float[] {3, 2, 1.5F, 1} : new float[] {1};
-            float scale = ShopArt.scaleFor(font, title, room.width(), scales);
-            centered(title, room, header.y() + (frame.tall() ? 14 - Math.round(4 * scale) : 0), won ? UiPalette.GREEN : UiPalette.GOLD, scale);
+            line(title, room, header.y() + (frame.tall() ? Ui.TIGHT : 0), frame.tall() ? Ui.Type.HERO : Ui.Type.BODY, Ui.Align.CENTER,
+                    won ? UiPalette.GREEN : UiPalette.GOLD);
             if (joining && race.of() > 0) {
                 int thick = frame.tall() ? 3 : 2;
                 int top = header.bottom() - (frame.tall() ? 7 : thick + 1);
@@ -540,19 +522,15 @@ final class RaceView implements MenuView {
         }
 
         // Returns the width that the title leaves free on both sides.
-        private int side(String value, String label, String unit, boolean right) {
+        private int side(String value, String label, String unit, Ui.Align align) {
             Rect header = frame.header();
             if (!frame.tall() || !frame.wide()) {
-                String all = value + unit;
-                int width = font.width(all);
-                ShopArt.text(g, font, all, right ? header.right() - width : header.x(), header.y(), 1, UiPalette.TEXT);
-                return width + 6;
+                line(value + unit, header, header.y(), Ui.Type.BODY, align, UiPalette.TEXT);
+                return font.width(value + unit) + Ui.NORMAL;
             }
-            int width = font.width(label);
-            int number = 2 * font.width(value);
-            ShopArt.text(g, font, label, right ? header.right() - 2 - width : header.x() + 2, header.y(), 1, UiPalette.MUTED);
-            ShopArt.text(g, font, value, right ? header.right() - 2 - number : header.x() + 2, header.y() + 12, 2, UiPalette.TEXT);
-            return Math.max(width, number) + 10;
+            line(label, header, header.y(), Ui.Type.BODY, align, UiPalette.MUTED);
+            line(value, header, header.y() + Ui.LINE, Ui.Type.TITLE, align, UiPalette.TEXT);
+            return Math.max(font.width(label), 2 * font.width(value)) + Ui.NORMAL;
         }
 
         void lane(int lane) {
@@ -563,9 +541,7 @@ final class RaceView implements MenuView {
             boolean mine = race.mine(lane);
             boolean pickable = race.slot("pick:" + (lane + 1)) != NONE;
             boolean hovered = pickable && pointed == FIRST_VIRTUAL + lane;
-            int outline = winner ? UiPalette.GREEN : mine && !done ? UiPalette.CYAN : hovered ? UiPalette.MUTED : 0;
-            int fill = winner ? WINNER_FILL : mine && !done ? PICKED_FILL : hovered ? UiPalette.HOVER : UiPalette.RAISED;
-            ShopArt.panel(g, row, fill, outline);
+            Ui.card(g, row, winner ? Ui.State.DONE : mine && !done ? Ui.State.CHOSEN : Ui.State.PLAIN, hovered);
             name(lane, row, pig, mine, pickable, hovered);
             track(lane, pig, winner, done && race.finished() && !winner);
             if (pig != null) {
@@ -584,9 +560,8 @@ final class RaceView implements MenuView {
             int room = row.x() + frame.nameWidth() - left - 2;
             g.fill(row.x() + 3, row.y() + inset, row.x() + (roomy ? 7 : 6), row.bottom() - inset, LANES[lane]);
             String name = pig == null ? "Lane " + (lane + 1) : pig.name();
-            float scale = roomy ? ShopArt.scaleFor(font, name, room, 1.5F, 1) : 1;
-            int top = row.y() + (roomy ? 13 : 3);
-            ShopArt.text(g, font, scale == 0 ? fit(name, room) : name, left, top, scale == 0 ? 1 : scale, UiPalette.TEXT);
+            Rect title = new Rect(left, row.y(), room, row.height());
+            line(name, title, row.y() + (roomy ? 12 : 2), roomy ? Ui.Type.HEADING : Ui.Type.BODY, Ui.Align.LEFT, UiPalette.TEXT);
             int line = roomy ? row.y() + 31 : row.bottom() - GLYPH - 2;
             if (race.phase() == Phase.DONE && pig != null && pig.rank() > 0) {
                 String place = List.of("1st", "2nd", "3rd", "4th").get(pig.rank() - 1);
@@ -605,9 +580,8 @@ final class RaceView implements MenuView {
                 ShopArt.text(g, font, ShopArt.fitting(font, List.of("Your pick", "Picked"), room), left + (fits ? check : 0), line, 1, UiPalette.CYAN);
             } else if (pickable) {
                 if (roomy) {
-                    Rect button = new Rect(left, row.y() + 28, Math.min(66, room), 17);
-                    ShopArt.panel(g, button, hovered ? UiPalette.BORDER : UiPalette.HOVER, hovered ? UiPalette.CYAN : 0);
-                    centered("Pick", button, button.y() + 5, UiPalette.CYAN, 1);
+                    Rect button = new Rect(left, row.y() + 28, Math.min(66, room), Ui.Button.SMALL.height);
+                    Ui.button(g, font, button, null, List.of("Pick"), Look.QUIET, hovered);
                 } else {
                     ShopArt.text(g, font, "Pick", left, line, 1, UiPalette.CYAN);
                 }
@@ -764,9 +738,9 @@ final class RaceView implements MenuView {
                 ShopArt.text(g, font, verb, free - verbRoom, y, 1, UiPalette.MUTED);
                 free -= verbRoom;
             }
-            String shown = fit(name, free - left - 3);
+            String shown = Ui.fit(font, name, free - left - 3);
             // The face says more than one letter with dots.
-            boolean readable = shown.equals(name) || shown.length() >= 3 + ELLIPSIS.length();
+            boolean readable = shown.equals(name) || shown.length() >= 6;
             ShopArt.text(g, font, readable ? shown : "", left, y, 1, lost ? UiPalette.MUTED : me ? UiPalette.CYAN : UiPalette.TEXT);
         }
 
@@ -789,35 +763,22 @@ final class RaceView implements MenuView {
 
         void pot() {
             Rect pot = frame.pot();
-            ShopArt.panel(g, pot, POT_FILL, UiPalette.GOLD);
-            String amount = amount(race.pot());
-            int left = pot.x() + (frame.wide() ? 14 : 4);
-            int room = frame.potWidth() - (left - pot.x()) - 3;
+            Ui.card(g, pot, Ui.State.GOLD, false);
+            List<String> amount = List.of(amount(race.pot()));
+            int left = pot.x() + (frame.wide() ? Ui.WIDE : Ui.SMALL);
+            Rect side = new Rect(left, pot.y(), pot.x() + frame.potWidth() - Ui.SMALL - left, pot.height());
+            Rect number = frame.tall() ? new Rect(left, pot.y() + 22, side.width(), Ui.Type.TITLE.height()) : side;
             if (frame.tall()) {
-                ShopArt.text(g, font, "In the pot", left, pot.y() + 10, 1, UiPalette.MUTED);
-                boolean large = 2 * (Icon.COIN.width() + 3) + 2 * font.width(amount) <= room;
-                if (large) {
-                    ShopArt.icon(g, Icon.COIN, left, pot.y() + 23, 2, UiPalette.GOLD);
-                    ShopArt.text(g, font, amount, left + 2 * (Icon.COIN.width() + 3), pot.y() + 23, 2, UiPalette.GOLD);
-                } else {
-                    potLine(amount, left, room, pot.y() + 27);
-                }
-            } else {
-                potLine(amount, left, room, pot.y() + (pot.height() - GLYPH) / 2);
+                line("In the pot", side, pot.y() + Ui.NORMAL, Ui.Type.BODY, Ui.Align.LEFT, UiPalette.MUTED);
             }
-            Rect rest = new Rect(pot.x() + frame.potWidth(), pot.y(), pot.width() - frame.potWidth() - 6, pot.height());
+            if (!amount.getFirst().isEmpty() && !Ui.amount(g, font, amount, number, Ui.Type.TITLE, Ui.Align.LEFT, UiPalette.GOLD)) {
+                Ui.number(g, font, amount, number, Ui.Type.BODY, Ui.Align.LEFT, UiPalette.GOLD);
+            }
+            Rect rest = new Rect(pot.x() + frame.potWidth(), pot.y(), pot.width() - frame.potWidth() - Ui.SMALL, pot.height());
             if (!race.phase().joinable()) {
                 outcome(rest);
             } else if (frame.tall()) {
-                ShopArt.text(g, font, race.you() > 0 ? "Add to your stake" : "Your stake", rest.x(), pot.y() + 10, 1, UiPalette.MUTED);
-            }
-        }
-
-        private void potLine(String amount, int left, int room, int y) {
-            if (!amount.isEmpty() && ShopArt.chipWidth(font, Icon.COIN, amount) <= room) {
-                ShopArt.chip(g, font, Icon.COIN, amount, left, y, UiPalette.GOLD);
-            } else {
-                ShopArt.text(g, font, ShopArt.fitting(font, List.of(amount), room), left, y, 1, UiPalette.GOLD);
+                line(race.you() > 0 ? "Add to your stake" : "Your stake", rest, pot.y() + Ui.NORMAL, Ui.Type.BODY, Ui.Align.LEFT, UiPalette.MUTED);
             }
         }
 
@@ -828,19 +789,21 @@ final class RaceView implements MenuView {
                 case "lost" -> UiPalette.MUTED;
                 default -> UiPalette.TEXT;
             };
-            float large = frame.tall() ? ShopArt.scaleFor(font, said, rest.width(), race.phase() == Phase.DONE ? 2 : 1.5F, 1.5F) : 0;
-            List<String> lines = large > 0 ? List.of(said) : wrap(said, rest.width(), 2);
+            Ui.Type type = !frame.tall() ? Ui.Type.BODY : race.phase() == Phase.DONE ? Ui.Type.TITLE : Ui.Type.HEADING;
+            float scale = type.in(font, said, rest.width());
+            List<String> lines = scale > 0 ? List.of(said) : Ui.wrap(font, said, rest.width(), 2);
             MenuEntry entry = entries.get(YOU);
-            List<String> more = frame.tall() && entry != null && lines.size() == 1 ? wrap(String.join(" ", lines(entry)), rest.width(), 1) : List.of();
-            int pitch = large > 0 ? Math.round(GLYPH * large) + 6 : frame.tall() ? 14 : 9;
-            int height = lines.size() * pitch + more.size() * GLYPH - (more.isEmpty() ? pitch - Math.round(GLYPH * Math.max(1, large)) : 0);
-            int y = rest.y() + (rest.height() - height) / 2;
+            List<String> more = frame.tall() && entry != null && lines.size() == 1
+                    ? Ui.wrap(font, String.join(" ", lines(entry)), rest.width(), 1) : List.of();
+            int gap = frame.tall() ? 6 : 1;
+            int pitch = Math.round(GLYPH * Math.max(1, scale)) + gap;
+            int y = rest.y() + (rest.height() - lines.size() * pitch - (more.isEmpty() ? -gap : GLYPH)) / 2;
             for (String line : lines) {
-                centered(line, rest, y, color, Math.max(1, large));
+                Ui.text(g, font, line, new Rect(rest.x(), y, rest.width(), pitch - gap), scale > 0 ? type : Ui.Type.BODY, Ui.Align.CENTER, color);
                 y += pitch;
             }
             for (String line : more) {
-                centered(line, rest, y, UiPalette.MUTED, 1);
+                line(line, rest, y, Ui.Type.BODY, Ui.Align.CENTER, UiPalette.MUTED);
             }
         }
 
@@ -852,91 +815,55 @@ final class RaceView implements MenuView {
             if (slot == RULES) {
                 rules(place);
             } else if (slot == race.slot("back")) {
-                ShopArt.button(g, font, place, Icon.BACK, List.of("Back"), Look.QUIET, hovered);
+                if (race.phase() == Phase.DONE) {
+                    Ui.button(g, font, place, null, List.of("Back to lobby", "Lobby"), Look.QUIET, hovered);
+                } else {
+                    Ui.back(g, font, place, hovered);
+                }
             } else if (slot == ENTER) {
-                ShopArt.button(g, font, place, null, labels(text(slot)), active ? Look.PRIMARY : Look.OFF, hovered);
+                enter(place, active, hovered);
             } else if (slot == LEAVE) {
-                ShopArt.button(g, font, place, null, labels(text(slot)), active ? Look.DANGER : Look.OFF, hovered);
+                Ui.button(g, font, place, null, labels(text(slot)), active ? Look.DANGER : Look.OFF, hovered);
             } else if (slot == OTHER) {
-                other(place, active, hovered);
+                String typed = lines(entries.get(OTHER)).stream().filter(line -> line.startsWith("Now: ")).map(RaceView::number)
+                        .findFirst().orElse("");
+                stake(place, Icon.PEN, typed.isEmpty() ? "Other" : typed, !typed.isEmpty(), active, hovered);
             } else {
-                stake(place, number(text(slot)), stacks.apply(slot).is(Items.GOLD_BLOCK), active, hovered, null);
+                stake(place, Icon.COIN, number(text(slot)), stacks.apply(slot).is(Items.GOLD_BLOCK), active, hovered);
             }
         }
 
-        private void other(Rect place, boolean active, boolean hovered) {
-            String typed = lines(entries.get(OTHER)).stream().filter(line -> line.startsWith("Now: ")).map(RaceView::number).findFirst().orElse("");
-            stake(place, typed.isEmpty() ? "Other" : typed, !typed.isEmpty(), active, hovered, Icon.PEN);
+        // Coins leave here, so without room for the whole price the button is off.
+        private void enter(Rect place, boolean active, boolean hovered) {
+            String price = number(text(ENTER));
+            List<String> labels = labels(text(ENTER));
+            if (active && !price.isEmpty()) {
+                labels.removeIf(label -> !label.contains(price));
+                labels.add(price);
+            }
+            priceShown = !active || price.isEmpty() || !Ui.fitting(font, labels, place.width() - 2 * Ui.SMALL).isEmpty();
+            Ui.button(g, font, place, null, labels, active && priceShown ? Look.PRIMARY : Look.OFF, hovered && priceShown);
         }
 
-        private void stake(Rect place, String value, boolean chosen, boolean active, boolean hovered, @Nullable Icon icon) {
-            ShopArt.panel(g, place, chosen ? PICKED_FILL : UiPalette.BACKDROP, chosen || hovered ? UiPalette.CYAN : UiPalette.BORDER);
-            int color = !active ? UiPalette.DISABLED : chosen ? UiPalette.GOLD : hovered ? UiPalette.TEXT : UiPalette.MUTED;
-            String text = ShopArt.fitting(font, List.of(value), place.width() - 2);
-            int width = font.width(text);
-            boolean both = icon != null && (text.isEmpty() || width + icon.width() + 8 <= place.width());
-            int left = place.x() + (place.width() - width - (both ? icon.width() + (text.isEmpty() ? 0 : 4) : 0)) / 2;
-            if (both) {
-                ShopArt.icon(g, icon, left, place.y() + (place.height() - icon.height()) / 2, 1, active ? UiPalette.CYAN : UiPalette.DISABLED);
-                left += icon.width() + 4;
-            }
-            ShopArt.text(g, font, text, left, place.y() + (place.height() - GLYPH + 1) / 2, 1, color);
+        private void stake(Rect place, Icon icon, String value, boolean chosen, boolean active, boolean hovered) {
+            Ui.button(g, font, place, icon, List.of(value), !active ? Look.OFF : chosen ? Look.OUTLINED : Look.QUIET, hovered);
         }
 
         // Whole sentences only, and a question never without its answer; the tooltip has all of them.
         private void rules(Rect place) {
-            List<String> sentences = new ArrayList<>();
+            String shown = text(RULES);
+            String all = "";
             for (String line : lines(entries.get(RULES))) {
-                if (!sentences.isEmpty() && sentences.getLast().endsWith("?")) {
-                    sentences.set(sentences.size() - 1, sentences.getLast() + " " + line);
-                } else {
-                    sentences.add(line);
+                all = all.isEmpty() ? line : all + " " + line;
+                if (!line.endsWith("?") && font.width(all) <= place.width()) {
+                    shown = all;
                 }
             }
-            int most = frame.tall() ? 2 : 1;
-            List<String> shown = new ArrayList<>();
-            for (String sentence : sentences) {
-                String joined = shown.isEmpty() ? sentence : shown.getLast() + " " + sentence;
-                if (!shown.isEmpty() && font.width(joined) <= place.width()) {
-                    shown.set(shown.size() - 1, joined);
-                } else if (shown.size() < most && font.width(sentence) <= place.width()) {
-                    shown.add(sentence);
-                } else {
-                    break;
-                }
-            }
-            if (shown.isEmpty()) {
-                shown.add(fit(text(RULES), place.width()));
-            }
-            int y = place.y() + (place.height() - shown.size() * 14 + 6) / 2;
-            for (String line : shown) {
-                ShopArt.text(g, font, line, place.x(), y, 1, pointed == RULES ? UiPalette.TEXT : UiPalette.MUTED);
-                y += 14;
-            }
+            Ui.text(g, font, shown, place, Ui.Type.BODY, Ui.Align.LEFT, pointed == RULES ? UiPalette.TEXT : UiPalette.MUTED);
         }
 
-        private void centered(String value, Rect room, int y, int color, float scale) {
-            String text = scale == 0 ? fit(value, room.width()) : value;
-            float size = scale == 0 ? 1 : scale;
-            ShopArt.text(g, font, text, room.x() + Math.round((room.width() - font.width(text) * size) / 2), y, size, color);
-        }
-
-        private String fit(String value, int width) {
-            if (font.width(value) <= width) {
-                return value;
-            }
-            int head = width - font.width(ELLIPSIS);
-            return head <= 0 ? "" : font.plainSubstrByWidth(value, head).stripTrailing() + ELLIPSIS;
-        }
-
-        private List<String> wrap(String value, int width, int most) {
-            List<String> lines = font.getSplitter().splitLines(value, Math.max(1, width), Style.EMPTY).stream().map(FormattedText::getString).toList();
-            if (lines.size() <= most) {
-                return lines;
-            }
-            List<String> shown = new ArrayList<>(lines.subList(0, most - 1));
-            shown.add(fit(String.join(" ", lines.subList(most - 1, lines.size())), width));
-            return shown;
+        private void line(String value, Rect room, int y, Ui.Type type, Ui.Align align, int color) {
+            Ui.text(g, font, value, new Rect(room.x(), y, room.width(), type.height()), type, align, color);
         }
 
         // On its own every fill is a draw call.
