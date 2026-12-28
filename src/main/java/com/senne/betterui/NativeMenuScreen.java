@@ -293,12 +293,16 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         return shell.width() >= SIDE_DOCK_FROM;
     }
 
+    private boolean viewHoldsInventory() {
+        return custom != null && custom.holdsInventory(shell.content());
+    }
+
     private int contentWidth() {
-        return inventoryShown() && docksBeside() ? shell.width() - DOCK_WIDTH - MenuLayout.MARGIN : shell.width();
+        return inventoryShown() && docksBeside() && !viewHoldsInventory() ? shell.width() - DOCK_WIDTH - MenuLayout.MARGIN : shell.width();
     }
 
     private int contentHeight() {
-        int below = inventoryShown() && !docksBeside() ? DOCK_HEIGHT + GAP : 0;
+        int below = inventoryShown() && !docksBeside() && !viewHoldsInventory() ? DOCK_HEIGHT + GAP : 0;
         return shell.height() - toolbarHeight() - below;
     }
 
@@ -829,8 +833,10 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private List<MenuLayout.Cell> dock() {
         boolean beside = docksBeside();
         HubLayout.Rect content = shell.content();
-        int left = docksLeft() ? content.x() : beside ? content.right() - DOCK_WIDTH : shell.x() + (shell.width() - DOCK_WIDTH) / 2;
-        int top = beside ? content.y() + toolbarHeight() : content.bottom() - DOCK_HEIGHT;
+        HubLayout.Rect inside = custom == null ? null : custom.inventory();
+        int left = inside != null ? inside.x()
+                : docksLeft() ? content.x() : beside ? content.right() - DOCK_WIDTH : shell.x() + (shell.width() - DOCK_WIDTH) / 2;
+        int top = inside != null ? inside.y() : beside ? content.y() + toolbarHeight() : content.bottom() - DOCK_HEIGHT;
         List<MenuLayout.Cell> cells = new ArrayList<>();
         for (int index = 0; index < INVENTORY_SLOTS; index++) {
             int row = index / ROW_SLOTS;

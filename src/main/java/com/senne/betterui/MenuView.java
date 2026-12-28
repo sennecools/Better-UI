@@ -34,6 +34,17 @@ interface MenuView {
         return false;
     }
 
+    /** Whether the view leaves room for the player's inventory itself, so it gets the whole area. */
+    default boolean holdsInventory(HubLayout.Rect content) {
+        return false;
+    }
+
+    /** Where the arranged view wants the inventory slots, or null for the usual place. */
+    @Nullable
+    default HubLayout.Rect inventory() {
+        return null;
+    }
+
     /** Whether the arrow keys stop at this cell. */
     default boolean focusable(int id) {
         return true;

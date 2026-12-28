@@ -69,9 +69,8 @@ class TradeViewTest {
         changed();
         put(1, "You add $123,456,789.00", "");
         ViewCanvas offers = assertFits(width, height);
-        assertTrue(offers.joined().contains("Diamond: 32 -> 16"), offers.joined());
-        assertTrue(offers.texts.stream().anyMatch(text -> text.color() == UiPalette.ORANGE && List.of("was 32", "changed", "!").contains(text.value())),
-                offers.joined());
+        assertTrue(offers.joined().contains("32") && offers.shows("16") || offers.joined().contains("Diamond: 32 -> 16"), offers.joined());
+        assertTrue(offers.shows("was 32") || offers.shows("!"), offers.joined());
         Rect ready = box(arrange(width, height), 48);
 
         confirming();
@@ -80,6 +79,41 @@ class TradeViewTest {
         assertFits(width, height);
         Rect overlap = ready.intersect(box(arrange(width, height), 49));
         assertTrue(overlap.width() == 0 || overlap.height() == 0, "Confirm is where Ready was");
+    }
+
+    @Test
+    void largeTradeHasThePlacesOfTheApprovedDrawing() {
+        editing();
+        MenuLayout layout = arrange(960, 540);
+        Rect frame = new Rect(area(960, 540, true).x() + 6, area(960, 540, true).y(), 647, 340);
+        assertEquals(new Rect(frame.x() + 11, frame.y() + 109, 162, 76), view.inventory());
+        assertEquals(new Rect(frame.x() + 198, frame.y() + 49, 42, 42), box(layout, 9));
+        assertEquals(new Rect(frame.x() + 362, frame.y() + 49, 42, 42), box(layout, 15));
+        assertEquals(new Rect(frame.x() + 508, frame.y() + 24, 139, 200), box(layout, 8));
+        assertEquals(new Rect(frame.x() + 120, frame.y() + 284, 258, 36), box(layout, 48));
+        ViewCanvas canvas = draw(-1);
+        for (String text : List.of("Trade with Jade", "Your inventory", "Click an item to offer it", "Still in your bag", "You give", "You get",
+                "Nothing moves until you both confirm")) {
+            assertTrue(canvas.shows(text), "Missing " + text);
+        }
+        confirming();
+        arrange(960, 540);
+        canvas = draw(-1);
+        for (String text : List.of("Make this trade?", "Oak Log", "x64", "Diamond", "Your coins", "500", "250")) {
+            assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
+        }
+        assertEquals(null, view.inventory());
+    }
+
+    @Test
+    void changeIsOneSentenceAndANewItemIsNotCalledZero() {
+        editing();
+        changed();
+        arrange(960, 540);
+        assertTrue(draw(-1).joined().contains("Jade changed the  Diamond:  32 16"), draw(-1).joined());
+        put(22, "Jade changed the offer", "Diamond: 0 -> 16\nReady is off for both");
+        arrange(960, 540);
+        assertTrue(draw(-1).shows("new") && draw(-1).shows("16 Diamond"), draw(-1).joined());
     }
 
     @Test
@@ -103,7 +137,7 @@ class TradeViewTest {
         put(48, "Ready in 2", "");
         arrange(960, 540);
         assertEquals(-1, view.press(48, 0, false));
-        assertEquals(UiPalette.DISABLED, draw(48).color("Ready in 2..."));
+        assertEquals(UiPalette.MUTED, draw(48).color("Ready in 2..."));
         put(48, "Not ready", "");
         arrange(960, 540);
         assertEquals(48, view.press(48, 0, false));
@@ -199,7 +233,7 @@ class TradeViewTest {
 
     private void confirming() {
         start();
-        put(0, "You: your turn", "Balance: $500.00");
+        put(0, "You: your turn", "500 coins -> 250 coins");
         put(1, "You give $250.00", "");
         put(7, "You get $95.00", "Tax: $5.00");
         put(8, "Jade: confirmed", "");
@@ -254,6 +288,9 @@ class TradeViewTest {
     private static Rect area(int width, int height, boolean editing) {
         ModalShell shell = ModalShell.of(width, height);
         Rect content = shell.content();
+        if (new TradeView().holdsInventory(content)) {
+            return content;
+        }
         boolean beside = shell.width() >= SIDE_DOCK_FROM;
         return new Rect(content.x(), content.y(), content.width() - (editing && beside ? DOCK_WIDTH : 0),
                 content.height() - (editing && !beside ? DOCK_HEIGHT : 0));
@@ -278,8 +315,14 @@ class TradeViewTest {
         ViewCanvas canvas = draw(-1);
         canvas.assertInside(area);
         canvas.assertTextsApart();
+        Rect inventory = view.inventory();
+        for (Rect box : boxes) {
+            assertTrue(inventory == null || box.intersect(inventory).width() == 0 || box.intersect(inventory).height() == 0, box + " covers the inventory");
+        }
         assertTrue(canvas.shows("$123,456,789.00") && canvas.shows("You") && canvas.shows("Jade"), canvas.joined());
-        assertEquals(YOURS.size() + THEIRS.size(), canvas.stacks.size());
+        // The large change bar repeats the changed item.
+        int repeated = inventory == null ? 0 : 1;
+        assertEquals(YOURS.size() + THEIRS.size() + repeated, canvas.stacks.size());
         return canvas;
     }
 }

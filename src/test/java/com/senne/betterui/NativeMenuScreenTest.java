@@ -1989,7 +1989,7 @@ class NativeMenuScreenTest {
     }
 
     @ParameterizedTest(name = "{0}x{1}")
-    @CsvSource({"480, 270, 364, 92", "667, 393, 379, 271", "960, 540, 488, 350"})
+    @CsvSource({"480, 270, 364, 92", "667, 393, 551, 271", "960, 540, 660, 350"})
     void tradeAlwaysShowsTheInventoryAndHasNoToolbar(int width, int height, int roomWidth, int roomHeight) throws Exception {
         openTrade("Trade", width, height);
         HubLayout.Rect content = ((ModalShell) get("shell")).content();

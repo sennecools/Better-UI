@@ -12,6 +12,7 @@ import net.minecraft.client.gui.components.PlayerFaceRenderer;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FastColor;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
@@ -51,6 +52,9 @@ final class ShopArt {
     private static final int STEP_NUMBER = 21;
     private static final int SILVER = 0xFFB9C4D6;
     private static final int BRONZE = 0xFFC98553;
+    private static final int SKIN = 64;
+    private static final int SKIN_PART = 8;
+    private static final float CUBE_HEIGHT = 1.14F;
     private static final int BUTTON_PAD = 4;
     private static final float BUTTON_LINE = 18;
     private static final float[] BUTTON_SCALES = {2, 1.5F, 1};
@@ -78,7 +82,8 @@ final class ShopArt {
         FLAME("...#....", "...##...", "..###...", ".####.#.", ".######.", "########", "###..###", "##....##", ".#....#."),
         CROWN("#...#...#", "##.###.##", "#########", "#########", ".#######."),
         FIND(".####...", "#....#..", "#....#..", "#....#..", ".####...", "....##..", ".....##.", "......##"),
-        LINK("..#####", "....###", "...#.##", "..#...#", ".#.....", "#......");
+        LINK("..#####", "....###", "...#.##", "..#...#", ".#.....", "#......"),
+        SHIELD("#######", "#.....#", "#.....#", "#.....#", ".#...#.", "..#.#..", "...#...");
 
         private final int width;
         private final int height;
@@ -442,6 +447,50 @@ final class ShopArt {
         panel(g, tile, UiPalette.DISABLED, 0);
         String letter = player.codePoints().filter(Character::isLetterOrDigit).mapToObj(Character::toString).findFirst().orElse("");
         centered(g, font, letter.toUpperCase(Locale.ROOT), inset(tile, size / 10), UiPalette.TEXT, 4, 3, 2, 1.5F, 1);
+    }
+
+    static int cubeHeight(int width) {
+        return Math.round(width * CUBE_HEIGHT);
+    }
+
+    /** The head from the tab list as a block that shows its face on the left or right side, else the flat letter. */
+    static void cube(GuiGraphics g, Font font, String player, int x, int y, int width, boolean faceRight) {
+        PlayerInfo listed = listed(player);
+        if (width <= 0) {
+            return;
+        }
+        if (listed == null) {
+            head(g, font, player, x, y + (cubeHeight(width) - width) / 2, width);
+            return;
+        }
+        cube(g, listed.getSkin().texture(), x, y, width, faceRight);
+    }
+
+    static void cube(GuiGraphics g, ResourceLocation skin, int x, int y, int width, boolean faceRight) {
+        float half = width / 2F;
+        float quarter = cubeHeight(width) / 4F;
+        int left = faceRight ? 0 : SKIN_PART;
+        int right = faceRight ? SKIN_PART : 0;
+        face(g, skin, SKIN_PART, 0, x + half, y, half, quarter, -half, quarter, 0);
+        face(g, skin, left, SKIN_PART, x, y + quarter, half, quarter, 0, 2 * quarter, 0x33000000);
+        face(g, skin, right, SKIN_PART, x + half, y + 2 * quarter, half, -quarter, 0, 2 * quarter, 0x66000000);
+    }
+
+    // One side with its hat layer, slanted by the two edges that start at its first corner.
+    private static void face(GuiGraphics g, ResourceLocation skin, int u, int v, float x, float y,
+                             float alongX, float alongY, float downX, float downY, int shade) {
+        g.pose().pushPose();
+        g.pose().mulPose(new Matrix4f(
+                alongX / SKIN_PART, alongY / SKIN_PART, 0, 0,
+                downX / SKIN_PART, downY / SKIN_PART, 0, 0,
+                0, 0, 1, 0,
+                x, y, 0, 1));
+        g.blit(skin, 0, 0, SKIN_PART, SKIN_PART, u, v, SKIN_PART, SKIN_PART, SKIN, SKIN);
+        g.blit(skin, 0, 0, SKIN_PART, SKIN_PART, u + SKIN / 2F, v, SKIN_PART, SKIN_PART, SKIN, SKIN);
+        if (shade != 0) {
+            g.fill(0, 0, SKIN_PART, SKIN_PART, shade);
+        }
+        g.pose().popPose();
     }
 
     /** The labels go from long to short: the first one that fits is drawn, if need be smaller or without the icon. */
