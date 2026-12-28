@@ -34,9 +34,12 @@ A small window uses every button one step smaller. The width follows from the te
 | Part | Use |
 |---|---|
 | `Ui.button` | with a `Look`: `PRIMARY` once per page, `QUIET` for the rest, `DANGER` when something is lost, `OFF` when it can't be used |
+| `Ui.itemButton` | the same with an item as its picture |
 | `Ui.back` | the way back |
 | `Ui.card` | a panel with a `State`: plain, chosen, done, gold, changed, stopped or a field to fill in |
 | `Ui.text` | one line of a `Type`, left, centred or right |
+| `Ui.amount` | coins: such a number with a coin before it |
+| `Ui.number` | a price or an amount: whole or not at all, never rounded or cut |
 | `Ui.fitting`, `Ui.wrap`, `Ui.fit` | a shorter wording, more lines, or dots, in that order |
 | `Ui.pager` | the page number between two arrows; a view names the server's own page buttons with `MenuView.serverPage` |
 | `Ui.toggle` | on or off |
@@ -50,6 +53,6 @@ A small window uses every button one step smaller. The width follows from the te
 | Bottom right | the page number with its arrows, or the main button of a form |
 | Top left | the title of a page below a tab |
 | Top right of the page | a filter, or the one action for the whole page |
-| Middle at the bottom | the two answers of a question, the main one first, with one line above them |
+| Middle at the bottom | the two answers of a question, the main one first, with one line above them; or the one answer after a result |
 
 There is no Close button, the cross at the top right does that.

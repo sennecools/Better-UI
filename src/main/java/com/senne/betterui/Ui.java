@@ -5,6 +5,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.Style;
+import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -26,6 +27,7 @@ final class Ui {
     static final int SWITCH_WIDTH = 22;
     static final int SWITCH_HEIGHT = 12;
     private static final int GLYPH = 8;
+    private static final int ITEM = 16;
     private static final int CAPITAL = 7;
     private static final String DOTS = "...";
 
@@ -135,6 +137,17 @@ final class Ui {
         button(g, font, box, ShopArt.Icon.BACK, List.of(label), ShopArt.Look.QUIET, hovered);
     }
 
+    /** A button with an item as its picture. The item alone stays when no label fits beside it. */
+    static void itemButton(GuiGraphics g, Font font, Rect box, ItemStack picture, List<String> labels, ShopArt.Look look, boolean hovered) {
+        button(g, font, box, null, List.of(""), look, hovered);
+        int room = box.width() - 2 * SMALL - ITEM - SMALL;
+        String label = fitting(font, labels, room);
+        int width = ITEM + (label.isEmpty() ? 0 : SMALL + font.width(label));
+        int left = box.x() + (box.width() - width) / 2;
+        ShopArt.item(g, font, picture, left, box.y() + (box.height() - ITEM) / 2, 1, 0, 0);
+        text(g, font, label, new Rect(left + ITEM + SMALL, box.y(), font.width(label), box.height()), Type.BODY, Align.LEFT, look.text());
+    }
+
     static void card(GuiGraphics g, Rect box, State state, boolean hovered) {
         ShopArt.panel(g, box, hovered && state == State.PLAIN ? UiPalette.HOVER : state.fill, hovered ? UiPalette.CYAN : state.border);
     }
@@ -150,6 +163,39 @@ final class Ui {
         int free = box.width() - Math.round(font.width(shown) * scale);
         int x = box.x() + (align == Align.LEFT ? 0 : align == Align.CENTER ? free / 2 : free);
         ShopArt.text(g, font, shown, x, box.y() + (int) ((box.height() - CAPITAL * scale) / 2), scale, color);
+    }
+
+    /**
+     * A price or an amount: whole or not at all, never rounded and never cut. The values go from long to short, such as
+     * "1,250 coins" and "1,250". False when none fits; then the page says it in the tooltip and to the narrator.
+     */
+    static boolean number(GuiGraphics g, Font font, List<String> longestFirst, Rect box, Type type, Align align, int color) {
+        for (String value : longestFirst) {
+            if (type.in(font, value, box.width()) > 0) {
+                text(g, font, value, box, type, align, color);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Coins: the number of {@link #number} with a coin before it, as one thing. */
+    static boolean amount(GuiGraphics g, Font font, List<String> longestFirst, Rect box, Type type, Align align, int color) {
+        ShopArt.Icon coin = ShopArt.Icon.COIN;
+        for (float scale : type.scales) {
+            int picture = (coin.width() + SMALL) * Math.max(1, (int) scale);
+            for (String value : longestFirst) {
+                int width = picture + Math.round(font.width(value) * scale);
+                if (width <= box.width()) {
+                    int left = box.x() + (align == Align.LEFT ? 0 : (box.width() - width) / (align == Align.CENTER ? 2 : 1));
+                    int size = Math.max(1, (int) scale);
+                    ShopArt.icon(g, coin, left, box.y() + (box.height() - coin.height() * size) / 2, size, color);
+                    ShopArt.text(g, font, value, left + picture, box.y() + (int) ((box.height() - CAPITAL * scale) / 2), scale, color);
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** The text, cut with dots when it is too wide; nothing when not even the dots fit. */

@@ -56,7 +56,7 @@ final class ShopArt {
     private static final int SKIN_PART = 8;
     private static final float CUBE_HEIGHT = 1.14F;
     private static final int BUTTON_PAD = 4;
-    private static final float BUTTON_LINE = 18;
+    private static final float BUTTON_LINE = 16;
     private static final float[] BUTTON_SCALES = {2, 1.5F, 1};
 
     private ShopArt() {
@@ -84,6 +84,10 @@ final class ShopArt {
         FIND(".####...", "#....#..", "#....#..", "#....#..", ".####...", "....##..", ".....##.", "......##"),
         LINK("..#####", "....###", "...#.##", "..#...#", ".#.....", "#......"),
         REFRESH("..####.#", ".#....##", "#....###", "#.......", "#......#", ".#....#.", "..####.."),
+        HEART(".##.##.", "#######", "#######", "#######", ".#####.", "..###..", "...#..."),
+        HEART_OPEN(".##.##.", "#..#..#", "#.....#", "#.....#", ".#...#.", "..#.#..", "...#..."),
+        SORT("########", "........", "######..", "........", "####....", "........", "##......"),
+        LOCK(".###.", "#...#", "#...#", "#####", "##.##", "##.##", "#####"),
         SHIELD("#######", "#.....#", "#.....#", "#.....#", ".#...#.", "..#.#..", "...#...");
 
         private final int width;
@@ -144,6 +148,10 @@ final class ShopArt {
             this.text = text;
             this.icon = icon;
             this.light = light;
+        }
+
+        int text() {
+            return text;
         }
     }
 

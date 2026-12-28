@@ -569,8 +569,18 @@ class ShopArtTest {
         assertEquals("K", canvas.joined());
     }
 
+    @Test
+    void neverCutsOrRoundsANumber() {
+        Rect box = new Rect(0, 0, ViewCanvas.FONT.width("1,250") + 12, 16);
+        assertTrue(Ui.number(canvas, ViewCanvas.FONT, List.of("1,250 coins", "1,250"), box, Ui.Type.TITLE, Ui.Align.LEFT, UiPalette.GOLD));
+        assertTrue(Ui.amount(canvas, ViewCanvas.FONT, List.of("1,250 coins", "1,250"), box, Ui.Type.TITLE, Ui.Align.RIGHT, UiPalette.GOLD));
+        assertEquals("1,250 1,250", canvas.joined());
+        assertFalse(Ui.number(canvas, ViewCanvas.FONT, List.of("1,250,000"), box, Ui.Type.TITLE, Ui.Align.LEFT, UiPalette.GOLD));
+        assertFalse(Ui.amount(canvas, ViewCanvas.FONT, List.of("1,250,0"), box, Ui.Type.TITLE, Ui.Align.LEFT, UiPalette.GOLD));
+    }
+
     @ParameterizedTest
-    @CsvSource({"214, 38, Random teleport, 2, 17, 12", "250, 34, Hand in what I have, 1.5, 39, 11", "150, 22, Join in, 1, 54, 7",
+    @CsvSource({"214, 38, Random teleport, 2, 17, 12", "250, 34, Hand in what I have, 2, 11, 10", "150, 22, Join in, 1, 54, 7",
             "80, 17, Collect, 1, 19, 5", "150, 38, Random teleport, 1.5, 7, 13"})
     void buttonWritesAsLargeAsItsHeightAllows(int width, int height, String label, float scale, int left, int top) {
         ShopArt.button(canvas, ViewCanvas.FONT, new Rect(100, 50, width, height), null, List.of(label), Look.PRIMARY, false);

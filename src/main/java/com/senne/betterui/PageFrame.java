@@ -95,6 +95,12 @@ record PageFrame(Rect area, Size size) {
         return new Answers(row.yes(), row.no(), new Rect(area.x(), row.yes().y() - size.gap - NOTE, area.width(), NOTE));
     }
 
+    /** The only answer after a result: as large as the main one, in the middle of the same row. */
+    Rect answer() {
+        Rect yes = answers().yes();
+        return new Rect(area.x() + (area.width() - yes.width()) / 2, yes.y(), yes.width(), yes.height());
+    }
+
     /** The two answers in the place of the button that asked the question, without a line above them. */
     static Answers split(Rect button) {
         return split(button, Ui.SMALL);
