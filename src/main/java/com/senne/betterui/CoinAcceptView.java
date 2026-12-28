@@ -1,5 +1,6 @@
 package com.senne.betterui;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.MenuLayout.Cell;
 import com.senne.betterui.ShopArt.Icon;
@@ -38,12 +39,7 @@ final class CoinAcceptView implements MenuView {
     private static final int COINS = 8;
     private static final int COINS_WIDTH = 21;
     private static final int COINS_HEIGHT = 16;
-    private static final int NOT_IN_YET = 0xA0;
-    private static final int BOARD = 8;
-    private static final int WALL = 0xFF1A130E;
-    private static final int WALL_LINE = 0xFF120D09;
-    private static final int TABLE = 0xFF6B4A2B;
-    private static final int TABLE_LIGHT = 0xFF8A6540;
+    private static final float NOT_IN_YET = 0.4F;
 
     private static final int DASH = 6;
     private static final int DASH_STEP = 9;
@@ -281,15 +277,8 @@ final class CoinAcceptView implements MenuView {
         private void stage(Terms shown) {
             Rect stage = at.stage();
             Rect wall = new Rect(stage.x(), stage.y(), stage.width(), Math.max(0, stage.height() - at.table() - at.foot()));
-            together(() -> {
-                g.fill(stage.x(), stage.y(), stage.right(), stage.bottom(), UiPalette.RAISED);
-                g.fill(wall.x(), wall.y(), wall.right(), wall.bottom(), WALL);
-                for (int y = wall.y() + BOARD; y < wall.bottom(); y += BOARD) {
-                    g.fill(wall.x(), y, wall.right(), y + 1, WALL_LINE);
-                }
-                g.fill(wall.x(), wall.bottom(), wall.right(), wall.bottom() + at.table(), TABLE);
-                g.fill(wall.x(), wall.bottom(), wall.right(), wall.bottom() + 2, TABLE_LIGHT);
-            });
+            g.fill(stage.x(), stage.y(), stage.right(), stage.bottom(), UiPalette.RAISED);
+            FlipArt.table(g, new Rect(wall.x(), wall.y(), wall.width(), wall.height() + at.table()), at.table());
             int middle = stage.x() + stage.width() / 2;
             int glow = Math.min(wall.width(), wall.height()) / 2;
             if (glow > 0) {
@@ -332,10 +321,14 @@ final class CoinAcceptView implements MenuView {
                 return;
             }
             Rect area = new Rect(middle - COINS_WIDTH * scale / 2, bottom - height, COINS_WIDTH * scale, height);
-            CounterArt.coins(g, area, COINS);
-            if (!in) {
-                g.fill(area.x(), area.y(), area.right(), area.bottom(), MenuPainter.alpha(WALL, NOT_IN_YET));
+            if (in) {
+                CounterArt.coins(g, area, COINS);
+                return;
             }
+            g.flush();
+            RenderSystem.setShaderColor(NOT_IN_YET, NOT_IN_YET, NOT_IN_YET, 1);
+            CounterArt.coins(g, area, COINS);
+            RenderSystem.setShaderColor(1, 1, 1, 1);
         }
 
         private void lane(int from, int to, int y) {

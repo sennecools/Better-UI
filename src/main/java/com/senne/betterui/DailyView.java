@@ -31,7 +31,9 @@ final class DailyView implements MenuView {
     private static final int GLYPH = 8;
     private static final int ROOMY_HERO = 100;
     private static final int MOST_ROAD = 164;
-    private static final int FLAME = 132;
+    private static final int TEXTURE = 16;
+    private static final int MOST_FIRE_SCALE = 6;
+    private static final int OVER_ITEM_Z = 200;
     private static final int ROOMY_ROAD = 120;
     private static final int PILL_ROAD = 65;
     private static final int AMOUNT_ROAD = 42;
@@ -44,6 +46,7 @@ final class DailyView implements MenuView {
     private static final int BADGE_FROM = 40;
     private static final int DASH = 6;
 
+    private static final String STREAK_LOST = "Streak lost, your next claim starts at day 1";
     private static final int CLAIMED_SHADE = 0x73;
     private static final int LATER_SHADE = 0x4D;
     private static final List<Rect> SHIELD = List.of(new Rect(0, 0, 4, 1), new Rect(5, 0, 4, 1), new Rect(4, 1, 1, 1),
@@ -89,7 +92,7 @@ final class DailyView implements MenuView {
                         List.of("You can miss one day and keep your streak", "You can miss one day", "1 grace day"), UiPalette.CYAN);
                 case "Grace day in use, claim today to keep your streak" -> new Rule(
                         List.of("Collect today to keep your streak", "Collect today to keep it", "Collect today"), UiPalette.ORANGE);
-                case "Streak lost, your next claim starts at day 1" -> new Rule(
+                case STREAK_LOST -> new Rule(
                         List.of("Streak lost, you start at day 1 again", "Streak lost"), UiPalette.RED);
                 case "Missing a day resets your streak" -> new Rule(
                         List.of("Missing a day resets your streak", "Do not miss a day"), UiPalette.CYAN);
@@ -104,7 +107,7 @@ final class DailyView implements MenuView {
             boolean one = streak.current().equals("1");
             return switch (streak.rule()) {
                 case "Your grace day covers one missed day", "Grace day in use, claim today to keep your streak",
-                     "Streak lost, your next claim starts at day 1", "Missing a day resets your streak" ->
+                     STREAK_LOST, "Missing a day resets your streak" ->
                         List.of(one ? "day in a row" : "days in a row", "in a row");
                 default -> List.of("day streak", "streak");
             };
@@ -183,7 +186,7 @@ final class DailyView implements MenuView {
 
     private MenuLayout layout = EMPTY;
     private Rect hero = NOWHERE;
-    private Rect flame = NOWHERE;
+    private Rect fire = NOWHERE;
     private Rect side = NOWHERE;
     private Rect action = NOWHERE;
     private Rect road = NOWHERE;
@@ -327,6 +330,10 @@ final class DailyView implements MenuView {
         }
     }
 
+    private boolean lost() {
+        return board != null && board.streak().rule().equals(STREAK_LOST);
+    }
+
     private boolean late() {
         return opensAt != DailyCalendar.Opening.UNKNOWN && clock.millis() >= opensAt;
     }
@@ -395,8 +402,8 @@ final class DailyView implements MenuView {
         hero = new Rect(area.x(), area.y(), area.width(), road.y() - Ui.NORMAL - area.y());
 
         int pad = Math.min(20, area.width() / 32);
-        int flameHeight = Math.min(FLAME, hero.height() - 4);
-        flame = new Rect(hero.x() + pad, hero.y() + 3, flameHeight * 34 / 43, flameHeight);
+        int texture = TEXTURE * Math.clamp((hero.height() - 4) / TEXTURE, 1, MOST_FIRE_SCALE);
+        fire = new Rect(hero.x() + pad, hero.y() + (hero.height() - texture) / 4, texture, texture);
         int sideWidth = Math.clamp(area.width() * 36L / 100, 100, 232);
         side = new Rect(hero.right() - sideWidth, hero.y(), sideWidth, hero.height());
 
@@ -573,12 +580,8 @@ final class DailyView implements MenuView {
         }
 
         private void streak() {
-            int cx = flame.x() + flame.width() / 2;
-            int cy = flame.y() + flame.height() * 56 / 100;
-            int light = Math.min(Math.min(cx - hero.x(), cy - hero.y()), Math.min(hero.bottom() - cy, flame.height() * 62 / 100));
-            ShopArt.glow(g, cx, cy, light, UiPalette.ORANGE);
-            CounterArt.flame(g, flame);
-            int left = flame.right() + flame.x() - hero.x();
+            fire();
+            int left = fire.right() + fire.x() - hero.x();
             int room = side.x() - Ui.NORMAL - left;
             if (late || board == null || board.streak().current().isEmpty()) {
                 Ui.text(g, font, Ui.fitting(font, TITLES, room), new Rect(left, hero.y(), room, hero.height()), Ui.Type.HERO, Ui.Align.LEFT,
@@ -594,6 +597,17 @@ final class DailyView implements MenuView {
             Ui.text(g, font, Ui.fitting(font, caption, room), new Rect(left, y, room, lettering.caption.height()), lettering.caption, Ui.Align.LEFT,
                     UiPalette.TEXT);
             rule(left, y + lettering.caption.height() + Ui.SMALL, room);
+        }
+
+        private void fire() {
+            if (lost()) {
+                GameArt.campfire(g, fire);
+                return;
+            }
+            int cx = fire.x() + fire.width() / 2;
+            int cy = fire.y() + fire.height() * 6 / 10;
+            ShopArt.glow(g, cx, cy, Math.min(cx - hero.x(), Math.min(cy - hero.y(), hero.bottom() - cy)), UiPalette.ORANGE);
+            GameArt.fire(g, fire);
         }
 
         private void rule(int left, int y, int room) {
@@ -743,12 +757,12 @@ final class DailyView implements MenuView {
         private void picture(Day day, Rect box, int fill, int shade) {
             Rect place = inset(box, Math.max(2, box.width() / (day.milestone() ? 14 : 8)));
             if (day.milestone()) {
-                CounterArt.chest(g, place, true);
+                GameArt.chest(g, place);
             } else if (day.coins() > 0) {
                 CounterArt.coins(g, place, day.coins());
             }
             if (shade > 0) {
-                g.fill(place.x(), place.y(), place.right(), place.bottom(), MenuPainter.alpha(fill, shade));
+                g.fill(place.x(), place.y(), place.right(), place.bottom(), OVER_ITEM_Z, MenuPainter.alpha(fill, shade));
             }
         }
 
@@ -756,8 +770,11 @@ final class DailyView implements MenuView {
             boolean large = box.width() >= BADGE_FROM;
             Rect badge = large ? new Rect(box.right() - 11, box.bottom() - 10, 15, 13)
                     : new Rect(box.right() - 10, box.bottom() - 8, 10, 8);
+            g.pose().pushPose();
+            g.pose().translate(0, 0, OVER_ITEM_Z);
             ShopArt.panel(g, badge, UiPalette.GREEN, 0);
             ShopArt.icon(g, Icon.CHECK, badge.x() + (large ? 3 : 1), badge.y() + (large ? 3 : 1), 1, UiPalette.BACKDROP);
+            g.pose().popPose();
         }
 
         private void pill(Tile tile, List<String> texts, int color, int height) {

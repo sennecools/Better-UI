@@ -33,7 +33,8 @@ class GamesViewTest {
     private static final String LONG_NAME = "WWWWWWWWWWWWWWWW";
 
     private final Map<Integer, ItemStack> menu = new TreeMap<>();
-    private final GamesView view = new GamesView(slot -> menu.getOrDefault(slot, ItemStack.EMPTY));
+    private final RaceCard race = new RaceCard();
+    private final GamesView view = new GamesView(slot -> menu.getOrDefault(slot, ItemStack.EMPTY), race);
 
     @BeforeAll
     static void startClient() throws Exception {
@@ -191,7 +192,25 @@ class GamesViewTest {
         for (String text : List.of("Coinflip", "Pig race", "Race starts in 40 s", "Connect four", "Back to your game", "Chat invites", "Back")) {
             assertTrue(canvas.shows(text), text + " in: " + canvas.joined());
         }
+        Rect card = rect(cell(arrange(960, 540), 22));
+        assertEquals(1, race.boxes.size());
+        assertEquals(race.boxes.getFirst(), race.boxes.getFirst().intersect(card));
         assertEquals("Chat invites: Off", view.describe(53, slot -> ItemStack.EMPTY).getFirst());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"667,393", "960,540"})
+    void theCardsFillTheRoomBetweenTheTitleAndBack(int width, int height) {
+        lobby("IDLE", 0, true, false);
+        Map<Integer, Rect> places = new TreeMap<>();
+        arrange(width, height).cells().forEach(cell -> places.put(cell.slot(), rect(cell)));
+        for (int slot : new int[] {20, 22, 24}) {
+            Rect card = places.get(slot);
+            int above = card.y() - places.get(53).bottom();
+            int below = places.get(45).y() - card.bottom();
+            assertTrue(above >= 0 && above <= Ui.NORMAL, "Above " + slot + ": " + above);
+            assertTrue(below >= 0 && below <= Ui.NORMAL, "Below " + slot + ": " + below);
+        }
     }
 
     @Test

@@ -45,11 +45,7 @@ final class CoinCreateView implements MenuView {
     private static final int TABLE_FOOT = 26;
     private static final int ONE_STACK = 3;
 
-    private static final int WALL = 0xFF1A130E;
-    private static final int WALL_LINE = 0xFF120D09;
-    private static final int WALL_BOARD = 8;
-    private static final int LEDGE = 0xFF6B4A2B;
-    private static final int LEDGE_LIGHT = 0xFF8A6540;
+    private static final int LEDGE = 8;
     private static final int STRANGER = 0xFF6C7CA0;
     private static final int UNCHOSEN_SHADE = 0x8C;
     private static final int POINTED_SHADE = 0x40;
@@ -423,14 +419,7 @@ final class CoinCreateView implements MenuView {
         private void table() {
             int wall = scene.height() - TABLE_FOOT;
             Ui.card(g, scene, Ui.State.PLAIN, false);
-            together(() -> {
-                g.fill(scene.x() + 1, scene.y() + 1, scene.right() - 1, scene.y() + wall, WALL);
-                for (int y = scene.y() + WALL_BOARD; y < scene.y() + wall; y += WALL_BOARD) {
-                    g.fill(scene.x() + 1, y, scene.right() - 1, y + 1, WALL_LINE);
-                }
-                g.fill(scene.x() + 1, scene.y() + wall, scene.right() - 1, scene.y() + wall + WALL_BOARD, LEDGE);
-                g.fill(scene.x() + 1, scene.y() + wall, scene.right() - 1, scene.y() + wall + 2, LEDGE_LIGHT);
-            });
+            FlipArt.table(g, new Rect(scene.x() + 1, scene.y() + 1, scene.width() - 2, wall - 1 + LEDGE), LEDGE);
             boolean stakes = terms != null && scene.width() >= STAKES_FROM;
             int taken = stakes ? 205 : 148;
             Rect middle = new Rect(scene.x() + taken, scene.y() + 4, scene.width() - 2 * taken, wall - 8);
@@ -451,7 +440,7 @@ final class CoinCreateView implements MenuView {
             }
             boolean heads = you == offer.heads();
             int token = middle + inwards * 62;
-            int coin = size * 5 / 6;
+            int coin = FlipArt.size(size * 5 / 6);
             FlipArt.coin(g, new Rect(token - coin / 2, floor - coin, coin, coin), heads);
             int y = scene.bottom() - GLYPH - 5;
             line(List.of(you ? "You" : "Any player"), new Rect(middle - 32, y, 64, GLYPH), Ui.Align.CENTER, UiPalette.TEXT);
@@ -534,12 +523,6 @@ final class CoinCreateView implements MenuView {
             if (radius > 0) {
                 ShopArt.glow(g, box.x() + box.width() / 2, box.y() + box.height() / 2, radius, UiPalette.GOLD);
             }
-        }
-
-        // On its own every fill is a draw call; this makes it one for the whole table.
-        @SuppressWarnings("deprecation")
-        private void together(Runnable fills) {
-            g.drawManaged(fills);
         }
     }
 }

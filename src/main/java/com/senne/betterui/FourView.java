@@ -31,7 +31,6 @@ final class FourView implements MenuView {
     static final String TITLE = "Connect four";
     static final int COLUMNS = 7;
     static final int ROWS = 6;
-    static final int WALL = 0xFF17120F;
     static final int HOLE = 0xFF0E1830;
     static final int LAST = 0xFFFFFFFF;
 
@@ -54,22 +53,51 @@ final class FourView implements MenuView {
     private static final int GLYPH = Ui.Type.BODY.height();
     private static final int GAP = Ui.SMALL;
     private static final int ITEM = 16;
-    private static final int PLANK = 8;
     private static final float FADED = 0.4F;
 
-    private static final int FRAME = 0xFF2C5CAB;
+    static final int FRAME = 0xFF2C5CAB;
     private static final int FRAME_TOP = 0xFF6EA2EC;
     private static final int FRAME_LEFT = 0xFF4A80D2;
     private static final int FRAME_BOTTOM = 0xFF173463;
     private static final int FRAME_RIGHT = 0xFF1F4586;
     private static final int HOLE_EDGE = 0xFF1B3D78;
-    private static final int SEAM = 0xFF0F0B09;
-    private static final int LEDGE = 0xFF8A5F3A;
-    private static final int LEDGE_FRONT = 0xFF5F3D20;
+    private static final int SHADOW = 0x60000000;
 
-    private static final List<Rect> SMALL_STAR = List.of(new Rect(2, 0, 1, 1), new Rect(0, 1, 5, 1), new Rect(1, 2, 3, 1),
-            new Rect(1, 3, 1, 1), new Rect(3, 3, 1, 1));
+    private static final int LEAST_MARK = 6;
+    private static final int LEAST_RIM = 5;
+    private static final float STAR_SHARE = 0.6F;
+    /** From small to large, odd and even widths, so one of them always has the middle of its chip. */
+    private static final List<Star> STARS = List.of(
+            star(".##.", "####", "####", ".##."),
+            star("..#..", "#####", ".###.", "##.##", "#...#"),
+            star("..##..", "..##..", "######", ".####.", ".####.", "##..##"),
+            star("...#...", "...#...", "#######", ".#####.", "..###..", ".##.##.", ".#...#."),
+            star("...##...", "...##...", "########", ".######.", "..####..", ".######.", ".##..##.", ".#....#."),
+            star("....#....", "....#....", "...###...", "#########", ".#######.", "..#####..", "..#####..", ".##...##.", ".#.....#."),
+            star("....##....", "....##....", "...####...", "##########", ".########.", "..######..", "..######..", ".###..###.",
+                    ".##....##.", ".#......#."),
+            star(".....#.....", ".....#.....", "....###....", "....###....", "###########", ".#########.", "..#######..", "..#######..",
+                    "..###.###..", ".###...###.", ".##.....##."),
+            star(".....##.....", ".....##.....", "....####....", "....####....", "############", ".##########.", "..########..",
+                    "..########..", "..########..", ".####..####.", ".##......##.", ".#........#."),
+            star("......#......", "......#......", ".....###.....", ".....###.....", "#############", ".###########.", "..#########..",
+                    "...#######...", "...#######...", "..#########..", "..####.####..", ".###.....###.", ".##.......##."),
+            star("........#........", "........#........", ".......###.......", ".......###.......", "......#####......",
+                    "......#####......", "#################", ".###############.", "..#############..", "...###########...",
+                    "....#########....", "....#########....", "....#########....", "....#########....", "...#####.#####...",
+                    "...###.....###...", "...#.........#..."));
     private static final Map<Integer, List<Rect>> CIRCLES = new HashMap<>();
+    private static final Map<Integer, List<Rect>> STAR_MARKS = new HashMap<>();
+    private static final Map<Integer, List<Rect>> CROSS_MARKS = new HashMap<>();
+
+    private static final String[] CARD = {
+            ".......",
+            "...r...",
+            "..rg...",
+            "..ggr..",
+            ".rggrg.",
+            ".grrgr."};
+    private static final Map<Spot, Piece> CARD_PIECES = pieces(CARD);
 
     private enum Phase { STARTING, PLAYING, SETTLING, DONE, HALTED, CANCELLED }
 
@@ -108,6 +136,10 @@ final class FourView implements MenuView {
     }
 
     private record Spot(int column, int row) {
+    }
+
+    /** The middle is where the star balances, a little below half its height. */
+    private record Star(int width, float middle, List<Rect> runs) {
     }
 
     /** The stake and prize are the server's text with its currency; the short ones are the bare numbers of the tags. */
@@ -176,6 +208,24 @@ final class FourView implements MenuView {
                     new Rect(scene.x(), stage.bottom() - caption, scene.width(), caption));
         }
 
+        /** Only the board on its table, as large as fits; the table takes what is left below the same margin on the other three sides. */
+        static Plan card(Rect box) {
+            int least = Math.max(1, Math.min(box.width(), box.height()) / 26);
+            int table = Math.max(2, box.height() / 9);
+            int cell = MOST_CELL;
+            while (cell > 0 && (rackHeight(cell) + least + table > box.height() || rackWidth(cell) + 2 * least > box.width()
+                    || cell > LEAST_CELL && (box.width() - rackWidth(cell)) % 2 != 0)) {
+                cell--;
+            }
+            int margin = (box.width() - rackWidth(cell)) / 2;
+            int top = Math.clamp(box.height() - rackHeight(cell) - table, 0, Math.max(0, margin));
+            Rect rack = new Rect(box.x() + margin, box.y() + top, rackWidth(cell), rackHeight(cell));
+            int floor = Math.clamp(rack.bottom() - Math.max(0, box.bottom() - rack.bottom()) / 6, box.y(), box.bottom() - 1);
+            Rect none = new Rect(box.x(), box.y(), 0, 0);
+            return new Plan(PageFrame.of(box), none, none, box, none, rack, cell, disc(cell), rim(cell), floor,
+                    new Rect(box.x(), box.bottom(), box.width(), 0));
+        }
+
         private static int disc(int cell) {
             return cell - Math.max(2, Math.round(cell / 6F));
         }
@@ -214,6 +264,19 @@ final class FourView implements MenuView {
 
     FourView(IntFunction<ItemStack> stacks) {
         items = stacks;
+    }
+
+    /** The board of the game itself, halfway through a game, for the card in the lobby. */
+    static void preview(GuiGraphics g, Rect box) {
+        if (box.width() <= 0 || box.height() <= 0) {
+            return;
+        }
+        FourView view = new FourView(slot -> ItemStack.EMPTY);
+        Side you = new Side(ItemStack.EMPTY, "", Piece.GOLD, true, "", List.of(), false);
+        Side other = new Side(ItemStack.EMPTY, "", Piece.RED, false, "", List.of(), false);
+        view.game = new Game(Phase.PLAYING, you, other, null, "", null, CARD_PIECES, null, Set.of(), Map.of());
+        view.plan = Plan.card(box);
+        view.new BoardPainter(g, NONE).board();
     }
 
     boolean supports(String title, int rows, List<MenuEntry> entries) {
@@ -507,6 +570,61 @@ final class FourView implements MenuView {
         return new Cell(id, box.x(), box.y(), box.width(), box.height());
     }
 
+    private static Map<Spot, Piece> pieces(String... rows) {
+        Map<Spot, Piece> pieces = new HashMap<>();
+        for (int row = 0; row < rows.length; row++) {
+            for (int column = 0; column < COLUMNS; column++) {
+                switch (rows[row].charAt(column)) {
+                    case 'r' -> pieces.put(new Spot(column, row), Piece.RED);
+                    case 'g' -> pieces.put(new Spot(column, row), Piece.GOLD);
+                    default -> { }
+                }
+            }
+        }
+        return Map.copyOf(pieces);
+    }
+
+    private static Star star(String... rows) {
+        List<Rect> runs = new ArrayList<>();
+        float weight = 0;
+        int pixels = 0;
+        for (int y = 0; y < rows.length; y++) {
+            String row = rows[y];
+            for (int x = row.indexOf('#'); x >= 0; ) {
+                int gap = row.indexOf('.', x);
+                int end = gap < 0 ? row.length() : gap;
+                runs.add(new Rect(x, y, end - x, 1));
+                weight += (y + 0.5F) * (end - x);
+                pixels += end - x;
+                x = row.indexOf('#', end);
+            }
+        }
+        return new Star(rows[0].length(), weight / pixels, List.copyOf(runs));
+    }
+
+    /** The star of a round piece of this size, placed in its middle. */
+    static List<Rect> star(int size) {
+        List<Star> centred = STARS.stream().filter(star -> (size - star.width()) % 2 == 0).toList();
+        Star star = centred.stream().filter(one -> one.width() <= size * STAR_SHARE).reduce((small, large) -> large).orElse(centred.getFirst());
+        int left = (size - star.width()) / 2;
+        int top = Math.round(size / 2F - star.middle());
+        return star.runs().stream().map(run -> new Rect(left + run.x(), top + run.y(), run.width(), run.height())).toList();
+    }
+
+    /** The cross of a round piece of this size, just as wide as high and in its middle. */
+    static List<Rect> cross(int size) {
+        int thick = size >= 14 ? 2 : 1;
+        int steps = Math.max(4, Math.round(size * 0.4F));
+        steps += (size - steps - thick + 1) % 2;
+        int at = (size - steps - thick + 1) / 2;
+        List<Rect> runs = new ArrayList<>();
+        for (int i = 0; i < steps; i++) {
+            runs.add(new Rect(at + i, at + i, thick, thick));
+            runs.add(new Rect(at + steps - 1 - i, at + i, thick, thick));
+        }
+        return List.copyOf(runs);
+    }
+
     /** The runs of a filled circle, with equal rows joined. */
     private static List<Rect> circle(int size) {
         return CIRCLES.computeIfAbsent(size, FourView::runs);
@@ -528,57 +646,32 @@ final class FourView implements MenuView {
         return List.copyOf(runs);
     }
 
-    /** One centred line; the first text that fits is drawn, the last one is cut if none does. */
-    private record Line(List<String> texts, int color, Ui.Type type) {
-    }
+    /** The board on its table, with nothing written on it. */
+    private class BoardPainter {
+        final GuiGraphics g;
+        final int pointed;
 
-    private final class Painter {
-        private final GuiGraphics g;
-        private final Font font;
-        private final int pointed;
-
-        Painter(GuiGraphics g, Font font, int pointed) {
+        BoardPainter(GuiGraphics g, int pointed) {
             this.g = g;
-            this.font = font;
             this.pointed = pointed;
         }
 
-        void draw() {
-            Rect top = plan.headline();
-            Ui.Type type = top.height() > 30 ? Ui.Type.HERO : top.height() > 20 ? Ui.Type.TITLE : Ui.Type.HEADING;
-            line(new Line(headlines(), headlineColor(), type), new Rect(top.x(), top.y(), top.width(), top.height() - 2));
-            side(plan.left(), game.other(), false);
-            side(plan.right(), game.you(), true);
-            scene();
-            foot();
-        }
-
-        private void scene() {
+        void board() {
             Rect scene = plan.scene();
-            together(() -> {
-                box(scene, UiPalette.RAISED);
-                box(new Rect(scene.x(), scene.y(), scene.width(), plan.floor() - scene.y()), WALL);
-                for (int y = scene.y() + PLANK - 1, row = 0; y < plan.floor(); y += PLANK, row++) {
-                    box(new Rect(scene.x(), y, scene.width(), 1), SEAM);
-                    for (int x = scene.x() + (row % 3 * 13 + 9); x < scene.right(); x += 41) {
-                        box(new Rect(x, y - PLANK + 1, 1, PLANK - 1), SEAM);
-                    }
-                }
-                int ledge = plan.caption().y() - plan.floor();
-                box(new Rect(scene.x(), plan.floor(), scene.width(), ledge), LEDGE_FRONT);
-                box(new Rect(scene.x(), plan.floor(), scene.width(), Math.max(1, ledge / 3)), LEDGE);
-            });
+            Rect caption = plan.caption();
+            box(caption, UiPalette.RAISED);
+            FlipArt.table(g, new Rect(scene.x(), scene.y(), scene.width(), caption.y() - scene.y()), caption.y() - plan.floor());
             int radius = Math.min(scene.width(), plan.floor() - scene.y()) / 2;
             ShopArt.glow(g, scene.x() + scene.width() / 2, scene.y() + radius, radius, headlineColor());
-            together(this::rack);
-            int color = !game.winning().isEmpty() ? youConnected() ? UiPalette.GREEN : UiPalette.RED
-                    : game.money() == null || game.phase() == Phase.DONE ? UiPalette.TEXT : UiPalette.GOLD;
-            line(new Line(captions(), color, plan.caption().height() > 20 ? Ui.Type.HEADING : Ui.Type.BODY), plan.caption());
+            if (plan.disc() > 0) {
+                together(this::rack);
+            }
         }
 
         private void rack() {
             Rect r = plan.rack();
             int edge = plan.cell() >= 24 ? 2 : 1;
+            box(new Rect(r.x(), r.bottom(), r.width(), edge), SHADOW);
             box(r, FRAME);
             box(new Rect(r.right() - edge, r.y(), edge, r.height()), FRAME_RIGHT);
             box(new Rect(r.x(), r.y(), edge, r.height()), FRAME_LEFT);
@@ -621,8 +714,12 @@ final class FourView implements MenuView {
             mark(r, piece, mix(piece.edge, FADED, HOLE));
         }
 
-        private void disc(Rect r, Piece piece, float strength, int behind) {
+        void disc(Rect r, Piece piece, float strength, int behind) {
             int size = r.width();
+            if (size < LEAST_RIM) {
+                round(r, mix(piece.face, strength, behind));
+                return;
+            }
             round(r, mix(piece.edge, strength, behind));
             round(new Rect(r.x(), r.y(), size - 1, size - 1), mix(piece.light, strength, behind));
             if (size >= 16) {
@@ -630,7 +727,7 @@ final class FourView implements MenuView {
                 round(new Rect(r.x() + 2, r.y() + 2, size - 4, size - 4), mix(piece.groove, strength, behind));
                 round(new Rect(r.x() + 3, r.y() + 3, size - 6, size - 6), mix(piece.face, strength, behind));
             } else {
-                round(new Rect(r.x() + 1, r.y() + 1, size - 3, size - 3), mix(piece.face, strength, behind));
+                round(new Rect(r.x() + 1, r.y() + 1, size - 2, size - 2), mix(piece.face, strength, behind));
             }
             mark(r, piece, mix(piece.edge, strength, behind));
         }
@@ -638,28 +735,68 @@ final class FourView implements MenuView {
         // The two kinds of pieces also differ in shape, not only in color.
         private void mark(Rect r, Piece piece, int color) {
             int size = r.width();
-            if (piece == Piece.GOLD) {
-                boolean small = size < 16;
-                int wide = small ? 5 : Icon.STAR.width();
-                float scale = small ? 1 : size >= 30 ? 2 : size >= 24 ? 1.5F : 1;
-                g.pose().pushPose();
-                g.pose().translate(r.x() + (int) ((size - wide * scale) / 2), r.y() + (int) ((size - wide * scale) / 2), 0);
-                g.pose().scale(scale, scale, 1);
-                for (Rect run : small ? SMALL_STAR : Icon.STAR.runs()) {
-                    box(run, color);
-                }
-                g.pose().popPose();
+            if (size < LEAST_MARK) {
                 return;
             }
-            int thick = size >= 20 ? 2 : 1;
-            int steps = Math.max(4, Math.round(size * 0.35F));
-            int wide = steps + thick - 1;
-            int left = r.x() + (size - wide) / 2;
-            int top = r.y() + (size - wide) / 2;
-            for (int i = 0; i < steps; i++) {
-                box(new Rect(left + i, top + i, thick, thick), color);
-                box(new Rect(left + steps - 1 - i, top + i, thick, thick), color);
+            List<Rect> runs = piece == Piece.GOLD ? STAR_MARKS.computeIfAbsent(size, FourView::star)
+                    : CROSS_MARKS.computeIfAbsent(size, FourView::cross);
+            for (Rect run : runs) {
+                box(new Rect(r.x() + run.x(), r.y() + run.y(), run.width(), run.height()), color);
             }
+        }
+
+        void round(Rect r, int color) {
+            for (Rect run : circle(r.width())) {
+                box(new Rect(r.x() + run.x(), r.y() + run.y(), run.width(), run.height()), color);
+            }
+        }
+
+        void box(Rect r, int color) {
+            g.fill(r.x(), r.y(), r.right(), r.bottom(), color);
+        }
+
+        // On its own every fill is a draw call; this makes it one for the whole part.
+        @SuppressWarnings("deprecation")
+        void together(Runnable fills) {
+            g.drawManaged(fills);
+        }
+
+        private static Rect grown(Rect r, int by) {
+            return new Rect(r.x() - by, r.y() - by, r.width() + 2 * by, r.height() + 2 * by);
+        }
+
+        private static int mix(int color, float strength, int behind) {
+            return strength >= 1 ? color : FastColor.ARGB32.lerp(strength, behind, color);
+        }
+    }
+
+    /** One centred line; the first text that fits is drawn, the last one is cut if none does. */
+    private record Line(List<String> texts, int color, Ui.Type type) {
+    }
+
+    private final class Painter extends BoardPainter {
+        private final Font font;
+
+        Painter(GuiGraphics g, Font font, int pointed) {
+            super(g, pointed);
+            this.font = font;
+        }
+
+        void draw() {
+            Rect top = plan.headline();
+            Ui.Type type = top.height() > 30 ? Ui.Type.HERO : top.height() > 20 ? Ui.Type.TITLE : Ui.Type.HEADING;
+            line(new Line(headlines(), headlineColor(), type), new Rect(top.x(), top.y(), top.width(), top.height() - 2));
+            side(plan.left(), game.other(), false);
+            side(plan.right(), game.you(), true);
+            scene();
+            foot();
+        }
+
+        private void scene() {
+            board();
+            int color = !game.winning().isEmpty() ? youConnected() ? UiPalette.GREEN : UiPalette.RED
+                    : game.money() == null || game.phase() == Phase.DONE ? UiPalette.TEXT : UiPalette.GOLD;
+            line(new Line(captions(), color, plan.caption().height() > 20 ? Ui.Type.HEADING : Ui.Type.BODY), plan.caption());
         }
 
         private void side(Rect r, Side side, boolean you) {
@@ -898,28 +1035,5 @@ final class FourView implements MenuView {
             g.fill(room.x(), y, room.right(), y + 1, UiPalette.BORDER);
         }
 
-        private void round(Rect r, int color) {
-            for (Rect run : circle(r.width())) {
-                box(new Rect(r.x() + run.x(), r.y() + run.y(), run.width(), run.height()), color);
-            }
-        }
-
-        private void box(Rect r, int color) {
-            g.fill(r.x(), r.y(), r.right(), r.bottom(), color);
-        }
-
-        // On its own every fill is a draw call; this makes it one for the whole part.
-        @SuppressWarnings("deprecation")
-        private void together(Runnable fills) {
-            g.drawManaged(fills);
-        }
-
-        private static Rect grown(Rect r, int by) {
-            return new Rect(r.x() - by, r.y() - by, r.width() + 2 * by, r.height() + 2 * by);
-        }
-
-        private static int mix(int color, float strength, int behind) {
-            return strength >= 1 ? color : FastColor.ARGB32.lerp(strength, behind, color);
-        }
     }
 }

@@ -8,6 +8,7 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.IntFunction;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -65,14 +66,6 @@ final class EconomyView implements MenuView {
             new Dab(0, 3, 2, 0xFFC97F22), new Dab(2, 3, 8, 0xFFF7BF45), new Dab(10, 3, 2, 0xFFC97F22),
             new Dab(0, 4, 2, 0xFF8A4F14), new Dab(2, 4, 8, 0xFFC97F22), new Dab(10, 4, 2, 0xFF8A4F14),
             new Dab(2, 5, 8, 0xFF8A4F14));
-
-    private static final int PIG_SIZE = 8;
-    private static final int PIG_SKIN = 0xFFF0A5A2;
-    private static final List<Dab> PIG = List.of(
-            new Dab(0, 0, 8, 0xFFF7BBB8), new Dab(0, 7, 8, 0xFFD98B88),
-            new Dab(0, 3, 1, 0xFF1B1B1B), new Dab(1, 3, 1, 0xFFFFFFFF), new Dab(6, 3, 1, 0xFFFFFFFF), new Dab(7, 3, 1, 0xFF1B1B1B),
-            new Dab(2, 4, 4, 0xFFE58F8C), new Dab(2, 5, 1, 0xFF8E3F42), new Dab(3, 5, 2, 0xFFE58F8C), new Dab(5, 5, 1, 0xFF8E3F42),
-            new Dab(2, 6, 4, 0xFFC97572));
 
     private record Dab(int x, int y, int width, int color) {
     }
@@ -173,6 +166,7 @@ final class EconomyView implements MenuView {
                     new ItemStack(Items.QUARTZ_BLOCK)));
     private final ItemStack barrel = new ItemStack(Items.BARREL);
     private final ItemStack chest = new ItemStack(Items.ENDER_CHEST);
+    private final BiConsumer<GuiGraphics, Rect> race;
 
     @Nullable
     private Hub hub;
@@ -180,6 +174,14 @@ final class EconomyView implements MenuView {
     private Rect purse = NOWHERE;
     private int headingsTop = NONE;
     private Lettering lettering = Lettering.SMALL;
+
+    EconomyView() {
+        this(RaceView::preview);
+    }
+
+    EconomyView(BiConsumer<GuiGraphics, Rect> race) {
+        this.race = race;
+    }
 
     /** Whether these are exactly the player, the five links and the close button. */
     static boolean supports(List<MenuEntry> entries) {
@@ -515,12 +517,12 @@ final class EconomyView implements MenuView {
 
         private void daily(Rect box) {
             glow(box, UiPalette.GOLD);
-            int height = box.height() - Ui.SMALL;
-            int gold = Math.min(height * 36 / 32, box.width() * 56 / 100);
-            int fire = Math.min(height * 34 / 43, box.width() * 36 / 100);
-            Rect both = middle(box, gold + Ui.SMALL + fire, height);
-            CounterArt.chest(g, new Rect(both.x(), both.y(), gold, height), true);
-            CounterArt.flame(g, new Rect(both.right() - fire, both.y(), fire, height));
+            int size = Math.min(box.height() - Ui.SMALL, (box.width() - Ui.SMALL) / 2) / ITEM * ITEM;
+            if (size > 0) {
+                Rect both = middle(box, 2 * size + Ui.SMALL, size);
+                GameArt.chest(g, new Rect(both.x(), both.y(), size, size));
+                GameArt.fire(g, new Rect(both.right() - size, both.y(), size, size));
+            }
         }
 
         private void coinflip(Rect box) {
@@ -533,22 +535,9 @@ final class EconomyView implements MenuView {
         }
 
         private void games(Rect box) {
-            glow(box, UiPalette.GOLD);
-            int height = box.height() - Ui.SMALL;
-            int pixel = Math.max(1, Math.min(height * 5 / 6, box.width() * 2 / 5) / PIG_SIZE);
-            int pig = PIG_SIZE * pixel;
-            int coin = Math.min(height, box.width() * 2 / 5);
-            Rect both = middle(box, coin + Ui.SMALL + pig, height);
-            FlipArt.coin(g, new Rect(both.x(), both.y(), coin, height), true);
-            Rect face = new Rect(both.right() - pig, both.y() + (height - pig) / 2, pig, pig);
-            together(() -> {
-                g.fill(face.x(), face.y(), face.right(), face.bottom(), PIG_SKIN);
-                for (Dab dab : PIG) {
-                    int x = face.x() + dab.x() * pixel;
-                    int y = face.y() + dab.y() * pixel;
-                    g.fill(x, y, x + dab.width() * pixel, y + pixel, dab.color());
-                }
-            });
+            int half = (box.width() - 1) / 2;
+            race.accept(g, new Rect(box.x(), box.y(), half, box.height()));
+            FourView.preview(g, new Rect(box.x() + half + 1, box.y(), box.width() - half - 1, box.height()));
         }
 
         private void glow(Rect box, int color) {

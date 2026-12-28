@@ -11,6 +11,7 @@ import com.senne.betterui.ShopArt.Icon;
 import com.senne.betterui.ShopArt.Look;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -25,6 +26,7 @@ import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.model.PigModel;
 import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.renderer.LightTexture;
@@ -72,6 +74,12 @@ final class RaceView implements MenuView {
     private static final int FACE_SHADE = 0x99;
     private static final int OVER_PIG_Z = 120;
     private static final int[] LANES = {0xFFE0503F, UiPalette.CYAN, UiPalette.GREEN, UiPalette.GOLD};
+    private static final int PREVIEW_LANE = 12;
+    private static final int LAP_MILLIS = 12_000;
+    private static final int LAP_STEPS = 14;
+    private static final float[] PLACES = {0.45F, 0.88F, 0.12F, 0.68F};
+    private static final int[] SPURTS = {2, 1, 1, 2};
+    private static final float SPURT = 0.08F;
     private static final int[] CONFETTI = {UiPalette.GOLD, UiPalette.CYAN, UiPalette.GREEN, UiPalette.RED, UiPalette.TEXT};
     private static final Pattern NUMBER = Pattern.compile("\\d[\\d,]*(?:\\.\\d+)?");
     private static final Map<String, String> SHORT = Map.of("Pick a pig first", "Pick a pig", "One moment...", "Wait...",
@@ -159,6 +167,94 @@ final class RaceView implements MenuView {
         }
     }
 
+    /** One lane with its start, its finish and its pig. */
+    private record Course(Rect track) {
+        boolean roomy() {
+            return track.height() >= 38;
+        }
+
+        int grass() {
+            return roomy() ? 5 : 2;
+        }
+
+        int top() {
+            return track.y() + grass();
+        }
+
+        int bottom() {
+            return track.bottom() - grass();
+        }
+
+        int start() {
+            return track.x() + (roomy() ? 10 : 4);
+        }
+
+        int finish() {
+            return track.right() - (roomy() ? 30 : 14);
+        }
+
+        float size() {
+            return Math.min(track.height() * 0.68F, track.width() / (2 * ModelScene.WIDTH));
+        }
+
+        float width() {
+            return ModelScene.WIDTH * size();
+        }
+
+        /** The left edge of the pig at a position of the race. */
+        float left(float position) {
+            int first = start() + 4;
+            return first + position / TRACK * Math.max(0, track.right() - 5 - width() - first);
+        }
+
+        /** The left edge of a pig that is wholly between the start and the finish. */
+        float between(float part) {
+            int first = start() + 4;
+            return first + part * Math.max(0, finish() - 2 - width() - first);
+        }
+
+        void draw(GuiGraphics g, Scene scene, int lane, float left, float position, float dust) {
+            scene.track(g, track, grass());
+            float ground = bottom() - 1;
+            batch(g, () -> {
+                lines(g);
+                int shadow = Math.round(left + width() * 0.12F);
+                g.fill(shadow, Math.round(ground - size() * 0.12F), Math.round(left + width() * 0.88F), Math.round(ground), SHADOW);
+                if (dust > 0) {
+                    dust(g, left, ground, dust);
+                }
+            });
+            scene.pig(g, left, ground, size(), LANES[lane], position);
+        }
+
+        private void lines(GuiGraphics g) {
+            int line = roomy() ? 2 : 1;
+            int square = roomy() ? 5 : 3;
+            int step = roomy() ? 4 : 3;
+            g.fill(track.x(), top(), track.right(), top() + line, MenuPainter.alpha(0, 0x3C));
+            g.fill(start(), top(), start() + line, bottom(), MenuPainter.alpha(UiPalette.TEXT, 0x96));
+            for (int y = top(), row = 0; y < bottom(); y += step, row++) {
+                for (int column = 0; column < 3; column++) {
+                    int x = finish() + column * square;
+                    g.fill(x, y, x + square, Math.min(bottom(), y + step), (row + column) % 2 == 0 ? UiPalette.BACKDROP : UiPalette.TEXT);
+                }
+            }
+        }
+
+        private void dust(GuiGraphics g, float left, float ground, float strength) {
+            float scale = size() / 34;
+            int[][] puffs = {{8, 6, 4}, {15, 3, 3}, {19, 9, 3}, {25, 5, 2}};
+            for (int i = 0; i < puffs.length; i++) {
+                int x = Math.round(left - puffs[i][0] * scale);
+                int y = Math.round(ground - (puffs[i][1] + puffs[i][2]) * scale);
+                int size = Math.max(1, Math.round(puffs[i][2] * scale));
+                if (x >= track.x()) {
+                    g.fill(x, y, x + size, y + size, MenuPainter.alpha(DUST, Math.round((190 - 35 * i) * strength)));
+                }
+            }
+        }
+    }
+
     /** Where the pigs are between two received frames. They never pass the last one. */
     private static final class Motion {
         private String round = "";
@@ -194,7 +290,18 @@ final class RaceView implements MenuView {
             float part = Math.clamp((now - since) / (float) duration, 0F, 1F);
             return from[lane] + (to[lane] - from[lane]) * part;
         }
+
+        /** A running pig may wait one frame for a late server, so its dust does not flicker. */
+        boolean moving(int lane, long now) {
+            int late = duration == FRAME_MILLIS ? FRAME_MILLIS : 0;
+            return to != null && from[lane] != to[lane] && now - since < duration + late;
+        }
     }
+
+    // One scene for each screen, so another resource pack also changes the card.
+    @Nullable
+    private static Scene previewScene;
+    private static WeakReference<Screen> previewScreen = new WeakReference<>(null);
 
     private final IntFunction<ItemStack> stacks;
     private final Supplier<String> self;
@@ -216,6 +323,36 @@ final class RaceView implements MenuView {
         this.stacks = stacks;
         this.self = self;
         this.scene = scene;
+    }
+
+    /** A race for a card that needs no menu: the pigs trot and take turns to push ahead, or stand still without animations. Not for inside a batch. */
+    static void preview(GuiGraphics g, Rect box) {
+        Screen screen = Minecraft.getInstance().screen;
+        if (previewScene == null || previewScreen.get() != screen) {
+            previewScene = new ModelScene();
+            previewScreen = new WeakReference<>(screen);
+        }
+        preview(g, box, previewScene, ChatConfig.chatAnimations(), Util.getMillis());
+    }
+
+    static void preview(GuiGraphics g, Rect box, Scene scene, boolean animated, long now) {
+        if (box.width() <= 0 || box.height() < PIGS) {
+            return;
+        }
+        float lap = animated ? now % LAP_MILLIS / (float) LAP_MILLIS : 0;
+        g.enableScissor(box.x(), box.y(), box.right(), box.bottom());
+        // Two whole pigs are nicer than four that do not fit their lanes.
+        int lanes = box.height() < PIGS * PREVIEW_LANE ? PIGS / 2 : PIGS;
+        for (int lane = 0; lane < lanes; lane++) {
+            int top = box.y() + box.height() * lane / lanes;
+            Course course = new Course(new Rect(box.x(), top, box.width(), box.y() + box.height() * (lane + 1) / lanes - top));
+            float turn = Mth.TWO_PI * (lap * SPURTS[lane] + lane / (float) PIGS);
+            float left = course.between(PLACES[lane] + (animated ? SPURT * Mth.sin(turn) : 0));
+            // Whole steps in a lap, so the legs do not jump when it starts again.
+            float position = animated ? (1 + lap * LAP_STEPS + lane / (float) PIGS) * ModelScene.STEP : 0;
+            course.draw(g, scene, lane, left, position, animated ? Math.max(0, Mth.cos(turn)) : 0);
+        }
+        g.disableScissor();
     }
 
     private static String localPlayer() {
@@ -597,52 +734,13 @@ final class RaceView implements MenuView {
             if (track.width() <= 0 || track.height() <= 0) {
                 return;
             }
-            boolean roomy = track.height() >= 38;
-            int grass = roomy ? 5 : 2;
-            scene.track(g, track, grass);
-            int top = track.y() + grass;
-            int bottom = track.bottom() - grass;
-            int start = track.x() + (roomy ? 10 : 4);
-            int square = roomy ? 5 : 3;
-            int step = roomy ? 4 : 3;
-            int finish = track.right() - (roomy ? 30 : 14);
-            float size = track.height() * 0.68F;
-            float width = ModelScene.WIDTH * size;
+            Course course = new Course(track);
             float position = motion.at(lane, now);
-            float left = start + 4 + position / TRACK * Math.max(0, track.right() - 5 - width - start - 4);
-            float ground = bottom - 1;
-            batch(() -> {
-                g.fill(track.x(), top, track.right(), top + (roomy ? 2 : 1), MenuPainter.alpha(0, 0x3C));
-                g.fill(start, top, start + (roomy ? 2 : 1), bottom, MenuPainter.alpha(UiPalette.TEXT, 0x96));
-                for (int y = top, line = 0; y < bottom; y += step, line++) {
-                    for (int column = 0; column < 3; column++) {
-                        int x = finish + column * square;
-                        g.fill(x, y, x + square, Math.min(bottom, y + step), (line + column) % 2 == 0 ? UiPalette.BACKDROP : UiPalette.TEXT);
-                    }
-                }
-                int shadow = Math.round(left + width * 0.12F);
-                g.fill(shadow, Math.round(ground - size * 0.12F), Math.round(left + width * 0.88F), Math.round(ground), SHADOW);
-                if (position > 0) {
-                    dust(track, left, ground, size / 34);
-                }
-            });
-            scene.pig(g, left, ground, size, LANES[lane], position);
+            course.draw(g, scene, lane, course.left(position), position, motion.moving(lane, now) ? 1 : 0);
             if (lost) {
                 g.fill(track.x(), track.y(), track.right(), track.bottom(), OVER_PIG_Z, MenuPainter.alpha(UiPalette.BACKDROP, LOSER_SHADE));
             } else if (winner && race.finished() && position >= TRACK) {
-                batch(() -> confetti(new Rect(track.x() + track.width() / 2, top, track.width() / 2, bottom - top)));
-            }
-        }
-
-        private void dust(Rect track, float left, float ground, float scale) {
-            int[][] puffs = {{8, 6, 4}, {15, 3, 3}, {19, 9, 3}, {25, 5, 2}};
-            for (int i = 0; i < puffs.length; i++) {
-                int x = Math.round(left - puffs[i][0] * scale);
-                int y = Math.round(ground - (puffs[i][1] + puffs[i][2]) * scale);
-                int size = Math.max(1, Math.round(puffs[i][2] * scale));
-                if (x >= track.x()) {
-                    g.fill(x, y, x + size, y + size, MenuPainter.alpha(DUST, 190 - 35 * i));
-                }
+                batch(g, () -> confetti(new Rect(track.x() + track.width() / 2, course.top(), track.width() / 2, course.bottom() - course.top())));
             }
         }
 
@@ -867,12 +965,12 @@ final class RaceView implements MenuView {
         private void line(String value, Rect room, int y, Ui.Type type, Ui.Align align, int color) {
             Ui.text(g, font, value, new Rect(room.x(), y, room.width(), type.height()), type, align, color);
         }
+    }
 
-        // On its own every fill is a draw call.
-        @SuppressWarnings("deprecation")
-        private void batch(Runnable fills) {
-            g.drawManaged(fills);
-        }
+    // On its own every fill is a draw call.
+    @SuppressWarnings("deprecation")
+    private static void batch(GuiGraphics g, Runnable fills) {
+        g.drawManaged(fills);
     }
 
     // From long to short: "Put 100 on Biscuit", "Put 100", "Put".
@@ -913,6 +1011,8 @@ final class RaceView implements MenuView {
         private static final float MODEL_FEET = 1.5F;
         private static final float STRIDE = 0.31F;
         private static final float SWING = 0.42F;
+        /** How far a pig gets with one full step; the game swings legs by 0.6662 for each unit. */
+        private static final float STEP = Mth.TWO_PI / (0.6662F * STRIDE);
 
         @Nullable
         private PigModel<Pig> body;

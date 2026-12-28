@@ -1,35 +1,48 @@
 package com.senne.betterui;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.senne.betterui.HubLayout.Rect;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.ModelManager;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CampfireBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 
 /** Pictures from the running game, so a resource pack changes them too. */
 final class GameArt {
     private static final int PIXELS = 16;
+    private static final int ITEM_Z = 150;
     private static final float DIM = 0.4F;
 
     private GameArt() {
     }
 
-    /** One moving flame at the largest whole scale that fits, in the middle and standing on the bottom of the area. */
+    /** One moving flame of two layers, as large as fits at a whole scale, centred and standing on the bottom of the area. */
     static void fire(GuiGraphics g, Rect area) {
         int size = Math.round(PIXELS * fit(area));
-        texture(g, new Rect(area.x() + (area.width() - size) / 2, area.bottom() - size, size, size), "block/fire_0", size);
+        Rect flame = new Rect(area.x() + (area.width() - size) / 2, area.bottom() - size, size, size);
+        texture(g, flame, "block/fire_1", size, flame.x(), flame.y());
+        texture(g, flame, "block/fire_0", size, flame.x(), flame.y());
     }
 
     /** The item with its glint, as large as fits at a whole scale and in the middle of the area. */
@@ -50,6 +63,36 @@ final class GameArt {
         item(g, area, Items.CHEST);
     }
 
+    /** The block without fire, turned like an item in a slot, as large as fits at a whole scale and in the middle of the area. */
+    static void campfire(GuiGraphics g, Rect area) {
+        float scale = fit(area);
+        if (scale == 0) {
+            return;
+        }
+        float size = PIXELS * scale;
+        Minecraft client = Minecraft.getInstance();
+        if (client.getModelManager() == null) {
+            int side = Math.round(size);
+            int left = area.x() + (area.width() - side) / 2;
+            int top = area.y() + (area.height() - side) / 2;
+            g.fill(left, top, left + side, top + side, UiPalette.PANEL_BOTTOM);
+            return;
+        }
+        BlockState state = Blocks.CAMPFIRE.defaultBlockState().setValue(CampfireBlock.LIT, false);
+        BlockRenderDispatcher blocks = client.getBlockRenderer();
+        // The logs fill only the lower part of the cube, so their own middle goes to the middle of the area.
+        Vec3 middle = state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).bounds().getCenter();
+        PoseStack pose = g.pose();
+        pose.pushPose();
+        pose.translate(area.x() + area.width() / 2F, area.y() + area.height() / 2F, ITEM_Z);
+        pose.scale(size, -size, size);
+        blocks.getBlockModel(state).applyTransform(ItemDisplayContext.GUI, pose, false);
+        pose.translate(-middle.x, -middle.y, -middle.z);
+        blocks.renderSingleBlock(state, pose, g.bufferSource(), LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY);
+        g.flush();
+        pose.popPose();
+    }
+
     /** One smooth gradient from the top to the bottom color, both ARGB. */
     static void sky(GuiGraphics g, Rect area, int top, int bottom) {
         g.fillGradient(area.x(), area.y(), area.right(), area.bottom(), top, bottom);
@@ -57,10 +100,15 @@ final class GameArt {
 
     /** Repeats a texture such as {@code block/stone_bricks} from the top left; the right and bottom edges cut it off. */
     static void tiles(GuiGraphics g, Rect area, String block, int scale) {
-        texture(g, area, block, PIXELS * Math.max(1, scale));
+        tiles(g, area, block, scale, area.x(), area.y());
     }
 
-    private static void texture(GuiGraphics g, Rect area, String block, int side) {
+    /** The same on a grid with a corner at the origin, so areas that share an origin join up; every edge cuts it off. */
+    static void tiles(GuiGraphics g, Rect area, String block, int scale, int originX, int originY) {
+        texture(g, area, block, PIXELS * Math.max(1, scale), originX, originY);
+    }
+
+    private static void texture(GuiGraphics g, Rect area, String block, int side, int originX, int originY) {
         if (area.width() == 0 || area.height() == 0) {
             return;
         }
@@ -71,22 +119,28 @@ final class GameArt {
         }
         VertexConsumer out = g.bufferSource().getBuffer(RenderType.text(InventoryMenu.BLOCK_ATLAS));
         Matrix4f pose = g.pose().last().pose();
-        for (int y = area.y(); y < area.bottom(); y += side) {
-            for (int x = area.x(); x < area.right(); x += side) {
-                tile(out, pose, sprite, new Rect(x, y, side, side).intersect(area), side);
+        int left = area.x() - Math.floorMod(area.x() - originX, side);
+        int top = area.y() - Math.floorMod(area.y() - originY, side);
+        for (int y = top; y < area.bottom(); y += side) {
+            for (int x = left; x < area.right(); x += side) {
+                tile(out, pose, sprite, new Rect(x, y, side, side), area);
             }
         }
         // A scissor only cuts off what is flushed before it ends.
         g.flush();
     }
 
-    private static void tile(VertexConsumer out, Matrix4f pose, TextureAtlasSprite sprite, Rect shown, int side) {
-        float right = sprite.getU((float) shown.width() / side);
-        float bottom = sprite.getV((float) shown.height() / side);
-        vertex(out, pose, shown.x(), shown.y(), sprite.getU0(), sprite.getV0());
-        vertex(out, pose, shown.x(), shown.bottom(), sprite.getU0(), bottom);
+    private static void tile(VertexConsumer out, Matrix4f pose, TextureAtlasSprite sprite, Rect whole, Rect area) {
+        Rect shown = whole.intersect(area);
+        float side = whole.width();
+        float left = sprite.getU((shown.x() - whole.x()) / side);
+        float right = sprite.getU((shown.right() - whole.x()) / side);
+        float top = sprite.getV((shown.y() - whole.y()) / side);
+        float bottom = sprite.getV((shown.bottom() - whole.y()) / side);
+        vertex(out, pose, shown.x(), shown.y(), left, top);
+        vertex(out, pose, shown.x(), shown.bottom(), left, bottom);
         vertex(out, pose, shown.right(), shown.bottom(), right, bottom);
-        vertex(out, pose, shown.right(), shown.y(), right, sprite.getV0());
+        vertex(out, pose, shown.right(), shown.y(), right, top);
     }
 
     private static void vertex(VertexConsumer out, Matrix4f pose, int x, int y, float u, float v) {

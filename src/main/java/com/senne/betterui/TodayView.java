@@ -88,7 +88,6 @@ final class TodayView {
     private static final String PINNED = "Pinned";
     private static final String BAR_OFF = "the Challenge bar is off";
     private static final String IN_DAILIES = "Swap in Dailies";
-    private static final String GOLD_INGOT = "minecraft:gold_ingot";
     private static final String XP_BOTTLE = "minecraft:experience_bottle";
 
     private final LongSupplier clock;
@@ -900,23 +899,20 @@ final class TodayView {
         OptionalDouble days = HubData.number(leveling, "streak");
         boolean burning = days.orElse(0) > 0;
         boolean big = isBig(area);
-        int scale = big ? 4 : 3;
-        int flameX = area.x() + (big ? WIDE_PAD : PAD);
-        int flameY = area.y() + (area.height() - Icon.FLAME.height() * scale) / 2;
-        int flameWidth = Icon.FLAME.width() * scale;
-        if (burning) {
-            int cx = flameX + flameWidth / 2;
-            ShopArt.glow(g, cx, area.y() + area.height() / 2, Math.min(cx - area.x(), area.height() / 2), UiPalette.ORANGE);
-        }
-        ShopArt.icon(g, Icon.FLAME, flameX, flameY, scale, burning ? UiPalette.ORANGE : UiPalette.DISABLED);
-        if (burning) {
-            // A smaller flame at the bottom is its bright heart.
-            int heart = 2;
-            ShopArt.icon(g, Icon.FLAME, flameX + (flameWidth - Icon.FLAME.width() * heart) / 2, flameY + Icon.FLAME.height() * (scale - heart),
-                    heart, UiPalette.GOLD);
+        int x = area.x() + (big ? WIDE_PAD : PAD);
+        if (days.isPresent()) {
+            int size = ITEM * (big && area.width() >= ROOMY ? 3 : 2);
+            Rect picture = new Rect(x, area.y() + (area.height() - size) / 2, size, size);
+            if (burning) {
+                int cx = x + size / 2;
+                ShopArt.glow(g, cx, area.y() + area.height() / 2, Math.min(cx - area.x(), area.height() / 2), UiPalette.ORANGE);
+                GameArt.fire(g, picture);
+            } else {
+                GameArt.campfire(g, picture);
+            }
+            x = picture.right() + PAD;
         }
 
-        int x = flameX + flameWidth + PAD;
         int room = area.right() - PAD - x;
         String count = HubData.amount(days.orElse(0)) + (days.orElse(0) == 1 ? " day" : " days");
         // Better-Leveling awards the login XP by itself; only the coins need a claim.
@@ -952,7 +948,7 @@ final class TodayView {
         GuiGraphics g = s.graphics();
         Font font = s.font();
         ShopArt.panel(g, area, UiPalette.RAISED, coins.ready() ? UiPalette.GOLD : 0);
-        picture(s, GOLD_INGOT, area.x() + PAD + (coins.big() ? 20 : ITEM), area, coins.big());
+        chest(g, area, coins.big());
         int x = area.x() + Coins.indent(coins.big());
         int gap = Math.clamp(area.height() - 2 * EDGE - coins.textHeight() - BUTTON, BUTTON_GAP, 5);
         int y = area.y() + (area.height() - coins.textHeight() - gap - BUTTON) / 2;
@@ -975,8 +971,8 @@ final class TodayView {
         boolean offered = canOpen(Actions.Menu.DAILY_REWARD);
         boolean big = area.height() >= BIG_TOP;
         ShopArt.panel(g, area, UiPalette.RAISED, offered ? UiPalette.GOLD : 0);
-        int size = picture(s, GOLD_INGOT, area.x() + PAD + (big ? 20 : ITEM), area, big);
-        int x = area.x() + PAD + size + (big ? PAD : EDGE);
+        chest(g, area, big);
+        int x = area.x() + Coins.indent(big);
         int room = area.right() - PAD - x;
         List<String> state = big ? split(s.font(), offered ? COINS : "Not on this server", room) : List.of();
         int height = GLYPH + (state.isEmpty() ? 0 : 5 + blockHeight(state.size())) + 5 + BUTTON;
@@ -999,12 +995,11 @@ final class TodayView {
         }
     }
 
-    /** Halfway the height of a card at the top; returns its size. */
-    private static int picture(BetterUiScreen s, String item, int cx, Rect area, boolean big) {
-        float scale = big ? 2.5F : 2;
-        int size = Math.round(ITEM * scale);
-        ShopArt.item(s.graphics(), s.font(), Pictures.item(item), cx - size / 2, area.y() + (area.height() - size) / 2, scale, 0, 0);
-        return size;
+    /** Halfway the height of its card, in the middle of the room that {@link Coins#indent} keeps free. */
+    private static void chest(GuiGraphics g, Rect area, boolean big) {
+        int size = ITEM * (big ? 3 : 2);
+        int cx = area.x() + PAD + (big ? 20 : ITEM);
+        GameArt.chest(g, new Rect(cx - size / 2, area.y() + (area.height() - size) / 2, size, size));
     }
 
     private static void xp(BetterUiScreen s, Experience experience, List<String> note, Rect area) {
@@ -1012,7 +1007,9 @@ final class TodayView {
         Font font = s.font();
         ShopArt.panel(g, area, UiPalette.RAISED, 0);
         boolean big = area.height() >= 2 * EDGE + experience.height(BAR, 5, note.size()) && area.height() >= BIG_TOP;
-        picture(s, XP_BOTTLE, area.x() + PAD + ITEM, area, big);
+        float scale = big ? 2.5F : 2;
+        int bottle = Math.round(ITEM * scale);
+        ShopArt.item(g, font, Pictures.item(XP_BOTTLE), area.x() + PAD + ITEM - bottle / 2, area.y() + (area.height() - bottle) / 2, scale, 0, 0);
         int width = Experience.textWidth(area.width());
         int x = area.right() - PAD - width;
         int gap = big ? 5 : 3;

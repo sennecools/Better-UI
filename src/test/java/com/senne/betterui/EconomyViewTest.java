@@ -34,6 +34,7 @@ class EconomyViewTest {
     private static final String FORBIDDEN = "You don't have permission";
     private static final String COINS = "2,500 coins";
 
+    private RaceCard race;
     private EconomyView view;
     private MenuLayout layout;
 
@@ -49,7 +50,8 @@ class EconomyViewTest {
 
     @BeforeEach
     void create() {
-        view = new EconomyView();
+        race = new RaceCard();
+        view = new EconomyView(race);
     }
 
     @Test
@@ -83,6 +85,7 @@ class EconomyViewTest {
         assertTrue(canvas.stacks.stream().filter(stack -> stack.stack() == head).allMatch(stack -> inside(stack.area(), stall)));
         assertEquals(8, canvas.stacks.stream().filter(stack -> inside(stack.area(), box(10))).count());
         assertTrue(canvas.stacks.stream().anyMatch(stack -> stack.stack().is(Items.ENDER_CHEST) && inside(stack.area(), box(12))));
+        assertEquals(1, canvas.stacks.stream().filter(stack -> stack.stack().is(Items.CHEST) && inside(stack.area(), box(14))).count());
     }
 
     @Test
@@ -193,7 +196,9 @@ class EconomyViewTest {
         ViewCanvas canvas = draw(16);
         assertShows(canvas, "Games", "Play against other players");
         assertFalse(canvas.shows("Coinflip"));
-        assertTrue(canvas.fills.stream().anyMatch(fill -> fill.color() == 0xFFF0A5A2 && inside(fill.area(), box(16))), "A pig");
+        assertTrue(canvas.fills.stream().anyMatch(fill -> fill.color() == FourView.HOLE && inside(fill.area(), box(16))), "The board");
+        assertEquals(1, race.boxes.size());
+        assertTrue(inside(race.boxes.getFirst(), box(16)), "The race");
         assertEquals(List.of(10, 11, 12, 14, 16, 4), layout.cells().stream().map(Cell::slot).toList());
         assertEquals(16, view.press(16, 0, false));
         assertEquals(List.of("Games", "Play against other players"), view.describe(16, slot -> ItemStack.EMPTY));
@@ -248,7 +253,7 @@ class EconomyViewTest {
                 Set.of("Coinflip"))) {
             assertTrue(names.stream().anyMatch(canvas::shows), what + " misses " + names + " in " + canvas.joined());
         }
-        assertEquals(12, canvas.stacks.size(), what);
+        assertEquals(13, canvas.stacks.size(), what);
         List<Cell> cells = layout.cells();
         assertEquals(6, cells.size());
         for (int i = 0; i < cells.size(); i++) {

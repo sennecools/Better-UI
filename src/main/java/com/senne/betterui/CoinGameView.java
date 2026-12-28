@@ -49,7 +49,6 @@ final class CoinGameView implements MenuView {
     private static final int WIDE_FROM = 500;
     private static final int MOST_STAGE = 200;
     private static final int COIN_GRID = 24;
-    private static final int COIN_STEP = 12;
     private static final int MOST_COIN = 96;
     private static final int PILE_WIDTH = 21;
     private static final int PILE_HEIGHT = 16;
@@ -68,12 +67,6 @@ final class CoinGameView implements MenuView {
     private static final float SLIDE_MILLIS = 350;
 
     private static final int LOST_SHADE = 0x99;
-    private static final int WALL = 0xFF1C1817;
-    private static final int WALL_LINE = 0xFF151112;
-    private static final int WALL_BRICK = 8;
-    private static final int TABLE = 0xFF583B1E;
-    private static final int TABLE_LIGHT = 0xFF7F6449;
-    private static final int TABLE_DARK = 0xFF382513;
 
     private static final Rect NOWHERE = new Rect(0, 0, 0, 0);
     private static final MenuLayout EMPTY = new MenuLayout(List.of(), 0, 1, null);
@@ -457,21 +450,11 @@ final class CoinGameView implements MenuView {
 
         private void table(Rect box) {
             Rect wall = new Rect(box.x(), box.y(), box.width(), box.height() - size.caption() - size.table());
-            together(() -> {
-                g.fill(box.x(), box.y(), box.right(), box.bottom(), UiPalette.RAISED);
-                g.fill(wall.x(), wall.y(), wall.right(), wall.bottom(), WALL);
-                for (int y = wall.y() + WALL_BRICK - 1; y < wall.bottom(); y += WALL_BRICK) {
-                    g.fill(wall.x(), y, wall.right(), y + 1, WALL_LINE);
-                }
-                int edge = Math.max(1, size.table() / 5);
-                int bottom = wall.bottom() + size.table();
-                g.fill(wall.x(), wall.bottom(), wall.right(), bottom, TABLE);
-                g.fill(wall.x(), wall.bottom(), wall.right(), wall.bottom() + edge, TABLE_LIGHT);
-                g.fill(wall.x(), bottom - edge, wall.right(), bottom, TABLE_DARK);
-            });
+            g.fill(box.x(), box.y(), box.right(), box.bottom(), UiPalette.RAISED);
+            FlipArt.table(g, new Rect(wall.x(), wall.y(), wall.width(), wall.height() + size.table()), size.table());
             int pileHeight = Math.round(PILE_HEIGHT * size.pile());
             int room = wall.height() - pileHeight - size.lane() - 4;
-            int coin = Math.min(MOST_COIN, Math.min(room, wall.width() / 2)) / COIN_STEP * COIN_STEP;
+            int coin = FlipArt.size(Math.min(MOST_COIN, Math.min(room, wall.width() / 2)));
             int radius = Math.min(wall.width(), wall.height()) / 2;
             if (radius > 0) {
                 ShopArt.glow(g, wall.x() + wall.width() / 2, wall.y() + wall.height() / 2, radius, UiPalette.GOLD);

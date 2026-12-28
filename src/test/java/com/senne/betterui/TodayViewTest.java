@@ -263,7 +263,7 @@ class TodayViewTest {
 
         assertEquals(64, stack(page, "minecraft:wheat").area().width());
         assertEquals(64, stack(page, "minecraft:stone").area().width());
-        assertTrue(page.canvas().stacks.stream().noneMatch(stack -> item(stack).equals("minecraft:chest")));
+        assertEquals(1, page.canvas().stacks.stream().filter(stack -> item(stack).equals("minecraft:chest")).count(), "Only the daily coins");
     }
 
     @Test
@@ -271,7 +271,7 @@ class TodayViewTest {
         HubPage page = show(day(CRAFT.replace("Craft 8 chests", "Do something").replace("minecraft:chest", "")), 660, 350);
 
         assertTrue(page.canvas().shows("Do something"));
-        assertEquals(List.of("minecraft:gold_ingot", "minecraft:experience_bottle"), page.canvas().stacks.stream().map(TodayViewTest::item).toList());
+        assertEquals(List.of("minecraft:chest", "minecraft:experience_bottle"), page.canvas().stacks.stream().map(TodayViewTest::item).toList());
     }
 
     @ParameterizedTest
@@ -814,12 +814,32 @@ class TodayViewTest {
     }
 
     @Test
+    void onlyAnUnknownStreakGivesTheRoomOfItsPictureToTheText() {
+        Rect burning = show(day(CRAFT), 660, 350).canvas().text("Login XP is in").area();
+        Rect broken = show(day(CRAFT).replace("\"streak\":4", "\"streak\":0"), 660, 350).canvas().text("Login XP is in").area();
+        HubPage unknown = show(day(CRAFT).replace(",\"streak\":4", ""), 660, 350);
+
+        assertEquals(burning.x(), broken.x());
+        assertTrue(unknown.canvas().shows("Daily login"));
+        assertEquals(48 + 8, burning.x() - unknown.canvas().text("Login XP is in").area().x());
+    }
+
+    @Test
+    void theDailyCoinsHaveAChestInWholePixels() {
+        for (int width : new int[] {204, 364, 660}) {
+            Rect chest = stack(show(day(CRAFT), READY, width, 350), "minecraft:chest").area();
+
+            assertEquals(width == 660 ? 48 : 32, chest.width(), "at " + width);
+            assertEquals(chest.width(), chest.height(), "at " + width);
+        }
+    }
+
+    @Test
     void aStreakThatWasNotSentIsLeftOut() {
         HubPage page = show(day(REGULAR).replace("\"claimed\":true,\"streak\":4,", ""), 660, 350);
         String text = page.canvas().joined();
 
         assertFalse(text.contains("streak") || text.contains("Login XP") || text.contains("in a row"), text);
-        assertTrue(page.canvas().icons(Icon.FLAME).isEmpty());
         assertTidy(page, "no streak");
     }
 
@@ -1044,10 +1064,10 @@ class TodayViewTest {
         assertTidy(page, name);
         boolean ready = !daily.equals(COLLECTED);
         Rect button = page.target("Open daily coins").orElseThrow().area();
-        Rect ingot = stack(page, "minecraft:gold_ingot").area();
+        Rect chest = stack(page, "minecraft:chest").area();
         String label = String.join("", on(page, button));
         String beside = page.canvas().texts.stream().filter(text -> text.area().x() >= button.x() && text.area().right() <= page.content().width()
-                        && text.area().y() >= ingot.y() - 40 && text.area().bottom() <= button.y())
+                        && text.area().y() >= chest.y() - 40 && text.area().bottom() <= button.y())
                 .map(Text::value).collect(Collectors.joining(" "));
 
         assertTrue(ready ? label.startsWith("Collect") : label.equals("Open"), () -> label + " in " + name);

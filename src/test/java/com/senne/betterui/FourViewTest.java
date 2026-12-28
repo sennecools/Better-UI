@@ -281,6 +281,47 @@ class FourViewTest {
     }
 
     @Test
+    void theMarksAreInTheMiddleOfEveryPiece() {
+        for (int size = 6; size <= 40; size++) {
+            for (List<Rect> runs : List.of(FourView.star(size), FourView.cross(size))) {
+                int left = runs.stream().mapToInt(Rect::x).min().orElseThrow();
+                int right = runs.stream().mapToInt(Rect::right).max().orElseThrow();
+                assertEquals(size, left + right, "Sideways at " + size);
+                assertTrue(left > 0, "Room at the edge at " + size);
+                double pixels = runs.stream().mapToInt(run -> run.width() * run.height()).sum();
+                double middle = runs.stream().mapToDouble(run -> run.width() * run.height() * (run.y() + run.height() / 2.0)).sum() / pixels;
+                assertEquals(size / 2.0, middle, 0.51, "In height at " + size);
+            }
+        }
+    }
+
+    @Test
+    void theCardShowsTheBoardAndStaysInsideIt() {
+        for (Rect box : List.of(new Rect(10, 20, 213, 128), new Rect(10, 20, 80, 60), new Rect(10, 20, 40, 90), new Rect(10, 20, 54, 32),
+                new Rect(10, 20, 400, 300), new Rect(10, 20, 9, 5), new Rect(10, 20, 3, 1))) {
+            ViewCanvas canvas = new ViewCanvas();
+            FourView.preview(canvas, box);
+            canvas.assertInside(box);
+            assertTrue(canvas.texts.isEmpty());
+            assertEquals(box.width() >= 40, canvas.fills.stream().anyMatch(fill -> fill.color() == FourView.HOLE), "The board in " + box);
+        }
+    }
+
+    @Test
+    void theBoardOfTheCardHasOneMarginAndStandsOnTheTable() {
+        for (Rect box : List.of(new Rect(10, 20, 213, 221), new Rect(10, 20, 212, 221), new Rect(10, 20, 120, 130))) {
+            ViewCanvas canvas = new ViewCanvas();
+            FourView.preview(canvas, box);
+            Rect board = canvas.fills.stream().filter(fill -> fill.color() == FourView.FRAME).findFirst().orElseThrow().area();
+            int margin = board.x() - box.x();
+            assertTrue(margin >= 4, "Room beside the board in " + box);
+            assertEquals(margin, box.right() - board.right(), "Right in " + box);
+            assertEquals(margin, board.y() - box.y(), "Above in " + box);
+            assertTrue(box.bottom() - board.bottom() >= box.height() / 9, "A table in " + box);
+        }
+    }
+
+    @Test
     void amountsUseTheDecimalsOfTheServer() {
         Menu menu = paid().info(tag -> tag.putLong("stake", 123456750));
         menu.arrange(LARGE);

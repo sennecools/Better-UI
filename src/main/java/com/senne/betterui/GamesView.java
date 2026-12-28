@@ -7,6 +7,7 @@ import com.senne.betterui.ShopArt.Look;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.function.BiConsumer;
 import java.util.function.IntFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -22,6 +23,7 @@ final class GamesView implements MenuView {
     static final String PICKER = "Play Connect four";
 
     private static final int NONE = -1;
+    private static final int OVER_ITEMS = 200;
     private static final int ROWS = 6;
     private static final int VERSION = 1;
     private static final int SEND_SLOT = 53;
@@ -106,6 +108,7 @@ final class GamesView implements MenuView {
     }
 
     private final IntFunction<ItemStack> stacks;
+    private final BiConsumer<GuiGraphics, Rect> race;
     private List<Item> items = List.of();
     @Nullable
     private Item info;
@@ -127,7 +130,12 @@ final class GamesView implements MenuView {
     private MenuLayout layout = new MenuLayout(List.of(), 0, 1, null);
 
     GamesView(IntFunction<ItemStack> stacks) {
+        this(stacks, RaceView::preview);
+    }
+
+    GamesView(IntFunction<ItemStack> stacks, BiConsumer<GuiGraphics, Rect> race) {
         this.stacks = stacks;
+        this.race = race;
     }
 
     boolean supports(String title, int rows, List<MenuEntry> entries) {
@@ -259,12 +267,10 @@ final class GamesView implements MenuView {
         int cardWidth = (room.width() + gap) / games.length - gap;
         boolean beside = cardWidth >= CARD_FROM;
         int words = large() ? 70 : 50;
-        int cardHeight = Math.min(room.height(), cardWidth * 3 / 5 + 2 + words);
-        int cardTop = room.y() + (room.height() - cardHeight) / 2;
         List<Card> placed = new ArrayList<>();
         for (int i = 0; i < games.length; i++) {
             Item item = button(games[i].act, games[i].slot);
-            Rect card = beside ? new Rect(edge(room.x(), room.width(), gap, games.length, i), cardTop, 0, cardHeight)
+            Rect card = beside ? new Rect(edge(room.x(), room.width(), gap, games.length, i), room.y(), 0, room.height())
                     : new Rect(room.x(), edge(room.y(), room.height(), gap, games.length, i), room.width(), 0);
             card = beside ? new Rect(card.x(), card.y(), edge(room.x(), room.width(), gap, games.length, i + 1) - gap - card.x(), card.height())
                     : new Rect(card.x(), card.y(), card.width(), edge(room.y(), room.height(), gap, games.length, i + 1) - gap - card.y());
@@ -542,9 +548,9 @@ final class GamesView implements MenuView {
             boolean on = card.enabled();
             boolean hovered = on && hovered(card.item());
             Ui.card(g, box, Ui.State.PLAIN, hovered);
-            new GameArt(g, art).draw(card.game());
+            preview(card.game(), art);
             if (!on) {
-                g.fill(art.x(), art.y(), art.right(), art.bottom(), MenuPainter.alpha(UiPalette.BACKDROP, 0xB0));
+                g.fill(art.x(), art.y(), art.right(), art.bottom(), OVER_ITEMS, MenuPainter.alpha(UiPalette.BACKDROP, 0xB0));
             }
             boolean under = art.bottom() < box.bottom() - 1;
             int pad = frame.size().gap;
@@ -568,6 +574,14 @@ final class GamesView implements MenuView {
             lines(state(card, narrow), left, stateTop, narrow, UiPalette.GOLD);
             int arrow = large() ? 2 : 1;
             ShopArt.icon(g, Icon.RIGHT, box.right() - pad - Icon.RIGHT.width() * arrow, bottom - Icon.RIGHT.height() * arrow, arrow, UiPalette.CYAN);
+        }
+
+        private void preview(Game game, Rect art) {
+            switch (game) {
+                case COINFLIP -> FlipArt.preview(g, art);
+                case RACE -> race.accept(g, art);
+                case FOUR -> FourView.preview(g, art);
+            }
         }
 
         private List<String> state(Card card, int room) {
@@ -656,182 +670,6 @@ final class GamesView implements MenuView {
 
         private void line(String value, int x, int y, int room, Ui.Align align, int color) {
             Ui.text(g, font, value, new Rect(x, y, room, Ui.Type.BODY.height()), Ui.Type.BODY, align, color);
-        }
-    }
-
-    /** The picture of a game in pixels, so it needs no texture. */
-    private record GameArt(GuiGraphics g, Rect r) {
-        private static final String[] PIG = {
-            "..........PPPP..",
-            "....SSSS..PPPPP.",
-            ".PPPSSSSPPPPPWE.",
-            "PPPPSSSSPPPPPPNN",
-            "DPPPSSSSPPPPPPNN",
-            ".PPPPSSPPPPPPPP.",
-            ".PPPPPPPPPP.....",
-            ".PP.PP..PP.PP...",
-            ".DD.DD..DD.DD..."};
-        private static final String[] CROSS = {"X.X", ".X.", "X.X"};
-        private static final String[] PLUS = {".Y.", "YYY", ".Y."};
-        private static final String[] BOARD = {"...R...", "..RG...", "..GGR..", ".RGRGR."};
-        private static final int[] SADDLES = {0xFFC93A3A, 0xFF3FB8E8, 0xFF4CC47A, UiPalette.GOLD};
-        private static final float[] PLACES = {0.36F, 0.60F, 0.16F, 0.46F};
-        private static final int WALL = 0xFF1B1510;
-        private static final int JOINT = 0xFF120E0A;
-        private static final int SHELF = 0xFF5F3F20;
-        private static final int SHELF_TOP = 0xFF80592F;
-        private static final int DIRT = 0xFF6A4A27;
-        private static final int DIRT_DARK = 0xFF5B3E20;
-        private static final int GRASS = 0xFF33591F;
-        private static final int BLUE = 0xFF2A55A8;
-        private static final int BLUE_EDGE = 0xFF5C8ADB;
-        private static final int HOLE = 0xFF0F1830;
-        private static final int RIM = 0xFFF7CB5C;
-        private static final int COIN_DARK = 0xFFB87418;
-        private static final int MARK = 0xFF7A4A12;
-        private static final int RED_PIECE = 0xFFD9414E;
-        private static final int RED_DARK = 0xFF8E1F2B;
-
-        void draw(Game game) {
-            if (r.width() < 16 || r.height() < 16) {
-                return;
-            }
-            if (game == Game.RACE) {
-                together(this::race);
-                return;
-            }
-            together(this::wall);
-            ShopArt.glow(g, r.x() + r.width() / 2, r.y() + r.height() / 2, Math.min(r.width(), r.height()) / 2, UiPalette.GOLD);
-            if (game == Game.COINFLIP) {
-                coins();
-            } else {
-                together(this::board);
-            }
-        }
-
-        // On its own every fill is a draw call; this makes it one for the whole part.
-        @SuppressWarnings("deprecation")
-        private void together(Runnable fills) {
-            g.drawManaged(fills);
-        }
-
-        private int shelf() {
-            return Math.max(3, r.height() / 11);
-        }
-
-        private void wall() {
-            box(r.x(), r.y(), r.width(), r.height(), WALL);
-            int brick = Math.max(4, r.height() / 14);
-            for (int y = r.y() + brick; y < r.bottom(); y += brick) {
-                box(r.x(), y, r.width(), 1, JOINT);
-            }
-            box(r.x(), r.bottom() - shelf(), r.width(), shelf(), SHELF);
-            box(r.x(), r.bottom() - shelf(), r.width(), 1, SHELF_TOP);
-        }
-
-        private void coins() {
-            int shelf = shelf();
-            int space = Math.min(r.width() / 5, (r.height() - shelf) * 2 / 5);
-            // The coin grows in steps of 12, so this keeps it on the shelf.
-            int size = space < 12 ? 2 * space : space / 6 * 12;
-            for (int side = 1; side <= 3; side += 2) {
-                FlipArt.coin(g, new Rect(r.x() + side * r.width() / 4 - size / 2, r.bottom() - shelf - size, size, size), side == 1);
-            }
-        }
-
-        private void race() {
-            int lanes = SADDLES.length;
-            int finish = r.x() + r.width() * 7 / 8;
-            for (int lane = 0; lane < lanes; lane++) {
-                int top = r.y() + lane * r.height() / lanes;
-                int height = r.y() + (lane + 1) * r.height() / lanes - top;
-                box(r.x(), top, r.width(), height, DIRT);
-                for (int i = 0; i < 6; i++) {
-                    box(r.x() + (i * 37 + lane * 19 + 5) % (r.width() - 3), top + 2 + (i * 5 + lane) % Math.max(1, height - 3), 3, 1, DIRT_DARK);
-                }
-                box(r.x(), top, r.width(), 1 + height / 16, GRASS);
-            }
-            int square = Math.max(1, r.height() / 24);
-            for (int y = 0; y * square < r.height(); y++) {
-                int height = Math.min(square, r.height() - y * square);
-                box(finish, r.y() + y * square, square, height, y % 2 == 0 ? 0xFFFFFFFF : 0xFF101010);
-                box(finish + square, r.y() + y * square, square, height, y % 2 == 0 ? 0xFF101010 : 0xFFFFFFFF);
-            }
-            int lane = r.height() / lanes;
-            int pixel = Math.max(1, Math.min((lane - 1) / PIG.length, r.width() / 4 / PIG[0].length()));
-            for (int i = 0; i < lanes && lane > PIG.length - 2; i++) {
-                int top = r.y() + (i + 1) * r.height() / lanes - PIG.length * pixel - Math.max(0, (lane - PIG.length * pixel) / 3);
-                sprite(PIG, r.x() + Math.round(PLACES[i] * r.width()), Math.max(r.y(), top), pixel, SADDLES[i]);
-            }
-        }
-
-        private void board() {
-            int shelf = shelf();
-            int columns = BOARD[0].length();
-            int size = Math.min((r.width() - 8) / columns, (r.height() - shelf - 4) / BOARD.length);
-            int left = r.x() + (r.width() - columns * size) / 2;
-            int top = r.bottom() - shelf - BOARD.length * size - 1;
-            box(left - 2, top - 2, columns * size + 4, BOARD.length * size + 3, BLUE);
-            box(left - 2, top - 2, columns * size + 4, 1, BLUE_EDGE);
-            box(left - 2, top - 2, 1, BOARD.length * size + 3, BLUE_EDGE);
-            int pixel = Math.max(1, size / 12);
-            int radius = Math.max(1, (size - Math.max(2, size / 6)) / 2 / pixel);
-            for (int row = 0; row < BOARD.length; row++) {
-                for (int column = 0; column < columns; column++) {
-                    int cx = left + column * size + size / 2;
-                    int cy = top + row * size + size / 2;
-                    char piece = BOARD[row].charAt(column);
-                    boolean red = piece == 'R';
-                    disc(cx, cy, radius, pixel, piece == '.' ? HOLE : red ? RED_DARK : COIN_DARK);
-                    if (piece != '.') {
-                        disc(cx, cy, radius - 1, pixel, red ? RED_PIECE : RIM);
-                        int mark = Math.max(1, radius * pixel / 4);
-                        sprite(red ? CROSS : PLUS, cx - mark * 3 / 2, cy - mark * 3 / 2, mark, 0);
-                    }
-                }
-            }
-        }
-
-        private void disc(int cx, int cy, int radius, int pixel, int color) {
-            for (int row = -radius; row < radius; row++) {
-                int half = (int) Math.round(Math.sqrt(radius * radius - (row + 0.5) * (row + 0.5)));
-                box(cx - half * pixel, cy + row * pixel, 2 * half * pixel, pixel, color);
-            }
-        }
-
-        private void sprite(String[] rows, int x, int y, int scale, int saddle) {
-            for (int row = 0; row < rows.length; row++) {
-                String line = rows[row];
-                for (int start = 0; start < line.length(); ) {
-                    char pixel = line.charAt(start);
-                    int end = start;
-                    while (end < line.length() && line.charAt(end) == pixel) {
-                        end++;
-                    }
-                    box(x + start * scale, y + row * scale, (end - start) * scale, scale, color(pixel, saddle));
-                    start = end;
-                }
-            }
-        }
-
-        private static int color(char pixel, int saddle) {
-            return switch (pixel) {
-                case 'P' -> 0xFFF0A0A0;
-                case 'D' -> 0xFFC87878;
-                case 'N' -> 0xFFD87F86;
-                case 'S' -> saddle;
-                case 'W' -> 0xFFFFFFFF;
-                case 'E' -> 0xFF20140F;
-                case 'X' -> RED_DARK;
-                case 'Y' -> MARK;
-                default -> 0;
-            };
-        }
-
-        private void box(int x, int y, int width, int height, int color) {
-            if (width > 0 && height > 0 && color != 0) {
-                g.fill(x, y, x + width, y + height, color);
-            }
         }
     }
 }

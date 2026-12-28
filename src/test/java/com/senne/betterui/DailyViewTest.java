@@ -27,6 +27,7 @@ import java.util.stream.IntStream;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.font.FontSet;
 import net.minecraft.network.chat.Style;
+import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -150,6 +151,38 @@ class DailyViewTest {
         assertRule("Some other rule", "Some other rule", UiPalette.MUTED, "day streak");
         arrange(LARGE, menu(OLD, 7, 13, "ready"));
         assertFalse(draw(-1).joined().toLowerCase().contains("miss"));
+    }
+
+    @Test
+    void onlyALostStreakShowsACampfireWithoutFire() {
+        for (String rule : List.of(OLD, COVERED, IN_USE, RESETS, KEEPS)) {
+            arrange(LARGE, menu(rule, 7, 13, "ready"));
+            assertStreakPicture(fireSpot(), true);
+        }
+        arrange(LARGE, menu(LOST, 7, 13, "ready"));
+        Rect spot = fireSpot();
+        assertStreakPicture(spot, false);
+        view.reset();
+        arrange(LARGE, message("Claiming..."));
+        assertStreakPicture(spot, false);
+        view.reset();
+        arrange(LARGE, menu(COVERED, 7, 1, "claimed"));
+        assertStreakPicture(spot, true);
+    }
+
+    @Test
+    void theBigRewardIsARealChestBelowItsShadeAndCheck() {
+        arrange(LARGE, menu(COVERED, 14, 13, "ready"));
+        turn(-1);
+        ViewCanvas canvas = draw(-1);
+        Rect box = rect(cell(16));
+        List<ViewCanvas.Stack> chests = canvas.stacks.stream().filter(drawn -> drawn.stack().is(Items.CHEST)).toList();
+        assertEquals(1, chests.size());
+        Rect chest = chests.getFirst().area();
+        assertEquals(chest, chest.intersect(box));
+        List<ViewCanvas.Fill> above = canvas.fills.stream().filter(fill -> fill.z() > chests.getFirst().z()).toList();
+        assertTrue(above.stream().anyMatch(fill -> chest.equals(chest.intersect(fill.area()))), "The shade covers the whole chest");
+        assertTrue(above.stream().anyMatch(fill -> fill.color() == UiPalette.GREEN && fill.area().right() > box.right()));
     }
 
     @Test
@@ -430,6 +463,19 @@ class DailyViewTest {
         ViewCanvas canvas = draw(-1);
         assertShows(canvas, caption);
         assertEquals(color, canvas.color(shown));
+    }
+
+    private Rect fireSpot() {
+        Rect streak = rect(cell(8));
+        return new Rect(streak.x() + 20, streak.y() + (streak.height() - 96) / 4, 96, 96);
+    }
+
+    // Without a game the campfire may draw nothing and the fire is a plain square, so only the glow is sure to differ.
+    private void assertStreakPicture(Rect spot, boolean burns) {
+        ViewCanvas canvas = draw(-1);
+        assertTrue(!burns || canvas.fills.stream().anyMatch(fill -> fill.area().equals(spot)), "No fire at " + spot);
+        assertEquals(burns, canvas.quads().stream().map(quad -> spot.intersect(quad.area()))
+                .anyMatch(shared -> shared.width() > 0 && shared.height() > 0));
     }
 
     private static void assertShows(ViewCanvas canvas, String... texts) {

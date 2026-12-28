@@ -2,14 +2,13 @@ package com.senne.betterui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.senne.betterui.HubLayout.Rect;
-import com.senne.betterui.ShopArt.Icon;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
+import net.minecraft.client.Minecraft;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -19,14 +18,18 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class FlipArtTest {
     private static final int ENGRAVED = 0xFF8A4F14;
+    private static final int ENGRAVED_DEEP = 0xFF6E3B0F;
     private static final int FACE = 0xFFE9A733;
-    private static final Set<Integer> COIN_COLORS = Set.of(0xFFF7BF45, 0xFFFFF0A6, ENGRAVED, 0xFFC97F22, FACE);
+    private static final int ONLY_IN_A_STAKE = 0xFFD9912B;
+    private static final Set<Integer> MOTIF = Set.of(ENGRAVED, ENGRAVED_DEEP);
+    private static final Set<Integer> COIN_COLORS = Set.of(0xFFF7BF45, 0xFFFFF0A6, ENGRAVED, ENGRAVED_DEEP, 0xFFC97F22, FACE);
 
     private final ViewCanvas canvas = new ViewCanvas();
 
     @BeforeAll
     static void startClient() throws Exception {
         NativeMenuScreenTest.startClient();
+        Minecraft.getInstance().getWindow().setGuiScale(2);
     }
 
     @AfterAll
@@ -58,7 +61,7 @@ class FlipArtTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"24, 24, 100, 200, 24", "40, 40, 102, 202, 36", "100, 50, 126, 201, 48", "12, 30, 100, 209, 12"})
+    @CsvSource({"24, 24, 100, 200, 24", "40, 40, 102, 202, 36", "100, 50, 126, 201, 48", "12, 30, 100, 209, 12", "7, 30, 100, 211, 7"})
     void coinIsRoundAndInTheMiddle(int width, int height, int x, int y, int size) {
         FlipArt.coin(canvas, new Rect(100, 200, width, height), true);
 
@@ -67,32 +70,73 @@ class FlipArtTest {
         assertEquals(0, colorAt(x + size - 1, y + size - 1));
     }
 
-    @Test
-    void tailsHasTheStarOfTheSketch() {
-        FlipArt.coin(canvas, new Rect(10, 20, 48, 48), false);
+    @ParameterizedTest
+    @CsvSource({"24, true", "24, false", "48, true", "48, false", "96, true", "96, false"})
+    void theMotifIsInTheMiddleOfTheCoin(int size, boolean heads) {
+        FlipArt.coin(canvas, new Rect(0, 0, size, size), heads);
 
-        assertEquals(List.of(new Rect(24, 34, 18, 18)), canvas.icons(Icon.STAR));
-        assertEquals(ENGRAVED, colorAt(24 + 8, 34));
-        assertEquals(FACE, colorAt(24, 34));
+        // Inside the ring, which shares a color with the motif.
+        Rect face = new Rect(size / 6, size / 6, size * 2 / 3, size * 2 / 3);
+        List<Rect> motif = canvas.fills.stream().filter(fill -> MOTIF.contains(fill.color())).map(ViewCanvas.Fill::area)
+                .filter(area -> area.equals(area.intersect(face))).toList();
+        Rect all = span(motif);
+        assertEquals(size, all.x() + all.right());
+        // A star of five points has its middle at 55% of its height.
+        double middle = heads ? all.y() + all.height() / 2.0 : all.y() + all.height() * 0.553;
+        assertEquals(size / 2.0, middle, size / 48.0);
     }
 
     @Test
-    void sidesDifferOnlyInTheMiddle() {
-        FlipArt.coin(canvas, new Rect(0, 0, 24, 24), true);
-        FlipArt.coin(canvas, new Rect(100, 0, 24, 24), false);
+    void theStarAndTheCoinAreTheSameOnBothHalves() {
+        FlipArt.coin(canvas, new Rect(0, 0, 24, 24), false);
 
-        assertTrue(canvas.icons(Icon.STAR).stream().allMatch(star -> star.x() == 107));
-        int different = 0;
         for (int y = 0; y < 24; y++) {
-            for (int x = 0; x < 24; x++) {
-                if (x >= 7 && x < 16 && y >= 7 && y < 16) {
-                    different += colorAt(x, y) == colorAt(100 + x, y) ? 0 : 1;
-                } else {
-                    assertEquals(colorAt(x, y), colorAt(100 + x, y), x + ", " + y);
-                }
+            for (int x = 0; x < 12; x++) {
+                assertEquals(MOTIF.contains(colorAt(x, y)) && inRing(x, y), MOTIF.contains(colorAt(23 - x, y)) && inRing(x, y), x + ", " + y);
+                assertEquals(colorAt(x, y) == 0, colorAt(23 - x, y) == 0, x + ", " + y);
+                assertEquals(colorAt(x, y) == 0, colorAt(x, 23 - y) == 0, x + ", " + y);
             }
         }
-        assertNotEquals(0, different);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1, 47, 24", "1, 96, 96", "2, 47, 36", "3, 47, 40", "4, 47, 42", "2, 9, 9", "2, 0, 0"})
+    void pixelsOfACoinAreWholeOnTheScreen(int guiScale, int room, int size) {
+        Minecraft.getInstance().getWindow().setGuiScale(guiScale);
+        try {
+            assertEquals(size, FlipArt.size(room));
+        } finally {
+            Minecraft.getInstance().getWindow().setGuiScale(2);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"212, 128", "212, 240", "420, 180", "150, 90", "70, 42", "40, 40", "24, 12", "3, 3"})
+    void thePreviewStaysInItsBox(int width, int height) {
+        Rect box = new Rect(31, 17, width, height);
+        FlipArt.preview(canvas, box);
+
+        canvas.assertInside(box);
+        assertTrue(canvas.texts.isEmpty());
+        assertTrue(canvas.pose().clear());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"212, 222, 84", "212, 128, 84", "300, 170, 120", "150, 90, 48"})
+    void bothCoinsAreInTheMiddleAndTheStakesBesideThem(int width, int height, int coin) {
+        FlipArt.preview(canvas, new Rect(0, 0, width, height));
+
+        Rect faces = span(canvas.fills.stream().filter(fill -> fill.color() == FACE).map(ViewCanvas.Fill::area).toList());
+        int wall = height - height / 9;
+        assertEquals(width / 2.0, faces.x() + faces.width() / 2.0, 1);
+        assertEquals(wall / 2.0, faces.y() + faces.height() / 2.0, 1);
+        assertEquals(coin * 18 / 24, faces.height());
+
+        int rim = coin * 3 / 24;
+        Rect coins = new Rect(faces.x() - rim, faces.y() - rim, faces.width() + 2 * rim, faces.height() + 2 * rim);
+        List<Rect> stakes = canvas.fills.stream().filter(fill -> fill.color() == ONLY_IN_A_STAKE).map(ViewCanvas.Fill::area).toList();
+        assertTrue(stakes.stream().anyMatch(area -> area.x() < width / 2) && stakes.stream().anyMatch(area -> area.x() > width / 2));
+        assertTrue(stakes.stream().allMatch(area -> area.y() >= coins.bottom() || area.right() <= coins.x() || area.x() >= coins.right()));
     }
 
     @ParameterizedTest
@@ -107,12 +151,19 @@ class FlipArtTest {
     }
 
     private Rect drawn() {
-        List<Rect> areas = canvas.fills.stream().map(ViewCanvas.Fill::area).toList();
+        return span(canvas.fills.stream().map(ViewCanvas.Fill::area).toList());
+    }
+
+    private static Rect span(List<Rect> areas) {
         int left = areas.stream().mapToInt(Rect::x).min().orElseThrow();
         int top = areas.stream().mapToInt(Rect::y).min().orElseThrow();
         int right = areas.stream().mapToInt(Rect::right).max().orElseThrow();
         int bottom = areas.stream().mapToInt(Rect::bottom).max().orElseThrow();
         return new Rect(left, top, right - left, bottom - top);
+    }
+
+    private static boolean inRing(int x, int y) {
+        return x >= 4 && y >= 4 && y < 20;
     }
 
     private int colorAt(int x, int y) {

@@ -63,16 +63,8 @@ final class CoinLobbyView implements MenuView {
 
     private static final int GLYPH = 8;
     private static final int FACE = 16;
-    private static final int COIN_GRID = 24;
     private static final int PILE_WIDTH = 21;
     private static final int PILE_HEIGHT = 16;
-    private static final int BOARD = 8;
-    private static final int SEAM = 32;
-    private static final int WALL = 0xFF211912;
-    private static final int WALL_LINE = 0xFF17110C;
-    private static final int WOOD = 0xFF6B4E2E;
-    private static final int WOOD_LIGHT = 0xFF8A6A45;
-    private static final int WOOD_DARK = 0xFF3B2A1A;
 
     /** One open coinflip as the server describes it; the target is empty when anyone can play. */
     record Game(int slot, String creator, boolean own, boolean heads, String stake, String target, long seconds) {
@@ -513,12 +505,12 @@ final class CoinLobbyView implements MenuView {
             Seat seat = table.seat();
             boolean hovered = seat != null && pointed == seat.game.slot();
             ShopArt.panel(g, box, hovered ? UiPalette.HOVER : UiPalette.RAISED, 0);
-            wall(wall, table.ledge());
+            FlipArt.table(g, new Rect(wall.x(), wall.y(), wall.width(), wall.height() + table.ledge()), table.ledge());
             int middle = box.x() + box.width() / 2;
             ShopArt.glow(g, middle, wall.y() + wall.height() / 2, wall.height() / 2, UiPalette.GOLD);
 
             int size = Math.min(headSize(wall.height() - Ui.SMALL), box.width() / 7);
-            int coin = coinSize(size * 7 / 10);
+            int coin = FlipArt.size(size * 7 / 10);
             int pad = box.width() >= 600 ? 40 : wide ? 16 : 6;
             int space = wide ? Ui.SMALL : 0;
             int bottom = wall.bottom() + 2;
@@ -675,7 +667,7 @@ final class CoinLobbyView implements MenuView {
             String player = game.own() ? self.get() : game.creator();
             boolean flat = bottom - top < ShopArt.cubeHeight(FACE + Ui.NORMAL);
             int size = flat ? FACE : Math.min(headSize(bottom - top), box.width() / 2);
-            int coin = coinSize(size * 7 / 10);
+            int coin = FlipArt.size(size * 7 / 10);
             int left = box.x() + (box.width() - size - coin - Ui.SMALL) / 2;
             ShopArt.glow(g, box.x() + box.width() / 2, (top + bottom) / 2, (bottom - top) / 2, UiPalette.GOLD);
             if (flat) {
@@ -712,29 +704,6 @@ final class CoinLobbyView implements MenuView {
         /** The widest head that is no higher than the room. */
         private static int headSize(int room) {
             return Math.max(FACE, room * room / ShopArt.cubeHeight(room) / 8 * 8);
-        }
-
-        // The coin only grows in half steps, so this keeps it standing on the ledge.
-        private static int coinSize(int room) {
-            return room < COIN_GRID ? room : room / (COIN_GRID / 2) * (COIN_GRID / 2);
-        }
-
-        @SuppressWarnings("deprecation")
-        private void wall(Rect wall, int ledge) {
-            // On its own every fill is a draw call.
-            g.drawManaged(() -> {
-                g.fill(wall.x(), wall.y(), wall.right(), wall.bottom(), WALL);
-                for (int row = 0; wall.y() + (row + 1) * BOARD <= wall.bottom(); row++) {
-                    int line = wall.y() + (row + 1) * BOARD - 1;
-                    g.fill(wall.x(), line, wall.right(), line + 1, WALL_LINE);
-                    for (int x = wall.x() + (row * 13 + 5) % SEAM; x < wall.right(); x += SEAM) {
-                        g.fill(x, line - BOARD + 1, x + 1, line, WALL_LINE);
-                    }
-                }
-                g.fill(wall.x(), wall.bottom(), wall.right(), wall.bottom() + ledge, WOOD);
-                g.fill(wall.x(), wall.bottom(), wall.right(), wall.bottom() + 1, WOOD_LIGHT);
-                g.fill(wall.x(), wall.bottom() + ledge - 1, wall.right(), wall.bottom() + ledge, WOOD_DARK);
-            });
         }
 
         /** The first wording that fits, else nothing, so a number is never cut. */

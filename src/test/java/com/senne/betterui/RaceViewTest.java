@@ -44,7 +44,7 @@ class RaceViewTest {
     private final RaceView view = new RaceView(this::stack, () -> ME, new Recorder());
     private long millis = 10_000;
 
-    private record Pig(float left, float bottom, float size, float position) {
+    private record Pig(float left, float bottom, float size, int color, float position) {
     }
 
     private final class Recorder implements RaceView.Scene {
@@ -55,7 +55,7 @@ class RaceViewTest {
 
         @Override
         public void pig(GuiGraphics g, float left, float bottom, float size, int color, float position) {
-            pigs.add(new Pig(left, bottom, size, position));
+            pigs.add(new Pig(left, bottom, size, color, position));
         }
     }
 
@@ -180,6 +180,109 @@ class RaceViewTest {
         millis += RaceView.RUN_OUT_MILLIS;
         draw(-1);
         assertEquals(List.of(940F, 1000F, 900F, 980F), positions());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"213, 222", "213, 129", "100, 110", "60, 60", "90, 400"})
+    void theCardKeepsFourPigsBetweenStartAndFinish(int width, int height) {
+        Rect box = new Rect(30, 40, width, height);
+        List<Pig> before = preview(box, true, 0);
+        assertEquals(box.y(), tracks.getFirst().y());
+        assertEquals(box.bottom(), tracks.getLast().bottom());
+        for (int now = 50; now <= 24_000; now += 50) {
+            List<Pig> after = preview(box, true, now);
+            assertBetween(box, after);
+            for (int lane = 0; lane < 4; lane++) {
+                assertTrue(Math.abs(after.get(lane).left() - before.get(lane).left()) < 1, "Lane " + lane + " jumps at " + now);
+                assertTrue(after.get(lane).position() > 0, "Lane " + lane + " does not trot at " + now);
+            }
+            before = after;
+        }
+    }
+
+    @Test
+    void aLowCardShowsTwoWholePigs() {
+        Rect box = new Rect(30, 40, 107, 32);
+        assertEquals(2, preview(box, true, 0).size());
+        assertEquals(box.bottom(), tracks.getLast().bottom());
+    }
+
+    @Test
+    void theCardStandsStillWithoutAnimations() {
+        Rect box = new Rect(30, 40, 213, 222);
+        List<Pig> still = preview(box, false, 0);
+        assertEquals(still, preview(box, false, 7_000));
+        assertTrue(still.stream().allMatch(pig -> pig.position() == 0));
+        assertBetween(box, still);
+        assertEquals(4, still.stream().map(pig -> Math.round(pig.left() / 10)).distinct().count(), "The pigs are staggered");
+        assertEquals(0, dust(box, false, 0));
+    }
+
+    @Test
+    void onlyAPigThatGetsAheadRaisesDust() {
+        Rect box = new Rect(30, 40, 213, 222);
+        for (int now = 0; now < 12_000; now += 250) {
+            List<Pig> before = preview(box, true, now);
+            List<Pig> after = preview(box, true, now + 1);
+            long ahead = IntStream.range(0, 4).filter(lane -> after.get(lane).left() > before.get(lane).left()).count();
+            assertTrue(dust(box, true, now) <= 4 * ahead, "Dust without a pig that gets ahead at " + now);
+        }
+        assertTrue(dust(box, true, 0) > 0);
+    }
+
+    @Test
+    void onlyMovingPigsRaiseDustInTheRace() {
+        running(500, 640, 390, 560);
+        arrange(LARGE);
+        assertEquals(0, dust(draw(-1)), "Nothing moved yet");
+        running(500, 700, 450, 600);
+        arrange(LARGE);
+        assertEquals(3 * 4, dust(draw(-1)), "The first pig stands still");
+        millis += RaceView.FRAME_MILLIS + RaceView.FRAME_MILLIS / 2;
+        assertEquals(3 * 4, dust(draw(-1)), "A late frame does not make the dust flicker");
+        millis += RaceView.FRAME_MILLIS;
+        assertEquals(0, dust(draw(-1)), "Without a frame the pigs stand still");
+        finish("won", 2);
+        arrange(LARGE);
+        millis += RaceView.RUN_OUT_MILLIS / 2;
+        assertEquals(4 * 4, dust(draw(-1)), "All pigs run out");
+        millis += RaceView.RUN_OUT_MILLIS / 2;
+        assertEquals(0, dust(draw(-1)), "After the finish all pigs stand still");
+    }
+
+    @Test
+    void theCardHasTheSaddlesOfTheRace() {
+        running(500, 640, 390, 560);
+        arrange(LARGE);
+        draw(-1);
+        List<Integer> race = pigs.stream().map(Pig::color).toList();
+        assertEquals(4, race.stream().distinct().count());
+        assertEquals(race, preview(new Rect(30, 40, 213, 222), true, 0).stream().map(Pig::color).toList());
+    }
+
+    private static void assertBetween(Rect box, List<Pig> pigs) {
+        assertEquals(4, pigs.size());
+        int finish = box.right() - (box.height() / 4 >= 38 ? 30 : 14);
+        for (Pig pig : pigs) {
+            assertTrue(pig.left() > box.x() + 4 && pig.left() + 1.65F * pig.size() < finish, pig + " is not between start and finish of " + box);
+        }
+    }
+
+    private long dust(Rect box, boolean animated, long now) {
+        ViewCanvas canvas = new ViewCanvas(box);
+        RaceView.preview(canvas, box, new Recorder(), animated, now);
+        return dust(canvas);
+    }
+
+    private static long dust(ViewCanvas canvas) {
+        return canvas.fills.stream().filter(fill -> fill.color() >>> 24 > 0 && (fill.color() & 0xFFFFFF) == 0xD8C7A8).count();
+    }
+
+    private List<Pig> preview(Rect box, boolean animated, long now) {
+        pigs.clear();
+        tracks.clear();
+        RaceView.preview(new ViewCanvas(box), box, new Recorder(), animated, now);
+        return List.copyOf(pigs);
     }
 
     @Test
