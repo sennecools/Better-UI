@@ -2,6 +2,7 @@ package com.senne.betterui;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.ShopArt.Icon;
 import com.senne.betterui.ShopArt.Look;
@@ -38,7 +39,6 @@ final class TodayView {
     static final int STREAK_HEIGHT = 36;
     static final int COINS_HEIGHT = 42;
     static final int HEADING_HEIGHT = 11;
-    static final int RESET_HEIGHT = 8;
     static final int NOTICE_HEIGHT = 84;
     static final int POSTER = 140;
     static final int TALLEST = 200;
@@ -81,6 +81,8 @@ final class TodayView {
     private static final String BONUS = "Bonus of the day";
     private static final String COINS = "One reward every day";
     private static final String ON_SCREEN = "On screen";
+    private static final String PINNED = "Pinned";
+    private static final String BAR_OFF = "the Challenge bar is off";
     private static final String IN_DAILIES = "Swap in Dailies";
     private static final String GOLD_INGOT = "minecraft:gold_ingot";
     private static final String XP_BOTTLE = "minecraft:experience_bottle";
@@ -100,7 +102,7 @@ final class TodayView {
     }
 
     /** The areas of the page; what is not there has no height. A streak that was not sent gives its room to the others. */
-    record Layout(Rect streak, Rect coins, Rect xp, List<Rect> regular, Rect heading, List<Rect> bonus, Rect reset, Rect notice) {
+    record Layout(Rect streak, Rect coins, Rect xp, Rect hints, List<Rect> regular, Rect heading, List<Rect> bonus, Rect foot, Rect notice) {
         private enum Part {
             TOP, REGULAR, BONUS
         }
@@ -109,7 +111,8 @@ final class TodayView {
         private record Row(Part part, List<Rect> cells, int least, int goal, int most) {
         }
 
-        static Layout of(int width, int height, boolean streak, int regular, int bonus, boolean reset, Measure measure) {
+        /** The hints above the challenges and the lines at the foot have a fixed height, or 0 when there are none. */
+        static Layout of(int width, int height, boolean streak, int regular, int bonus, int hints, int foot, Measure measure) {
             List<Row> rows = new ArrayList<>(top(width, streak, measure));
             int topRows = rows.size();
             rows.addAll(cards(Part.REGULAR, regular, width, measure));
@@ -117,8 +120,9 @@ final class TodayView {
             boolean headed = bonus > 1 || bonus == 1 && width < ROW_WIDTH;
 
             int[] heights = rows.stream().mapToInt(Row::least).toArray();
-            int tail = reset ? GAP + RESET_HEIGHT : 0;
-            int extra = height - IntStream.of(heights).sum() - GAP * (rows.size() - 1) - (headed ? HEADING_HEIGHT : 0) - tail;
+            int hinted = hints == 0 ? 0 : hints + GAP;
+            int tail = foot == 0 ? 0 : GAP + foot;
+            int extra = height - IntStream.of(heights).sum() - GAP * (rows.size() - 1) - (headed ? HEADING_HEIGHT : 0) - hinted - tail;
             extra = grow(rows, heights, Part.REGULAR, Row::goal, extra);
             extra = grow(rows, heights, Part.TOP, Row::goal, extra);
             extra = grow(rows, heights, Part.BONUS, Row::goal, extra);
@@ -129,6 +133,9 @@ final class TodayView {
             List<Rect> areas = new ArrayList<>();
             int y = 0;
             for (int row = 0; row < rows.size(); row++) {
+                if (row == topRows) {
+                    y += hinted;
+                }
                 if (headed && heading.height() == 0 && rows.get(row).part() == Part.BONUS) {
                     heading = new Rect(0, y, width, GLYPH);
                     y += HEADING_HEIGHT;
@@ -140,13 +147,16 @@ final class TodayView {
             }
             Rect notice = none;
             if (rows.size() == topRows) {
+                y += hinted;
                 notice = new Rect(0, y, width, Math.max(NOTICE_HEIGHT, height - y - tail));
                 y = notice.bottom() + GAP;
             }
-            Rect line = reset ? new Rect(0, y, width, RESET_HEIGHT) : none;
+            Rect last = foot == 0 ? none : new Rect(0, y, width, foot);
+            int above = IntStream.of(heights).limit(topRows).sum() + GAP * topRows;
+            Rect hint = hints == 0 ? none : new Rect(0, above, width, hints);
             int first = streak ? 3 : 2;
-            return new Layout(streak ? areas.getFirst() : none, areas.get(first - 2), areas.get(first - 1),
-                    List.copyOf(areas.subList(first, first + regular)), heading, List.copyOf(areas.subList(first + regular, areas.size())), line, notice);
+            return new Layout(streak ? areas.getFirst() : none, areas.get(first - 2), areas.get(first - 1), hint,
+                    List.copyOf(areas.subList(first, first + regular)), heading, List.copyOf(areas.subList(first + regular, areas.size())), last, notice);
         }
 
         private static List<Row> top(int width, boolean streak, Measure measure) {
@@ -206,7 +216,7 @@ final class TodayView {
         }
 
         int height() {
-            return Stream.of(List.of(xp, reset, notice), regular, bonus).flatMap(List::stream).mapToInt(Rect::bottom).max().orElseThrow();
+            return Stream.of(List.of(xp, foot, notice), regular, bonus).flatMap(List::stream).mapToInt(Rect::bottom).max().orElseThrow();
         }
     }
 
@@ -509,14 +519,34 @@ final class TodayView {
         }
     }
 
-    /** All texts and places for one snapshot at one size, so that a frame only draws. */
-    private record Page(JsonObject root, int width, int height, Font font, boolean modern, @Nullable JsonObject leveling, boolean listed, boolean paid,
-                        boolean finished, Experience experience, List<String> note, String reset, Layout layout, List<Card> cards) {
-        boolean shows(JsonObject current, int currentWidth, int currentHeight, Font currentFont) {
-            return root == current && width == currentWidth && height == currentHeight && font == currentFont && modern == ChatConfig.modern();
+    /** Something above the challenges that keeps them from counting or from being seen. */
+    private record Hint(Icon icon, String text, int color, List<String> lines) {
+        static Hint of(Font font, Icon icon, String text, int color, int width) {
+            return new Hint(icon, text, color, split(font, text, width - 2 * INDENT - ShopArt.chipWidth(font, icon, "")));
         }
 
-        static Page of(JsonObject root, int width, int height, Font font) {
+        static List<Hint> all(Font font, String paused, boolean unseen, int width) {
+            List<Hint> hints = new ArrayList<>();
+            if (!paused.isEmpty()) {
+                hints.add(of(font, Icon.CLOCK, paused, UiPalette.RED, width));
+            }
+            if (unseen) {
+                hints.add(of(font, Icon.PIN, "Your pin won't show, " + BAR_OFF + " in Notifications", UiPalette.ORANGE, width));
+            }
+            return hints;
+        }
+    }
+
+    /** All texts and places for one snapshot at one size, so that a frame only draws. */
+    private record Page(JsonObject root, int width, int height, Font font, boolean modern, boolean barOff, @Nullable JsonObject leveling,
+                        boolean listed, boolean paid, boolean finished, Experience experience, List<String> note, List<Hint> hints, String reset, String noSwaps, Layout layout,
+                        List<Card> cards) {
+        boolean shows(JsonObject current, int currentWidth, int currentHeight, Font currentFont, boolean currentBarOff) {
+            return root == current && width == currentWidth && height == currentHeight && font == currentFont && modern == ChatConfig.modern()
+                    && barOff == currentBarOff;
+        }
+
+        static Page of(JsonObject root, int width, int height, Font font, boolean barOff) {
             JsonObject leveling = HubData.section(root, "leveling");
             Map<Boolean, List<JsonObject>> challenges = HubData.objects(leveling, "challenges").stream()
                     .collect(Collectors.partitioningBy(challenge -> isTrue(challenge, "bonus")));
@@ -530,8 +560,14 @@ final class TodayView {
             Experience experience = Experience.of(leveling);
             String reset = ShopArt.fitting(font, TodayView.reset(HubExtras.whole(leveling, "resetIn")),
                     width - INDENT - ShopArt.chipWidth(font, Icon.CLOCK, ""));
+            List<Quest> quests = Stream.concat(regular.stream(), bonus.stream()).toList();
+            List<Hint> hints = Hint.all(font, paused(leveling), barOff && quests.stream().anyMatch(Quest::pinned), width);
+            OptionalLong left = HubExtras.whole(leveling, "swapsLeft");
+            boolean none = left.isPresent() && left.getAsLong() == 0 && quests.stream().anyMatch(Quest::open);
+            String noSwaps = none ? swapsLeft(left, OptionalLong.empty()) : "";
             boolean streak = HubData.number(leveling, "streak").isPresent() || !HubData.string(leveling, "claimed").isEmpty();
-            Layout layout = Layout.of(width, height, streak, regular.size(), bonus.size(), !reset.isEmpty(), new Measure() {
+            Layout layout = Layout.of(width, height, streak, regular.size(), bonus.size(),
+                    blockHeight(hints.stream().mapToInt(hint -> hint.lines().size()).sum()), blockHeight(footLines(font, reset, noSwaps, width)), new Measure() {
                 @Override
                 public int xp(int area) {
                     return experience.least(font, area);
@@ -539,15 +575,16 @@ final class TodayView {
 
                 @Override
                 public int row(boolean extra, int first, List<Rect> cells) {
-                    List<Quest> quests = (extra ? bonus : regular).subList(first, first + cells.size());
-                    return Deck.smallest(font, quests, Shape.of(extra, cells.getFirst().width(), width), extra && headed, actions, cells).height();
+                    List<Quest> own = (extra ? bonus : regular).subList(first, first + cells.size());
+                    return Deck.smallest(font, own, Shape.of(extra, cells.getFirst().width(), width), extra && headed, actions, cells).height();
                 }
             });
             List<Card> cards = Stream.concat(cards(font, regular, false, false, actions, layout.regular(), width),
                     cards(font, bonus, true, headed, actions, layout.bonus(), width)).toList();
             List<String> note = split(font, experience.note(), Experience.textWidth(layout.xp().width()));
             boolean listed = leveling != null && leveling.get("challenges") instanceof JsonArray;
-            return new Page(root, width, height, font, ChatConfig.modern(), leveling, listed, paid, finished, experience, note, reset, layout, cards);
+            return new Page(root, width, height, font, ChatConfig.modern(), barOff, leveling, listed, paid, finished, experience, note, hints,
+                    reset, noSwaps, layout, cards);
         }
 
         /** One width for the buttons beside a whole row, so that they line up below each other. */
@@ -585,8 +622,10 @@ final class TodayView {
 
     /** Draws in content coordinates and returns the content height. */
     int draw(BetterUiScreen s, JsonObject root, int width, int height) {
-        if (page == null || !page.shows(root, width, height, s.font())) {
-            page = Page.of(root, width, height, s.font());
+        NoticeState notices = ClientUi.notices();
+        boolean barOff = notices != null && !notices.on(NoticeKind.CHALLENGE_BAR);
+        if (page == null || !page.shows(root, width, height, s.font(), barOff)) {
+            page = Page.of(root, width, height, s.font(), barOff);
         }
         Layout layout = page.layout();
         if (layout.streak().height() > 0) {
@@ -594,6 +633,7 @@ final class TodayView {
         }
         coins(s, page.listed(), layout.coins());
         xp(s, page.experience(), page.note(), layout.xp());
+        hints(s, page.hints(), layout.hints());
         if (page.cards().isEmpty()) {
             notice(s, page.listed(), layout.notice());
         }
@@ -603,11 +643,7 @@ final class TodayView {
         if (layout.heading().height() > 0) {
             heading(s, page.paid(), page.finished(), layout.bonus().size() > 1, layout.heading());
         }
-        if (layout.reset().height() > 0) {
-            Rect line = layout.reset();
-            ShopArt.chip(s.graphics(), s.font(), Icon.CLOCK, page.reset(), line.x() + INDENT, line.y(), UiPalette.MUTED);
-            detail(s, atIcon(line, Icon.CLOCK), page.reset());
-        }
+        foot(s, page.reset(), page.noSwaps(), layout.foot());
         return layout.height();
     }
 
@@ -687,8 +723,60 @@ final class TodayView {
         return List.of("New challenges in " + left, "New challenges in " + (minutes < 60 ? "" : minutes / 60 + "h ") + minutes % 60 + "m");
     }
 
+    /** The server's own text; anything else than a text says nothing. */
+    private static String paused(@Nullable JsonObject leveling) {
+        boolean sent = leveling != null && leveling.get("paused") instanceof JsonPrimitive text && text.isString();
+        return sent ? HubData.string(leveling, "paused").replaceAll("\\s+", " ") : "";
+    }
+
+    /** The free swaps are a part of all that are left; empty when the server sends neither. */
+    private static String swapsLeft(OptionalLong left, OptionalLong free) {
+        if (left.isEmpty()) {
+            return free.isEmpty() ? "" : (free.getAsLong() == 0 ? "No free swaps" : counted(free.getAsLong(), "free swap")) + " left today";
+        }
+        long all = left.getAsLong();
+        String total = (all == 0 ? "No swaps" : counted(all, "swap")) + " left today";
+        return all == 0 || free.isEmpty() || free.getAsLong() > all ? total : total + ", " + (free.getAsLong() == 0 ? "none" : free.getAsLong()) + " free";
+    }
+
     private static String counted(long amount, String unit) {
         return amount == 0 ? "" : amount + " " + unit + (amount == 1 ? "" : "s");
+    }
+
+    private static void hints(BetterUiScreen s, List<Hint> hints, Rect area) {
+        int y = area.y();
+        for (Hint hint : hints) {
+            int x = area.x() + INDENT;
+            ShopArt.chip(s.graphics(), s.font(), hint.icon(), hint.lines().getFirst(), x, y, hint.color());
+            for (int i = 1; i < hint.lines().size(); i++) {
+                ShopArt.text(s.graphics(), s.font(), hint.lines().get(i), x + ShopArt.chipWidth(s.font(), hint.icon(), ""), y + i * LINE, 1, hint.color());
+            }
+            detail(s, new Rect(area.x(), y, area.width(), blockHeight(hint.lines().size())), hint.text());
+            y += hint.lines().size() * LINE;
+        }
+    }
+
+    /** One line when both texts fit beside each other. */
+    private static int footLines(Font font, String reset, String noSwaps, int width) {
+        if (reset.isEmpty() || noSwaps.isEmpty()) {
+            return reset.isEmpty() && noSwaps.isEmpty() ? 0 : 1;
+        }
+        int both = ShopArt.chipWidth(font, Icon.CLOCK, reset) + FACT_GAP + ShopArt.chipWidth(font, Icon.DICE, noSwaps);
+        return 2 * INDENT + both <= width ? 1 : 2;
+    }
+
+    private static void foot(BetterUiScreen s, String reset, String noSwaps, Rect area) {
+        if (!reset.isEmpty()) {
+            ShopArt.chip(s.graphics(), s.font(), Icon.CLOCK, reset, area.x() + INDENT, area.y(), UiPalette.MUTED);
+            detail(s, atIcon(new Rect(area.x(), area.y(), area.width(), GLYPH), Icon.CLOCK), reset);
+        }
+        if (!noSwaps.isEmpty()) {
+            boolean beside = !reset.isEmpty() && area.height() == GLYPH;
+            int x = beside ? area.right() - INDENT - ShopArt.chipWidth(s.font(), Icon.DICE, noSwaps) : area.x() + INDENT;
+            int y = area.bottom() - GLYPH;
+            ShopArt.chip(s.graphics(), s.font(), Icon.DICE, noSwaps, x, y, UiPalette.MUTED);
+            detail(s, atIcon(new Rect(x - INDENT, y, area.width(), GLYPH), Icon.DICE), noSwaps);
+        }
     }
 
     private static void streak(BetterUiScreen s, @Nullable JsonObject leveling, Rect area) {
@@ -1007,8 +1095,11 @@ final class TodayView {
         }
         if (quest.canToggle()) {
             // The label stays the same after a press, so the keyboard keeps its choice.
-            button(s, first, Icon.PIN, quest.pinned() ? List.of(ON_SCREEN, "On") : List.of("Show"), quest.pinned() ? Look.OUTLINED : Look.QUIET,
-                    "On screen: " + quest.name(), tip(quest.pinned() ? "Shown now, takes it off your screen" : "Keeps its progress on your screen", quest),
+            boolean barOff = page.barOff();
+            String effect = quest.pinned() ? barOff ? "Pinned, but " + BAR_OFF : "Shown now, takes it off your screen"
+                    : barOff ? "Pins it, but " + BAR_OFF : "Keeps its progress on your screen";
+            button(s, first, Icon.PIN, quest.pinned() ? List.of(barOff ? PINNED : ON_SCREEN, "On") : List.of(barOff ? "Pin" : "Show"),
+                    quest.pinned() ? Look.OUTLINED : Look.QUIET, "On screen: " + quest.name(), tip(effect, quest),
                     () -> s.action("today_track", quest.id()));
         }
         if (quest.offer() != null) {
@@ -1038,17 +1129,18 @@ final class TodayView {
     }
 
     private void swap(BetterUiScreen s, Quest quest, Offer offer, Rect area) {
+        String left = swapsLeft(HubExtras.whole(page.leveling(), "swapsLeft"), HubExtras.whole(page.leveling(), "freeSwapsLeft"));
         if (!offer.readable(s.font(), area.width())) {
             // The server's own menu shows the price in full.
             button(s, area, Icon.DICE, List.of(IN_DAILIES, "Dailies"), canOpen(Actions.Menu.DAILIES) ? Look.QUIET : Look.OFF,
-                    IN_DAILIES + ": " + quest.name(), List.of("Opens the server menu with the price"), () -> openMenu(s, Actions.Menu.DAILIES));
+                    IN_DAILIES + ": " + quest.name(), tip("Opens the server menu with the price", left), () -> openMenu(s, Actions.Menu.DAILIES));
             return;
         }
         boolean armed = armed(offer.arg());
         String price = offer.free() ? "free" : "for " + offer.price();
         button(s, area, Icon.DICE, List.of(armed ? offer.confirm() : offer.swap()),
                 armed ? Look.DANGER : Look.QUIET, "Swap: " + quest.name(),
-                armed ? List.of(WARNING, "Press again to swap " + price) : tip("Another challenge, " + price, quest), () -> {
+                armed ? List.of(WARNING, "Press again to swap " + price) : tip("Another challenge, " + price, quest.summary(), left), () -> {
                     if (confirm(offer.arg())) {
                         s.action("today_reroll", offer.arg());
                     } else {
@@ -1058,7 +1150,11 @@ final class TodayView {
     }
 
     private static List<String> tip(String action, Quest quest) {
-        return Stream.of(action, quest.summary()).filter(line -> !line.isEmpty()).toList();
+        return tip(action, quest.summary());
+    }
+
+    private static List<String> tip(String... lines) {
+        return Stream.of(lines).filter(line -> !line.isEmpty()).toList();
     }
 
     private static void button(BetterUiScreen s, Rect area, @Nullable Icon icon, List<String> labels, Look look, String label, List<String> tip,

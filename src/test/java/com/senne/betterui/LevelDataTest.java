@@ -66,7 +66,7 @@ class LevelDataTest {
                 {"id":"%s","title":"Mine 64 stone","bonus":false,"icon":"test:mine_block","subjects":[{"kind":"block","id":"minecraft:stone"}],"difficulty":"Expert","progress":12,"target":64,"xp":35,"coins":"$5.00","tracked":true,"rerollPrice":0},
                 {"id":"%s","title":"Mine 8 dirt","bonus":false,"icon":"test:mine_block","difficulty":"Medium","progress":8,"target":8,"xp":30,"tracked":false},
                 {"id":"%s","title":"Finish Smelting","bonus":true,"icon":"test:complete_quest","progress":0,"target":1,"xp":60,"tracked":false,"rerollPrice":0}],
-                "resetIn":16200,"bonusPaid":false,"bonusXp":60}""".formatted(DailyActions.challengeId(day, MINE),
+                "resetIn":16200,"swapsLeft":2,"freeSwapsLeft":1,"bonusPaid":false,"bonusXp":60}""".formatted(DailyActions.challengeId(day, MINE),
                 DailyActions.challengeId(day, DONE), DailyActions.challengeId(day, BONUS))), JsonParser.parseString(json.toString()));
     }
 
@@ -79,6 +79,96 @@ class LevelDataTest {
         assertEquals(price, LevelData.rerollPrice(context, day(used, MINE)));
         assertEquals(price, challenge.has("rerollPrice") ? challenge.get("rerollPrice").getAsLong() : null);
         assertEquals(label, challenge.has("rerollLabel") ? challenge.get("rerollLabel").getAsString() : null);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "0, 2, 3, 5000, true, 5, 2", "1, 2, 3, 5000, true, 4, 1", "2, 2, 3, 5000, true, 3, 0", "5, 2, 3, 5000, true, 0, 0",
+            "7, 2, 3, 5000, true, 0, 0", "0, 2, 0, 5000, true, 2, 2", "0, 0, 3, 5000, true, 3, 0",
+            "0, 2, 3, 5000, false, 5, 5", "3, 2, 3, 5000, false, 2, 2", "7, 2, 3, 5000, false, 0, 0",
+            "0, 2, 3, 0, true, 5, 5", "3, 2, 3, 0, true, 2, 2", "5, 2, 3, 0, true, 0, 0"})
+    void countsTheSwapsLeftLikeTheNextPrice(int used, int free, int paid, long price, boolean economy, int left, int freeLeft)
+            throws ReflectiveOperationException {
+        Context context = new Context(new Leveling(snapshot(day(used, MINE))),
+                rules(new Rerolls(free, paid, price), new Presentation(true)), new Tracker(), new Coins(),
+                new Integrations(economy, true, true));
+
+        JsonObject json = read(context);
+        Long next = LevelData.rerollPrice(context, day(used, MINE));
+
+        assertEquals(left, json.get("swapsLeft").getAsInt());
+        assertEquals(freeLeft, json.get("freeSwapsLeft").getAsInt());
+        assertEquals(left > 0, next != null);
+        assertEquals(freeLeft > 0, next != null && next == 0);
+    }
+
+    @Test
+    void disabledSwapsDoNotLookLikeAnExhaustedDailyAllowance() throws ReflectiveOperationException {
+        JsonObject json = read(context(snapshot(day(0, MINE)), new Rerolls(0, 0, 5000)));
+        assertFalse(json.has("swapsLeft"));
+        assertFalse(json.has("freeSwapsLeft"));
+        assertFalse(challenge(json, 0).has("rerollPrice"));
+    }
+
+    @Test
+    void aVersionWithoutAFreeCountKeepsTheTotal() throws ReflectiveOperationException {
+        JsonObject json = read(context(snapshot(day(1, MINE)), new UncountedRerolls(2, 5000)));
+
+        assertEquals(1, json.get("swapsLeft").getAsInt());
+        assertFalse(json.has("freeSwapsLeft"));
+        assertEquals(5000, challenge(json, 0).get("rerollPrice").getAsLong());
+    }
+
+    @Test
+    void unknownSwapLimitsLoseOnlyTheSwaps() throws ReflectiveOperationException {
+        JsonObject json = read(context(snapshot(day(0, MINE)), "older"));
+
+        assertFalse(json.has("swapsLeft"));
+        assertFalse(json.has("freeSwapsLeft"));
+        assertFalse(challenge(json, 0).has("rerollPrice"));
+        assertEquals(12, challenge(json, 0).get("progress").getAsInt());
+        assertEquals(4, json.get("streak").getAsInt());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"Progress paused: Creative mode, Progress paused: Creative mode", "' §cProgress\u00a7r  paused ', Progress paused",
+            "'Progress\npaused\u007f', Progress paused", "'', ", "' §c ', ", "§, "})
+    void sendsAPlainPausedNotice(String notice, String sent) throws ReflectiveOperationException {
+        JsonObject json = read(context(snapshot(day(0, MINE)), ALL), () -> Optional.of(notice));
+
+        assertEquals(sent, json.has("paused") ? json.get("paused").getAsString() : null);
+    }
+
+    @Test
+    void limitsTheLengthOfThePausedNotice() throws ReflectiveOperationException {
+        JsonObject json = read(context(snapshot(day(0)), ALL), () -> Optional.of("x".repeat(LevelData.MAX_TEXT_LENGTH + 1)));
+
+        assertEquals(LevelData.MAX_TEXT_LENGTH, json.get("paused").getAsString().length());
+    }
+
+    @Test
+    void sendsThePausedNoticeWhileTheDayIsLoading() throws ReflectiveOperationException {
+        JsonObject json = read(context(wearing(Map.of()), ALL), () -> Optional.of("Progress paused: Spectator mode"));
+
+        assertEquals("Progress paused: Spectator mode", json.get("paused").getAsString());
+        assertFalse(json.has("swapsLeft"));
+        assertFalse(json.has("freeSwapsLeft"));
+    }
+
+    @Test
+    void anUnreadablePausedNoticeLosesOnlyTheNotice() throws ReflectiveOperationException {
+        Context context = context(snapshot(day(0, MINE)), ALL);
+        JsonObject expected = read(context);
+        List<LevelData.Source> unreadable = List.of(() -> null, () -> "older", () -> Optional.of(1), () -> {
+            throw new ClassNotFoundException("gate");
+        }, () -> {
+            throw new NoSuchMethodError("pausedNotice");
+        });
+
+        assertFalse(expected.has("paused"));
+        for (LevelData.Source source : unreadable) {
+            assertEquals(expected, read(context, source));
+        }
     }
 
     @Test
@@ -128,7 +218,7 @@ class LevelDataTest {
 
     @Test
     void addsNothingForAnUnknownPlayer() throws ReflectiveOperationException {
-        assertTrue(read(context(null, ALL)).isEmpty());
+        assertTrue(read(context(null, ALL), () -> Optional.of("Progress paused: Creative mode")).isEmpty());
     }
 
     @Test
@@ -279,7 +369,7 @@ class LevelDataTest {
         JsonObject json = new JsonObject();
         LevelData.addDaily(json, context(snapshot(day(0, MINE)), ALL), PLAYER, type -> {
             throw new ClassNotFoundException("menu");
-        });
+        }, Optional::empty);
 
         assertFalse(challenge(json, 0).has("icon"));
         assertEquals("Mine 64 stone", challenge(json, 0).get("title").getAsString());
@@ -468,8 +558,12 @@ class LevelDataTest {
     }
 
     private static JsonObject read(Object context) throws ReflectiveOperationException {
+        return read(context, Optional::empty);
+    }
+
+    private static JsonObject read(Object context, LevelData.Source pausedNotice) throws ReflectiveOperationException {
         JsonObject json = new JsonObject();
-        LevelData.addDaily(json, context, PLAYER, type -> "test:" + type.toString().toLowerCase(Locale.ROOT));
+        LevelData.addDaily(json, context, PLAYER, type -> "test:" + type.toString().toLowerCase(Locale.ROOT), pausedNotice);
         return json;
     }
 
@@ -641,6 +735,10 @@ class LevelDataTest {
             this(totalRerollsPerDay, rerollPrice, tierRewards, ZoneOffset.UTC);
         }
 
+        public int freeRerollsPerDay() {
+            return 1;
+        }
+
         public boolean isFreeReroll(int used) {
             return used < 1;
         }
@@ -650,7 +748,37 @@ class LevelDataTest {
         }
     }
 
+    public record Rerolls(int freeRerollsPerDay, int rerollsPerDay, long rerollPrice) {
+
+        public ZoneId zone() {
+            return ZoneOffset.UTC;
+        }
+
+        public int totalRerollsPerDay() {
+            return freeRerollsPerDay + rerollsPerDay;
+        }
+
+        public boolean isFreeReroll(int used) {
+            return used < freeRerollsPerDay;
+        }
+    }
+
+    public record UncountedRerolls(int totalRerollsPerDay, long rerollPrice) {
+
+        public ZoneId zone() {
+            return ZoneOffset.UTC;
+        }
+
+        public boolean isFreeReroll(int used) {
+            return used < 1;
+        }
+    }
+
     public record OldDaily(int totalRerollsPerDay, long rerollPrice) {
+
+        public int freeRerollsPerDay() {
+            return 1;
+        }
 
         public ZoneId zone() {
             return ZoneOffset.UTC;
@@ -662,6 +790,10 @@ class LevelDataTest {
     }
 
     public record UnnamedTiers(int totalRerollsPerDay, long rerollPrice, Map<String, Reward> tierRewards) {
+
+        public int freeRerollsPerDay() {
+            return 1;
+        }
 
         public ZoneId zone() {
             return ZoneOffset.UTC;

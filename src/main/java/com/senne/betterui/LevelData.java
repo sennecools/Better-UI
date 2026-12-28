@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.mojang.logging.LogUtils;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
@@ -78,18 +79,22 @@ final class LevelData {
             Optional<?> context = (Optional<?>) Class.forName("com.betterleveling.bridge.ServerContextHolder")
                     .getMethod("current").invoke(null);
             if (context.isPresent()) {
-                addDaily(json, context.get(), p.getUUID(), LevelData::menuIcon);
+                addDaily(json, context.get(), p.getUUID(), LevelData::menuIcon,
+                        () -> Class.forName("com.betterleveling.bridge.ProgressGate")
+                                .getMethod("pausedNotice", ServerPlayer.class).invoke(null, p));
             }
         });
         return json;
     }
 
     /** Adds each field that the installed version provides and has loaded; the others stay absent. Server thread only. */
-    static void addDaily(JsonObject json, Object context, UUID player, Icons icons) throws ReflectiveOperationException {
+    static void addDaily(JsonObject json, Object context, UUID player, Icons icons, Source pausedNotice)
+            throws ReflectiveOperationException {
         Object snapshot = ((Optional<?>) call(call(context, "leveling"), "snapshot", player)).orElse(null);
         if (snapshot == null) {
             return;
         }
+        add(json, "paused", () -> plainNotice((Optional<?>) pausedNotice.read()));
         add(json, "nextUnlock", () -> nextUnlock(context, snapshot));
         add(json, "milestones", () -> milestones(context, snapshot));
         attempt("trailsEnabled", () -> addTrail(json, context, snapshot));
@@ -105,6 +110,13 @@ final class LevelData {
         if (day != null) {
             add(json, "challenges", () -> challenges(context, player, day, icons));
             add(json, "resetIn", () -> resetIn(context, day));
+            attempt("swapsLeft", () -> {
+                Integer left = swapsLeft(context, day);
+                if (left != null) {
+                    json.addProperty("swapsLeft", left);
+                    add(json, "freeSwapsLeft", () -> freeSwapsLeft(context, day, left));
+                }
+            });
             add(json, "bonusPaid", () -> {
                 Object bonus = bonus(day);
                 return bonus != null && (boolean) call(bonus, "paid");
@@ -114,6 +126,17 @@ final class LevelData {
                 return bonus == null ? null : call(bonus, "xpReward");
             });
         }
+    }
+
+    /** Null when progress counts. */
+    @Nullable
+    private static String plainNotice(Optional<?> notice) {
+        if (!(notice.orElse(null) instanceof String message)) {
+            return null;
+        }
+        String plain = ChatFormatting.stripFormatting(message);
+        String text = StringUtil.filterText(StringUtils.normalizeSpace(plain));
+        return text.isBlank() ? null : shorten(text);
     }
 
     private static void addTrail(JsonObject json, Object context, Object snapshot) throws ReflectiveOperationException {
@@ -382,13 +405,30 @@ final class LevelData {
     @Nullable
     static Long rerollPrice(Object context, Object day) throws ReflectiveOperationException {
         Object daily = call(config(context), "daily");
-        int used = (int) call(day, "rerollsUsed");
-        if (used >= (int) call(daily, "totalRerollsPerDay")) {
+        Integer left = swapsLeft(context, day);
+        if (left == null || left == 0) {
             return null;
         }
-        boolean free = (boolean) call(daily, "isFreeReroll", used)
+        boolean free = (boolean) call(daily, "isFreeReroll", (int) call(day, "rerollsUsed"))
                 || !(boolean) call(call(context, "integrations"), "simpleEconomy");
         return free ? 0 : (long) call(daily, "rerollPrice");
+    }
+
+    /** Free and paid rerolls together, or null when the server does not offer swaps. */
+    @Nullable
+    private static Integer swapsLeft(Object context, Object day) throws ReflectiveOperationException {
+        int total = (int) call(call(config(context), "daily"), "totalRerollsPerDay");
+        return total <= 0 ? null : Math.max(0, total - (int) call(day, "rerollsUsed"));
+    }
+
+    /** The part of swapsLeft that costs nothing, which is all of it without SimpleEconomy or a price. */
+    private static int freeSwapsLeft(Object context, Object day, int left) throws ReflectiveOperationException {
+        Object daily = call(config(context), "daily");
+        if (left == 0 || !(boolean) call(call(context, "integrations"), "simpleEconomy")
+                || (long) call(daily, "rerollPrice") == 0) {
+            return left;
+        }
+        return Math.clamp((int) call(daily, "freeRerollsPerDay") - (int) call(day, "rerollsUsed"), 0, left);
     }
 
     /** Null when SimpleEconomy cannot format it. */
@@ -495,7 +535,7 @@ final class LevelData {
     }
 
     @FunctionalInterface
-    private interface Source {
+    interface Source {
         @Nullable
         Object read() throws ReflectiveOperationException;
     }

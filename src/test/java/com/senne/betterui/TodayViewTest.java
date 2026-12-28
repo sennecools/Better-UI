@@ -17,15 +17,19 @@ import com.senne.betterui.ViewCanvas.Text;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import net.minecraft.Util;
 import net.minecraft.client.GameNarrator;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
+import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -92,6 +96,11 @@ class TodayViewTest {
         HubPage.stopClient();
     }
 
+    @AfterEach
+    void leaveServer() {
+        ClientUi.onLoggingOut(null);
+    }
+
     @BeforeEach
     void reset() {
         SPOKEN.clear();
@@ -123,19 +132,22 @@ class TodayViewTest {
             for (int height : new int[] {60, 162, 172, 238, 350, 600}) {
                 for (int regular = 0; regular <= 9; regular++) {
                     for (int bonus = 0; bonus <= 3; bonus++) {
-                        for (int with = 0; with < 4; with++) {
+                        for (int with = 0; with < 8; with++) {
                             boolean streak = with % 2 == 1;
-                            boolean reset = with >= 2;
-                            Layout layout = Layout.of(width, height, streak, regular, bonus, reset, UNEVEN);
-                            String name = width + "x" + height + " with " + regular + "+" + bonus + ", streak " + streak + ", reset " + reset;
-                            List<Rect> parts = Stream.of(List.of(layout.streak(), layout.coins(), layout.xp(), layout.heading(), layout.reset(), layout.notice()),
+                            int foot = new int[] {0, 8, 18, 0}[with / 2];
+                            int hints = new int[] {0, 0, 28, 8}[with / 2];
+                            Layout layout = Layout.of(width, height, streak, regular, bonus, hints, foot, UNEVEN);
+                            String name = width + "x" + height + " with " + regular + "+" + bonus + ", streak " + streak + ", hints " + hints + ", foot " + foot;
+                            List<Rect> parts = Stream.of(List.of(layout.streak(), layout.coins(), layout.xp(), layout.hints(), layout.heading(), layout.foot(), layout.notice()),
                                     layout.regular(), layout.bonus()).flatMap(List::stream).filter(rect -> rect.height() > 0).toList();
                             Rect content = new Rect(0, 0, width, layout.height());
 
                             assertEquals(regular, layout.regular().size(), name);
                             assertEquals(bonus, layout.bonus().size(), name);
                             assertEquals(streak, layout.streak().height() > 0, name);
-                            assertEquals(reset, layout.reset().height() > 0, name);
+                            assertEquals(foot, layout.foot().height(), name);
+                            assertEquals(hints, layout.hints().height(), name);
+                            assertTrue(hints == 0 || layout.hints().y() == layout.xp().bottom() + TodayView.GAP, name);
                             assertEquals(bonus > 1 || bonus == 1 && width < TodayView.ROW_WIDTH, layout.heading().height() > 0, name);
                             assertEquals(regular + bonus == 0, layout.notice().height() > 0, name);
                             assertApart(parts, name);
@@ -151,7 +163,7 @@ class TodayViewTest {
     void everyCardGetsTheHeightItsTextNeeds() {
         for (int width : new int[] {204, 364, 524, 660}) {
             for (int height : new int[] {90, 350}) {
-                Layout layout = Layout.of(width, height, true, 5, 3, true, UNEVEN);
+                Layout layout = Layout.of(width, height, true, 5, 3, 8, 8, UNEVEN);
                 for (int i = 0; i < 5; i++) {
                     assertTrue(layout.regular().get(i).height() >= needed(false, i, layout.regular().get(i).width()));
                 }
@@ -710,6 +722,143 @@ class TodayViewTest {
     }
 
     @Test
+    void aPauseIsReadInFullRightAboveTheChallenges() {
+        for (int width : new int[] {660, 551, 364, 319, 204}) {
+            for (String text : List.of("Progress paused: Creative mode", "Progress paused: a mode of the server with a name that is much longer than one line")) {
+                HubPage page = show(day(REGULAR + "," + BONUS_A) + paused(text), width, 238);
+                Rect hint = page.target(text).orElseThrow().area();
+
+                assertEquals(text, joined(page, UiPalette.RED), "at " + width);
+                assertTrue(hint.y() >= stack(page, "minecraft:experience_bottle").area().bottom(), "at " + width);
+                assertTrue(buttons(page).stream().filter(button -> !button.label().equals("Open daily coins")).allMatch(button -> button.area().y() > hint.bottom()));
+                assertTidy(page, "paused at " + width);
+            }
+        }
+        HubPage empty = show(day("") + paused("Progress paused: Spectator mode"), 364, 172);
+        assertTrue(empty.canvas().shows("Progress paused: Spectator mode"));
+        assertTidy(empty, "paused without challenges");
+    }
+
+    @Test
+    void aPinThatCannotShowSaysWhy() {
+        String warning = "Your pin won't show, the Challenge bar is off in Notifications";
+        for (int width : new int[] {660, 551, 364, 319, 204}) {
+            HubPage page = show(day(CRAFT + "," + CATCH), width, 238);
+            assertTrue(page.canvas().shows("On screen"));
+
+            bar(false);
+            page.draw();
+            assertEquals(warning, joined(page, UiPalette.ORANGE), "at " + width);
+            assertTrue(page.target(warning).isPresent());
+            assertTrue(page.canvas().shows("Pinned"));
+            assertFalse(page.canvas().shows("On screen"));
+            assertEquals("Pinned, but the Challenge bar is off", page.target("On screen: Catch 10 fish").orElseThrow().tip().getFirst());
+            assertEquals("Pins it, but the Challenge bar is off", page.target("On screen: Craft 8 chests").orElseThrow().tip().getFirst());
+            assertTidy(page, "bar off at " + width);
+
+            bar(true);
+            page.draw();
+            assertTrue(page.target(warning).isEmpty());
+            assertTrue(page.canvas().shows("On screen"));
+        }
+    }
+
+    @Test
+    void withoutAPinOrAKnownBarThereIsNoWarning() {
+        bar(false);
+        assertFalse(show(day(CRAFT), 660, 350).canvas().joined().contains("won't show"));
+        ClientUi.noticeSync().update(NoticeState.NONE);
+        assertFalse(show(day(CATCH), 660, 350).canvas().joined().contains("won't show"));
+        ClientUi.onLoggingOut(null);
+        assertFalse(show(day(CATCH), 660, 350).canvas().joined().contains("won't show"));
+    }
+
+    @Test
+    void bothHintsAreReachedWithTheKeyboard() {
+        bar(false);
+        for (int width : new int[] {660, 364, 204}) {
+            HubPage page = show(day(CATCH) + paused("Progress paused: Creative mode"), width, 172);
+            SPOKEN.clear();
+            walk(page, "Progress paused: Creative mode");
+            walk(page, "Your pin won't show, the Challenge bar is off in Notifications");
+            press(page, InputConstants.KEY_RETURN);
+            assertEquals(List.of(), page.actions());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"2, 1, '2 swaps left today, 1 free'", "2, 2, '2 swaps left today, 2 free'", "1, 0, '1 swap left today, none free'", "3, , 3 swaps left today",
+            "1, 2, 1 swap left today", "0, 0, No swaps left today", "0, , No swaps left today", ", 1, 1 free swap left today", ", 0, No free swaps left today"})
+    void theSwapSaysHowManyAreLeft(String left, String free, String text) {
+        HubPage page = show(day(CRAFT) + swaps(left, free), 660, 350);
+
+        assertEquals(List.of("Another challenge, for $50.00", "1 of 8, +30 XP", text), page.target("Swap: Craft 8 chests").orElseThrow().tip());
+    }
+
+    @Test
+    void theServerMenuButtonAlsoSaysHowManySwapsAreLeft() {
+        HubPage page = show(day(CRAFT.replace(",\"rerollLabel\":\"$50.00\"", "")) + swaps("1", "0"), 660, 350);
+
+        assertEquals(List.of("Opens the server menu with the price", "1 swap left today, none free"),
+                page.target("Swap in Dailies: Craft 8 chests").orElseThrow().tip());
+    }
+
+    @Test
+    void noSwapsLeftIsReadAtTheFootWhileAChallengeIsOpen() {
+        String used = CRAFT.replace(",\"rerollPrice\":5000,\"rerollLabel\":\"$50.00\"", "");
+        for (int width : new int[] {660, 551, 364, 319, 204}) {
+            for (String reset : List.of("", RESET)) {
+                HubPage before = show(day(used) + reset, width, 172);
+                HubPage page = show(day(used) + reset + swaps("0", "0"), width, 172);
+
+                assertTrue(page.canvas().shows("No swaps left today"), "at " + width);
+                assertTrue(page.target("No swaps left today").isPresent());
+                assertEquals(before.canvas().joined().contains("New challenges in"), page.canvas().joined().contains("New challenges in"));
+                assertTidy(page, "no swaps at " + width);
+            }
+        }
+        assertFalse(show(day(MINE) + swaps("0", "0"), 660, 350).canvas().joined().contains("swaps left"));
+        assertFalse(show(day("") + swaps("0", "0"), 660, 350).canvas().joined().contains("swaps left"));
+    }
+
+    @Test
+    void theFootSharesOneLineOnlyWhereBothTextsFit() {
+        String used = day(CRAFT.replace(",\"rerollPrice\":5000,\"rerollLabel\":\"$50.00\"", "")) + RESET + swaps("0", "0");
+        ViewCanvas wide = show(used, 660, 350).canvas();
+        assertEquals(wide.text("New challenges in 4 hours 20 minutes").area().y(), wide.text("No swaps left today").area().y());
+        assertEquals(show(used.replace(swaps("0", "0"), ""), 660, 350).content(), show(used, 660, 350).content());
+
+        ViewCanvas narrow = show(used, 319, 350).canvas();
+        assertTrue(narrow.text("New challenges in 4 hours 20 minutes").area().bottom() < narrow.text("No swaps left today").area().y());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"paused\":null", "\"paused\":\"\"", "\"paused\":\" \\n \"", "\"paused\":true", "\"paused\":7", "\"paused\":{}", "\"paused\":[\"x\"]",
+            "\"swapsLeft\":-1", "\"swapsLeft\":1.5", "\"swapsLeft\":\"none\"", "\"swapsLeft\":null", "\"swapsLeft\":[0]", "\"freeSwapsLeft\":-1",
+            "\"freeSwapsLeft\":false", "\"freeSwapsLeft\":{}"})
+    void unreadableHintsChangeNothing(String wrong) {
+        for (int width : new int[] {660, 364, 204}) {
+            HubPage plain = show(day(REGULAR + "," + BONUS_A) + RESET, width, 238);
+            HubPage page = show(day(REGULAR + "," + BONUS_A) + RESET + "," + wrong, width, 238);
+
+            assertEquals(plain.targets(), page.targets(), wrong);
+            assertEquals(plain.canvas().texts, page.canvas().texts, wrong);
+            assertEquals(plain.content(), page.content(), wrong);
+        }
+    }
+
+    @Test
+    void swapsThatAreLeftDoNotMoveAnything() {
+        for (int width : new int[] {660, 364, 204}) {
+            HubPage plain = show(day(REGULAR + "," + BONUS_A) + RESET, width, 238);
+            HubPage page = show(day(REGULAR + "," + BONUS_A) + RESET + swaps("2", "1"), width, 238);
+
+            assertEquals(plain.canvas().texts, page.canvas().texts);
+            assertEquals(plain.targets().stream().map(Target::area).toList(), page.targets().stream().map(Target::area).toList());
+        }
+    }
+
+    @Test
     void aNewSnapshotIsShownAtOnce() {
         HubPage page = show(day(CRAFT), 660, 350);
         page.show(root(day(CRAFT.replace("\"progress\":1", "\"progress\":2"))));
@@ -777,6 +926,23 @@ class TodayViewTest {
 
     private static String day(String challenges) {
         return STATUS + ",\"challenges\":[" + challenges + "],\"bonusPaid\":false,\"bonusXp\":60";
+    }
+
+    private static String paused(String text) {
+        return ",\"paused\":\"" + text + "\"";
+    }
+
+    private static String swaps(@Nullable String left, @Nullable String free) {
+        return (left == null ? "" : ",\"swapsLeft\":" + left) + (free == null ? "" : ",\"freeSwapsLeft\":" + free);
+    }
+
+    private static void bar(boolean on) {
+        ClientUi.noticeSync().update(new NoticeState(false, Map.of(NoticeKind.CHALLENGE_BAR, on)));
+    }
+
+    /** All lines in one color as one text. */
+    private static String joined(HubPage page, int color) {
+        return page.canvas().texts.stream().filter(text -> text.color() == color).map(Text::value).collect(Collectors.joining(" "));
     }
 
     private static List<Target> buttons(HubPage page) {
