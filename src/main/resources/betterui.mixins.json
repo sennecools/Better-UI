@@ -6,9 +6,15 @@
   "client": [
     "ChatComponentAccessor",
     "ChatComponentMixin",
+    "ClientHooksMixin",
     "EntityRendererMixin",
+    "KeyboardHandlerMixin",
+    "LoadingOverlayMixin",
+    "MinecraftMixin",
+    "MouseHandlerMixin",
     "ParticleEngineAccessor",
-    "PlayerTabOverlayMixin"
+    "PlayerTabOverlayMixin",
+    "ScreenMixin"
   ],
   "injectors": {
     "defaultRequire": 1

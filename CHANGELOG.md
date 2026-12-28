@@ -12,6 +12,11 @@ Notes for older versions are on the [releases page](https://github.com/sennecool
   all have a new look. You see what you pay, what you get and what is left before you confirm.
 - **Every screen works the same way.** Back is always at the bottom left and pages turn at the bottom right. Titles, buttons
   and prices have the same size and colour everywhere, and an amount is never cut off.
+- **The same screen at every size.** A larger GUI scale simply makes the menu bigger, until it fills your window. It no
+  longer turns into another layout that you have to scroll.
+- **Clear rewards.** Prizes and prices say "500 coins" and "250 XP", with a real coin and experience orb beside them.
+- **Pictures from the game itself.** Climb your levels over floating blocks in the End, see the events on a stage and
+  every destination before its own wall. Your streak burns with real fire.
 - **Your coins stay up to date.** The amount at the top changes about two seconds after you pay or get paid in a menu.
 - **Your daily reward.** `/daily` shows your streak, what you get today and what comes next.
 - **Level and settings.** Your level shows what you unlock next, and the settings are easier to read.

@@ -17,8 +17,9 @@ record ModalShell(int x, int y, int width, int height) {
     static final int SURFACE = 0xFF11141A;
     static final int DIM = 0x99000000;
 
-    private static final int MAX_WIDTH = 680;
-    private static final int MAX_HEIGHT = 400;
+    static final int MAX_WIDTH = 680;
+    static final int MAX_HEIGHT = 400;
+    static final int MARGIN = 8;
     private static final int MARGINS_X = 96;
     private static final int MARGINS_Y = 72;
     private static final int SMALL_MARGINS_X = 56;
@@ -71,12 +72,13 @@ record ModalShell(int x, int y, int width, int height) {
     }
 
     static ModalShell of(int screenWidth, int screenHeight) {
-        int width = Math.min(MAX_WIDTH, screenWidth - margins(screenWidth, 320, SMALL_MARGINS_X, 480, MARGINS_X));
-        int height = Math.min(MAX_HEIGHT, screenHeight - margins(screenHeight, 240, SMALL_MARGINS_Y, 360, MARGINS_Y));
+        boolean full = screenWidth >= MAX_WIDTH + 2 * MARGIN && screenHeight >= MAX_HEIGHT + 2 * MARGIN;
+        int width = full ? MAX_WIDTH : Math.min(MAX_WIDTH, screenWidth - margins(screenWidth, 320, SMALL_MARGINS_X, 480, MARGINS_X));
+        int height = full ? MAX_HEIGHT : Math.min(MAX_HEIGHT, screenHeight - margins(screenHeight, 240, SMALL_MARGINS_Y, 360, MARGINS_Y));
         return new ModalShell((screenWidth - width) / 2, (screenHeight - height) / 2, width, height);
     }
 
-    // Continuous on both sides of the smallest window Minecraft supports, so resizing never makes the modal jump.
+    // Continuous on both sides of the smallest window Minecraft supports, so resizing a compact modal never makes it jump.
     private static int margins(int size, int small, int smallMargins, int large, int fullMargins) {
         if (size < small) {
             return Math.max(MIN_MARGINS, smallMargins - (small - size) / 2);
@@ -198,7 +200,7 @@ record ModalShell(int x, int y, int width, int height) {
 
     private void drawPanel(GuiGraphics g) {
         g.fillGradient(x, y, x + width, y + height, UiPalette.PANEL_TOP, UiPalette.PANEL_BOTTOM);
-        g.renderOutline(x, y, width, height, UiPalette.BORDER);
+        ShopArt.outline(g, new HubLayout.Rect(x, y, width, height), UiPalette.BORDER);
         g.fill(x + 1, y + NAV_HEIGHT - 1, x + width - 1, y + NAV_HEIGHT, UiPalette.BORDER);
     }
 

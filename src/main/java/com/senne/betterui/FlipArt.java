@@ -80,23 +80,40 @@ final class FlipArt {
 
     /** In the middle and as large as {@link #size} allows; a glow or shade around it is up to the caller. */
     static void coin(GuiGraphics g, Rect area, boolean heads) {
-        int size = size(Math.min(area.width(), area.height()));
-        if (size <= 0) {
+        int room = Math.min(area.width(), area.height());
+        if (room <= 0) {
             return;
         }
-        float scale = (float) size / GRID;
+        double guiScale = guiScale();
+        int cell = cell(room, guiScale);
+        float scale = cell == 0 ? (float) room / GRID : (float) (cell / guiScale);
         g.pose().pushPose();
-        g.pose().translate(area.x() + (area.width() - size) / 2, area.y() + (area.height() - size) / 2, 0);
+        g.pose().translate(start(area.x(), area.width(), room, cell, guiScale), start(area.y(), area.height(), room, cell, guiScale), 0);
         g.pose().scale(scale, scale, 1);
         paint(g, COIN);
         paint(g, heads ? HEAD : STAR);
         g.pose().popPose();
     }
 
-    /** The largest coin for this room whose pixels are all as large on the screen; only a smaller room squeezes them. */
+    /** The room for the largest coin whose pixels are all as large on the screen; only a smaller room squeezes them. */
     static int size(int room) {
-        int step = GRID / gcd(GRID, Math.max(1, (int) Minecraft.getInstance().getWindow().getGuiScale()));
-        return room < step ? room : room / step * step;
+        double guiScale = guiScale();
+        int cell = cell(room, guiScale);
+        return cell == 0 ? room : (int) Math.ceil(cell * GRID / guiScale);
+    }
+
+    private static double guiScale() {
+        return Math.max(1.0, Minecraft.getInstance().getWindow().getGuiScale());
+    }
+
+    /** How many pixels of the screen one pixel of the coin takes, 0 when there is not even room for one. */
+    private static int cell(int room, double guiScale) {
+        return (int) (room * guiScale / GRID);
+    }
+
+    /** Where the coin starts to be in the middle, on a whole pixel of the screen unless it is squeezed. */
+    private static double start(int from, int length, int room, int cell, double guiScale) {
+        return cell == 0 ? from + (length - room) / 2 : Math.floor(from * guiScale + (length * guiScale - cell * GRID) / 2) / guiScale;
     }
 
     /** A dark wall of planks with a table along its lower edge, this high. */
@@ -149,10 +166,6 @@ final class FlipArt {
 
     private static void pile(GuiGraphics g, int left, int floor, int scale) {
         CounterArt.coins(g, new Rect(left, floor - PILE_HEIGHT * scale, PILE_WIDTH * scale, PILE_HEIGHT * scale), PILE_COINS);
-    }
-
-    private static int gcd(int a, int b) {
-        return b == 0 ? a : gcd(b, a % b);
     }
 
     // On its own every fill is a draw call; this makes it one for all runs.

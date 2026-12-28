@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.platform.Window;
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.Scenery.Kind;
 import com.senne.betterui.Scenery.Over;
@@ -113,10 +114,19 @@ class SceneryTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"1, 16", "2, 8", "3, 16", "4, 8", "5, 16"})
-    void neverSplitsAPixelOfTheScreen(int guiScale, int block) {
+    @CsvSource({"1, 16", "2, 8", "3, 16", "4, 8", "5, 16", "1.5, 16", "1.75, 16", "2.5, 16"})
+    void neverSplitsAPixelOfTheScreen(double guiScale, int block) {
         assertEquals(block, Size.of(new Rect(0, 0, 200, 60), guiScale).block());
         assertEquals(16, Size.of(new Rect(0, 0, 200, 96), guiScale).block());
+
+        Window window = Minecraft.getInstance().getWindow();
+        double before = window.getGuiScale();
+        window.setGuiScale(guiScale);
+        try {
+            assertEquals(block, Size.of(new Rect(0, 0, 200, 60)).block());
+        } finally {
+            window.setGuiScale(before);
+        }
     }
 
     @ParameterizedTest

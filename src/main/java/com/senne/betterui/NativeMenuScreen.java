@@ -37,6 +37,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private static final int GAP = 4;
     private static final int SEARCH_INSET = 5;
     private static final int SLOT = 18;
+    private static final int COUNT_COLOR = 0xFFFFFFFF;
     private static final int ROW_SLOTS = 9;
     private static final int INVENTORY_SLOTS = 36;
     private static final int HOTBAR_GAP = 4;
@@ -1346,10 +1347,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         for (MenuLayout.Cell cell : dock) {
             ItemStack stack = stack(cell.slot());
             boolean hovered = cell.equals(pointed);
-            g.fill(cell.x(), cell.y(), cell.x() + SLOT, cell.y() + SLOT, hovered ? UiPalette.HOVER : UiPalette.BACKDROP);
-            g.renderOutline(cell.x(), cell.y(), SLOT, SLOT, hovered ? UiPalette.CYAN : UiPalette.BORDER);
-            g.renderItem(stack, cell.x() + 1, cell.y() + 1);
-            g.renderItemDecorations(font, stack, cell.x() + 1, cell.y() + 1);
+            ShopArt.slot(g, font, new HubLayout.Rect(cell.x(), cell.y(), SLOT, SLOT), stack, 0,
+                    hovered ? UiPalette.HOVER : UiPalette.BACKDROP, hovered ? UiPalette.CYAN : UiPalette.BORDER, COUNT_COLOR);
         }
     }
 

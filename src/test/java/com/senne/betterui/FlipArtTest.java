@@ -100,14 +100,45 @@ class FlipArtTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"1, 47, 24", "1, 96, 96", "2, 47, 36", "3, 47, 40", "4, 47, 42", "2, 9, 9", "2, 0, 0"})
-    void pixelsOfACoinAreWholeOnTheScreen(int guiScale, int room, int size) {
+    @CsvSource({"1, 47, 24", "1, 96, 96", "2, 47, 36", "3, 47, 40", "4, 47, 42", "2, 9, 9", "2, 0, 0",
+            "1.5, 47, 32", "1.5, 90, 80", "1.75, 47, 42", "1.75, 90, 83", "2.5, 47, 39", "2.5, 90, 87", "2.5, 9, 9"})
+    void pixelsOfACoinAreWholeOnTheScreen(double guiScale, int room, int size) {
         Minecraft.getInstance().getWindow().setGuiScale(guiScale);
         try {
             assertEquals(size, FlipArt.size(room));
+            assertEquals(size, FlipArt.size(size));
         } finally {
             Minecraft.getInstance().getWindow().setGuiScale(2);
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1, 47, 1", "2, 47, 3", "3, 47, 5", "1.5, 47, 2", "1.5, 90, 5", "1.75, 47, 3", "1.75, 90, 6", "2.5, 47, 4", "2.5, 90, 9", "2.5, 87, 9"})
+    void everyPixelOfACoinIsDrawnOnWholePixelsOfTheScreen(double guiScale, int room, int cell) {
+        // Eight times too large, so that an eighth of a pixel of the screen still shows.
+        int zoom = 8;
+        Minecraft.getInstance().getWindow().setGuiScale(guiScale);
+        canvas.pose().pushPose();
+        canvas.pose().scale((float) guiScale * zoom, (float) guiScale * zoom, 1);
+        try {
+            FlipArt.coin(canvas, new Rect(37, 21, room, room + 5), true);
+        } finally {
+            canvas.pose().popPose();
+            Minecraft.getInstance().getWindow().setGuiScale(2);
+        }
+
+        for (ViewCanvas.Fill fill : canvas.fills) {
+            Rect run = fill.area();
+            assertEquals(0, run.x() % zoom, run.toString());
+            assertEquals(0, run.y() % zoom, run.toString());
+            assertEquals(0, run.width() % (cell * zoom), run.toString());
+            assertEquals(cell * zoom, run.height(), run.toString());
+        }
+        Rect coin = drawn();
+        assertEquals(24 * cell * zoom, coin.width());
+        assertEquals(24 * cell * zoom, coin.height());
+        assertEquals((37 + room / 2.0) * guiScale * zoom, coin.x() + coin.width() / 2.0, zoom);
+        assertEquals((21 + (room + 5) / 2.0) * guiScale * zoom, coin.y() + coin.height() / 2.0, zoom);
     }
 
     @ParameterizedTest

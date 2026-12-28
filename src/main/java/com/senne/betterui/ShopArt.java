@@ -1,5 +1,6 @@
 package com.senne.betterui;
 
+import com.mojang.blaze3d.platform.Window;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.senne.betterui.HubLayout.Rect;
 import java.util.ArrayList;
@@ -173,6 +174,49 @@ final class ShopArt {
         }
     }
 
+    /** From our coordinates to screen pixels in one direction. */
+    private record Axis(float scale, float shift) {
+        static final Axis WHOLE = new Axis(1, 0);
+        private static final float NOISE = 0.001F;
+
+        /** The nearest edge of a screen pixel; a half goes down, just as the graphics card fills an area. */
+        float snap(float at) {
+            return (Mth.ceil(at * scale + shift - 0.5F - NOISE) - shift) / scale;
+        }
+
+        /** As thick everywhere, whatever pixel it starts on. */
+        float line() {
+            return Math.max(1, Math.round(scale)) / scale;
+        }
+    }
+
+    /** The sides of a part; at a fractional GUI scale they lie on whole screen pixels. */
+    private record Edges(Axis across, Axis down, float left, float top, float right, float bottom) {
+        static Edges of(GuiGraphics g, Rect r) {
+            Axis across = Axis.WHOLE;
+            Axis down = Axis.WHOLE;
+            Minecraft client = Minecraft.getInstance();
+            Window window = client == null ? null : client.getWindow();
+            float scale = window == null ? 1 : (float) window.getGuiScale();
+            Matrix4f pose = g.pose().last().pose();
+            boolean straight = pose.m01() == 0 && pose.m10() == 0 && pose.m00() > 0 && pose.m11() > 0;
+            if (scale != Math.round(scale) && straight) {
+                across = new Axis(scale * pose.m00(), scale * pose.m30());
+                down = new Axis(scale * pose.m11(), scale * pose.m31());
+            }
+            return new Edges(across, down, across.snap(r.x()), down.snap(r.y()), across.snap(r.right()), down.snap(r.bottom()));
+        }
+
+        /** What a line of one pixel around it leaves free. */
+        Edges inside() {
+            return new Edges(across, down, left + across.line(), top + down.line(), right - across.line(), bottom - down.line());
+        }
+
+        boolean whole() {
+            return across == Axis.WHOLE;
+        }
+    }
+
     /** One line of a picture in its own color, over the shape of the icon. */
     private record Shade(Rect run, int color) {
     }
@@ -233,17 +277,37 @@ final class ShopArt {
         together(g, () -> plate(g, r, fill, outline));
     }
 
+    /** With square corners. */
+    static void outline(GuiGraphics g, Rect r, int color) {
+        Edges out = Edges.of(g, r);
+        if (out.whole()) {
+            g.renderOutline(r.x(), r.y(), r.width(), r.height(), color);
+            return;
+        }
+        Edges in = out.inside();
+        together(g, () -> {
+            area(g, out.left(), out.top(), out.right(), in.top(), color);
+            area(g, out.left(), in.bottom(), out.right(), out.bottom(), color);
+            area(g, out.left(), in.top(), in.left(), in.bottom(), color);
+            area(g, in.right(), in.top(), out.right(), in.bottom(), color);
+        });
+    }
+
     static void dashed(GuiGraphics g, Rect r, int color) {
+        Edges out = Edges.of(g, r);
+        Edges in = out.inside();
         together(g, () -> {
             for (int at = 0; at < r.width(); at += 2 * DASH) {
-                int length = Math.min(DASH, r.width() - at);
-                box(g, r.x() + at, r.y(), length, 1, color);
-                box(g, r.x() + at, r.bottom() - 1, length, 1, color);
+                float from = out.across().snap(r.x() + at);
+                float to = out.across().snap(r.x() + Math.min(at + DASH, r.width()));
+                area(g, from, out.top(), to, in.top(), color);
+                area(g, from, in.bottom(), to, out.bottom(), color);
             }
             for (int at = 0; at < r.height(); at += 2 * DASH) {
-                int length = Math.min(DASH, r.height() - at);
-                box(g, r.x(), r.y() + at, 1, length, color);
-                box(g, r.right() - 1, r.y() + at, 1, length, color);
+                float from = out.down().snap(r.y() + at);
+                float to = out.down().snap(r.y() + Math.min(at + DASH, r.height()));
+                area(g, out.left(), from, in.left(), to, color);
+                area(g, in.right(), from, out.right(), to, color);
             }
         });
     }
@@ -291,18 +355,32 @@ final class ShopArt {
     }
 
     static void slot(GuiGraphics g, Font font, Rect r, ItemStack stack, boolean dim) {
+        slot(g, font, r, stack, dim ? DIM : 0, UiPalette.BACKDROP, UiPalette.BORDER, dim ? UiPalette.DISABLED : UiPalette.TEXT);
+    }
+
+    static void slot(GuiGraphics g, Font font, Rect r, ItemStack stack, float shade, int fill, int outline, int ink) {
+        Edges out = Edges.of(g, r);
+        Edges in = out.inside();
         together(g, () -> {
-            box(g, r.x(), r.y(), r.width(), r.height(), UiPalette.BORDER);
-            box(g, r.x() + 1, r.y() + 1, r.width() - 2, r.height() - 2, UiPalette.BACKDROP);
+            area(g, out.left(), out.top(), out.right(), out.bottom(), outline);
+            area(g, in.left(), in.top(), in.right(), in.bottom(), fill);
         });
-        item(g, font, stack, r.x() + 1, r.y() + 1, (r.width() - 2F) / ITEM, dim ? DIM : 0, UiPalette.BACKDROP);
+        if (stack.isEmpty()) {
+            return;
+        }
+        item(g, font, stack, r.x() + 1, r.y() + 1, (r.width() - 2F) / ITEM, 0, 0);
+        g.pose().pushPose();
+        g.pose().translate(0, 0, OVER_ITEM_Z);
+        if (shade > 0) {
+            together(g, () -> area(g, in.left(), in.top(), in.right(), in.bottom(), MenuPainter.alpha(fill, Math.round(255 * shade))));
+        }
         if (stack.getCount() > 1) {
             String count = Integer.toString(stack.getCount());
-            g.pose().pushPose();
-            g.pose().translate(0, 0, OVER_ITEM_Z);
-            text(g, font, count, r.right() - font.width(count), r.bottom() - GLYPH, 1, dim ? UiPalette.DISABLED : UiPalette.TEXT);
-            g.pose().popPose();
+            // At a whole scale the shadow lies on the border, as in the game; at others that looks like a break in the line.
+            Edges room = out.whole() ? out : in;
+            text(g, font, count, out.across().snap(room.right() - font.width(count)), out.down().snap(room.bottom() - GLYPH), 1, ink);
         }
+        g.pose().popPose();
     }
 
     /** As many items as the stack has, at most five, in the middle. Draws nothing when they do not fit. */
@@ -580,7 +658,7 @@ final class ShopArt {
     }
 
     /** At the depth of the pose: lift it to z 200 for a text over an item. */
-    static void text(GuiGraphics g, Font font, String value, int x, int y, float scale, int color) {
+    static void text(GuiGraphics g, Font font, String value, float x, float y, float scale, int color) {
         g.pose().pushPose();
         g.pose().translate(x, y, 0);
         g.pose().scale(scale, scale, 1);
@@ -620,13 +698,15 @@ final class ShopArt {
     }
 
     private static void plate(GuiGraphics g, Rect r, int fill, int outline) {
-        box(g, r.x() + 1, r.y(), r.width() - 2, r.height(), fill);
-        box(g, r.x(), r.y() + 1, 1, r.height() - 2, fill);
-        box(g, r.right() - 1, r.y() + 1, 1, r.height() - 2, fill);
-        box(g, r.x() + 1, r.y(), r.width() - 2, 1, outline);
-        box(g, r.x() + 1, r.bottom() - 1, r.width() - 2, 1, outline);
-        box(g, r.x(), r.y() + 1, 1, r.height() - 2, outline);
-        box(g, r.right() - 1, r.y() + 1, 1, r.height() - 2, outline);
+        Edges out = Edges.of(g, r);
+        Edges in = out.inside();
+        area(g, in.left(), out.top(), in.right(), out.bottom(), fill);
+        area(g, out.left(), in.top(), in.left(), in.bottom(), fill);
+        area(g, in.right(), in.top(), out.right(), in.bottom(), fill);
+        area(g, in.left(), out.top(), in.right(), in.top(), outline);
+        area(g, in.left(), in.bottom(), in.right(), out.bottom(), outline);
+        area(g, out.left(), in.top(), in.left(), in.bottom(), outline);
+        area(g, in.right(), in.top(), out.right(), in.bottom(), outline);
     }
 
     /** Only inside {@link #together}. */
@@ -671,6 +751,18 @@ final class ShopArt {
     private static void box(GuiGraphics g, int x, int y, int width, int height, int color) {
         if (width > 0 && height > 0 && color != 0) {
             g.fill(x, y, x + width, y + height, color);
+        }
+    }
+
+    /** Only inside {@link #together}. */
+    private static void area(GuiGraphics g, float left, float top, float right, float bottom, int color) {
+        if (right <= left || bottom <= top || color == 0) {
+            return;
+        }
+        if (left == (int) left && top == (int) top && right == (int) right && bottom == (int) bottom) {
+            g.fill((int) left, (int) top, (int) right, (int) bottom, color);
+        } else {
+            quad(g, color, left, top, left, bottom, right, bottom, right, top);
         }
     }
 

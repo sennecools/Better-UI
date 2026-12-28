@@ -124,7 +124,13 @@ class ModalShellTest {
     @ParameterizedTest(name = "{0}x{1}")
     @CsvSource({
         "1280, 720, 300, 160, 680, 400",
-        "776, 472, 48, 36, 680, 400",
+        "854, 480, 87, 40, 680, 400",
+        "768, 432, 44, 16, 680, 400",
+        "696, 416, 8, 8, 680, 400",
+        "695, 416, 48, 36, 599, 344",
+        "696, 415, 48, 36, 600, 343",
+        "1920, 415, 620, 36, 680, 343",
+        "640, 480, 48, 40, 544, 400",
         "640, 360, 48, 36, 544, 288",
         "480, 270, 48, 24, 384, 222",
         "320, 240, 28, 20, 264, 200",
@@ -196,7 +202,9 @@ class ModalShellTest {
                 assertTrue(shell.x() >= 0 && shell.y() >= 0 && right >= 0 && bottom >= 0, screen);
                 assertTrue(Math.abs(shell.x() - right) <= 1 && Math.abs(shell.y() - bottom) <= 1, screen);
                 assertTrue(shell.width() > 0 && shell.width() <= 680 && shell.height() > ModalShell.NAV_HEIGHT && shell.height() <= 400, screen);
-                if (width >= 320 && height >= 240) {
+                if (width >= 696 && height >= 416) {
+                    assertTrue(shell.width() == 680 && shell.height() == 400, screen);
+                } else if (width >= 320 && height >= 240) {
                     assertTrue(shell.x() >= 28 && shell.y() >= 20, screen);
                 }
             }

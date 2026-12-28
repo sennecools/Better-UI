@@ -1,6 +1,7 @@
 package com.senne.betterui;
 
 import com.mojang.authlib.GameProfile;
+import com.mojang.blaze3d.platform.Window;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.ShopArt.Icon;
@@ -8,10 +9,12 @@ import com.senne.betterui.ShopArt.Look;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import net.minecraft.client.Minecraft;
@@ -26,6 +29,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FastColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -830,6 +835,66 @@ class ShopArtTest {
         assertTrue(canvas.pose().clear());
     }
 
+    @ParameterizedTest
+    @CsvSource({"1.25, 1", "1.5, 2", "1.75, 2", "2, 2", "2.5, 3", "3, 3", "3.5, 4"})
+    void everySlotBorderIsAsThickOnTheScreen(double scale, int line) throws Exception {
+        Pixels screen = new Pixels(scale);
+        screen.pose().translate(0.3F, 0.7F, 0);
+        atGuiScale(scale, () -> {
+            for (int i = 0; i < 27; i++) {
+                ShopArt.slot(screen, ViewCanvas.FONT, new Rect(5 + i % 9 * 18, 3 + i / 9 * 18, 18, 18), steak(64), i % 2 == 0);
+            }
+        });
+
+        int middle = (int) (12 * scale);
+        List<Integer> across = new ArrayList<>(List.of(line));
+        across.addAll(Collections.nCopies(8, 2 * line));
+        across.add(line);
+        assertEquals(across, screen.lines(UiPalette.BORDER, middle, true));
+        assertEquals(List.of(line, 2 * line, 2 * line, line), screen.lines(UiPalette.BORDER, middle, false));
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {1.25, 1.5, 1.75, 2.5, 3.5})
+    void countStaysOffTheBorderAtAFractionalScale(double scale) throws Exception {
+        for (int at = 0; at < 8; at++) {
+            Pixels screen = new Pixels(scale);
+            Rect r = new Rect(at, at, 18, 18);
+            atGuiScale(scale, () -> ShopArt.slot(screen, ViewCanvas.FONT, r, steak(64), false));
+
+            for (int y = screen.textTop; y < screen.textBottom; y++) {
+                for (int x = screen.textLeft; x < screen.textRight; x++) {
+                    assertEquals(UiPalette.BACKDROP, screen.colors[y][x], at + ": " + x + ", " + y);
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1.75, 2", "2, 2", "2.5, 3"})
+    void everyOutlineIsAsThickOnTheScreen(double scale, int line) throws Exception {
+        Rect[] places = new Rect[8];
+        for (int at = 0; at < places.length; at++) {
+            places[at] = new Rect(at, at, 31 + at, 23 + at);
+        }
+        for (Rect r : places) {
+            List<Consumer<GuiGraphics>> parts = List.of(
+                    g -> ShopArt.panel(g, r, UiPalette.BACKDROP, UiPalette.BORDER),
+                    g -> ShopArt.outline(g, r, UiPalette.BORDER),
+                    g -> ShopArt.button(g, ViewCanvas.FONT, r, null, List.of(), Look.QUIET, false));
+            for (Consumer<GuiGraphics> part : parts) {
+                Pixels screen = new Pixels(scale);
+                atGuiScale(scale, () -> part.accept(screen));
+                assertEquals(List.of(line, line), screen.lines(UiPalette.BORDER, (int) ((r.y() + 10.5) * scale), true), r.toString());
+                assertEquals(List.of(line, line), screen.lines(UiPalette.BORDER, (int) ((r.x() + 10.5) * scale), false), r.toString());
+            }
+            Pixels screen = new Pixels(scale);
+            atGuiScale(scale, () -> ShopArt.dashed(screen, r, UiPalette.BORDER));
+            assertEquals(line, screen.lines(UiPalette.BORDER, (int) ((r.y() + 7.5) * scale), true).getFirst(), r.toString());
+            assertEquals(line, screen.lines(UiPalette.BORDER, (int) ((r.x() + 7.5) * scale), false).getFirst(), r.toString());
+        }
+    }
+
     @Test
     void scaleIsTheFirstThatFits() {
         assertEquals(3, ShopArt.scaleFor(ViewCanvas.FONT, "16", 36, 3, 2, 1));
@@ -993,8 +1058,112 @@ class ShopArtTest {
         }
     }
 
+    private static void atGuiScale(double scale, Runnable drawing) throws Exception {
+        Field guiScale = field(Window.class, "guiScale");
+        Window window = Minecraft.getInstance().getWindow();
+        Object before = guiScale.get(window);
+        guiScale.set(window, scale);
+        try {
+            drawing.run();
+        } finally {
+            guiScale.set(window, before);
+        }
+    }
+
     private static ShopFacts facts(String lore) {
         return ShopFacts.of(new MenuEntry(4, "§eSteak ", lore, MenuKind.Role.CARD));
+    }
+
+    /** Fills the pixels whose middle is inside, as the graphics card does. Items are left out. */
+    private static final class Pixels extends GuiGraphics {
+        private final int[][] colors;
+        private final float scale;
+        private int textLeft;
+        private int textTop;
+        private int textRight;
+        private int textBottom;
+
+        private Pixels(double scale) {
+            this(scale, new int[300][700]);
+        }
+
+        private Pixels(double scale, int[][] colors) {
+            super(Minecraft.getInstance(), new Corners((float) scale, colors));
+            this.scale = (float) scale;
+            this.colors = colors;
+        }
+
+        /** How long each stretch of this color is along one row or column. */
+        List<Integer> lines(int color, int at, boolean across) {
+            List<Integer> lines = new ArrayList<>();
+            int length = 0;
+            for (int i = 0; i < (across ? colors[0].length : colors.length); i++) {
+                if ((across ? colors[at][i] : colors[i][at]) == color) {
+                    length++;
+                } else if (length > 0) {
+                    lines.add(length);
+                    length = 0;
+                }
+            }
+            return lines;
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public int drawString(Font font, String text, float x, float y, int color, boolean shadow) {
+            Vector3f from = pose().last().pose().transformPosition(x, y, 0, new Vector3f()).mul(scale);
+            Vector3f to = pose().last().pose().transformPosition(x + font.width(text), y + 8, 0, new Vector3f()).mul(scale);
+            textLeft = first(from.x);
+            textTop = first(from.y);
+            textRight = first(to.x);
+            textBottom = first(to.y);
+            return 0;
+        }
+
+        @Override
+        public void renderItem(ItemStack stack, int x, int y) {
+        }
+
+        @Override
+        public void renderItemDecorations(Font font, ItemStack stack, int x, int y, String count) {
+        }
+
+        private static int first(float edge) {
+            return (int) Math.ceil(edge - 0.5F - 0.0005F);
+        }
+    }
+
+    private static final class Corners extends MultiBufferSource.BufferSource {
+        private final List<Vector3f> corners = new ArrayList<>();
+        private final VertexConsumer consumer;
+
+        private Corners(float scale, int[][] colors) {
+            super(null, new LinkedHashMap<>());
+            consumer = (VertexConsumer) Proxy.newProxyInstance(VertexConsumer.class.getClassLoader(), new Class<?>[] {VertexConsumer.class},
+                    (proxy, method, arguments) -> {
+                        if (method.getName().equals("addVertex")) {
+                            corners.add(((Matrix4f) arguments[0]).transformPosition((float) arguments[1], (float) arguments[2], 0, new Vector3f()).mul(scale));
+                        } else if (corners.size() == 4) {
+                            Vector3f from = corners.get(0).min(corners.get(2), new Vector3f());
+                            Vector3f to = corners.get(0).max(corners.get(2), new Vector3f());
+                            for (int y = Pixels.first(from.y); y < Pixels.first(to.y); y++) {
+                                for (int x = Pixels.first(from.x); x < Pixels.first(to.x); x++) {
+                                    colors[y][x] = (int) arguments[0];
+                                }
+                            }
+                            corners.clear();
+                        }
+                        return proxy;
+                    });
+        }
+
+        @Override
+        public VertexConsumer getBuffer(RenderType type) {
+            return consumer;
+        }
     }
 
     /** Counts draw calls as the game makes them: one for everything of one type until the next flush. */

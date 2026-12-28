@@ -107,11 +107,11 @@ final class Scenery {
     record Size(int width, int height, int block) {
         static Size of(Rect area) {
             Window window = Minecraft.getInstance().getWindow();
-            return of(area, window == null ? 0 : (int) window.getGuiScale());
+            return of(area, window == null ? 0 : window.getGuiScale());
         }
 
         // Half a pixel of the interface is only a whole one on the screen at an even scale.
-        static Size of(Rect area, int guiScale) {
+        static Size of(Rect area, double guiScale) {
             int block = area.height() < SMALL_BELOW && guiScale % 2 == 0 ? SMALL_BLOCK : BLOCK;
             while (pixels(area.width(), block) > MAX_WIDTH || pixels(area.height(), block) > MAX_HEIGHT) {
                 block *= 2;
