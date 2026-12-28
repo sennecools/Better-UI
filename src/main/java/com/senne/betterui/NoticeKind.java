@@ -21,6 +21,7 @@ enum NoticeKind {
     INBOX_ITEMS("inbox.items", Group.SHOP),
     DAILY_REWARD_REMINDER("daily_reward.reminder", Group.SHOP),
     COINFLIP_INVITE("coinflip.invite", Group.SHOP),
+    GAMES_INVITE("games.invite", Group.SHOP),
     TRADE_REQUEST("trade.request", Group.SHOP),
     LIMITS_USAGE("limits.usage", Group.OTHER),
     UI_UPDATES("ui.updates", Group.OTHER);

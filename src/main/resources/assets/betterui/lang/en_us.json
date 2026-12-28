@@ -71,6 +71,8 @@
   "notices.betterui.daily_reward.reminder.description": "Reminder when your reward is ready",
   "notices.betterui.coinflip.invite": "Coinflip invites",
   "notices.betterui.coinflip.invite.description": "When a player challenges you",
+  "notices.betterui.games.invite": "Game invites",
+  "notices.betterui.games.invite.description": "When a pig race opens or a player asks you to play",
   "notices.betterui.trade.request": "Trade requests",
   "notices.betterui.trade.request.description": "When a player wants to trade with you",
   "notices.betterui.limits.usage": "Block limits",

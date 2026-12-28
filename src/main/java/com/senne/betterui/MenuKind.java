@@ -54,6 +54,10 @@ public enum MenuKind {
         view(ECONOMY, "New Coinflip", "....S....", ".C.CCCCC.", "K...K....");
         view(ECONOMY, "Accept Coinflip?", ".........", "..K.C.K..", ".........");
         view(ECONOMY, "Coinflip", "..C...C..", "..C.C.C..", "..C.K.C..");
+        view(ECONOMY, "Games", "....S....", ".........", "..C.C.C..", ".........", ".........", "K.......K");
+        view(ECONOMY, "Play Connect four", "....S....", CARDS, CARDS, CARDS, "C.CCCCC..", "K..K.K..K");
+        view(ECONOMY, "Pig race", CARDS, CARDS, CARDS, CARDS, "S...S...S", "KKKKKKKKK");
+        view(ECONOMY, "Connect four", "SCCCCCCCS", "SCCCCCCCS", "SCCCCCCCS", ".CCCCCCC.", "SCCCCCCCS", "KCCCCCCCK");
 
         view(DAILY, "Daily Rewards", "K...C...S", ".CCCCCCC.", ".........");
         view(DAILY, "Daily Rewards", "K...C...S", ".CCCCCCC.", ".CCCCCCC.", ".........");

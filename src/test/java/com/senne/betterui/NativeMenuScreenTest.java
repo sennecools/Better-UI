@@ -43,6 +43,8 @@ import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.client.sounds.SoundManager;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextColor;
 import net.minecraft.network.protocol.Packet;
@@ -64,6 +66,7 @@ import net.minecraft.world.flag.FeatureFlagSet;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.ItemLore;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import org.joml.Vector2ic;
@@ -649,6 +652,76 @@ class NativeMenuScreenTest {
     void playerShopNamedAfterAnotherMenuStaysAShop(String title) throws Exception {
         openShop(title, 960, 540);
         assertSame(get("shopView"), get("custom"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({
+            "Games, 4, gamesView", "Play Connect four, 4, gamesView", "Pig race, 36, raceView", "Connect four, 8, fourView"
+    })
+    void gameGetsItsOwnViewOnceItsMarkedItemsArrive(String title, int info, String view) throws Exception {
+        open(title, 6, Map.of(info, "Info", 45, "Back"));
+        assertNull(get("custom"));
+
+        fillGame(title);
+        screen.containerTick();
+        assertSame(get(view), get("custom"));
+
+        CompoundTag newer = GameData.read(container.getItem(info));
+        newer.putInt("v", 2);
+        putGame(info, "Info", newer);
+        screen.containerTick();
+        assertNull(get("custom"), "a version this client does not know");
+    }
+
+    @ParameterizedTest(name = "{0} slot {1}")
+    @CsvSource({"Games, 22", "Play Connect four, 53", "Pig race, 53", "Connect four, 1"})
+    void gameWithoutItsMarkedItemKeepsTheOrdinaryLayoutAndItsClicks(String title, int slot) throws Exception {
+        open(title, 6, Map.of(slot, "Item"));
+        assertNull(get("custom"));
+        assertEquals(title, call("heading"));
+        click(slot, 0);
+        assertSent(slot, 0, ClickType.PICKUP);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Games", "Play Connect four", "Pig race", "Connect four"})
+    void markedItemsMeanNothingUnderTheTitleOfAnotherMenu(String game) throws Exception {
+        open("Coinflip Lobby", 6, Map.of(45, "Back"));
+        fillGame(game);
+        screen.containerTick();
+        assertNull(get("custom"));
+    }
+
+    @Test
+    void escapeNeverGivesUpAGameOfConnectFour() throws Exception {
+        openFour(true, 600);
+        screen.keyPressed(InputConstants.KEY_ESCAPE, 0, 0);
+        assertEquals(List.of(), sent);
+        assertClosed(1);
+    }
+
+    @Test
+    void narratorSaysAChangeInAGameOnceAndNotEveryFrame() throws Exception {
+        openFour(true, 600);
+        assertInstanceOf(FourView.class, get("custom"));
+        screen.containerTick();
+        String yours = ((FourView) get("custom")).announcement();
+        assertFalse(yours.isEmpty());
+        for (int ticks = 580; ticks >= 520; ticks -= 20) {
+            fillFour(true, ticks);
+            screen.containerTick();
+            screen.containerTick();
+        }
+        assertEquals(List.of(yours), SPOKEN);
+
+        fillFour(false, 600);
+        screen.containerTick();
+        String theirs = ((FourView) get("custom")).announcement();
+        fillFour(false, 580);
+        screen.containerTick();
+        fillFour(true, 600);
+        screen.containerTick();
+        assertEquals(List.of(yours, theirs, yours), SPOKEN);
     }
 
     @ParameterizedTest(name = "own heading {0}")
@@ -3346,6 +3419,9 @@ class NativeMenuScreenTest {
     @ParameterizedTest(name = "{0} slot {2} searching {3}")
     @CsvSource({
             "Daily Challenges, 5, 0, false",
+            "Games, 6, 45, false",
+            "Play Connect four, 6, 45, false",
+            "Pig race, 6, 45, false",
             "RTP Hub, 6, 45, false",
             "RTP Hub, 6, 45, true",
             "Block limits, 6, 45, false",
@@ -3786,7 +3862,8 @@ class NativeMenuScreenTest {
             "Today, 5, 320, 240", "Today, 5, 640, 360", "Today, 5, 1920, 1080",
             "Marketplace, 6, 320, 240", "Marketplace, 6, 640, 360", "Marketplace, 6, 1920, 1080",
             "Listing, 4, 320, 240", "My shop, 6, 320, 240", "Level, 3, 320, 240", "Daily Challenges, 5, 320, 240",
-            "Daily Rewards, 6, 320, 240", "Remove listing?, 3, 320, 240", "Coinflip, 3, 320, 240"
+            "Daily Rewards, 6, 320, 240", "Remove listing?, 3, 320, 240", "Coinflip, 3, 320, 240",
+            "Games, 6, 320, 240", "Play Connect four, 6, 320, 240", "Pig race, 6, 320, 240", "Connect four, 6, 320, 240"
     })
     void everyItemIsDrawnInsideTheModalBelowItsNavigation(String title, int rows, int width, int height) throws Exception {
         Map<Integer, String> names = new HashMap<>();
@@ -4051,6 +4128,125 @@ class NativeMenuScreenTest {
             stack.set(DataComponents.LORE, new ItemLore(Stream.of(lore).<Component>map(Component::literal).toList()));
         }
         container.setItem(slot, stack);
+    }
+
+    private static CompoundTag gameInfo(String game) {
+        CompoundTag tag = new CompoundTag();
+        tag.putInt("v", 1);
+        tag.putString("game", game);
+        return tag;
+    }
+
+    private void putGame(int slot, String name, CompoundTag game) {
+        put(slot, name);
+        CompoundTag root = new CompoundTag();
+        root.put("simpleeconomy_game", game);
+        container.getItem(slot).set(DataComponents.CUSTOM_DATA, CustomData.of(root));
+    }
+
+    // The items without which a view may leave the menu alone.
+    private void fillGame(String title) {
+        switch (title) {
+            case "Games" -> {
+                CompoundTag info = gameInfo("lobby");
+                info.putBoolean("invites", true);
+                info.putString("racePhase", "IDLE");
+                info.putInt("raceTicks", 0);
+                info.putBoolean("playing", false);
+                putGame(4, "Games", info);
+                putAct(20, "Coinflip", "coinflip");
+                putAct(22, "Pig race", "race");
+                putAct(24, "Connect four", "connect4");
+                putAct(45, "Back", "back");
+                putAct(53, "Chat invites: On", "invites");
+            }
+            case "Play Connect four" -> {
+                CompoundTag info = gameInfo("picker");
+                info.putLong("stake", 0);
+                info.putInt("page", 1);
+                info.putInt("pages", 1);
+                putGame(4, "Pick a player", info);
+                putAct(36, "Free game", "free");
+                putAct(45, "Back", "back");
+            }
+            case "Pig race" -> fillRace();
+            case "Connect four" -> fillFour(true, 600);
+            default -> throw new IllegalArgumentException(title);
+        }
+    }
+
+    private void putAct(int slot, String name, String act) {
+        CompoundTag tag = new CompoundTag();
+        tag.putString("act", act);
+        putGame(slot, name, tag);
+    }
+
+    // As the server draws a race that nobody joined yet.
+    private void fillRace() {
+        List<String> pigs = List.of("Truffle", "Biscuit", "Hamlet", "Turbo");
+        for (int slot = 0; slot < 36; slot++) {
+            CompoundTag lane = new CompoundTag();
+            lane.putString("act", "pick:" + (slot / 9 + 1));
+            if (slot % 9 == 0) {
+                lane.putInt("pig", slot / 9 + 1);
+                lane.putLong("total", 0);
+                lane.putInt("count", 0);
+                lane.put("top", new ListTag());
+            }
+            putGame(slot, pigs.get(slot / 9), lane);
+        }
+        CompoundTag info = gameInfo("race");
+        info.putString("phase", "IDLE");
+        info.putLong("pot", 0);
+        putGame(36, "0 coins in the pot", info);
+        CompoundTag clock = new CompoundTag();
+        clock.putInt("ticks", 0);
+        clock.putInt("of", 600);
+        clock.putIntArray("pos", new int[4]);
+        putGame(44, "Back a pig to start a race", clock);
+        putAct(45, "Back", "back");
+    }
+
+    private void openFour(boolean yourTurn, int ticks) throws Exception {
+        open("Connect four", 6, Map.of());
+        fillFour(yourTurn, ticks);
+        screen.init(minecraft, 960, 540);
+        SPOKEN.clear();
+    }
+
+    // As the server draws a free game without any pieces yet.
+    private void fillFour(boolean yourTurn, int ticks) {
+        for (int cell = 0; cell < 42; cell++) {
+            CompoundTag tag = new CompoundTag();
+            tag.putInt("col", cell % 7);
+            tag.putInt("row", cell / 7);
+            if (yourTurn) {
+                tag.putString("act", "drop:" + cell % 7);
+            }
+            putGame(cell / 7 * 9 + cell % 7 + 1, "Column " + (cell % 7 + 1), tag);
+        }
+        CompoundTag you = gameInfo("connect4");
+        you.putString("phase", "PLAYING");
+        you.putString("round", "00000000-0000-0000-0000-000000000001");
+        you.putString("you", "red");
+        fillPlayer(8, "Alex", "red", yourTurn, you);
+        fillPlayer(0, "Jade", "gold", !yourTurn, new CompoundTag());
+        CompoundTag clock = new CompoundTag();
+        clock.putInt("ticks", ticks);
+        clock.putInt("of", 600);
+        put(yourTurn ? 18 : 26, null);
+        putGame(yourTurn ? 26 : 18, ticks / 20 + " seconds left", clock);
+        putAct(45, "Give up", "giveup");
+    }
+
+    private void fillPlayer(int slot, String name, String piece, boolean turn, CompoundTag tag) {
+        tag.putString("id", "00000000-0000-0000-0000-00000000001" + slot);
+        tag.putString("name", name);
+        tag.putString("piece", piece);
+        if (turn) {
+            tag.putBoolean("turn", true);
+        }
+        putGame(slot, name, tag);
     }
 
     private Object get(String name) throws ReflectiveOperationException {

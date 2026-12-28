@@ -151,6 +151,11 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private final MenuView confirmView = new ConfirmView();
     private final ManageListingView manageView = new ManageListingView();
     private final MenuView myShopView = new MyShopView();
+    private final RaceView raceView = new RaceView(this::stack);
+    private final FourView fourView = new FourView(this::stack);
+    private final GamesView gamesView = new GamesView(this::stack);
+    // What the narrator last said about a game; its frames keep coming with the same line.
+    private String announced = "";
     private final MenuView dailyView = new DailyView();
     private final DecisionView decisionView = new DecisionView();
     private final MenuView economyView = new EconomyView();
@@ -338,8 +343,18 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             case CREATE_FLIP_TITLE -> CoinCreateView.supports(ordered()) ? createFlipView : null;
             case ACCEPT_FLIP_TITLE -> CoinAcceptView.supports(ordered()) ? acceptFlipView : null;
             case FLIP_TITLE -> CoinGameView.supports(ordered()) ? flipView : null;
-            default -> null;
+            default -> gameCustomView();
         };
+    }
+
+    // Without their marked items, or with a newer version of them, the games keep their cards.
+    @Nullable
+    private MenuView gameCustomView() {
+        int rows = menu.getRowCount();
+        List<MenuEntry> shown = ordered();
+        return raceView.supports(roleTitle, rows, shown) ? raceView
+                : fourView.supports(roleTitle, rows, shown) ? fourView
+                : gamesView.supports(roleTitle, rows, shown) ? gamesView : null;
     }
 
     // Servers up to 2.1.0 sell through a menu of four rows, which keeps its cards.
@@ -407,6 +422,22 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         }
         if (serverSearch != null && !serverSearch.tick(minecraft)) {
             serverSearch = null;
+        }
+        announceGame();
+    }
+
+    private void announceGame() {
+        String line = switch (custom) {
+            case RaceView race -> race.announcement();
+            case FourView four -> four.announcement();
+            case GamesView games -> games.announcement();
+            case null, default -> "";
+        };
+        if (!line.equals(announced)) {
+            announced = line;
+            if (!line.isEmpty()) {
+                minecraft.getNarrator().sayNow(line);
+            }
         }
     }
 

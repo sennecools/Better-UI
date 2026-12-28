@@ -54,6 +54,10 @@ class MenuKindTest {
             "New Coinflip       | 3 | ECONOMY  | 10 12-16                | 4              | 18 22",
             "Accept Coinflip?   | 3 | ECONOMY  | 13                      | -              | 11 15",
             "Coinflip           | 3 | ECONOMY  | 2 6 11 13 15 20 24      | -              | 22",
+            "Games              | 6 | ECONOMY  | 20 22 24                | 4              | 45 53",
+            "Play Connect four  | 6 | ECONOMY  | 9-36 38-42              | 4              | 45 48 50 53",
+            "Pig race           | 6 | ECONOMY  | 0-35                    | 36 40 44       | 45-53",
+            "Connect four       | 6 | ECONOMY  | 1-7 10-16 19-25 28-34 37-43 46-52 | 0 8 9 17 18 26 36 44 | 45 53",
             "Daily Rewards      | 3 | DAILY    | 4 10-16                 | 8              | 0",
             "Daily Rewards      | 4 | DAILY    | 4 10-16 19-25           | 8              | 0",
             "Daily Rewards      | 6 | DAILY    | 4 10-16 19-25 28-34 37-43 46 47 | 8      | 0",
@@ -86,7 +90,7 @@ class MenuKindTest {
             "-, 3", "'', 3", "' ', 6", "Chest, 3", "Large Chest, 6", "Barrel, 3", "Ender Chest, 3",
             "Shulker Box, 3", "Senne's Shop, 6", "My shop chest, 6", "Old Marketplace, 6", "Levels, 3",
             "marketplace, 6", "MY SHOP, 6", "' Inbox', 6", "'Inbox ', 6", "Search, 3", "Search destinations, 3",
-            "Shop name, 3", "Stake amount, 3", "Better UI, 6", "trade, 6", "'Trade ', 6", "Your coins, 3"
+            "Shop name, 3", "Stake amount, 3", "Better UI, 6", "trade, 6", "'Trade ', 6", "Your coins, 3", "games, 6", "'Pig race ', 6"
     })
     void leavesOtherContainersGeneric(String title, int rows) {
         assertSame(MenuKind.GENERIC, MenuKind.detect(title, rows));

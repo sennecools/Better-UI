@@ -45,6 +45,7 @@ class HubActionsTest {
         "economy_hub, simpleeconomy, economy",
         "inbox, simpleeconomy, inbox",
         "daily_reward, simpleeconomy, daily",
+        "games, simpleeconomy, games",
         "coinflip, simpleeconomy, coinflip",
         "level, betterleveling, level",
         "today, betterleveling, today",
@@ -63,7 +64,7 @@ class HubActionsTest {
     @Test
     void menusHaveDistinctCommandsAndLabels() {
         int count = Actions.Menu.values().length;
-        assertEquals(12, count);
+        assertEquals(13, count);
         assertEquals(count, Arrays.stream(Actions.Menu.values()).map(Actions.Menu::command).distinct().count());
         assertEquals(count, Arrays.stream(Actions.Menu.values()).map(Actions.Menu::label).distinct().count());
     }
@@ -79,6 +80,21 @@ class HubActionsTest {
         Set<Actions.Menu> onTabs = EnumSet.noneOf(Actions.Menu.class);
         Stream.of(HubContent.LEVELING_MENUS, HubContent.ECONOMY_MENUS, HubContent.LIMITS_MENUS).forEach(onTabs::addAll);
         assertEquals(EnumSet.allOf(Actions.Menu.class), onTabs);
+    }
+
+    @ParameterizedTest(name = "games {0} coinflip {1}")
+    @CsvSource({"true, true, GAMES", "true, false, GAMES", "false, true, COINFLIP", "false, false, GAMES"})
+    void gamesReplaceCoinflipUnlessOnlyCoinflipCanOpen(boolean games, boolean coinflip, Actions.Menu shown) {
+        CommandDispatcher<Object> dispatcher = new CommandDispatcher<>();
+        if (games) {
+            dispatcher.register(literal("games").executes(context -> 1));
+        }
+        if (coinflip) {
+            dispatcher.register(literal("coinflip").executes(context -> 1));
+        }
+        List<Actions.Menu> menus = HubContent.economyMenus(dispatcher.getRoot());
+        assertEquals(HubContent.ECONOMY_MENUS.size() - 1, menus.size());
+        assertEquals(shown, menus.getLast());
     }
 
     @ParameterizedTest

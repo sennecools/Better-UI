@@ -20,7 +20,7 @@ final class HubContent {
         Actions.Menu.LEVEL, Actions.Menu.TODAY, Actions.Menu.DAILIES, Actions.Menu.WARDROBE);
     static final List<Actions.Menu> ECONOMY_MENUS = List.of(
         Actions.Menu.SHOP, Actions.Menu.MY_SHOP, Actions.Menu.ECONOMY_HUB,
-        Actions.Menu.DAILY_REWARD, Actions.Menu.INBOX, Actions.Menu.COINFLIP);
+        Actions.Menu.DAILY_REWARD, Actions.Menu.INBOX, Actions.Menu.GAMES, Actions.Menu.COINFLIP);
     static final List<Actions.Menu> LIMITS_MENUS = List.of(Actions.Menu.BLOCK_LIMITS, Actions.Menu.RTP_PICKER);
 
     record Action(String label, boolean enabled, Runnable run) {
@@ -47,7 +47,7 @@ final class HubContent {
         ClientPacketListener connection = Minecraft.getInstance().getConnection();
         RootCommandNode<?> commands = connection == null ? new RootCommandNode<>() : connection.getCommands().getRoot();
         y = buttons(s, heading(s, "Leveling menus", y, width), width, levelingLinks(s, leveling, commands));
-        y = buttons(s, heading(s, "Economy menus", y, width), width, ECONOMY_MENUS.stream().map(menu -> open(s, commands, menu)).toList());
+        y = buttons(s, heading(s, "Economy menus", y, width), width, economyMenus(commands).stream().map(menu -> open(s, commands, menu)).toList());
 
         int w = columnWidth(width, 2);
         boolean stacked = w < 140;
@@ -57,6 +57,13 @@ final class HubContent {
         board(s, "Top levels", leveling, levels, UiPalette.TEXT, 0, y, w, height, stacked);
         board(s, "Top coins", economy, coins, UiPalette.GOLD, w + GAP, y, w, height, stacked);
         return y + height;
+    }
+
+    // Coinflip is in the games lobby; an older server has no lobby and keeps the button.
+    static List<Actions.Menu> economyMenus(RootCommandNode<?> commands) {
+        Actions.Menu left = canOpen(commands, Actions.Menu.COINFLIP) && !canOpen(commands, Actions.Menu.GAMES)
+            ? Actions.Menu.GAMES : Actions.Menu.COINFLIP;
+        return ECONOMY_MENUS.stream().filter(menu -> menu != left).toList();
     }
 
     // The Today tab shows the challenges of both server menus, so it replaces them once the server sends any.

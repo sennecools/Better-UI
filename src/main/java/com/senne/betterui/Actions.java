@@ -38,6 +38,7 @@ final class Actions {
         ECONOMY_HUB("Economy Menu", ECONOMY, "economy"),
         INBOX("Inbox", ECONOMY, "inbox"),
         DAILY_REWARD("Daily Reward", ECONOMY, "daily"),
+        GAMES("Games", ECONOMY, "games"),
         COINFLIP("Coinflip", ECONOMY, "coinflip"),
         LEVEL("Leveling", LEVELING, "level"),
         TODAY("Today", LEVELING, "today"),
