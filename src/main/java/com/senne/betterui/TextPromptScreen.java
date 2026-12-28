@@ -17,7 +17,6 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.protocol.game.ServerboundRenameItemPacket;
-import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.inventory.AnvilMenu;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ClickType;
@@ -74,17 +73,12 @@ final class TextPromptScreen extends Screen {
 
     private static final int GLYPH = 8;
     private static final int CAPITAL = 7;
-    private static final int GAP = 6;
     private static final int NOTE_LINES = 2;
-    private static final int LINE = 9;
-    private static final int ROOMY = 300;
-    private static final int COMPACT = 220;
     private static final int LEAST_WIDTH_WITH_ITEM = 300;
     private static final int MAX_ALONE = 420;
     private static final int TALL_CARD = 150;
     private static final int ITEM_SIZE = 16;
     private static final float[] INPUT_SCALES = {4, 3, 2, 1.5F, 1};
-    private static final float[] NAME_SCALES = {2, 1.5F, 1};
     private static final int DASH = 6;
     private static final int DASH_STEP = 9;
     private static final int ARROW = 14;
@@ -112,6 +106,7 @@ final class TextPromptScreen extends Screen {
     private boolean ready;
     private boolean enterHeld;
     private ModalShell shell;
+    private PageFrame page;
     private HubLayout.Rect box;
     private HubLayout.Rect itemCard;
     private HubLayout.Rect inputCard;
@@ -231,9 +226,9 @@ final class TextPromptScreen extends Screen {
         shell = ModalShell.of(width, height);
         box = new HubLayout.Rect(shell.x(), shell.y(), shell.width(), shell.height());
         HubLayout.Rect content = shell.content();
-        int buttonHeight = content.height() >= ROOMY ? 36 : content.height() >= COMPACT ? 28 : 20;
-        int buttonY = content.bottom() - buttonHeight - (content.height() >= ROOMY ? 32 : 0);
-        placeCards(content, content.y() + Math.round(GLYPH * titleScale()) + (content.height() >= ROOMY ? 16 : GAP), noteY() - GAP);
+        page = PageFrame.of(content);
+        PageFrame.Answers answers = page.answers();
+        placeCards(content, titleRow().bottom() + page.size().gap, answers.note().y() - Ui.LINE - page.size().gap);
 
         input = addWidget(new EditBox(UiFonts.select(font), 0, 0, 1, GLYPH + 1, title));
         input.setBordered(false);
@@ -244,28 +239,24 @@ final class TextPromptScreen extends Screen {
         input.setResponder(this::typed);
         placeInput();
 
-        int confirmWidth = Math.min(258, (content.width() - GAP) * 13 / 20);
-        int cancelWidth = confirmWidth * 7 / 13;
-        int left = content.x() + (content.width() - confirmWidth - GAP - cancelWidth) / 2;
-        confirm = addWidget(new FlatButton(left, buttonY, confirmWidth, "Confirm", "Confirm", this::submit));
-        confirm.setHeight(buttonHeight);
+        confirm = addWidget(answer(answers.yes(), "Confirm", this::submit));
         confirm.active = ready;
-        cancel = addWidget(new FlatButton(left + confirmWidth + GAP, buttonY, cancelWidth, "Cancel", "Cancel", this::onClose));
-        cancel.setHeight(buttonHeight);
+        cancel = addWidget(answer(answers.no(), "Cancel", this::onClose));
     }
 
-    private float titleScale() {
-        HubLayout.Rect content = shell.content();
-        Font font = UiFonts.select(this.font);
-        float[] scales = content.height() >= ROOMY ? new float[] {3, 2, 1.5F, 1}
-                : content.height() >= COMPACT ? new float[] {2, 1.5F, 1} : new float[] {1.5F, 1};
-        return Math.max(1, ShopArt.scaleFor(font, title.getString(), content.width(), scales));
+    private static FlatButton answer(HubLayout.Rect area, String label, Runnable action) {
+        FlatButton button = new FlatButton(area.x(), area.y(), area.width(), label, label, action);
+        button.setHeight(area.height());
+        return button;
     }
 
-    private int noteY() {
-        HubLayout.Rect content = shell.content();
-        int below = content.height() >= ROOMY ? 36 + 32 + 16 : content.height() >= COMPACT ? 28 + GAP : 20 + GAP;
-        return content.bottom() - below - NOTE_LINES * LINE;
+    private Ui.Type titleType() {
+        return page.size() == PageFrame.Size.LARGE ? Ui.Type.HERO : Ui.Type.HEADING;
+    }
+
+    private HubLayout.Rect titleRow() {
+        HubLayout.Rect area = page.area();
+        return new HubLayout.Rect(area.x(), area.y(), area.width(), titleType().height());
     }
 
     private void placeCards(HubLayout.Rect content, int top, int bottom) {
@@ -281,7 +272,7 @@ final class TextPromptScreen extends Screen {
             inputCard = new HubLayout.Rect(itemCard.right() + lane, top, content.width() - itemWidth - lane, cardHeight);
         }
         boolean tall = cardHeight >= TALL_CARD;
-        int inset = tall ? 18 : 8;
+        int inset = tall ? Ui.WIDE : Ui.NORMAL;
         int frameHeight = tall ? 56 : cardHeight >= 100 ? 32 : 26;
         inputFrame = new HubLayout.Rect(inputCard.x() + inset, inputCard.y() + (cardHeight - frameHeight) / 2 - (tall ? 8 : 0),
                 inputCard.width() - 2 * inset, frameHeight);
@@ -298,10 +289,10 @@ final class TextPromptScreen extends Screen {
         ShopArt.Icon icon = icon();
         int left = inputFrame.x() + pad + (icon == null ? 0 : icon.width() * iconScale() + pad);
         int inputRoom = penX() - pad - left;
-        int tallest = inputFrame.height() - 8;
         inputScale = 1;
         for (float scale : INPUT_SCALES) {
-            if (GLYPH * scale <= tallest && (font.width(input.getValue()) + font.width("_")) * scale <= inputRoom) {
+            // With the capitals in the middle, the light of a selection ends 13 half pixels below it.
+            if (13 * scale <= inputFrame.height() - 2 * Ui.TIGHT && (font.width(input.getValue()) + font.width("_")) * scale <= inputRoom) {
                 inputScale = scale;
                 break;
             }
@@ -332,7 +323,7 @@ final class TextPromptScreen extends Screen {
     }
 
     private int penX() {
-        return inputFrame.right() - GAP - ShopArt.Icon.PEN.width() * penScale();
+        return inputFrame.right() - Ui.NORMAL - ShopArt.Icon.PEN.width() * penScale();
     }
 
     @Override
@@ -456,7 +447,7 @@ final class TextPromptScreen extends Screen {
 
     private static void button(GuiGraphics g, Font font, FlatButton button, ShopArt.Look look, int mouseX, int mouseY) {
         HubLayout.Rect area = new HubLayout.Rect(button.getX(), button.getY(), button.getWidth(), button.getHeight());
-        ShopArt.button(g, font, area, null, List.of(button.getMessage().getString()), look, button.isMouseOver(mouseX, mouseY));
+        Ui.button(g, font, area, null, List.of(button.getMessage().getString()), look, button.isMouseOver(mouseX, mouseY));
         if (button.isFocused()) {
             ShopArt.panel(g, area, 0, UiPalette.TEXT);
         }
@@ -469,10 +460,7 @@ final class TextPromptScreen extends Screen {
         boolean closing = shell.closeArea(font::width).contains(mouseX, mouseY);
         shell.draw(g, this.font, context.tab(), closing ? mouseX : -1, closing ? mouseY : -1);
 
-        HubLayout.Rect content = shell.content();
-        float scale = titleScale();
-        String shown = font.plainSubstrByWidth(title.getString(), (int) (content.width() / scale));
-        centered(g, font, shown, content, content.y(), scale, UiPalette.TEXT);
+        Ui.text(g, font, title.getString(), titleRow(), titleType(), Ui.Align.CENTER, UiPalette.TEXT);
 
         String error = error(menu);
         if (itemCard != null) {
@@ -482,30 +470,30 @@ final class TextPromptScreen extends Screen {
         drawAnswer(g, font, !error.isEmpty());
 
         String note = !error.isEmpty() ? error : ready ? HINT : "Loading...";
-        List<FormattedCharSequence> lines = font.split(Component.literal(note), content.width());
-        for (int line = 0; line < Math.min(NOTE_LINES, lines.size()); line++) {
-            FormattedCharSequence value = lines.get(line);
-            g.drawString(font, value, content.x() + (content.width() - font.width(value)) / 2, noteY() + line * LINE,
-                    error.isEmpty() ? UiPalette.MUTED : UiPalette.RED, false);
+        HubLayout.Rect row = page.answers().note();
+        List<String> lines = Ui.wrap(font, note, row.width() - 2 * Ui.SMALL, NOTE_LINES);
+        for (int line = 0; line < lines.size(); line++) {
+            line(g, font, lines.get(line), row, row.y() - (lines.size() - 1 - line) * Ui.LINE, Ui.Type.BODY,
+                    error.isEmpty() ? UiPalette.MUTED : UiPalette.RED);
         }
     }
 
     private void drawItem(GuiGraphics g, Font font) {
-        ShopArt.panel(g, itemCard, UiPalette.RAISED, 0);
+        Ui.card(g, itemCard, Ui.State.PLAIN, false);
         boolean tall = itemCard.height() >= TALL_CARD;
-        int pad = tall ? 14 : GAP;
-        centered(g, font, ask.item(), itemCard, itemCard.y() + pad, 1, UiPalette.MUTED);
+        int pad = tall ? Ui.WIDE : Ui.SMALL;
+        line(g, font, ask.item(), itemCard, itemCard.y() + pad, Ui.Type.BODY, UiPalette.MUTED);
 
         String name = MenuPainter.clean(context.item().getHoverName().getString());
-        int room = itemCard.width() - 2 * GAP;
-        float nameScale = Math.max(1, ShopArt.scaleFor(font, name, room, tall ? NAME_SCALES : new float[] {1}));
-        int nameY = itemCard.bottom() - pad - Math.round(GLYPH * nameScale);
-        centered(g, font, font.plainSubstrByWidth(name, room), itemCard, nameY, nameScale, UiPalette.TEXT);
+        int room = itemCard.width() - 2 * Ui.SMALL;
+        Ui.Type nameType = tall ? Ui.Type.TITLE : Ui.Type.BODY;
+        int nameY = itemCard.bottom() - pad - nameType.height();
+        line(g, font, name, itemCard, nameY, nameType, UiPalette.TEXT);
 
         String amount = amount(title.getString());
         boolean several = !amount.isEmpty() && !amount.equals("1");
-        int top = itemCard.y() + pad + GLYPH + 2;
-        int space = nameY - 2 - top;
+        int top = itemCard.y() + pad + GLYPH + Ui.TIGHT;
+        int space = nameY - Ui.TIGHT - top;
         int scale = Math.clamp(Math.min(space / (several ? ITEM_SIZE + 3 : ITEM_SIZE),
                 room / (several ? 2 * ITEM_SIZE : ITEM_SIZE)), 1, 5);
         int size = ITEM_SIZE * scale;
@@ -527,12 +515,11 @@ final class TextPromptScreen extends Screen {
         ShopArt.item(g, font, context.item(), itemX, itemY, scale, 0, 0);
         g.pose().popPose();
         if (several) {
-            String count = "x" + amount;
-            float countScale = Math.max(1, ShopArt.scaleFor(font, count, room, tall ? 3 : 2, 1.5F, 1));
+            Ui.Type countType = tall ? Ui.Type.HERO : Ui.Type.TITLE;
+            HubLayout.Rect count = new HubLayout.Rect(itemCard.x() + Ui.SMALL, nameY - Ui.TIGHT - countType.height(), room, countType.height());
             g.pose().pushPose();
             g.pose().translate(0, 0, COUNT_Z);
-            ShopArt.text(g, font, count, itemCard.right() - GAP - Math.round(font.width(count) * countScale),
-                    nameY - 2 - Math.round(GLYPH * countScale), countScale, UiPalette.TEXT);
+            Ui.number(g, font, List.of("x" + amount), count, countType, Ui.Align.RIGHT, UiPalette.TEXT);
             g.pose().popPose();
         }
     }
@@ -549,18 +536,19 @@ final class TextPromptScreen extends Screen {
     }
 
     private void drawAnswer(GuiGraphics g, Font font, boolean wrong) {
-        ShopArt.panel(g, inputCard, UiPalette.RAISED, 0);
+        Ui.card(g, inputCard, Ui.State.PLAIN, false);
         boolean tall = inputCard.height() >= TALL_CARD;
         boolean money = ask.answer() == Answer.MONEY;
         if (itemCard != null) {
-            centered(g, font, ask.amount(), inputCard, inputCard.y() + (tall ? 14 : GAP), 1, UiPalette.MUTED);
+            line(g, font, ask.amount(), inputCard, inputCard.y() + (tall ? Ui.WIDE : Ui.SMALL), Ui.Type.BODY, UiPalette.MUTED);
         }
         ShopArt.glow(g, inputCard.x() + inputCard.width() / 2, inputFrame.y() + inputFrame.height() / 2,
                 Math.min(84, Math.min(inputCard.width(), inputCard.height()) / 2 - 8), money ? UiPalette.GOLD : UiPalette.CYAN);
 
-        int outline = wrong ? UiPalette.RED : input.isFocused() ? UiPalette.CYAN : UiPalette.BORDER;
-        ShopArt.panel(g, inputFrame, UiPalette.BACKDROP, outline);
-        g.renderOutline(inputFrame.x() + 1, inputFrame.y() + 1, inputFrame.width() - 2, inputFrame.height() - 2, outline);
+        Ui.card(g, inputFrame, Ui.State.FIELD, input.isFocused());
+        if (wrong) {
+            ShopArt.panel(g, inputFrame, 0, UiPalette.RED);
+        }
         ShopArt.Icon icon = icon();
         if (icon != null) {
             ShopArt.icon(g, icon, inputFrame.x() + (tall ? 16 : 8),
@@ -571,17 +559,16 @@ final class TextPromptScreen extends Screen {
                 inputFrame.y() + (inputFrame.height() - ShopArt.Icon.PEN.height() * penScale()) / 2, penScale(), UiPalette.CYAN);
 
         if (itemCard != null && !context.now().isEmpty()) {
-            int room = inputCard.width() - 2 * GAP;
-            int y = inputFrame.bottom() + (tall ? 16 : 5);
-            float unitScale = tall ? 1.5F : 1;
-            String unit = ShopArt.fitting(font, List.of(unit(context.now())), (int) (room / unitScale));
-            centered(g, font, unit, inputCard, y, unitScale, UiPalette.GOLD);
-            centered(g, font, ShopArt.fitting(font, List.of("Now " + context.now()), room), inputCard,
-                    y + (tall ? 24 : 10), 1, UiPalette.MUTED);
+            HubLayout.Rect room = new HubLayout.Rect(inputCard.x() + Ui.SMALL, inputFrame.bottom() + (tall ? Ui.WIDE : Ui.SMALL),
+                    inputCard.width() - 2 * Ui.SMALL, tall ? Ui.WIDE : Ui.LINE);
+            HubLayout.Rect below = new HubLayout.Rect(room.x(), room.bottom() + (tall ? Ui.NORMAL : 0), room.width(), GLYPH);
+            Ui.text(g, font, unit(context.now()), room, tall ? Ui.Type.HEADING : Ui.Type.BODY, Ui.Align.CENTER, UiPalette.GOLD);
+            Ui.number(g, font, List.of("Now " + context.now()), below, Ui.Type.BODY, Ui.Align.CENTER, UiPalette.MUTED);
         }
     }
 
-    private static void centered(GuiGraphics g, Font font, String value, HubLayout.Rect area, int y, float scale, int color) {
-        ShopArt.text(g, font, value, area.x() + Math.round((area.width() - font.width(value) * scale) / 2), y, scale, color);
+    private static void line(GuiGraphics g, Font font, String value, HubLayout.Rect area, int y, Ui.Type type, int color) {
+        HubLayout.Rect row = new HubLayout.Rect(area.x() + Ui.SMALL, y, area.width() - 2 * Ui.SMALL, type.height());
+        Ui.text(g, font, value, row, type, Ui.Align.CENTER, color);
     }
 }

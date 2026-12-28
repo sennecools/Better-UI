@@ -85,21 +85,22 @@ class TradeViewTest {
     void largeTradeHasThePlacesOfTheApprovedDrawing() {
         editing();
         MenuLayout layout = arrange(960, 540);
-        Rect frame = new Rect(area(960, 540, true).x() + 6, area(960, 540, true).y(), 647, 340);
-        assertEquals(new Rect(frame.x() + 11, frame.y() + 109, 162, 76), view.inventory());
-        assertEquals(new Rect(frame.x() + 198, frame.y() + 49, 42, 42), box(layout, 9));
-        assertEquals(new Rect(frame.x() + 362, frame.y() + 49, 42, 42), box(layout, 15));
-        assertEquals(new Rect(frame.x() + 508, frame.y() + 24, 139, 200), box(layout, 8));
-        assertEquals(new Rect(frame.x() + 120, frame.y() + 284, 258, 36), box(layout, 48));
+        Rect area = area(960, 540, true);
+        assertEquals(new Rect(area.x() + 11, area.y() + 129, 162, 76), view.inventory());
+        assertEquals(new Rect(area.x() + 198, area.y() + 62, 44, 44), box(layout, 9));
+        assertEquals(new Rect(area.x() + 369, area.y() + 62, 44, 44), box(layout, 15));
+        assertEquals(new Rect(area.x() + 521, area.y() + 28, 139, 216), box(layout, 8));
+        assertEquals(PageFrame.of(area).answers().yes(), box(layout, 48));
+        assertEquals(PageFrame.of(area).answers().no(), box(layout, 50));
         ViewCanvas canvas = draw(-1);
         for (String text : List.of("Trade with Jade", "Your inventory", "Click an item to offer it", "Still in your bag", "You give", "You get",
                 "Nothing moves until you both confirm")) {
             assertTrue(canvas.shows(text), "Missing " + text);
         }
         confirming();
-        arrange(960, 540);
+        assertEquals(PageFrame.of(area).back(), box(arrange(960, 540), 45));
         canvas = draw(-1);
-        for (String text : List.of("Make this trade?", "Oak Log", "x64", "Diamond", "Your coins", "500", "250")) {
+        for (String text : List.of("Make this trade?", "Back", "Oak Log", "x64", "Diamond", "Your coins", "500", "250")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
         assertEquals(null, view.inventory());
@@ -137,7 +138,7 @@ class TradeViewTest {
         put(48, "Ready in 2", "");
         arrange(960, 540);
         assertEquals(-1, view.press(48, 0, false));
-        assertEquals(UiPalette.MUTED, draw(48).color("Ready in 2..."));
+        assertEquals(UiPalette.DISABLED, draw(48).color("Ready in 2..."));
         put(48, "Not ready", "");
         arrange(960, 540);
         assertEquals(48, view.press(48, 0, false));
@@ -197,6 +198,17 @@ class TradeViewTest {
     }
 
     @Test
+    void nobodyConfirmsAnAmountThatIsNotOnTheScreen() {
+        confirming();
+        put(1, "You give $" + "123,".repeat(20) + "456.00", "");
+        arrange(480, 270);
+        ViewCanvas canvas = draw(-1);
+        assertFalse(canvas.joined().contains("123,"));
+        assertEquals(UiPalette.DISABLED, canvas.color("Confirm"));
+        assertEquals(List.of(-1, 45, 50), List.of(view.press(49, 0, false), view.press(45, 0, false), view.press(50, 0, false)));
+    }
+
+    @Test
     void gettingNothingBackIsAWarning() {
         confirming();
         entries.remove(15);
@@ -211,7 +223,7 @@ class TradeViewTest {
     void arrowKeysSkipEmptyPlacesAndHeads() {
         editing();
         List<Cell> cells = arrange(480, 270).cells();
-        assertEquals(List.of(9, 1, 15, 7, 48, 49, 50), cells.stream().map(Cell::slot).filter(view::focusable).toList());
+        assertEquals(List.of(9, 1, 15, 7, 48, 50, 49), cells.stream().map(Cell::slot).filter(view::focusable).toList());
         assertTrue(IntStream.range(54, 90).allMatch(view::focusable));
     }
 

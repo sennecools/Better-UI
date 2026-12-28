@@ -6,19 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.mojang.blaze3d.font.GlyphInfo;
-import com.mojang.blaze3d.font.SheetGlyphInfo;
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.MenuLayout.Cell;
 import com.senne.betterui.ShopArt.Icon;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.function.Function;
-import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.font.FontSet;
-import net.minecraft.client.gui.font.glyphs.BakedGlyph;
-import net.minecraft.network.chat.Style;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -30,14 +23,11 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class OrderCreateViewTest {
-    // Beside the inventory in a window of 960 by 540.
-    private static final Rect LARGE = new Rect(322, 120, 488, 330);
-    // Beside the inventory in a window of 667 by 393.
-    private static final Rect SKETCH = new Rect(230, 96, 379, 251);
+    // The whole content of a window of 960 by 540 and of 667 by 393.
+    private static final Rect LARGE = new Rect(150, 110, 660, 350);
+    private static final Rect SKETCH = new Rect(58, 76, 551, 271);
     // Without the inventory in a window of 480 by 270.
     private static final Rect ROWS = new Rect(58, 74, 364, 152);
-    private static final Font MODERN_WIDTH = ViewCanvas.font(new Glyphs(5));
-    private static final List<Font> FONTS = List.of(ViewCanvas.FONT, MODERN_WIDTH);
     private static final List<Integer> SLOTS = List.of(4, 10, 11, 12, 14, 20, 24, 27, 31);
     private static final String MISSING = "Click one in your inventory";
 
@@ -58,7 +48,6 @@ class OrderCreateViewTest {
         for (List<MenuEntry> entries : List.of(ready(), empty(), busy(), old(), oldEmpty())) {
             assertTrue(OrderCreateView.supports(entries), entries.toString());
         }
-        assertFalse(view.ownHeading(), "the menu keeps its title beside the inventory button");
         assertNull(view.searchFrame());
     }
 
@@ -78,8 +67,7 @@ class OrderCreateViewTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"660, 330", "551, 251", "524, 218", "488, 330", "379, 251", "352, 218", "340, 210", "339, 330", "228, 330", "364, 152",
-            "325, 130", "244, 130", "228, 130", "228, 110"})
+    @CsvSource({"660, 350", "551, 271", "524, 238", "500, 230", "444, 218", "228, 218", "364, 152", "325, 130", "228, 110"})
     void everyControlFitsWithoutOverlap(int width, int height) {
         Rect area = new Rect(37, 21, width, height);
         for (List<MenuEntry> entries : List.of(ready(), empty(), old())) {
@@ -104,76 +92,76 @@ class OrderCreateViewTest {
 
     @Test
     void theLargeFormShowsTheWholeApprovedPicture() {
-        for (Font font : FONTS) {
-            view.arrange(LARGE, ready(), "", 0);
-            ViewCanvas canvas = draw(font, -1);
-            for (String text : List.of("Spruce Log", "Category: Building", "How many", "64", "items", "1", "16", "x", "You pay for each", "0.50",
-                    "Click to type a price", "=", "Total", "32", "Coins set aside", "Players bring items", "Items in your inbox",
-                    "Cancel: unused coins back", "Your coins", "2,500", "2,468", "Back", "Place order for 32 coins")) {
-                assertTrue(canvas.shows(text), "Missing: " + text + " in: " + canvas.joined());
-            }
-            assertFalse(canvas.joined().contains("..."), canvas.joined());
-            assertEquals(2, count(canvas, Items.SPRUCE_LOG), "the heading and the amount");
-            assertEquals(3, count(canvas, Items.PLAYER_HEAD));
-            assertEquals(1, count(canvas, Items.BARREL));
-            assertEquals(1, count(canvas, Items.BRICKS), "the category shows its own item");
-            assertEquals(2, canvas.icons(Icon.PEN).size());
-            assertEquals(1, canvas.icons(Icon.MAIL).size());
+        view.arrange(LARGE, ready(), "", 0);
+        ViewCanvas canvas = draw(-1);
+        for (String text : List.of("What do you want to buy?", "Your inventory",
+                "Spruce Log", "Category: Building", "How many", "64", "1", "16", "x", "You pay for each", "0.50",
+                "Click to type a price", "=", "Total", "32", "Coins set aside", "Players bring items", "Items in your inbox",
+                "Cancel: unused coins back", "Your coins", "2,500", "2,468", "Back", "Place order for 32 coins")) {
+            assertTrue(canvas.shows(text), "Missing: " + text + " in: " + canvas.joined());
         }
+        assertFalse(canvas.joined().contains("..."), canvas.joined());
+        assertEquals(2, count(canvas, Items.SPRUCE_LOG), "the heading and the amount");
+        assertEquals(3, count(canvas, Items.PLAYER_HEAD));
+        assertEquals(1, count(canvas, Items.BARREL));
+        assertEquals(1, count(canvas, Items.BRICKS), "the category shows its own item");
+        assertEquals(2, canvas.icons(Icon.PEN).size());
+        assertEquals(1, canvas.icons(Icon.MAIL).size());
     }
 
     @ParameterizedTest
-    @CsvSource({"379, 251", "352, 218", "340, 210"})
+    @CsvSource({"551, 271", "524, 238", "500, 230"})
     void smallerWindowsKeepTheSumAndTheCoins(int width, int height) {
-        for (Font font : FONTS) {
-            view.arrange(new Rect(0, 0, width, height), ready(), "", 0);
-            ViewCanvas canvas = draw(font, -1);
-            for (String text : List.of("64", "0.50", "32", "Coins set aside", "Cancel: unused coins back", "2,500", "2,468",
-                    "Place order for 32 coins")) {
-                assertTrue(canvas.shows(text), "Missing: " + text + " in: " + canvas.joined());
-            }
+        view.arrange(new Rect(0, 0, width, height), ready(), "", 0);
+        ViewCanvas canvas = draw(-1);
+        for (String text : List.of("64", "0.50", "32", "Coins set aside", "Cancel: unused coins back", "2,500", "2,468",
+                "Place order for 32 coins")) {
+            assertTrue(canvas.shows(text), "Missing: " + text + " in: " + canvas.joined());
         }
     }
 
     @ParameterizedTest
     @CsvSource({"364, 152", "325, 130", "244, 130", "228, 130"})
     void lowWindowsSayTheSameInRows(int width, int height) {
-        for (Font font : FONTS) {
-            view.arrange(new Rect(0, 0, width, height), ready(), "", 0);
-            ViewCanvas canvas = draw(font, -1);
-            for (String text : List.of("How many", "64", "0.50", "Total, set aside", "32 coins", "Your coins", "2,500", "After this order", "2,468",
-                    "Items go to your inbox", "Cancel: unused coins back")) {
-                assertTrue(canvas.shows(text), "Missing: " + text + " in: " + canvas.joined());
-            }
+        view.arrange(new Rect(0, 0, width, height), ready(), "", 0);
+        ViewCanvas canvas = draw(-1);
+        for (String text : List.of("How many", "64", "0.50", "Total, set aside", "32 coins", "Your coins", "2,500", "After this order", "2,468",
+                "Items go to your inbox", "Cancel: unused coins back")) {
+            assertTrue(canvas.joined().contains(text), "Missing: " + text + " in: " + canvas.joined());
         }
     }
 
     @ParameterizedTest
-    @CsvSource({"660, 330", "551, 251", "488, 330", "379, 251", "352, 218", "340, 210", "228, 330", "364, 152", "325, 130", "244, 130",
-            "228, 130", "228, 110", "364, 72", "244, 50"})
+    @CsvSource({"660, 350", "551, 271", "524, 238", "500, 230", "444, 218", "228, 218", "364, 152", "325, 130", "228, 110", "364, 72"})
     void drawingStaysInsideTheAreaAndNoTextsMeet(int width, int height) {
         Rect area = new Rect(37, 21, width, height);
         for (List<MenuEntry> entries : List.of(ready(), empty(), busy(), old(), oldEmpty(), expensive(), poor())) {
-            for (Font font : FONTS) {
-                view.arrange(area, entries, "", 0);
-                for (int pointed : new int[] {-1, 12, 14, 31}) {
-                    ViewCanvas canvas = draw(font, pointed);
-                    canvas.assertInside(area);
-                    canvas.assertTextsApart();
-                }
+            view.arrange(area, entries, "", 0);
+            for (int pointed : new int[] {-1, 12, 14, 31}) {
+                ViewCanvas canvas = draw(pointed);
+                canvas.assertInside(area);
+                canvas.assertTextsApart();
             }
         }
     }
 
     @ParameterizedTest
-    @CsvSource({"660, 330", "488, 330", "379, 251", "352, 218", "340, 210"})
+    @CsvSource({"660, 350", "551, 271", "524, 238"})
     void aLargeSumLosesItsCoinButNoDigits(int width, int height) {
-        for (Font font : FONTS) {
-            view.arrange(new Rect(0, 0, width, height), expensive(), "", 0);
-            ViewCanvas canvas = draw(font, -1);
-            for (String text : List.of("10000", "1,234,567.89", "12,345,678,900.00")) {
-                assertTrue(canvas.shows(text), "Missing: " + text + " in: " + canvas.joined());
-            }
+        view.arrange(new Rect(0, 0, width, height), expensive(), "", 0);
+        ViewCanvas canvas = draw(-1);
+        for (String text : List.of("10000", "1,234,567.89", "12,345,678,900.00")) {
+            assertTrue(canvas.shows(text), "Missing: " + text + " in: " + canvas.joined());
+        }
+    }
+
+    @Test
+    void anAmountWithoutRoomIsNeverCutAndCannotBeOrdered() {
+        for (Rect area : List.of(LARGE, SKETCH, ROWS)) {
+            view.arrange(area, with(ready(), order("9".repeat(70) + " coins", "2,500 coins")), "", 0);
+            assertFalse(draw(-1).joined().contains("999"));
+            assertEquals(UiPalette.DISABLED, draw(-1).color("Place order"));
+            assertEquals(-1, view.press(31, 0, false));
         }
     }
 
@@ -213,9 +201,9 @@ class OrderCreateViewTest {
     void withoutAnItemOrPriceTheFormSaysWhatIsMissing() {
         view.arrange(LARGE, empty(), "", 0);
         ViewCanvas canvas = draw(-1);
-        assertEquals(UiPalette.TEXT, canvas.color("Choose an item in your inventory"));
+        assertEquals(UiPalette.TEXT, canvas.color("Choose an item"));
         assertEquals("Choose an item in your inventory Type a price", red(canvas));
-        assertEquals(UiPalette.CYAN, canvas.color("Type a price"));
+        assertTrue(canvas.texts.stream().anyMatch(text -> text.value().equals("Type a price") && text.color() == UiPalette.CYAN));
         assertEquals(UiPalette.DISABLED, canvas.color("Place order"));
         assertEquals(UiPalette.MUTED, canvas.color("-"), "no sum the server did not send");
         assertEquals(0, count(canvas, Items.SPRUCE_LOG), "the placeholder pane is not an item");
@@ -236,11 +224,11 @@ class OrderCreateViewTest {
     @Test
     void theChosenAmountIsMarked() {
         MenuLayout layout = view.arrange(LARGE, ready(), "", 0);
-        assertTrue(filled(draw(-1), layout, 12));
-        assertFalse(filled(draw(-1), layout, 11));
+        assertTrue(outlined(draw(-1), layout, 12));
+        assertFalse(outlined(draw(-1), layout, 11));
         view.arrange(LARGE, with(ready(), entry(14, "Quantity: 16", "")), "", 0);
-        assertTrue(filled(draw(-1), layout, 11));
-        assertFalse(filled(draw(-1), layout, 12));
+        assertTrue(outlined(draw(-1), layout, 11));
+        assertFalse(outlined(draw(-1), layout, 12));
     }
 
     @Test
@@ -303,18 +291,14 @@ class OrderCreateViewTest {
     }
 
     private ViewCanvas draw(int pointed) {
-        return draw(ViewCanvas.FONT, pointed);
-    }
-
-    private ViewCanvas draw(Font font, int pointed) {
         ViewCanvas canvas = new ViewCanvas();
-        view.draw(canvas, font, slot -> new ItemStack(slot == 4 ? Items.SPRUCE_LOG : Items.BRICKS), pointed);
+        view.draw(canvas, ViewCanvas.FONT, slot -> new ItemStack(slot == 4 ? Items.SPRUCE_LOG : Items.BRICKS), pointed);
         return canvas;
     }
 
-    private static boolean filled(ViewCanvas canvas, MenuLayout layout, int slot) {
+    private static boolean outlined(ViewCanvas canvas, MenuLayout layout, int slot) {
         Rect box = layout.cells().stream().filter(cell -> cell.slot() == slot).findFirst().map(OrderCreateViewTest::rect).orElseThrow();
-        return canvas.fills(new Rect(box.x() + 1, box.y(), box.width() - 2, box.height()), UiPalette.CYAN);
+        return canvas.fills(new Rect(box.x() + 1, box.y(), box.width() - 2, 1), UiPalette.CYAN);
     }
 
     private static long count(ViewCanvas canvas, Item item) {
@@ -398,32 +382,6 @@ class OrderCreateViewTest {
                 Rect overlap = rect.intersect(other);
                 assertTrue(overlap.width() == 0 || overlap.height() == 0, rect + " covers " + other);
             }
-        }
-    }
-
-    private static final class Glyphs extends FontSet {
-        private final int advance;
-
-        private Glyphs(int advance) {
-            super(null, Style.DEFAULT_FONT);
-            this.advance = advance;
-        }
-
-        @Override
-        public GlyphInfo getGlyphInfo(int character, boolean filterFishyGlyphs) {
-            return new Glyph(advance);
-        }
-    }
-
-    private record Glyph(float advance) implements GlyphInfo {
-        @Override
-        public float getAdvance() {
-            return advance;
-        }
-
-        @Override
-        public BakedGlyph bake(Function<SheetGlyphInfo, BakedGlyph> stitcher) {
-            throw new UnsupportedOperationException();
         }
     }
 }

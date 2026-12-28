@@ -98,6 +98,12 @@ class TextPromptScreenTest {
         }
         assertEquals(3, canvas.stacks.size());
         assertEquals(1, canvas.icons(ShopArt.Icon.COIN).size());
+        Rect frame = (Rect) field(TextPromptScreen.class, "inputFrame").get(prompt);
+        List<Rect> selected = canvas.fills.stream().filter(fill -> fill.color() == 0xFF0000FF).map(ViewCanvas.Fill::area).toList();
+        assertFalse(selected.isEmpty());
+        selected.forEach(area -> assertEquals(area, area.intersect(frame), "the selection leaves its field"));
+        PageFrame.Answers answers = PageFrame.of(ModalShell.of(width, height).content()).answers();
+        assertEquals(List.of(answers.yes(), answers.no()), List.of(button(prompt, "Confirm"), button(prompt, "Cancel")));
         canvas.assertInside(box(prompt));
         canvas.assertTextsApart();
     }

@@ -20,8 +20,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 class AdminListingViewTest {
-    // Beside the inventory in a window of 960 by 540.
-    private static final Rect LARGE = new Rect(322, 120, 488, 330);
+    // The whole content of a window of 960 by 540.
+    private static final Rect LARGE = new Rect(150, 110, 660, 350);
     private static final String OFFER = "Buyers pay 160 coins and get 16 items.";
     private static final int UNLIMITED_STOCK = AdminListingView.UNLIMITED_STOCK;
     private static final int BUYBACK_OFF = AdminListingView.BUYBACK_OFF;
@@ -51,9 +51,9 @@ class AdminListingViewTest {
         assertFalse(view.supports("Edit admin listing", with(edit(), entry(30, "New button", ""))), "nothing may be left out");
     }
 
-    // The areas that the host leaves in windows of 960x540, 667x393 and 480x270, and the smallest picture.
+    // The areas that the host leaves in windows of 960x540, 667x393 and 480x270, and the smallest with the inventory in it.
     @ParameterizedTest
-    @CsvSource({"488, 330", "379, 251", "364, 152", "340, 210"})
+    @CsvSource({"660, 350", "551, 271", "364, 152", "500, 230"})
     void everyControlAndTextFits(int width, int height) {
         Rect area = new Rect(37, 21, width, height);
         for (List<MenuEntry> entries : List.of(edit(), empty(), tooHigh(), expensive(), unlimited(), with(edit(), entry(40, "Processing...", "")))) {
@@ -72,12 +72,25 @@ class AdminListingViewTest {
     void theLargeFormShowsTheTermsOfTheServer() {
         view.arrange(LARGE, edit(), "", 0);
         ViewCanvas canvas = draw(-1);
-        for (String text : List.of("Iron Ingot", "Category: Ingredients", "Players buy", "16", "160", "640", "in stock", "40 purchases",
+        for (String text : List.of("Iron Ingot", "Edit listing", "Your inventory",
+                "Ingredients", "Players buy", "16", "160", "640", "in stock", "40 purchases",
                 "The server buys back", "1", "4", "Turn off", "2,000", "budget", "Up to 500 items", "Safe price", "Pays 4 each",
-                "Sells at 10 each", "6 between", "Only a copy: you keep your own items", "Stock goes too", "Save listing")) {
+                "Sells at 10 each", "6 between", "Only a copy: you keep yours", "Remove listing",
+                "Nothing changes until you save", "Save listing")) {
             assertTrue(canvas.shows(text), "Missing: " + text + " in: " + canvas.joined());
         }
         assertEquals(3, canvas.icons(Icon.PEN).size(), "every typed amount has its pen");
+    }
+
+    @Test
+    void anAmountWithoutRoomIsNeverCutAndCannotBeSaved() {
+        for (Rect area : List.of(LARGE, new Rect(0, 0, 364, 152))) {
+            view.arrange(area, with(edit(), entry(25, "Buyback budget: " + "9".repeat(60) + " coins", "")), "", 0);
+            ViewCanvas canvas = draw(-1);
+            assertEquals(UiPalette.DISABLED, canvas.color("Save listing"));
+            assertEquals(-1, view.press(40, 0, false));
+            assertEquals(25, view.press(25, 0, false), "the budget can still be changed");
+        }
     }
 
     @Test

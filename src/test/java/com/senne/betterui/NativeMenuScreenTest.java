@@ -1697,7 +1697,7 @@ class NativeMenuScreenTest {
         assertSame(get("sellView"), get("custom"));
         assertEquals(inventory, call("inventoryShown"));
         assertEquals(chosen || width >= 640, cell(13) != null, "the steps need the room of the inventory");
-        assertTrue(((FlatButton) get("inventoryButton")).visible);
+        assertEquals(width < 640, ((FlatButton) get("inventoryButton")).visible);
         assertNamedOnce("Sell an item");
         assertCellsInsideModal();
         assertCellsApart();
@@ -1864,7 +1864,7 @@ class NativeMenuScreenTest {
 
     @Test
     void closedInventoryLeavesTheSellViewTheWholeWidth() throws Exception {
-        openSell(true, 960, 540);
+        openSell(true, 560, 360);
         int beside = cell(13).width();
         press((FlatButton) get("inventoryButton"));
         assertEquals(false, call("inventoryShown"));
@@ -2456,15 +2456,10 @@ class NativeMenuScreenTest {
     void inventoryIsLeftOfTheSellViewOnly(int width, int height) throws Exception {
         openSell(true, width, height);
         HubLayout.Rect content = ((ModalShell) get("shell")).content();
-        assertEquals(content.x(), dock().getFirst().x());
-        int right = dock().get(8).x() + 18;
-        for (MenuLayout.Cell cell : ((MenuLayout) get("layout")).cells()) {
-            assertTrue(cell.x() >= right + MenuLayout.MARGIN, () -> cell + " starts before " + right);
-        }
-        assertEquals(new HubLayout.Rect(right + MenuLayout.MARGIN, content.y() + 20, content.right() - right - MenuLayout.MARGIN,
-                content.height() - 20), call("customArea"));
-        press((FlatButton) get("inventoryButton"));
-        assertEquals(new HubLayout.Rect(content.x(), content.y() + 20, content.width(), content.height() - 20), call("customArea"));
+        assertEquals(content, call("customArea"));
+        assertEquals(((MenuView) get("custom")).inventory().x(), dock().getFirst().x());
+        assertTrue(dock().get(8).x() + 18 < content.x() + content.width() / 2);
+        assertDockApart(true);
 
         open("Sell an item", 4, Map.of(4, "Choose an item"), width, height);
         put(4, "Choose an item", "Click an item in your inventory");
@@ -2476,8 +2471,8 @@ class NativeMenuScreenTest {
 
     @ParameterizedTest(name = "{0} on {1}x{2}, item chosen {3}")
     @CsvSource({
-            "Sell an item, 667, 393, true, true", "New buy order, 667, 393, true, true", "Sell an item, 667, 393, false, false",
-            "New buy order, 667, 393, false, false", "Sell an item, 480, 270, true, false", "New buy order, 480, 270, true, false"
+            "Sell an item, 560, 360, true, true", "New buy order, 560, 360, true, true", "Sell an item, 560, 360, false, false",
+            "New buy order, 560, 360, false, false", "Sell an item, 667, 393, true, false", "New buy order, 667, 393, true, false", "Sell an item, 480, 270, true, false", "New buy order, 480, 270, true, false"
     })
     void pickedItemIsPicturedBelowTheInventoryWithoutACell(String title, int width, int height, boolean chosen, boolean pictured)
             throws Exception {
@@ -2553,6 +2548,7 @@ class NativeMenuScreenTest {
     void unknownItemsUnderAMenuTitleKeepTheOrdinaryLayoutAndItsClicks(String title, int rows) throws Exception {
         open(title, rows, Map.of(10, "Unknown item"));
         assertNull(get("custom"));
+        assertEquals(title, call("heading"));
         click(10, 0);
         assertSent(10, 0, ClickType.PICKUP);
     }
@@ -2573,6 +2569,7 @@ class NativeMenuScreenTest {
     @CsvSource({
             "New buy order, 480, 270, false, true", "New buy order, 480, 270, true, false",
             "New buy order, 427, 240, false, true", "New buy order, 427, 240, true, false",
+            "New buy order, 560, 360, false, true", "New buy order, 560, 360, true, true",
             "New buy order, 667, 393, false, true", "New buy order, 667, 393, true, true",
             "New buy order, 960, 540, false, true", "New buy order, 960, 540, true, true",
             "New admin listing, 480, 270, false, true", "New admin listing, 480, 270, true, false",
@@ -2584,11 +2581,13 @@ class NativeMenuScreenTest {
         openForm(title, chosen, width, height);
         HubLayout.Rect content = ((ModalShell) get("shell")).content();
         HubLayout.Rect area = (HubLayout.Rect) call("customArea");
-        assertTrue(((FlatButton) get("inventoryButton")).visible);
+        assertEquals(width < 640, ((FlatButton) get("inventoryButton")).visible);
         assertEquals(inventory, call("inventoryShown"));
         assertDockApart(inventory);
         assertEquals(content.right(), area.right());
-        if (inventory && width >= 640) {
+        if (width >= 640) {
+            assertEquals(content, area);
+        } else if (inventory && width >= 560) {
             assertEquals(content.x(), dock().getFirst().x());
             assertEquals(dock().get(8).x() + 18 + MenuLayout.MARGIN, area.x());
         } else {
@@ -3715,7 +3714,7 @@ class NativeMenuScreenTest {
         open(title, rows, 10);
         put(10, "Item", lore);
         screen.containerTick();
-        assertEquals(expected, ((FlatButton) get("inventoryButton")).visible);
+        assertEquals(expected, call("inventoryOffered"));
     }
 
     @ParameterizedTest(name = "{0} on {2}x{3}")
@@ -3807,10 +3806,15 @@ class NativeMenuScreenTest {
     }
 
     private void assertNamedOnce(String title) throws ReflectiveOperationException {
-        if (get("custom") instanceof MenuView view && view.ownHeading()) {
+        if (get("custom") instanceof MenuView view && view.ownHeading() || (boolean) call("viewHoldsInventory")) {
             assertEquals("", call("heading"));
         } else {
-            assertHeadingFits(title);
+            assertHeadingFits(get("custom") == null ? title : switch (title) {
+                case "New buy order" -> "What do you want to buy?";
+                case "New admin listing" -> "New listing";
+                case "Edit admin listing" -> "Edit listing";
+                default -> title;
+            });
         }
     }
 

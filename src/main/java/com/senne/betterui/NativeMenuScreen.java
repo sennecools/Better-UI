@@ -49,7 +49,6 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private static final int PENDING_TIMEOUT_TICKS = 40;
     private static final int BACK_SLOT = 45;
     private static final int HEADING_SLOT = 49;
-    private static final String ELLIPSIS = "...";
     private static final String SHOP_LAYOUT_TITLE = "Marketplace";
     private static final String SELL_TITLE = "Sell an item";
     private static final int SELL_ROWS = 6;
@@ -297,7 +296,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         search.setValue(query);
         search.setResponder(this::searchFor);
         addRenderableWidget(search);
-        inventoryButton = addRenderableWidget(new FlatButton(content.x(), content.y(), buttonWidth("Inventory"),
+        inventoryButton = addRenderableWidget(new FlatButton(content.x(), content.y(), Ui.Button.SMALL.width(font, null, "Inventory"),
                 "Inventory", "Inventory", this::toggleInventory));
         previous = addRenderableWidget(new PageArrow("Previous page", () -> turnOrAskServer(-1)));
         next = addRenderableWidget(new PageArrow("Next page", () -> turnOrAskServer(1)));
@@ -308,10 +307,6 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         if (!hidesCoins) {
             ClientUi.requestHeader();
         }
-    }
-
-    private int buttonWidth(String label) {
-        return UiFonts.select(font).width(label) + 8;
     }
 
     private boolean docksBeside() {
@@ -331,17 +326,24 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         return shell.height() - toolbarHeight() - below;
     }
 
+    /** A view that holds the inventory always shows it, so it has no button to hide it. */
+    private boolean inventoryToggled() {
+        return inventoryOffered() && custom != tradeView && !viewHoldsInventory();
+    }
+
     private int toolbarHeight() {
-        if (custom == tradeView) {
-            return 0;
-        }
-        return inventoryOffered() || !heading().isBlank() ? MenuLayout.TOOLBAR : 0;
+        return inventoryToggled() || !heading().isBlank() ? MenuLayout.TOOLBAR : 0;
     }
 
     // A player shop can carry the title of another menu, so only a menu in its own role is named by its tab.
     private String heading() {
-        if (custom != null && custom.ownHeading()) {
+        if (custom != null && custom.ownHeading() || viewHoldsInventory()) {
             return "";
+        }
+        String form = custom == createOrderView ? "What do you want to buy?"
+                : custom != adminListingView ? "" : roleTitle.equals(EDIT_ADMIN_TITLE) ? "Edit listing" : "New listing";
+        if (!form.isEmpty() && (headingArea == null || UiFonts.select(font).width(form) <= headingArea.width())) {
+            return form;
         }
         String name = title.getString();
         return kind != MenuKind.GENERIC && name.equals(roleTitle) && TAB_TITLES.contains(name) ? "" : name;
@@ -631,12 +633,13 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         if (item == null) {
             return "Search...";
         }
+        Font font = UiFonts.select(this.font);
         String full = "Search... (Enter: all " + item.scope() + ")";
         MenuEntry status = entries.get(item.statusSlot());
         return (status == null ? "" : status.lore()).lines()
                 .filter(line -> line.startsWith(item.statusPrefix()))
-                .map(line -> fit(line, width))
-                .findFirst().orElse(UiFonts.select(font).width(full) <= width ? full : fit("Enter: search all", width));
+                .map(line -> Ui.fit(font, line, width))
+                .findFirst().orElse(font.width(full) <= width ? full : Ui.fit(font, "Enter: search all", width));
     }
 
     boolean takesPrompt(AnvilScreen prompt) {
@@ -727,12 +730,12 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     }
 
     private boolean inventoryShown() {
-        return inventoryOffered() && (custom == tradeView || inventoryChoice == null ? inventoryShownByDefault() : inventoryChoice);
+        return inventoryToggled() && inventoryChoice != null ? inventoryChoice : inventoryOffered() && inventoryShownByDefault();
     }
 
     // Below a small window the inventory leaves no room for the steps of a form, so it makes way once an item is chosen.
     private boolean inventoryShownByDefault() {
-        return !picksItem() || docksBeside() || needsItem();
+        return !picksItem() || docksBeside() || viewHoldsInventory() || needsItem();
     }
 
     /** Whether the shown view is a form that starts with an item of the player. */
@@ -800,7 +803,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private void placeToolbar() {
         HubLayout.Rect content = shell.content();
         int right = content.right();
-        inventoryButton.visible = inventoryOffered() && custom != tradeView;
+        inventoryButton.visible = inventoryToggled();
         inventoryButton.current = inventoryShown();
         if (inventoryButton.visible) {
             inventoryButton.setPosition(right - inventoryButton.getWidth(), content.y());
@@ -1270,8 +1273,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private void openSettings() {
         selected = -1;
         setFocused(null);
-        int width = Math.max(buttonWidth(CLASSIC), buttonWidth(CONFIG));
-        int x = shell.settingsArea(UiFonts.select(font)::width).right() - POPUP_PADDING - width;
+        Font font = UiFonts.select(this.font);
+        int width = Math.max(Ui.Button.SMALL.width(font, null, CLASSIC), Ui.Button.SMALL.width(font, null, CONFIG));
+        int x = shell.settingsArea(font::width).right() - POPUP_PADDING - width;
         int y = shell.y() + ModalShell.NAV_HEIGHT + POPUP_PADDING;
         popup = List.of(
                 new FlatButton(x, y, width, CLASSIC, CLASSIC, () -> ClientUi.showClassic(menu, title)),
@@ -1344,7 +1348,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             outline(g, shell.settingsArea(font::width));
         }
         if (toolbarHeight() > 0) {
-            g.drawString(font, fit(heading(), headingArea.width()), headingArea.x(), headingArea.y() + 4, UiPalette.TEXT, false);
+            Ui.text(g, font, heading(), headingArea, Ui.Type.TITLE, Ui.Align.LEFT, UiPalette.TEXT);
         }
     }
 
@@ -1362,7 +1366,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
 
     // Only a picture in the space that the inventory leaves free: no cell, so nothing to click or point at.
     private void renderPicked(GuiGraphics g) {
-        if (custom != sellView && custom != createOrderView || dock.isEmpty() || !docksLeft() || needsItem()) {
+        if (custom != sellView && custom != createOrderView || viewHoldsInventory() || dock.isEmpty() || !docksLeft() || needsItem()) {
             return;
         }
         int top = dock.getLast().y() + SLOT;
@@ -1373,11 +1377,11 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         }
         Font font = UiFonts.select(this.font);
         ItemStack picked = stack(FORM_ITEM_SLOT);
-        String name = fit(picked.getHoverName().getString(), DOCK_WIDTH);
         int middle = dock.getFirst().x() + DOCK_WIDTH / 2;
         int y = top + (room - size - PICKED_SPACE) / 2;
         ShopArt.item(g, font, picked, middle - size / 2, y, PICKED_SCALE, 0, 0);
-        g.drawString(font, name, middle - font.width(name) / 2, y + size + GAP, UiPalette.TEXT, false);
+        Ui.text(g, font, picked.getHoverName().getString(), new HubLayout.Rect(middle - DOCK_WIDTH / 2, y + size + GAP, DOCK_WIDTH, Ui.LINE),
+                Ui.Type.BODY, Ui.Align.CENTER, UiPalette.TEXT);
     }
 
     private void renderNotice(GuiGraphics g) {
@@ -1403,15 +1407,6 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
 
     private boolean focusable(MenuLayout.Cell cell) {
         return custom == null || custom.focusable(cell.slot());
-    }
-
-    private String fit(String value, int maxWidth) {
-        Font font = UiFonts.select(this.font);
-        if (font.width(value) <= maxWidth) {
-            return value;
-        }
-        int room = maxWidth - font.width(ELLIPSIS);
-        return room < 0 ? "" : font.plainSubstrByWidth(value, room) + ELLIPSIS;
     }
 
     // The inherited mouse handling hit-tests vanilla slot positions, so none of it may run here.
