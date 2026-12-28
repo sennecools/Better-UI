@@ -690,7 +690,8 @@ final class RaceView implements MenuView {
             int right = place.right() - (roomy && frame.wide() ? 11 : 4);
             int middle = place.y() + place.height() / 2;
             if (pig.count() == 0) {
-                ShopArt.text(g, font, ShopArt.fitting(font, List.of("Nobody yet", "Nobody"), right - left), left, middle - GLYPH / 2, 1, UiPalette.DISABLED);
+                List<String> none = race.phase().joinable() ? List.of("Nobody yet", "Nobody") : List.of("Nobody");
+                ShopArt.text(g, font, ShopArt.fitting(font, none, right - left), left, middle - GLYPH / 2, 1, UiPalette.DISABLED);
                 return;
             }
             boolean lost = race.phase() == Phase.DONE && race.finished() && !winner;

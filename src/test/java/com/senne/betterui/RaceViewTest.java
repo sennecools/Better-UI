@@ -138,7 +138,8 @@ class RaceViewTest {
         arrange(LARGE);
         ViewCanvas canvas = draw(-1);
         assertTrue(canvas.shows("1st"));
-        assertFalse(canvas.joined().contains("Lost"), canvas.joined());
+        assertFalse(canvas.joined().contains("Lost") || canvas.joined().contains("yet"), canvas.joined());
+        assertTrue(canvas.shows("Nobody"));
         assertEquals(UiPalette.GOLD, canvas.color("Nobody backed Turbo."));
     }
 
