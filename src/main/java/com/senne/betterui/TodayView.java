@@ -3,134 +3,237 @@ package com.senne.betterui;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.senne.betterui.HubLayout.Rect;
+import com.senne.betterui.ShopArt.Icon;
+import com.senne.betterui.ShopArt.Look;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.OptionalDouble;
+import java.util.OptionalLong;
+import java.util.TreeMap;
 import java.util.function.LongSupplier;
+import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.Style;
+import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
-/** The Quest Board: login streak and daily XP above today's challenges, with the bonus choices under one heading. */
+/** Login streak, daily coins and XP above today's challenges, each with a big picture of its thing, and the bonus in gold. */
 final class TodayView {
     static final int GAP = 6;
     static final int WIDE = 480;
+    static final int PAIRED = 300;
     static final int ROW_WIDTH = 320;
+    static final int TOP = 64;
     static final int STREAK_HEIGHT = 36;
-    static final int XP_HEIGHT = 44;
-    static final int HEADING_HEIGHT = 12;
-    static final int NOTICE_HEIGHT = 72;
+    static final int COINS_HEIGHT = 42;
+    static final int HEADING_HEIGHT = 11;
+    static final int RESET_HEIGHT = 8;
+    static final int NOTICE_HEIGHT = 84;
+    static final int POSTER = 140;
+    static final int TALLEST = 200;
+    static final int TALLEST_ROW = 64;
+    static final int MAX_BUTTON = 200;
     static final long MIN_CONFIRM_MILLIS = 300;
     static final long MAX_CONFIRM_MILLIS = 5_000;
-    private static final int MAX_TOP_EXTRA = 12;
 
+    private static final int EDGE = 6;
     private static final int PAD = 8;
-    private static final int LINE = 11;
-    private static final int TEXT_HEIGHT = 8;
-    private static final int LINE_GAP = LINE - TEXT_HEIGHT;
-    private static final int BUTTON = 20;
-    private static final int BUTTON_GAP = 4;
-    private static final int BAR = 4;
-    private static final int FACT_GAP = 8;
+    private static final int WIDE_PAD = 14;
+    private static final int ROOMY = 200;
+    private static final int GLYPH = 8;
+    private static final int LINE = 10;
+    private static final int LINE_GAP = LINE - GLYPH;
+    private static final int LARGE_LINE = 14;
+    private static final float LARGE = 1.5F;
+    private static final int ITEM = 16;
+    private static final int BUTTON = 17;
+    private static final int BUTTON_GAP = 3;
     private static final int LABEL_PAD = 8;
-    private static final int TRACK_WIDTH = 50;
-    private static final int FOOTER_WIDTH = 150;
-    private static final int MAX_FOOTER_WIDTH = 200;
+    private static final int ICON_GAP = 4;
+    private static final int BAR = 8;
+    private static final int LOW_BAR = 6;
+    private static final int LEAST_BAR = 40;
+    private static final int PIECES = 16;
+    private static final double ROUNDING = 1e-9;
+    private static final int FACT_GAP = 8;
+    private static final int CHIP_GAP = 3;
+    private static final int BIG_TOP = 56;
+    private static final int INDENT = 4;
     private static final int COINS_WIDTH = 80;
     private static final int MENU_WIDTH = 130;
-    private static final String FREE = "Free";
+    private static final int SHOWN_PICTURES = 3;
+    private static final float BEHIND = 0.75F;
+    private static final float BEHIND_DEPTH = 12.5F;
+    private static final int DONE_FILL = 0xFF17302A;
+    private static final int BONUS_FILL = 0xFF2A2618;
+    private static final String WARNING = "Loses progress";
+    private static final String BONUS = "Bonus of the day";
+    private static final String COINS = "One reward every day";
+    private static final String ON_SCREEN = "On screen";
+    private static final String IN_DAILIES = "Swap in Dailies";
+    private static final String GOLD_INGOT = "minecraft:gold_ingot";
+    private static final String XP_BOTTLE = "minecraft:experience_bottle";
 
     private final LongSupplier clock;
     private String armedOffer = "";
     private long armedAt;
+    @Nullable
+    private Page page;
 
-    /** The heights that the content needs at a given width. */
+    /** The least height that the content needs at a given width. */
     interface Measure {
         int xp(int width);
 
-        int card(boolean bonus, int index, int width);
+        /** The cards beside each other, from the first one. */
+        int row(boolean bonus, int first, List<Rect> cells);
     }
 
-    record Layout(Rect streak, Rect xp, List<Rect> regular, Rect heading, List<Rect> bonus, Rect notice) {
-        static Layout of(int width, int height, int regular, int bonus, Measure measure) {
-            boolean wide = width >= WIDE;
-            int half = (width - GAP) / 2;
-            int xpX = wide ? half + GAP : 0;
-            int xpHeight = measure.xp(width - xpX);
-            List<List<Rect>> rows = rows(regular, false, width, measure);
-            int regularRows = rows.size();
-            rows.addAll(rows(bonus, true, width, measure));
+    /** The areas of the page; what is not there has no height. A streak that was not sent gives its room to the others. */
+    record Layout(Rect streak, Rect coins, Rect xp, List<Rect> regular, Rect heading, List<Rect> bonus, Rect reset, Rect notice) {
+        private enum Part {
+            TOP, REGULAR, BONUS
+        }
 
-            int top = wide ? Math.max(STREAK_HEIGHT, xpHeight) : STREAK_HEIGHT + GAP + xpHeight;
-            int needed = top + (bonus > 0 ? HEADING_HEIGHT : 0) + rows.stream().mapToInt(row -> GAP + tallest(row)).sum();
-            int extra = Math.max(0, height - needed);
-            int topExtra = wide && !rows.isEmpty() ? Math.min(MAX_TOP_EXTRA, extra / 8) : 0;
-            top += topExtra;
-            extra -= topExtra;
+        /** Heights grow from the least to the goal, and then to the most. */
+        private record Row(Part part, List<Rect> cells, int least, int goal, int most) {
+        }
 
-            Rect streak = new Rect(0, 0, wide ? half : width, wide ? top : STREAK_HEIGHT);
-            Rect xp = new Rect(xpX, wide ? 0 : STREAK_HEIGHT + GAP, width - xpX, wide ? top : xpHeight);
-            int y = top + GAP;
-            Rect none = new Rect(0, y, 0, 0);
-            if (rows.isEmpty()) {
-                return new Layout(streak, xp, List.of(), none, List.of(), new Rect(0, y, width, Math.max(NOTICE_HEIGHT, height - y)));
-            }
+        static Layout of(int width, int height, boolean streak, int regular, int bonus, boolean reset, Measure measure) {
+            List<Row> rows = new ArrayList<>(top(width, streak, measure));
+            int topRows = rows.size();
+            rows.addAll(cards(Part.REGULAR, regular, width, measure));
+            rows.addAll(cards(Part.BONUS, bonus, width, measure));
+            boolean headed = bonus > 1 || bonus == 1 && width < ROW_WIDTH;
+
+            int[] heights = rows.stream().mapToInt(Row::least).toArray();
+            int tail = reset ? GAP + RESET_HEIGHT : 0;
+            int extra = height - IntStream.of(heights).sum() - GAP * (rows.size() - 1) - (headed ? HEADING_HEIGHT : 0) - tail;
+            extra = grow(rows, heights, Part.REGULAR, Row::goal, extra);
+            extra = grow(rows, heights, Part.TOP, Row::goal, extra);
+            extra = grow(rows, heights, Part.BONUS, Row::goal, extra);
+            grow(rows, heights, Part.REGULAR, Row::most, extra);
+
+            Rect none = new Rect(0, 0, 0, 0);
             Rect heading = none;
-            List<Rect> cards = new ArrayList<>();
+            List<Rect> areas = new ArrayList<>();
+            int y = 0;
             for (int row = 0; row < rows.size(); row++) {
-                if (row == regularRows) {
-                    heading = new Rect(0, y, width, TEXT_HEIGHT);
+                if (headed && heading.height() == 0 && rows.get(row).part() == Part.BONUS) {
+                    heading = new Rect(0, y, width, GLYPH);
                     y += HEADING_HEIGHT;
                 }
-                int rowHeight = tallest(rows.get(row)) + extra / rows.size() + (row < extra % rows.size() ? 1 : 0);
-                for (Rect cell : rows.get(row)) {
-                    cards.add(new Rect(cell.x(), y, cell.width(), rowHeight));
+                for (Rect cell : rows.get(row).cells()) {
+                    areas.add(new Rect(cell.x(), y, cell.width(), heights[row]));
                 }
-                y += rowHeight + GAP;
+                y += heights[row] + GAP;
             }
-            return new Layout(streak, xp, cards.subList(0, regular), heading, cards.subList(regular, cards.size()), none);
+            Rect notice = none;
+            if (rows.size() == topRows) {
+                notice = new Rect(0, y, width, Math.max(NOTICE_HEIGHT, height - y - tail));
+                y = notice.bottom() + GAP;
+            }
+            Rect line = reset ? new Rect(0, y, width, RESET_HEIGHT) : none;
+            int first = streak ? 3 : 2;
+            return new Layout(streak ? areas.getFirst() : none, areas.get(first - 2), areas.get(first - 1),
+                    List.copyOf(areas.subList(first, first + regular)), heading, List.copyOf(areas.subList(first + regular, areas.size())), line, notice);
+        }
+
+        private static List<Row> top(int width, boolean streak, Measure measure) {
+            int count = streak ? 3 : 2;
+            if (width >= WIDE) {
+                List<Rect> cells = cells(count, width);
+                int least = Math.max(COINS_HEIGHT, measure.xp(cells.getLast().width()));
+                return List.of(new Row(Part.TOP, cells, least, Math.max(TOP, least), least));
+            }
+            List<Row> rows = new ArrayList<>();
+            if (streak && width >= PAIRED) {
+                rows.add(fixed(cells(2, width), COINS_HEIGHT));
+            } else {
+                if (streak) {
+                    rows.add(fixed(cells(1, width), STREAK_HEIGHT));
+                }
+                rows.add(fixed(cells(1, width), COINS_HEIGHT));
+            }
+            rows.add(fixed(cells(1, width), measure.xp(width)));
+            return rows;
+        }
+
+        private static Row fixed(List<Rect> cells, int height) {
+            return new Row(Part.TOP, cells, height, height, height);
         }
 
         // The last row can hold fewer cards, which then share the full width.
-        private static List<List<Rect>> rows(int count, boolean bonus, int width, Measure measure) {
+        private static List<Row> cards(Part part, int count, int width, Measure measure) {
             int columns = width < WIDE ? 1 : count == 4 ? 2 : Math.clamp(count, 1, 3);
-            List<List<Rect>> rows = new ArrayList<>();
+            List<Row> rows = new ArrayList<>();
             for (int first = 0; first < count; first += columns) {
-                int inRow = Math.min(columns, count - first);
-                List<Rect> row = new ArrayList<>();
-                for (int i = 0; i < inRow; i++) {
-                    int left = i * (width + GAP) / inRow;
-                    int cell = (i + 1) * (width + GAP) / inRow - GAP - left;
-                    row.add(new Rect(left, 0, cell, measure.card(bonus, first + i, cell)));
-                }
-                rows.add(row);
+                List<Rect> cells = cells(Math.min(columns, count - first), width);
+                int least = measure.row(part == Part.BONUS, first, cells);
+                boolean posters = part == Part.REGULAR && cells.size() > 1;
+                rows.add(new Row(part, cells, least, Math.max(least, posters ? POSTER : TALLEST_ROW), Math.max(least, posters ? TALLEST : TALLEST_ROW)));
             }
             return rows;
         }
 
-        private static int tallest(List<Rect> row) {
-            return row.stream().mapToInt(Rect::height).max().orElseThrow();
+        private static List<Rect> cells(int count, int width) {
+            return IntStream.range(0, count).mapToObj(i -> {
+                int left = i * (width + GAP) / count;
+                return new Rect(left, 0, (i + 1) * (width + GAP) / count - GAP - left, 0);
+            }).toList();
+        }
+
+        /** Shares the extra height between the rows of one part and returns what is left. */
+        private static int grow(List<Row> rows, int[] heights, Part part, ToIntFunction<Row> limit, int extra) {
+            int[] own = IntStream.range(0, heights.length).filter(row -> rows.get(row).part() == part).toArray();
+            int left = Math.max(0, extra);
+            for (int i = 0; i < own.length; i++) {
+                int more = Math.clamp(limit.applyAsInt(rows.get(own[i])) - heights[own[i]], 0, left / (own.length - i));
+                heights[own[i]] += more;
+                left -= more;
+            }
+            return left;
         }
 
         int height() {
-            return Stream.of(List.of(xp, notice), regular, bonus).flatMap(List::stream).mapToInt(Rect::bottom).max().orElseThrow();
+            return Stream.of(List.of(xp, reset, notice), regular, bonus).flatMap(List::stream).mapToInt(Rect::bottom).max().orElseThrow();
         }
     }
 
     /** The arg names the challenge and the exact price that was shown; the price is empty when the server sent no text for it. */
-    record Offer(String arg, String price) {
+    record Offer(String arg, String price, boolean free) {
+        String swap() {
+            return "Swap: " + price;
+        }
+
+        String confirm() {
+            return "Confirm: " + price;
+        }
+
+        /** The same for both presses, so that the button never moves between them. */
+        int width(Font font) {
+            return LABEL_PAD + Math.max(font.width(swap()), font.width(confirm()));
+        }
+
+        /** A price that is unknown or cut off must not be charged. */
+        boolean readable(Font font, int width) {
+            return !price.isEmpty() && width(font) <= width;
+        }
     }
 
-    /** Details are the difficulty and any further lines of the description; tracked is null when the server does not report it. */
-    record Quest(String id, String title, List<String> details, String icon, String progress, double fraction, String xp, String coins,
-                 @Nullable Boolean tracked, boolean done, boolean closed, @Nullable Offer offer) {
+    /** Notes are any further lines of the description; tracked is null when the server does not report it. */
+    record Quest(String id, String title, String difficulty, List<String> notes, List<ItemStack> pictures, String progress, double fraction, int places,
+                 String xp, String coins, @Nullable Boolean tracked, boolean done, boolean closed, @Nullable Offer offer) {
         boolean open() {
             return !done && !closed;
         }
@@ -142,51 +245,333 @@ final class TodayView {
         boolean canToggle() {
             return !id.isEmpty() && (pinned() || open() && tracked != null);
         }
+
+        String name() {
+            return title.isEmpty() ? "this challenge" : title;
+        }
+
+        /** Only for the card: a plain title like "Mine 2560 Stone" gets its goal written as in the progress. */
+        String shown() {
+            String goal = progress.substring(progress.lastIndexOf(' ') + 1);
+            String plain = goal.replace(",", "");
+            return !goal.equals(plain) && title.matches("\\p{L}+ " + plain + " .+") ? title.replaceFirst(plain, goal) : title;
+        }
+
+        /** What the card says, in words, for the tooltip and the narrator. */
+        String summary() {
+            return Stream.of(done ? "Done" : closed ? "Another bonus was done" : "", progress, xp, coins, difficulty)
+                    .filter(fact -> !fact.isEmpty()).collect(Collectors.joining(", "));
+        }
     }
 
+    /** A picture above the text, a picture beside the title, or a whole row with its actions at the right. */
     private enum Shape {
-        LARGE(32, 8, 8), SMALL(16, 4, 6), ROW(32, 8, 8);
+        POSTER(4, 3, 2), SIDE(3, 2), SMALL_SIDE(2, 1.5F), ROW(3, 2);
 
-        private final int icon;
-        private final int iconGap;
-        private final int pad;
+        private final float[] scales;
 
-        Shape(int icon, int iconGap, int pad) {
-            this.icon = icon;
-            this.iconGap = iconGap;
-            this.pad = pad;
+        Shape(float... scales) {
+            this.scales = scales;
         }
 
-        /** A card with a row to itself has room for its actions beside the text. */
-        static Shape of(boolean bonus, int contentWidth, int cardWidth) {
-            if (cardWidth < contentWidth) {
-                return bonus ? SMALL : LARGE;
+        static Shape of(boolean bonus, int cardWidth, int contentWidth) {
+            return cardWidth == contentWidth && cardWidth >= ROW_WIDTH ? ROW : bonus ? SMALL_SIDE : SIDE;
+        }
+
+        int titleLines() {
+            return this == POSTER ? 2 : 1;
+        }
+
+        boolean side() {
+            return this == SIDE || this == SMALL_SIDE;
+        }
+    }
+
+    /** With an icon it is a chip at the right of its line, else a text at the left. */
+    private record Fact(@Nullable Icon icon, String text, int color) {
+        int width(Font font) {
+            return icon == null ? font.width(text) : ShopArt.chipWidth(font, icon, text);
+        }
+    }
+
+    /** Where the parts of one card go. */
+    private record Spots(int artX, int artY, int textX, int headerY, int textY, int textWidth, Rect bar, Rect facts, Rect actions) {
+    }
+
+    /** The content of one card, wrapped for its width. The chip line is the line of text that has the rewards at its right, or -1. */
+    private record Body(Quest quest, Shape shape, boolean headed, int pad, float scale, int art, List<String> title, boolean large, String corner,
+                        List<String> details, int textWidth, int actionsWidth, int barWidth, List<List<Fact>> calm, List<List<Fact>> warning, int chipLine) {
+        static Body of(Font font, Quest quest, Shape shape, boolean headed, int actions, int width, float scale, boolean large) {
+            int pad = shape == Shape.ROW && width >= WIDE || shape == Shape.POSTER && width >= ROOMY ? WIDE_PAD : PAD;
+            int inner = width - 2 * pad;
+            int front = Math.round(ITEM * scale);
+            int art = quest.pictures().isEmpty() ? 0 : front + (quest.pictures().size() - 1) * step(front);
+            int actionsWidth = shape == Shape.ROW ? actions : inner;
+            int textWidth = shape == Shape.POSTER ? inner : inner - (art == 0 ? 0 : art + PAD) - (shape == Shape.ROW ? actionsWidth + PAD : 0);
+            List<String> title = balanced(font, quest.shown(), large ? (int) (textWidth / LARGE) : textWidth);
+
+            boolean cornered = shape == Shape.POSTER && font.width(quest.difficulty()) <= (width - art) / 2 - pad - CHIP_GAP;
+            List<String> details = Stream.concat(Stream.of(cornered ? "" : quest.difficulty()), quest.notes().stream())
+                    .filter(line -> !line.isEmpty()).flatMap(line -> split(font, line, textWidth).stream()).toList();
+
+            int label = Math.max(font.width(quest.progress()), quest.offer() == null ? 0 : font.width(WARNING));
+            boolean labelled = shape == Shape.ROW && quest.fraction() >= 0 && textWidth - label - FACT_GAP >= LEAST_BAR;
+            boolean free = labelled || quest.progress().isEmpty() && quest.offer() == null;
+            int chipLine = shape == Shape.ROW && free ? chipLine(font, quest, title, large, details, textWidth) : -1;
+            int factWidth = shape == Shape.ROW ? textWidth : inner;
+            return new Body(quest, shape, headed, pad, scale, art, title, large, cornered ? quest.difficulty() : "", details, textWidth, actionsWidth,
+                    labelled ? textWidth - label - FACT_GAP : factWidth, facts(font, quest, false, !labelled, chipLine < 0, factWidth),
+                    facts(font, quest, true, !labelled, chipLine < 0, factWidth), chipLine);
+        }
+
+        /** Beside a title of one line, else beside the last line of the text. */
+        private static int chipLine(Font font, Quest quest, List<String> title, boolean large, List<String> details, int width) {
+            int room = width - chips(quest).stream().mapToInt(chip -> chip.width(font) + FACT_GAP).sum();
+            if (title.size() == 1 && font.width(title.getFirst()) * (large ? LARGE : 1) <= room) {
+                return 0;
             }
-            return contentWidth >= ROW_WIDTH ? ROW : LARGE;
+            return !details.isEmpty() && font.width(details.getLast()) <= room ? title.size() + details.size() - 1 : -1;
+        }
+
+        private static List<List<Fact>> facts(Font font, Quest quest, boolean warn, boolean progress, boolean chips, int width) {
+            List<Fact> facts = new ArrayList<>();
+            if (progress) {
+                facts.add(progress(quest, warn && quest.offer() != null));
+            }
+            if (chips) {
+                facts.addAll(chips(quest));
+            }
+            return wrap(font, facts, width);
+        }
+
+        /** How far each picture at the back stands out beside the one in front. */
+        static int step(int front) {
+            return Math.round(front * BEHIND * 9 / 16);
+        }
+
+        boolean labelled() {
+            return shape == Shape.ROW && barWidth < textWidth;
+        }
+
+        private int picture() {
+            return quest.pictures().isEmpty() ? 0 : Math.round(ITEM * scale);
+        }
+
+        private int barHeight() {
+            return quest.fraction() < 0 ? 0 : shape.side() ? LOW_BAR : BAR;
+        }
+
+        int factsHeight() {
+            // Room for both states keeps the buttons in place between the two presses of a swap.
+            return blockHeight(Math.max(calm.size(), warning.size()));
+        }
+
+        int textHeight() {
+            return Math.max(0, title.size() * (large ? LARGE_LINE : LINE) + details.size() * LINE - LINE_GAP);
+        }
+
+        /** Where a line of the text starts, below the first one. */
+        int lineY(int line) {
+            int own = Math.min(line, title.size());
+            return own * (large ? LARGE_LINE : LINE) + (line - own) * LINE;
+        }
+
+        private int columnHeight() {
+            int height = (headed ? LINE + 1 : 0) + textHeight();
+            for (int part : new int[] {barHeight(), factsHeight()}) {
+                height += part == 0 ? 0 : 4 + part;
+            }
+            return height;
+        }
+
+        /** With the heights of the largest text and facts beside it. */
+        int height(int text, int facts) {
+            int bar = barHeight() == 0 ? 0 : barHeight() + (shape.side() ? 3 : 4);
+            return switch (shape) {
+                case POSTER -> EDGE + picture() + 4 + text + 4 + bar + facts + 5 + BUTTON + EDGE;
+                case SIDE, SMALL_SIDE -> EDGE + Math.max(picture(), text) + 4 + bar + facts + 4 + BUTTON + EDGE;
+                case ROW -> 2 * EDGE + Math.max(Math.max(picture(), 2 * BUTTON + BUTTON_GAP), columnHeight());
+            };
+        }
+
+        Spots spots(Rect area, int text, int facts, int slack) {
+            int left = area.x() + pad;
+            int inner = area.width() - 2 * pad;
+            int indent = art == 0 ? 0 : art + PAD;
+            if (shape == Shape.ROW) {
+                int middle = area.y() + area.height() / 2;
+                int air = Math.clamp((area.height() - 2 * EDGE - columnHeight()) / 2, 0, 3);
+                int textY = middle - columnHeight() / 2 + (headed ? LINE + 1 : -air / 2);
+                int barY = textY + textHeight() + 4 + air;
+                int factsY = barHeight() == 0 ? barY : barY + barHeight() + 4;
+                int actions = 2 * BUTTON + BUTTON_GAP;
+                return new Spots(left, middle - picture() / 2, left + indent, headed ? textY - LINE - 1 - air : textY, textY, textWidth,
+                        new Rect(left + indent, barY, barWidth, barHeight()), new Rect(left + indent, factsY, textWidth, factsHeight()),
+                        new Rect(area.right() - pad - actionsWidth, middle - actions / 2, actionsWidth, actions));
+            }
+            boolean poster = shape == Shape.POSTER;
+            int step = poster ? Math.min(7, slack / 4) : 0;
+            int actionsY = area.bottom() - EDGE - step - BUTTON;
+            int factsY = actionsY - (poster ? 5 : 4) - step - facts;
+            int barY = barHeight() == 0 ? factsY : factsY - (poster ? 4 : 3) - barHeight();
+            // The text stands in the middle of the room for the largest one beside it.
+            int head = poster ? text : Math.max(picture(), text);
+            int headY = poster ? barY - 4 - step - text : area.y() + EDGE + (barY - 4 - area.y() - EDGE - head) / 2;
+            int textY = headY + (head - textHeight()) / 2;
+            int artX = poster ? area.x() + (area.width() - art) / 2 : left;
+            int artY = poster ? area.y() + (headY - area.y() - picture()) / 2 : headY + (head - picture()) / 2;
+            return new Spots(artX, artY, poster ? left : left + indent, textY, textY, textWidth,
+                    new Rect(left, barY, inner, barHeight()), new Rect(left, factsY, inner, facts), new Rect(left, actionsY, inner, BUTTON));
         }
     }
 
-    private record Label(String text, int color) {
-    }
-
-    /** The text of one card, wrapped for its width. */
-    private record Body(Shape shape, int indent, int textWidth, int footerWidth, List<Label> heading, List<List<Label>> facts, int factLines) {
-        int headingHeight() {
-            return Math.max(indent == 0 ? 0 : shape.icon, linesHeight(heading.size()));
+    /** The cards beside each other: with one size for their pictures and titles, and their bars and buttons on one line. */
+    private record Deck(List<Body> bodies, int text, int facts) {
+        static Deck of(Font font, List<Quest> quests, Shape shape, boolean headed, int actions, List<Rect> areas, float scale, boolean large) {
+            List<Body> bodies = IntStream.range(0, quests.size())
+                    .mapToObj(i -> Body.of(font, quests.get(i), shape, headed, actions, areas.get(i).width(), scale, large)).toList();
+            int text = bodies.stream().mapToInt(Body::textHeight).max().orElseThrow();
+            return new Deck(bodies, text, bodies.stream().mapToInt(Body::factsHeight).max().orElseThrow());
         }
 
-        int progressHeight() {
-            return linesHeight(factLines) + LINE_GAP + BAR;
+        static Deck smallest(Font font, List<Quest> quests, Shape shape, boolean headed, int actions, List<Rect> areas) {
+            return of(font, quests, shape, headed, actions, areas, shape.scales[shape.scales.length - 1], false);
         }
 
-        int columnHeight() {
-            return linesHeight(heading.size()) + LINE_GAP + progressHeight();
+        /** The largest pictures and titles that fit in the areas, or null when even the smallest do not. */
+        @Nullable
+        static Deck fitting(Font font, List<Quest> quests, Shape shape, boolean headed, int actions, List<Rect> areas) {
+            for (float scale : shape.scales) {
+                for (boolean large : new boolean[] {true, false}) {
+                    Deck deck = of(font, quests, shape, headed, actions, areas, scale, large);
+                    boolean calm = !large || deck.bodies.stream().allMatch(body -> body.title().size() <= shape.titleLines());
+                    boolean narrow = !shape.side() || deck.bodies.stream().allMatch(body -> body.art() <= areas.getFirst().width() / 3);
+                    if (calm && narrow && deck.height() <= areas.getFirst().height()) {
+                        return deck;
+                    }
+                }
+            }
+            return null;
         }
 
         int height() {
-            int content = shape == Shape.ROW ? Math.max(Math.max(shape.icon, BUTTON), columnHeight())
-                    : headingHeight() + BUTTON_GAP + progressHeight() + BUTTON_GAP + BUTTON;
-            return content + 2 * shape.pad;
+            return bodies.stream().mapToInt(body -> body.height(text, facts)).max().orElseThrow();
+        }
+
+        Stream<Card> cards(boolean bonus, List<Rect> areas) {
+            return IntStream.range(0, bodies.size()).mapToObj(i -> {
+                Rect area = areas.get(i);
+                return new Card(bodies.get(i), bonus, area, bodies.get(i).spots(area, text, facts, area.height() - height()));
+            });
+        }
+    }
+
+    private record Card(Body body, boolean bonus, Rect area, Spots spots) {
+    }
+
+    /** The third card at the top: the XP of today, or the level when the server does not send that. */
+    private record Experience(String title, String value, double fraction, boolean full, boolean daily, String note) {
+        static Experience of(@Nullable JsonObject leveling) {
+            OptionalDouble daily = HubData.number(leveling, "dailyXp");
+            OptionalDouble level = HubData.number(leveling, "level");
+            String current = level.isPresent() ? "Level " + HubData.amount(level.getAsDouble()) : "";
+            String levelXp = HubContent.xpLabel(leveling, " XP");
+            String unlock = unlock(HubData.string(leveling, "nextUnlock"));
+            if (daily.isPresent()) {
+                double cap = HubData.number(leveling, "dailyCap").orElse(0);
+                String note = unlock.isEmpty() ? Stream.of(current, levelXp).filter(text -> !text.isEmpty()).collect(Collectors.joining(", ")) : unlock;
+                return new Experience("XP today", HubData.amount(daily.getAsDouble()) + (cap > 0 ? " of " + HubData.amount(cap) : " XP"),
+                        cap > 0 ? daily.getAsDouble() / cap : -1, cap > 0 && daily.getAsDouble() >= cap, true, note);
+            }
+            if (!current.isEmpty()) {
+                double needed = HubData.number(leveling, "needed").orElse(0);
+                return new Experience(current, levelXp, needed > 0 ? HubData.number(leveling, "xp").orElse(0) / needed : -1, false, false, unlock);
+            }
+            return new Experience("Leveling", "", -1, false, false,
+                    leveling == null ? "Not available on this server" : "Your level is not known yet");
+        }
+
+        // The server writes "Level 65: Unbroken, 650 coins".
+        private static String unlock(String sent) {
+            return sent.isEmpty() ? "" : sent.startsWith("Level ") && sent.contains(": ") ? "At l" + sent.substring(1) : "Next unlock: " + sent;
+        }
+
+        static int textWidth(int cardWidth) {
+            return cardWidth - 2 * PAD - 2 * ITEM - EDGE;
+        }
+
+        private int height(int bar, int gap, int lines) {
+            return GLYPH + (fraction < 0 ? 0 : gap + bar) + (lines == 0 ? 0 : gap + blockHeight(lines));
+        }
+
+        int least(Font font, int cardWidth) {
+            return 2 * EDGE + Math.max(2 * ITEM, height(LOW_BAR, 3, split(font, note, textWidth(cardWidth)).size()));
+        }
+    }
+
+    /** All texts and places for one snapshot at one size, so that a frame only draws. */
+    private record Page(JsonObject root, int width, int height, Font font, boolean modern, @Nullable JsonObject leveling, boolean listed, boolean paid,
+                        boolean finished, Experience experience, List<String> note, String reset, Layout layout, List<Card> cards) {
+        boolean shows(JsonObject current, int currentWidth, int currentHeight, Font currentFont) {
+            return root == current && width == currentWidth && height == currentHeight && font == currentFont && modern == ChatConfig.modern();
+        }
+
+        static Page of(JsonObject root, int width, int height, Font font) {
+            JsonObject leveling = HubData.section(root, "leveling");
+            Map<Boolean, List<JsonObject>> challenges = HubData.objects(leveling, "challenges").stream()
+                    .collect(Collectors.partitioningBy(challenge -> isTrue(challenge, "bonus")));
+            boolean paid = isTrue(leveling, "bonusPaid");
+            boolean finished = paid || challenges.get(true).stream().anyMatch(TodayView::isDone);
+            List<Quest> regular = challenges.get(false).stream().map(challenge -> quest(challenge, false)).toList();
+            List<Quest> bonus = challenges.get(true).stream().map(challenge -> quest(challenge, finished)).toList();
+            boolean headed = bonus.size() == 1 && width >= ROW_WIDTH;
+            int actions = actions(font, Stream.concat(regular.stream(), bonus.stream()), width);
+
+            Experience experience = Experience.of(leveling);
+            String reset = ShopArt.fitting(font, TodayView.reset(HubExtras.whole(leveling, "resetIn")),
+                    width - INDENT - ShopArt.chipWidth(font, Icon.CLOCK, ""));
+            boolean streak = HubData.number(leveling, "streak").isPresent() || !HubData.string(leveling, "claimed").isEmpty();
+            Layout layout = Layout.of(width, height, streak, regular.size(), bonus.size(), !reset.isEmpty(), new Measure() {
+                @Override
+                public int xp(int area) {
+                    return experience.least(font, area);
+                }
+
+                @Override
+                public int row(boolean extra, int first, List<Rect> cells) {
+                    List<Quest> quests = (extra ? bonus : regular).subList(first, first + cells.size());
+                    return Deck.smallest(font, quests, Shape.of(extra, cells.getFirst().width(), width), extra && headed, actions, cells).height();
+                }
+            });
+            List<Card> cards = Stream.concat(cards(font, regular, false, false, actions, layout.regular(), width),
+                    cards(font, bonus, true, headed, actions, layout.bonus(), width)).toList();
+            List<String> note = split(font, experience.note(), Experience.textWidth(layout.xp().width()));
+            boolean listed = leveling != null && leveling.get("challenges") instanceof JsonArray;
+            return new Page(root, width, height, font, ChatConfig.modern(), leveling, listed, paid, finished, experience, note, reset, layout, cards);
+        }
+
+        /** One width for the buttons beside a whole row, so that they line up below each other. */
+        private static int actions(Font font, Stream<Quest> quests, int width) {
+            int most = Math.min(MAX_BUTTON, width * 2 / 5);
+            return quests.map(Quest::offer).filter(offer -> offer != null && offer.readable(font, most)).mapToInt(offer -> offer.width(font))
+                    .reduce(width >= WIDE ? 122 : 100, Math::max);
+        }
+
+        private static Stream<Card> cards(Font font, List<Quest> quests, boolean bonus, boolean headed, int actions, List<Rect> areas, int width) {
+            Map<Integer, List<Integer>> rows = IntStream.range(0, areas.size()).boxed()
+                    .collect(Collectors.groupingBy(i -> areas.get(i).y(), TreeMap::new, Collectors.toList()));
+            return rows.values().stream().flatMap(row -> {
+                List<Quest> own = row.stream().map(quests::get).toList();
+                List<Rect> places = row.stream().map(areas::get).toList();
+                return deck(font, own, Shape.of(bonus, places.getFirst().width(), width), headed, actions, places).cards(bonus, places);
+            });
+        }
+
+        private static Deck deck(Font font, List<Quest> quests, Shape shape, boolean headed, int actions, List<Rect> areas) {
+            boolean pictured = quests.stream().noneMatch(quest -> quest.pictures().isEmpty());
+            Deck posters = shape == Shape.SIDE && pictured ? Deck.fitting(font, quests, Shape.POSTER, false, actions, areas) : null;
+            Deck deck = posters != null ? posters : Deck.fitting(font, quests, shape, headed, actions, areas);
+            return deck != null ? deck : Deck.smallest(font, quests, shape, headed, actions, areas);
         }
     }
 
@@ -200,40 +585,28 @@ final class TodayView {
 
     /** Draws in content coordinates and returns the content height. */
     int draw(BetterUiScreen s, JsonObject root, int width, int height) {
-        JsonObject leveling = HubData.section(root, "leveling");
-        boolean listed = leveling != null && leveling.get("challenges") instanceof JsonArray;
-        Map<Boolean, List<JsonObject>> challenges = HubData.objects(leveling, "challenges").stream()
-                .collect(Collectors.partitioningBy(challenge -> isTrue(challenge, "bonus")));
-        boolean paid = isTrue(leveling, "bonusPaid");
-        boolean finished = paid || challenges.get(true).stream().anyMatch(TodayView::isDone);
-        List<Quest> regular = challenges.get(false).stream().map(challenge -> quest(challenge, false)).toList();
-        List<Quest> bonus = challenges.get(true).stream().map(challenge -> quest(challenge, finished)).toList();
-
-        Layout layout = Layout.of(width, height, regular.size(), bonus.size(), new Measure() {
-            @Override
-            public int xp(int area) {
-                return xpHeight(s, leveling, area);
-            }
-
-            @Override
-            public int card(boolean extra, int index, int area) {
-                return body(s, (extra ? bonus : regular).get(index), Shape.of(extra, width, area), width, area).height();
-            }
-        });
-        streak(s, leveling, listed, layout.streak());
-        xp(s, leveling, layout.xp());
-        if (regular.isEmpty() && bonus.isEmpty()) {
-            notice(s, listed, layout.notice());
-            return layout.height();
+        if (page == null || !page.shows(root, width, height, s.font())) {
+            page = Page.of(root, width, height, s.font());
         }
-        for (int i = 0; i < regular.size(); i++) {
-            card(s, regular.get(i), false, width, "Completed", layout.regular().get(i));
+        Layout layout = page.layout();
+        if (layout.streak().height() > 0) {
+            streak(s, page.leveling(), layout.streak());
         }
-        if (!bonus.isEmpty()) {
-            heading(s, bonus.size(), paid, finished, layout.heading());
+        coins(s, page.listed(), layout.coins());
+        xp(s, page.experience(), page.note(), layout.xp());
+        if (page.cards().isEmpty()) {
+            notice(s, page.listed(), layout.notice());
         }
-        for (int i = 0; i < bonus.size(); i++) {
-            card(s, bonus.get(i), true, width, paid ? "Bonus paid" : "Completed", layout.bonus().get(i));
+        for (Card card : page.cards()) {
+            card(s, card, page.paid());
+        }
+        if (layout.heading().height() > 0) {
+            heading(s, page.paid(), page.finished(), layout.bonus().size() > 1, layout.heading());
+        }
+        if (layout.reset().height() > 0) {
+            Rect line = layout.reset();
+            ShopArt.chip(s.graphics(), s.font(), Icon.CLOCK, page.reset(), line.x() + INDENT, line.y(), UiPalette.MUTED);
+            detail(s, atIcon(line, Icon.CLOCK), page.reset());
         }
         return layout.height();
     }
@@ -249,17 +622,32 @@ final class TodayView {
         boolean done = isDone(challenge);
         boolean closed = bonusFinished && !done;
         List<String> lines = HubData.string(challenge, "title").lines().map(String::strip).filter(line -> !line.isEmpty()).toList();
-        List<String> details = Stream.concat(Stream.of(HubData.string(challenge, "difficulty")), lines.stream().skip(1))
-                .filter(line -> !line.isEmpty()).toList();
-        return new Quest(id, lines.isEmpty() ? "" : lines.getFirst(), details, HubData.string(challenge, "icon"),
-                known ? grouped(reached) + " / " + grouped(target.getAsDouble()) : "",
-                known ? reached / target.getAsDouble() : -1,
+        String title = lines.isEmpty() ? "" : lines.getFirst();
+        return new Quest(id, title, HubData.string(challenge, "difficulty"), lines.stream().skip(1).toList(), pictures(challenge, title),
+                known ? grouped(reached) + " of " + grouped(target.getAsDouble()) : "",
+                known ? reached / target.getAsDouble() : -1, known ? (int) Math.clamp(target.getAsDouble(), 1, PIECES) : 0,
                 xp.isPresent() ? "+" + grouped(xp.getAsDouble()) + " XP" : "", HubData.string(challenge, "coins"),
                 switch (HubData.string(challenge, "tracked")) {
                     case "true" -> Boolean.TRUE;
                     case "false" -> Boolean.FALSE;
                     default -> null;
                 }, done, closed, done || closed || id.isEmpty() ? null : offer(challenge, id));
+    }
+
+    /** The things that count when the server names them, else what the title or the kind of challenge shows. */
+    private static List<ItemStack> pictures(JsonObject challenge, String title) {
+        List<ItemStack> things = new ArrayList<>();
+        for (HubExtras.Subject subject : HubExtras.subjects(challenge)) {
+            ItemStack thing = Pictures.subject(subject);
+            if (!thing.isEmpty() && things.size() < SHOWN_PICTURES && things.stream().noneMatch(other -> ItemStack.isSameItem(other, thing))) {
+                things.add(thing);
+            }
+        }
+        if (things.isEmpty()) {
+            ItemStack thing = Pictures.challenge(title, HubData.string(challenge, "icon"));
+            return thing.isEmpty() ? List.of() : List.of(thing);
+        }
+        return List.copyOf(things);
     }
 
     /** A challenge counts single items, so its amounts are never rounded to thousands. */
@@ -273,7 +661,7 @@ final class TodayView {
             return null;
         }
         long price = challenge.get("rerollPrice").getAsLong();
-        return new Offer(id + ' ' + price, price == 0 ? FREE : HubData.string(challenge, "rerollLabel"));
+        return new Offer(id + ' ' + price, price == 0 ? "free" : HubData.string(challenge, "rerollLabel"), price == 0);
     }
 
     private static boolean isTrue(@Nullable JsonObject parent, String key) {
@@ -285,10 +673,93 @@ final class TodayView {
         return target > 0 && HubData.number(challenge, "progress").orElse(0) >= target;
     }
 
-    private static void streak(BetterUiScreen s, @Nullable JsonObject leveling, boolean listed, Rect area) {
-        s.card(area.x(), area.y(), area.width(), area.height());
-        int buttonX = area.right() - PAD - COINS_WIDTH;
-        s.button("Daily coins", buttonX, area.y() + (area.height() - BUTTON) / 2, COINS_WIDTH, canOpen(Actions.Menu.DAILY_REWARD), () -> {
+    /** From long to short; empty when the server does not say when the challenges end. */
+    static List<String> reset(OptionalLong seconds) {
+        if (seconds.isEmpty()) {
+            return List.of();
+        }
+        long minutes = Math.ceilDiv(seconds.getAsLong(), 60L);
+        if (minutes == 0) {
+            return List.of("New challenges soon");
+        }
+        String left = Stream.of(counted(minutes / 60, "hour"), counted(minutes % 60, "minute"))
+                .filter(part -> !part.isEmpty()).collect(Collectors.joining(" "));
+        return List.of("New challenges in " + left, "New challenges in " + (minutes < 60 ? "" : minutes / 60 + "h ") + minutes % 60 + "m");
+    }
+
+    private static String counted(long amount, String unit) {
+        return amount == 0 ? "" : amount + " " + unit + (amount == 1 ? "" : "s");
+    }
+
+    private static void streak(BetterUiScreen s, @Nullable JsonObject leveling, Rect area) {
+        GuiGraphics g = s.graphics();
+        Font font = s.font();
+        ShopArt.panel(g, area, UiPalette.RAISED, 0);
+        OptionalDouble days = HubData.number(leveling, "streak");
+        boolean burning = days.orElse(0) > 0;
+        boolean big = area.height() >= BIG_TOP;
+        int scale = big ? 4 : 3;
+        int flameX = area.x() + (big ? WIDE_PAD : PAD);
+        int flameY = area.y() + (area.height() - Icon.FLAME.height() * scale) / 2;
+        int flameWidth = Icon.FLAME.width() * scale;
+        if (burning) {
+            int cx = flameX + flameWidth / 2;
+            ShopArt.glow(g, cx, area.y() + area.height() / 2, Math.min(cx - area.x(), area.height() / 2), UiPalette.ORANGE);
+        }
+        ShopArt.icon(g, Icon.FLAME, flameX, flameY, scale, burning ? UiPalette.ORANGE : UiPalette.DISABLED);
+        if (burning) {
+            // A smaller flame at the bottom is its bright heart.
+            int heart = 2;
+            ShopArt.icon(g, Icon.FLAME, flameX + (flameWidth - Icon.FLAME.width() * heart) / 2, flameY + Icon.FLAME.height() * (scale - heart),
+                    heart, UiPalette.GOLD);
+        }
+
+        int x = flameX + flameWidth + PAD;
+        int room = area.right() - PAD - x;
+        String count = HubData.amount(days.orElse(0)) + (days.orElse(0) == 1 ? " day" : " days");
+        // Better-Leveling awards the login XP by itself; only the coins need a claim.
+        String claimed = HubData.string(leveling, "claimed");
+        String login = switch (claimed) {
+            case "true" -> ShopArt.fitting(font, List.of("Login XP is in", "XP is in"), room);
+            case "false" -> ShopArt.fitting(font, List.of("Login XP is not in yet", "No login XP yet"), room);
+            default -> "";
+        };
+        String title = days.isEmpty() ? "Daily login" : !burning ? "No streak yet" : big ? count
+                : ShopArt.fitting(font, List.of(count + " in a row", count), room);
+        float size = big ? Math.max(1, ShopArt.scaleFor(font, title, room, 2, LARGE)) : 1;
+        boolean counted = big && burning;
+        int height = Math.round(GLYPH * size) + (counted ? 5 + GLYPH : 0) + (login.isEmpty() ? 0 : 4 + GLYPH);
+        int y = area.y() + (area.height() - height) / 2;
+        ShopArt.text(g, font, title, x, y, size, UiPalette.TEXT);
+        y += Math.round(GLYPH * size);
+        if (counted) {
+            ShopArt.text(g, font, "in a row", x, y + 5, 1, UiPalette.MUTED);
+            y += 5 + GLYPH;
+        }
+        if (!login.isEmpty()) {
+            ShopArt.text(g, font, login, x, y + 4, 1, claimed.equals("true") ? UiPalette.GREEN : UiPalette.MUTED);
+        }
+        detail(s, area, burning ? count + " in a row" : title, login);
+    }
+
+    /** The server does not say whether the coins are ready, so this only opens their menu. */
+    private static void coins(BetterUiScreen s, boolean listed, Rect area) {
+        GuiGraphics g = s.graphics();
+        boolean offered = canOpen(Actions.Menu.DAILY_REWARD);
+        boolean big = area.height() >= BIG_TOP;
+        ShopArt.panel(g, area, UiPalette.RAISED, offered ? UiPalette.GOLD : 0);
+        int size = picture(s, GOLD_INGOT, area.x() + PAD + (big ? 20 : ITEM), area, big);
+        int x = area.x() + PAD + size + (big ? PAD : EDGE);
+        int room = area.right() - PAD - x;
+        List<String> state = big ? split(s.font(), offered ? COINS : "Not on this server", room) : List.of();
+        int height = GLYPH + (state.isEmpty() ? 0 : 5 + blockHeight(state.size())) + 5 + BUTTON;
+        int y = area.y() + (area.height() - height) / 2;
+        ShopArt.text(g, s.font(), "Daily coins", x, y, 1, UiPalette.TEXT);
+        for (int i = 0; i < state.size(); i++) {
+            ShopArt.text(g, s.font(), state.get(i), x, y + GLYPH + 5 + i * LINE, 1, UiPalette.MUTED);
+        }
+        Rect button = new Rect(x, y + height - BUTTON, Math.min(COINS_WIDTH, room), BUTTON);
+        button(s, button, null, List.of("Open"), offered ? Look.GOLD : Look.OFF, "Open daily coins", List.of(COINS), () -> {
             // An older server only knows the menu action.
             if (listed) {
                 s.action("today_claim", "");
@@ -296,262 +767,315 @@ final class TodayView {
                 openMenu(s, Actions.Menu.DAILY_REWARD);
             }
         });
-        int x = area.x() + PAD;
-        int width = buttonX - GAP - x;
-        OptionalDouble days = HubData.number(leveling, "streak");
-        String count = HubData.amount(days.orElse(0));
-        String title = days.isEmpty() ? "Daily rewards" : days.getAsDouble() > 0
-                ? fitting(s, width, count + "-day login streak", count + "-day streak") : fitting(s, width, "No login streak yet", "No streak yet");
-        // Better-Leveling awards the login XP by itself; only the coins need a claim.
-        String claimed = HubData.string(leveling, "claimed");
-        String login = switch (claimed) {
-            case "true" -> fitting(s, width, "Login XP auto-claimed", "Login XP earned");
-            case "false" -> fitting(s, width, "Login XP not claimed yet", "Login XP pending", "Login pending");
-            default -> "";
-        };
-        int y = area.y() + (area.height() - TEXT_HEIGHT - (login.isEmpty() ? 0 : LINE)) / 2;
-        s.text(title, x, y, width, UiPalette.TEXT);
-        if (!login.isEmpty()) {
-            s.text(login, x, y + LINE, width, claimed.equals("true") ? UiPalette.GREEN : UiPalette.MUTED);
+        if (!offered) {
+            detail(s, area, "Daily coins", "Not on this server");
         }
     }
 
-    private static List<String> unlock(BetterUiScreen s, @Nullable JsonObject leveling, int width) {
-        String unlock = HubData.string(leveling, "nextUnlock");
-        return unlock.isEmpty() ? List.of() : split(s, "Next unlock: " + unlock, width);
+    /** Halfway the height of a card at the top; returns its size. */
+    private static int picture(BetterUiScreen s, String item, int cx, Rect area, boolean big) {
+        float scale = big ? 2.5F : 2;
+        int size = Math.round(ITEM * scale);
+        ShopArt.item(s.graphics(), s.font(), Pictures.item(item), cx - size / 2, area.y() + (area.height() - size) / 2, scale, 0, 0);
+        return size;
     }
 
-    private static int xpHeight(BetterUiScreen s, @Nullable JsonObject leveling, int width) {
-        return XP_HEIGHT + LINE * Math.max(0, unlock(s, leveling, width - 2 * PAD).size() - 1);
+    private static void xp(BetterUiScreen s, Experience experience, List<String> note, Rect area) {
+        GuiGraphics g = s.graphics();
+        Font font = s.font();
+        ShopArt.panel(g, area, UiPalette.RAISED, 0);
+        boolean big = area.height() >= 2 * EDGE + experience.height(BAR, 5, note.size()) && area.height() >= BIG_TOP;
+        picture(s, XP_BOTTLE, area.x() + PAD + ITEM, area, big);
+        int width = Experience.textWidth(area.width());
+        int x = area.right() - PAD - width;
+        int gap = big ? 5 : 3;
+        int bar = big ? BAR : LOW_BAR;
+        int y = area.y() + (area.height() - experience.height(bar, gap, note.size())) / 2;
+        int valueWidth = font.width(experience.value());
+        String title = ShopArt.fitting(font, experience.daily() ? List.of(experience.title(), "XP") : List.of(experience.title()), width - valueWidth - EDGE);
+        ShopArt.text(g, font, title, x, y, 1, UiPalette.TEXT);
+        ShopArt.text(g, font, experience.value(), x + width - valueWidth, y, 1, experience.full() ? UiPalette.GREEN : UiPalette.MUTED);
+        y += GLYPH;
+        if (experience.fraction() >= 0) {
+            int color = experience.daily() ? UiPalette.GREEN : UiPalette.CYAN;
+            ShopArt.pieces(g, new Rect(x, y + gap, width, bar), filled(experience.fraction(), PIECES), PIECES, color);
+            y += gap + bar;
+        }
+        for (String line : note) {
+            ShopArt.text(g, font, line, x, y + gap, 1, UiPalette.MUTED);
+            y += LINE;
+        }
+        detail(s, area, experience.title(), experience.value(), experience.note());
     }
 
-    private static void xp(BetterUiScreen s, @Nullable JsonObject leveling, Rect area) {
-        s.card(area.x(), area.y(), area.width(), area.height());
-        int x = area.x() + PAD;
-        int y = area.y() + PAD + (area.height() - xpHeight(s, leveling, area.width())) / 2;
-        int width = area.width() - 2 * PAD;
-        OptionalDouble daily = HubData.number(leveling, "dailyXp");
-        OptionalDouble level = HubData.number(leveling, "level");
-        String current = level.isPresent() ? "Level " + HubData.amount(level.getAsDouble()) : "";
-        String levelXp = HubContent.xpLabel(leveling, " XP");
-        List<String> unlock = unlock(s, leveling, width);
-        if (daily.isPresent()) {
-            double cap = HubData.number(leveling, "dailyCap").orElse(0);
-            boolean full = cap > 0 && daily.getAsDouble() >= cap;
-            HubContent.pair(s, "Daily XP", UiPalette.TEXT, HubData.amount(daily.getAsDouble()) + (cap > 0 ? " / " + HubData.amount(cap) : ""),
-                    full ? UiPalette.GREEN : UiPalette.MUTED, x, y, width);
-            if (cap > 0) {
-                s.bar(x, y + 12, width, daily.getAsDouble() / cap, full ? UiPalette.GREEN : UiPalette.CYAN);
-            }
-        } else if (!current.isEmpty()) {
-            HubContent.pair(s, current, UiPalette.TEXT, levelXp, UiPalette.MUTED, x, y, width);
-            double needed = HubData.number(leveling, "needed").orElse(0);
-            if (needed > 0) {
-                s.bar(x, y + 12, width, HubData.number(leveling, "xp").orElse(0) / needed, UiPalette.CYAN);
-            }
-        } else {
-            s.text("Leveling", x, y, width, UiPalette.TEXT);
-            s.text(leveling == null ? "Not available on this server" : "Your level is not known yet", x, y + LINE, width, UiPalette.MUTED);
-        }
-        if (unlock.isEmpty() && daily.isPresent()) {
-            HubContent.pair(s, current, UiPalette.MUTED, levelXp, UiPalette.MUTED, x, y + 21, width);
-        }
-        for (int i = 0; i < unlock.size(); i++) {
-            s.text(unlock.get(i), x, y + 21 + i * LINE, width, UiPalette.MUTED);
-        }
+    /** A little progress is never hidden, and only a full bar looks full. */
+    private static int filled(double fraction, int places) {
+        return fraction >= 1 ? places : Math.min(places - 1, (int) Math.ceil(fraction * places - ROUNDING));
     }
 
     private static void notice(BetterUiScreen s, boolean listed, Rect area) {
-        s.card(area.x(), area.y(), area.width(), area.height());
+        GuiGraphics g = s.graphics();
+        ShopArt.panel(g, area, UiPalette.RAISED, 0);
         List<Actions.Menu> menus = Stream.of(Actions.Menu.TODAY, Actions.Menu.DAILIES).filter(TodayView::canOpen).toList();
-        int y = area.y() + PAD + (area.height() - NOTICE_HEIGHT) / 2;
         int inner = area.width() - 2 * PAD;
-        centered(s, "Daily challenges", area, y, UiPalette.TEXT);
-        centered(s, listed ? "No challenges for today yet" : menus.isEmpty() ? "Not available on this server" : "Open them in the server menu",
-                area, y + LINE, UiPalette.MUTED);
+        int y = area.y() + (area.height() - NOTICE_HEIGHT) / 2 + PAD;
+        int middle = area.x() + area.width() / 2;
+        ShopArt.icon(g, Icon.CLOCK, middle - Icon.CLOCK.width(), y, 2, UiPalette.DISABLED);
+        centered(s, "Daily challenges", middle, y + 21, UiPalette.TEXT);
+        String state = listed ? "No challenges for today yet" : menus.isEmpty() ? "Not available on this server" : "Open them in the server menu";
+        centered(s, state, middle, y + 33, UiPalette.MUTED);
+        detail(s, new Rect(area.x(), y, area.width(), 33 + GLYPH), "Daily challenges", state);
         if (menus.isEmpty()) {
             return;
         }
         int width = Math.min(MENU_WIDTH, (inner - BUTTON_GAP * (menus.size() - 1)) / menus.size());
-        int x = area.x() + (area.width() - menus.size() * (width + BUTTON_GAP) + BUTTON_GAP) / 2;
+        int x = middle - (menus.size() * (width + BUTTON_GAP) - BUTTON_GAP) / 2;
         for (Actions.Menu menu : menus) {
             String label = menu == Actions.Menu.TODAY ? "Today's overview" : "Daily Challenges";
-            s.button(fitting(s, width - LABEL_PAD, label, menu.label()), x, y + 36, width, true, () -> openMenu(s, menu));
+            button(s, new Rect(x, y + 49, width, BUTTON), null, List.of(label, menu.label()), Look.QUIET, label, List.of(), () -> openMenu(s, menu));
             x += width + BUTTON_GAP;
         }
     }
 
-    private static void centered(BetterUiScreen s, String text, Rect area, int y, int color) {
-        int width = Math.min(s.font().width(text), area.width() - 2 * PAD);
-        s.text(text, area.x() + (area.width() - width) / 2, y, width, color);
+    private static void centered(BetterUiScreen s, String text, int middle, int y, int color) {
+        ShopArt.text(s.graphics(), s.font(), text, middle - s.font().width(text) / 2, y, 1, color);
     }
 
-    private static void heading(BetterUiScreen s, int choices, boolean paid, boolean finished, Rect area) {
-        String state = paid ? "Bonus paid" : "Bonus completed";
-        String title;
-        if (choices == 1) {
-            title = finished ? state : "Daily bonus";
-        } else {
-            title = finished ? fitting(s, area.width(), state + ", the others are closed", state)
-                    : fitting(s, area.width(), "Finish any ONE bonus, the others then close", "Finish any ONE bonus");
-        }
-        s.text(title, area.x(), area.y(), area.width(), finished ? UiPalette.GREEN : UiPalette.TEXT);
+    private static void heading(BetterUiScreen s, boolean paid, boolean finished, boolean choices, Rect area) {
+        String state = paid ? "Bonus paid" : "Bonus done";
+        int room = area.width() - INDENT - ShopArt.chipWidth(s.font(), Icon.STAR, "");
+        String title = ShopArt.fitting(s.font(), !choices ? List.of(finished ? state : BONUS) : finished ? List.of(state + ", the others are closed", state)
+                : List.of("Finish one of these for the bonus, the others then close", "Finish one, the others then close", "Finish one of these"), room);
+        ShopArt.chip(s.graphics(), s.font(), Icon.STAR, title, area.x() + INDENT, area.y(), finished ? UiPalette.GREEN : UiPalette.GOLD);
+        detail(s, atIcon(area, Icon.STAR), title);
     }
 
-    private static int linesHeight(int lines) {
+    /** Without the gap below the last line. */
+    private static int blockHeight(int lines) {
         return Math.max(0, lines * LINE - LINE_GAP);
     }
 
-    private static List<String> split(BetterUiScreen s, String text, int width) {
-        return s.font().getSplitter().splitLines(text, width, Style.EMPTY).stream().map(FormattedText::getString).toList();
+    private static List<String> split(Font font, String text, int width) {
+        return font.getSplitter().splitLines(text, width, Style.EMPTY).stream().map(FormattedText::getString).toList();
     }
 
-    /** On wide screens every footer is as wide as the one in the last of three columns, so the actions line up. */
-    private static int footerWidth(int contentWidth) {
-        if (contentWidth >= WIDE) {
-            return contentWidth - 2 * (contentWidth + GAP) / 3 - 2 * PAD;
+    /** Two lines break where the widest of them is shortest, so that no single word is left over. */
+    private static List<String> balanced(Font font, String text, int width) {
+        List<String> lines = split(font, text, width);
+        if (lines.size() != 2) {
+            return lines;
         }
-        return contentWidth >= ROW_WIDTH ? FOOTER_WIDTH : MAX_FOOTER_WIDTH;
+        return IntStream.range(0, text.length()).filter(i -> text.charAt(i) == ' ').mapToObj(i -> List.of(text.substring(0, i), text.substring(i + 1)))
+                .min(Comparator.comparingInt(pair -> widest(font, pair))).filter(pair -> widest(font, pair) <= width).orElse(lines);
     }
 
-    private Body body(BetterUiScreen s, Quest quest, Shape shape, int contentWidth, int width) {
-        int indent = quest.icon().isEmpty() ? 0 : shape.icon + shape.iconGap;
-        int inner = width - 2 * PAD;
-        int footerWidth = Math.min(inner, footerWidth(contentWidth));
-        int textWidth = inner - indent - (shape == Shape.ROW ? footerWidth + GAP : 0);
-        int factWidth = shape == Shape.ROW ? textWidth : inner;
-        List<Label> heading = new ArrayList<>();
-        split(s, quest.title(), textWidth).forEach(line -> heading.add(new Label(line, quest.open() ? UiPalette.TEXT : UiPalette.MUTED)));
-        for (String detail : quest.details()) {
-            split(s, detail, textWidth).forEach(line -> heading.add(new Label(line, UiPalette.MUTED)));
-        }
-        List<List<Label>> calm = wrap(s, facts(quest, false), factWidth);
-        List<List<Label>> warning = quest.offer() == null ? calm : wrap(s, facts(quest, true), factWidth);
-        // Room for both states keeps the reroll button in place between its two presses.
-        int factLines = Math.max(calm.size(), warning.size());
-        boolean warn = quest.offer() != null && armed(quest.offer().arg());
-        return new Body(shape, indent, textWidth, footerWidth, heading, warn ? warning : calm, factLines);
+    private static int widest(Font font, List<String> lines) {
+        return lines.stream().mapToInt(font::width).max().orElse(0);
     }
 
-    private static List<Label> facts(Quest quest, boolean warn) {
-        return Stream.of(warn ? new Label("Loses progress", UiPalette.RED) : new Label(quest.progress(), UiPalette.MUTED),
-                        new Label(quest.xp(), quest.closed() ? UiPalette.MUTED : UiPalette.TEXT),
-                        new Label(quest.coins(), quest.closed() ? UiPalette.MUTED : UiPalette.GOLD))
-                .filter(fact -> !fact.text().isEmpty()).toList();
+    private static Fact progress(Quest quest, boolean warn) {
+        return warn ? new Fact(null, WARNING, UiPalette.RED) : new Fact(null, quest.progress(), UiPalette.MUTED);
     }
 
-    /** Puts as many labels on each line as fit; a label that is too wide continues on the next line. */
-    private static List<List<Label>> wrap(BetterUiScreen s, List<Label> labels, int width) {
-        List<List<Label>> lines = new ArrayList<>();
+    private static List<Fact> chips(Quest quest) {
+        return Stream.of(new Fact(Icon.XP, quest.xp(), quest.closed() ? UiPalette.MUTED : UiPalette.GREEN),
+                        new Fact(Icon.COIN, ShopFacts.Money.of(quest.coins()).amount(), quest.closed() ? UiPalette.MUTED : UiPalette.GOLD))
+                .filter(chip -> !chip.text().isEmpty()).toList();
+    }
+
+    /** Puts as many facts on each line as fit; one that is too wide continues on the next line. */
+    private static List<List<Fact>> wrap(Font font, List<Fact> facts, int width) {
+        List<List<Fact>> lines = new ArrayList<>();
         int used = 0;
-        for (Label label : labels) {
-            for (String part : split(s, label.text(), width)) {
-                int partWidth = s.font().width(part);
-                if (lines.isEmpty() || used + FACT_GAP + partWidth > width) {
+        for (Fact fact : facts) {
+            int room = width - (fact.icon() == null ? 0 : ShopArt.chipWidth(font, fact.icon(), ""));
+            for (String part : split(font, fact.text(), room)) {
+                Fact shown = new Fact(fact.icon(), part, fact.color());
+                if (lines.isEmpty() || used + FACT_GAP + shown.width(font) > width) {
                     lines.add(new ArrayList<>());
-                    used = partWidth;
+                    used = shown.width(font);
                 } else {
-                    used += FACT_GAP + partWidth;
+                    used += FACT_GAP + shown.width(font);
                 }
-                lines.getLast().add(new Label(part, label.color()));
+                lines.getLast().add(shown);
             }
         }
         return lines;
     }
 
-    private void card(BetterUiScreen s, Quest quest, boolean bonus, int contentWidth, String completed, Rect area) {
-        s.card(area.x(), area.y(), area.width(), area.height());
-        if (quest.pinned()) {
-            s.fill(area.x(), area.y(), 2, area.height(), UiPalette.CYAN);
+    private void card(BetterUiScreen s, Card card, boolean paid) {
+        GuiGraphics g = s.graphics();
+        Font font = s.font();
+        Body body = card.body();
+        Quest quest = body.quest();
+        Spots at = card.spots();
+        boolean gold = card.bonus() && quest.open();
+        int accent = quest.done() ? UiPalette.GREEN : quest.closed() ? UiPalette.DISABLED : gold ? UiPalette.GOLD : UiPalette.CYAN;
+        ShopArt.panel(g, card.area(), quest.done() ? DONE_FILL : gold ? BONUS_FILL : UiPalette.RAISED,
+                quest.done() || gold || quest.pinned() ? accent : 0);
+        art(g, font, body, at, card.area(), accent);
+
+        ShopArt.text(g, font, body.corner(), card.area().x() + body.pad(), card.area().y() + PAD, 1, UiPalette.MUTED);
+        if (body.headed()) {
+            ShopArt.chip(g, font, Icon.STAR, BONUS, at.textX(), at.headerY(), UiPalette.GOLD);
         }
-        Body body = body(s, quest, Shape.of(bonus, contentWidth, area.width()), contentWidth, area.width());
-        int x = area.x() + PAD;
-        if (body.shape() == Shape.ROW) {
-            row(s, quest, body, completed, x, area);
-        } else {
-            stacked(s, quest, body, completed, x, area);
+        for (int i = 0; i < body.title().size(); i++) {
+            line(g, font, body, at, body.title().get(i), i, body.large() ? LARGE : 1, quest.closed() ? UiPalette.MUTED : UiPalette.TEXT);
         }
-    }
-
-    private void stacked(BetterUiScreen s, Quest quest, Body body, String completed, int x, Rect area) {
-        int inner = area.width() - 2 * PAD;
-        int y = area.y() + body.shape().pad;
-        int footerY = area.bottom() - body.shape().pad - BUTTON;
-        icon(s, quest, x, y, body.shape().icon);
-        title(s, body, x + body.indent(), y + (body.headingHeight() - linesHeight(body.heading().size())) / 2);
-        progress(s, quest, body, x, footerY - BUTTON_GAP - body.progressHeight(), inner);
-        footer(s, quest, completed, x, footerY, body.footerWidth());
-    }
-
-    private void row(BetterUiScreen s, Quest quest, Body body, String completed, int x, Rect area) {
-        int textX = x + body.indent();
-        int y = area.y() + (area.height() - body.columnHeight()) / 2;
-        icon(s, quest, x, area.y() + (area.height() - body.shape().icon) / 2, body.shape().icon);
-        title(s, body, textX, y);
-        progress(s, quest, body, textX, y + linesHeight(body.heading().size()) + LINE_GAP, body.textWidth());
-        footer(s, quest, completed, area.right() - PAD - body.footerWidth(), area.y() + (area.height() - BUTTON) / 2, body.footerWidth());
-    }
-
-    private static void icon(BetterUiScreen s, Quest quest, int x, int y, int size) {
-        if (!quest.icon().isEmpty()) {
-            s.icon(quest.icon(), x, y, size);
+        for (int i = 0; i < body.details().size(); i++) {
+            line(g, font, body, at, body.details().get(i), body.title().size() + i, 1, UiPalette.MUTED);
         }
-    }
 
-    private static void title(BetterUiScreen s, Body body, int x, int y) {
-        for (Label line : body.heading()) {
-            s.text(line.text(), x, y, body.textWidth(), line.color());
-            y += LINE;
-        }
-    }
-
-    private static void progress(BetterUiScreen s, Quest quest, Body body, int x, int y, int width) {
-        int lineY = y;
-        for (List<Label> line : body.facts()) {
-            int at = x;
-            for (Label fact : line) {
-                s.text(fact.text(), at, lineY, x + width - at, fact.color());
-                at += s.font().width(fact.text()) + FACT_GAP;
+        boolean warn = quest.offer() != null && armed(quest.offer().arg());
+        if (at.bar().height() > 0) {
+            ShopArt.pieces(g, at.bar(), filled(quest.fraction(), quest.places()), quest.places(), accent);
+            if (body.labelled()) {
+                Fact progress = progress(quest, warn);
+                ShopArt.text(g, font, progress.text(), at.bar().right() + FACT_GAP, at.bar().y(), 1, progress.color());
             }
+        }
+        if (body.chipLine() >= 0) {
+            boolean lower = body.large() && body.chipLine() < body.title().size();
+            facts(g, font, chips(quest), at.textX(), at.textY() + body.lineY(body.chipLine()) + (lower ? LINE_GAP : 0), body.textWidth());
+        }
+        int lineY = at.facts().y();
+        for (List<Fact> line : warn ? body.warning() : body.calm()) {
+            facts(g, font, line, at.facts().x(), lineY, at.facts().width());
             lineY += LINE;
         }
-        if (quest.fraction() >= 0) {
-            s.bar(x, y + body.progressHeight() - BAR, width, quest.fraction(),
-                    quest.done() ? UiPalette.GREEN : quest.closed() ? UiPalette.DISABLED : UiPalette.CYAN);
+        actions(s, quest, card.bonus() && paid, body.shape() == Shape.ROW, at.actions());
+        if (!quest.canToggle() && quest.offer() == null) {
+            Rect area = card.area();
+            detail(s, switch (body.shape()) {
+                case POSTER -> area;
+                case SIDE, SMALL_SIDE -> new Rect(area.x(), area.y(), area.width() / 2, area.height());
+                case ROW -> at.actions();
+            }, quest.name(), quest.summary());
         }
     }
 
-    private void footer(BetterUiScreen s, Quest quest, String completed, int x, int y, int width) {
-        int used = 0;
-        if (quest.canToggle()) {
-            int toggle = quest.open() && quest.offer() == null ? width : TRACK_WIDTH;
-            s.button(quest.pinned() ? "Untrack" : "Track", x, y, toggle, true, () -> s.action("today_track", quest.id()));
-            used = toggle + BUTTON_GAP;
-        }
-        int room = width - used;
-        if (quest.offer() != null) {
-            reroll(s, quest.offer(), x + used, y, room);
-        } else if (!quest.open()) {
-            s.text(quest.done() ? completed : fitting(s, room, "Another bonus was done", "Closed"), x + used, y + (BUTTON - TEXT_HEIGHT) / 2, room,
-                    quest.done() ? UiPalette.GREEN : UiPalette.MUTED);
-        }
+    private static void line(GuiGraphics g, Font font, Body body, Spots at, String text, int line, float scale, int color) {
+        int offset = body.shape() == Shape.POSTER ? (int) (at.textWidth() - font.width(text) * scale) / 2 : 0;
+        ShopArt.text(g, font, text, at.textX() + offset, at.textY() + body.lineY(line), scale, color);
     }
 
-    private void reroll(BetterUiScreen s, Offer offer, int x, int y, int width) {
-        int room = width - LABEL_PAD;
-        // A price that is unknown or cut off must not be charged from here; the server's own menu shows it in full.
-        if (offer.price().isEmpty() || s.font().width(offer.price()) > room) {
-            s.button(fitting(s, room, "Reroll in Dailies", "Open Dailies", "Dailies"), x, y, width, canOpen(Actions.Menu.DAILIES),
-                    () -> openMenu(s, Actions.Menu.DAILIES));
+    /** The first picture stands in front, the others behind it at its right and left. */
+    private static void art(GuiGraphics g, Font font, Body body, Spots at, Rect area, int accent) {
+        List<ItemStack> pictures = body.quest().pictures();
+        if (pictures.isEmpty()) {
             return;
         }
-        String label = armed(offer.arg()) ? fitting(s, room, "Confirm " + offer.price(), "Confirm")
-                : fitting(s, room, "Reroll " + offer.price(), offer.price());
-        s.button(label, x, y, width, true, () -> {
-            if (confirm(offer.arg())) {
-                s.action("today_reroll", offer.arg());
+        int front = Math.round(ITEM * body.scale());
+        int step = Body.step(front);
+        int cx = at.artX() + body.art() / 2;
+        int cy = at.artY() + front / 2;
+        int radius = Stream.of(front * 3 / 4, cx - area.x(), cy - area.y(), area.bottom() - cy).min(Integer::compare).orElseThrow();
+        ShopArt.glow(g, cx, cy, radius, accent);
+        int x = at.artX() + (pictures.size() == SHOWN_PICTURES ? step : 0);
+        int back = Math.round(front * BEHIND);
+        g.pose().pushPose();
+        // Far enough back that no corner of these blocks cuts through the one in front.
+        g.pose().translate(0, 0, -BEHIND_DEPTH * body.scale());
+        for (int i = 1; i < pictures.size(); i++) {
+            ShopArt.item(g, font, pictures.get(i), i == 1 ? x + front - back + step : x - step, at.artY() + front - back, body.scale() * BEHIND, 0, 0);
+        }
+        g.pose().popPose();
+        ShopArt.item(g, font, pictures.getFirst(), x, at.artY(), body.scale(), 0, 0);
+    }
+
+    private static void facts(GuiGraphics g, Font font, List<Fact> facts, int x, int y, int width) {
+        int right = x + width - facts.stream().filter(fact -> fact.icon() != null).mapToInt(fact -> fact.width(font) + FACT_GAP).sum() + FACT_GAP;
+        for (Fact fact : facts) {
+            if (fact.icon() == null) {
+                ShopArt.text(g, font, fact.text(), x, y, 1, fact.color());
+            } else {
+                right = ShopArt.chip(g, font, fact.icon(), fact.text(), right, y, fact.color()) + FACT_GAP;
             }
-        });
+        }
+    }
+
+    private void actions(BetterUiScreen s, Quest quest, boolean paid, boolean stacked, Rect room) {
+        boolean second = quest.offer() != null || !quest.open();
+        int single = Math.min(MAX_BUTTON, room.width());
+        Rect first = new Rect(room.x() + (room.width() - single) / 2, room.y() + (room.height() - BUTTON) / 2, single, BUTTON);
+        Rect last = first;
+        if (quest.canToggle() && second) {
+            int right = stacked ? room.width() : swapWidth(s.font(), quest.offer(), room.width());
+            int left = stacked ? room.width() : Math.min(MAX_BUTTON, room.width() - BUTTON_GAP - right);
+            first = new Rect(room.x(), room.y(), left, BUTTON);
+            last = new Rect(room.right() - right, room.bottom() - BUTTON, right, BUTTON);
+        }
+        if (quest.canToggle()) {
+            // The label stays the same after a press, so the keyboard keeps its choice.
+            button(s, first, Icon.PIN, quest.pinned() ? List.of(ON_SCREEN, "On") : List.of("Show"), quest.pinned() ? Look.OUTLINED : Look.QUIET,
+                    "On screen: " + quest.name(), tip(quest.pinned() ? "Shown now, takes it off your screen" : "Keeps its progress on your screen", quest),
+                    () -> s.action("today_track", quest.id()));
+        }
+        if (quest.offer() != null) {
+            swap(s, quest, quest.offer(), last);
+        } else if (quest.done()) {
+            String done = ShopArt.fitting(s.font(), paid ? List.of("Done! Bonus is in", "Done!") : List.of("Done!"),
+                    last.width() - ShopArt.chipWidth(s.font(), Icon.CHECK, ""));
+            int width = ShopArt.chipWidth(s.font(), Icon.CHECK, done);
+            ShopArt.chip(s.graphics(), s.font(), Icon.CHECK, done, last.x() + (last.width() - width) / 2, last.y() + 5, UiPalette.GREEN);
+        } else if (quest.closed()) {
+            String closed = ShopArt.fitting(s.font(), List.of("Another bonus was done", "Closed"), last.width());
+            centered(s, closed, last.x() + last.width() / 2, last.y() + 5, UiPalette.MUTED);
+        }
+    }
+
+    /** Half of the room, or more for the words of the swap; the pin gives up its words before a price is cut off. */
+    private static int swapWidth(Font font, @Nullable Offer offer, int room) {
+        int half = Math.min(MAX_BUTTON, (room - BUTTON_GAP) / 2);
+        if (offer == null) {
+            return half;
+        }
+        int most = Math.min(MAX_BUTTON, room - BUTTON_GAP - BUTTON);
+        int words = offer.readable(font, most) ? offer.width(font) : LABEL_PAD + font.width(IN_DAILIES);
+        int dice = Icon.DICE.width() + ICON_GAP;
+        int pin = LABEL_PAD + font.width(ON_SCREEN) + Icon.PIN.width() + ICON_GAP;
+        return Math.clamp(words + dice + BUTTON_GAP + pin <= room ? words + dice : words, half, most);
+    }
+
+    private void swap(BetterUiScreen s, Quest quest, Offer offer, Rect area) {
+        if (!offer.readable(s.font(), area.width())) {
+            // The server's own menu shows the price in full.
+            button(s, area, Icon.DICE, List.of(IN_DAILIES, "Dailies"), canOpen(Actions.Menu.DAILIES) ? Look.QUIET : Look.OFF,
+                    IN_DAILIES + ": " + quest.name(), List.of("Opens the server menu with the price"), () -> openMenu(s, Actions.Menu.DAILIES));
+            return;
+        }
+        boolean armed = armed(offer.arg());
+        String price = offer.free() ? "free" : "for " + offer.price();
+        button(s, area, Icon.DICE, List.of(armed ? offer.confirm() : offer.swap()),
+                armed ? Look.DANGER : Look.QUIET, "Swap: " + quest.name(),
+                armed ? List.of(WARNING, "Press again to swap " + price) : tip("Another challenge, " + price, quest), () -> {
+                    if (confirm(offer.arg())) {
+                        s.action("today_reroll", offer.arg());
+                    } else {
+                        Minecraft.getInstance().getNarrator().sayNow(WARNING + ". Press again to swap " + price);
+                    }
+                });
+    }
+
+    private static List<String> tip(String action, Quest quest) {
+        return Stream.of(action, quest.summary()).filter(line -> !line.isEmpty()).toList();
+    }
+
+    private static void button(BetterUiScreen s, Rect area, @Nullable Icon icon, List<String> labels, Look look, String label, List<String> tip,
+                               Runnable action) {
+        ShopArt.button(s.graphics(), s.font(), area, icon, labels, look, s.pointed(area));
+        if (look != Look.OFF) {
+            s.hit(area, label, tip, action);
+        }
+    }
+
+    private static Rect atIcon(Rect line, Icon icon) {
+        return new Rect(line.x(), line.y(), 2 * INDENT + icon.width(), line.height());
+    }
+
+    /** For the keyboard and the narrator; the arrows go to the nearest middle, so it stays in line with the buttons or away from them. */
+    private static void detail(BetterUiScreen s, Rect area, String... texts) {
+        s.hit(area, Stream.of(texts).filter(text -> !text.isEmpty()).collect(Collectors.joining(". ")), List.of(), null);
     }
 
     private boolean armed(String offer) {
@@ -580,15 +1104,5 @@ final class TodayView {
 
     private static void openMenu(BetterUiScreen s, Actions.Menu menu) {
         s.action("menu", menu.id());
-    }
-
-    /** The first text that fits, or else the last one, which the screen then shortens. */
-    private static String fitting(BetterUiScreen s, int width, String... texts) {
-        for (String text : texts) {
-            if (s.font().width(text) <= width) {
-                return text;
-            }
-        }
-        return texts[texts.length - 1];
     }
 }

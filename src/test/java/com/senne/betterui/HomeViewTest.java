@@ -8,211 +8,228 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.senne.betterui.HomeView.Entry;
-import com.senne.betterui.HomeView.Line;
+import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.platform.NativeImage;
+import com.senne.betterui.HomeView.Layout;
+import com.senne.betterui.HomeView.Quest;
+import com.senne.betterui.HomeView.Stop;
 import com.senne.betterui.HubLayout.Rect;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Random;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import net.minecraft.client.GameNarrator;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.StringSplitter;
-import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.particle.SpriteSet;
+import net.minecraft.client.renderer.texture.SpriteContents;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.resources.metadata.animation.FrameSize;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.Style;
-import net.minecraft.world.item.ItemStack;
-import org.joml.Matrix4f;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceMetadata;
+import net.minecraft.util.FastColor;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import sun.misc.Unsafe;
 
 class HomeViewTest {
     private static final String LIVE = "\"events\":{\"title\":\"Mining Rush\",\"remaining\":90}";
     private static final String QUESTION = "Which block do you place next to a bookshelf to read a book together with your friends?";
-    private static final String QUIZ = "\"events\":{\"id\":\"trivia\",\"title\":\"Trivia\",\"remaining\":72,\"task\":\"" + QUESTION
-            + "\",\"score\":0,\"goal\":1,\"progress\":0,\"goalUnit\":\"answer\",\"reached\":false,\"canSubmit\":false,\"canAnswer\":true}";
-    private static final String DERBY = "\"events\":{\"id\":\"fishing_derby\",\"title\":\"Fishing Derby\",\"remaining\":300,\"task\":\"Catch fish\","
-            + "\"score\":15,\"rank\":3,\"top\":[{\"name\":\"Ally\",\"value\":\"40\"}],\"goal\":50,\"progress\":15,\"goalUnit\":\"points\","
-            + "\"reached\":false,\"canSubmit\":false,\"canAnswer\":false}";
-    private static final String UPCOMING = "\"events\":{\"next\":600}";
+    private static final String QUIZ = "\"events\":{\"id\":\"trivia\",\"title\":\"Trivia\",\"remaining\":72,\"duration\":120,\"task\":\"" + QUESTION
+            + "\",\"goal\":1,\"progress\":0,\"goalUnit\":\"answer\",\"canAnswer\":true}";
+    private static final String HUNT = """
+            "events":{"id":"scavenger_hunt","title":"Scavenger Hunt","remaining":862,"duration":1200,"task":"Find the 5 items, then use /event submit",
+            "canAnswer":false,"steps":[{"name":"Carved Pumpkin","done":true},{"name":"Quartz","done":true},{"name":"Red Mushroom","done":false},
+            {"name":"Pufferfish","done":false},{"name":"Some Unknown Thing","done":false}]}""";
+    private static final String BOUNTY = """
+            "events":{"id":"variety_mob_bounty","title":"Variety Mob Bounty","remaining":1800,"duration":1800,"steps":[{"name":"Zombie","done":false},
+            {"name":"Not A Name","kind":"entity","id":"minecraft:creeper","done":true}]}""";
+    private static final String UPCOMING = """
+            "events":{"next":600,"types":[{"name":"Trivia","id":"trivia","about":"Type the answer."},{"name":"Fishing Derby","id":"fishing_derby"}]}""";
     private static final String RTP = "\"rtp\":{\"dimensions\":[{\"id\":\"minecraft:overworld\",\"name\":\"Overworld\"}],\"cooldown\":0}";
-    private static final String DAILY = """
-            "level":12,"xp":120,"needed":480,"nextUnlock":"Sparkle trail","top":[{"name":"Ally","value":"Level 40"}],
-            "claimed":true,"streak":4,"dailyXp":150,"dailyCap":600,"bonusPaid":false,"bonusXp":60,"challenges":[
-            {"id":"mine","title":"Mine stone","icon":"minecraft:stone","progress":64,"target":64,"xp":35,"tracked":false},
-            {"id":"craft","title":"Craft","icon":"minecraft:chest","progress":1,"target":8,"xp":30,"tracked":false,"rerollPrice":5000,"rerollLabel":"50 coins"},
-            {"id":"catch","title":"Catch","icon":"minecraft:egg","progress":3,"target":10,"xp":40,"tracked":true,"rerollPrice":0}]""";
+    private static final String WAITING = RTP.replace("\"cooldown\":0", "\"cooldown\":75");
+    private static final String CHALLENGES = """
+            "challenges":[{"title":"Collect 128 Wheat","icon":"minecraft:chest","progress":100,"target":128,"xp":50,"coins":"75 coins","difficulty":"Medium"},
+            {"title":"Craft 4 Enchanting Tables","icon":"minecraft:crafting_table","progress":4,"target":4,"xp":90},
+            {"title":"Mine 2560 Deepslate or Tuff","icon":"minecraft:stone","progress":640,"target":2560,"xp":160,"tracked":true},
+            {"title":"Defeat 25 Creepers","bonus":true,"icon":"minecraft:zombie_head","progress":17,"target":25,"xp":100}]""";
+    private static final String LEVEL = "\"level\":64,\"xp\":2170,\"needed\":2301";
+    private static final String OLD = LEVEL + ",\"nextUnlock\":\"Level 65: Unbroken, 650 coins\"," + CHALLENGES;
+    private static final String NEW = OLD.replace("\"title\":\"Mine 2560 Deepslate or Tuff\"",
+            "\"title\":\"Mine 2560 Deepslate or Tuff\",\"subjects\":[{\"kind\":\"block\",\"id\":\"minecraft:tuff\"}]") + """
+            ,"milestones":[{"level":65,"rewards":["Unbroken","650 coins"]},{"level":70,"rewards":["700 coins"]},{"level":75,"rewards":[]},
+            {"level":80,"rewards":["+2 claim chunks","Sky Walker","900 coins"]}]""";
+    private static final String LONG = "The Extraordinarily Long Name Of Something That Never Ends And Then Continues";
+    private static final String EXTREME = """
+            "rtp":{"dimensions":[{"id":"some_mod:%1$s","name":"%2$s"}],"cooldown":360000},"events":{"next":360000},"leveling":{"level":1234567,"xp":1,
+            "needed":999999999,"nextUnlock":"%2$s","challenges":[{"title":"%2$s","progress":1234567,"target":99999999,"tracked":true,"coins":"%2$s"},
+            {"title":"Averyveryverylongwordwithoutanyspacesinsideofit","progress":-5,"target":0,"bonus":true},{},{"title":"Four"},{"title":"Five"}]}"""
+            .formatted(LONG.toLowerCase().replace(' ', '_'), LONG);
+    private static final String MALFORMED = """
+            {"rtp":[],"economy":7,"events":{"title":"Odd","duration":"x","remaining":"y","steps":[1,{"name":""},{"name":"Bread","kind":"block","id":":::"}]},
+            "leveling":{"level":3,"xp":9,"needed":-1,"nextUnlock":[],"milestones":[{},{"level":-4,"rewards":["No"]}],"challenges":[null,"x",{"target":"many"},
+            {"title":"Half","progress":"some","target":8,"subjects":[{"kind":"item","id":"nothing:here"}]}]}}""";
+    private static final int SKY = 0xFF142F3F;
+    private static final String LONG_HUNT = HUNT.replace("Scavenger Hunt", LONG).replace("Quartz", LONG);
 
-    private static final HubLayout HUB = HubLayout.of(1920, 1080);
-    // The vanilla font is wider than the modern one, so what fits here fits in both.
-    private static final StringSplitter SPLITTER = new StringSplitter((character, style) -> switch (character) {
-        case 'i', '.', ',', ':', '\'' -> 2;
-        case 'l' -> 3;
-        case ' ', 't', 'I' -> 4;
-        case 'f', 'k' -> 5;
-        default -> 6;
-    });
-    private static final Font FONT = new Font(location -> null, false) {
-        @Override
-        public int width(String text) {
-            return (int) Math.ceil(SPLITTER.stringWidth(text));
-        }
-
-        @Override
-        public String plainSubstrByWidth(String text, int width) {
-            return SPLITTER.plainHeadByWidth(text, width, Style.EMPTY);
-        }
-
-        @Override
-        public StringSplitter getSplitter() {
-            return SPLITTER;
-        }
-    };
+    private static final List<String> SPOKEN = new ArrayList<>();
 
     @BeforeAll
     static void startClient() throws Exception {
-        NativeMenuScreenTest.startClient();
+        HubPage.startClient();
+        Unsafe unsafe = (Unsafe) field(Unsafe.class, "theUnsafe").get(null);
+        field(Minecraft.class, "narrator").set(Minecraft.getInstance(), unsafe.allocateInstance(Narrator.class));
     }
 
     @AfterAll
     static void stopClient() throws Exception {
-        NativeMenuScreenTest.stopClient();
+        topBar(HeaderStats.EMPTY);
+        field(ParticleSprites.class, "index").set(null, null);
+        HubPage.stopClient();
+    }
+
+    @BeforeEach
+    void reset() throws Exception {
+        SPOKEN.clear();
+        field(ParticleSprites.class, "index").set(null, Map.of());
+        topBar(new HeaderStats("2,500 coins", "Lv. 64", ""));
     }
 
     static Stream<Arguments> screens() {
         int[][] windows = {{854, 480}, {1280, 960}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
         Stream<Arguments> scaled = Stream.of(windows).flatMap(window -> IntStream.rangeClosed(1, 4)
                 .mapToObj(scale -> arguments(Math.ceilDiv(window[0], scale), Math.ceilDiv(window[1], scale))));
-        return Stream.concat(scaled, Stream.of(arguments(320, 240), arguments(160, 120)));
+        return Stream.concat(scaled, Stream.of(arguments(667, 393), arguments(600, 340), arguments(480, 270), arguments(320, 240), arguments(160, 120)));
+    }
+
+    static Stream<Arguments> pages() {
+        return screens().flatMap(screen -> Stream.of(root(leveling(OLD), RTP), root(leveling(NEW), HUNT), root(leveling(OLD), QUIZ), root(leveling(NEW), UPCOMING),
+                root(leveling(LEVEL), LIVE), root(leveling("\"level\":100,\"xp\":0"), BOUNTY), "{}", "{" + EXTREME + "}", MALFORMED, root(leveling(OLD), LONG_HUNT))
+                .map(json -> arguments(screen.get()[0], screen.get()[1], json)));
     }
 
     @Test
-    void theLargestModalShowsTheFullDesignWithoutScrolling() {
-        HubLayout screen = HubLayout.of(1920, 1080);
-        HomeView.Layout layout = HomeView.Layout.of(screen.contentWidth(), screen.viewport().height());
+    void theOwnersWindowFollowsTheSketchWithoutScrolling() {
+        HubLayout screen = HubLayout.of(960, 540);
+        Layout layout = Layout.of(screen.contentWidth(), screen.viewport().height());
 
-        assertEquals(new Rect(0, 0, 220, 350), layout.stage());
-        assertEquals(new Rect(230, 0, 430, 110), layout.hero());
-        assertEquals(new Rect(230, 120, 210, 130), layout.today());
-        assertEquals(new Rect(450, 120, 210, 130), layout.events());
-        assertEquals(new Rect(230, 260, 430, 90), layout.progress());
+        assertEquals(new Rect(0, 0, 216, 350), layout.stage());
+        assertEquals(new Rect(226, 0, 434, 115), layout.hero());
+        assertEquals(new Rect(226, 121, 434, 115), layout.today());
+        assertEquals(new Rect(226, 242, 434, 108), layout.road());
         assertEquals(0, screen.maxScroll(layout.height()));
     }
 
-    @ParameterizedTest(name = "{0}x{1}")
-    @MethodSource("screens")
-    void sectionsStayInsideTheContentWithoutOverlap(int width, int height) {
-        HubLayout screen = HubLayout.of(width, height);
-        HomeView.Layout layout = HomeView.Layout.of(screen.contentWidth(), screen.viewport().height());
-        List<Rect> sections = List.of(layout.stage(), layout.hero(), layout.today(), layout.events(), layout.progress());
+    @Test
+    void aWindowOf667By393AlsoShowsEverythingAtOnce() {
+        HubLayout screen = HubLayout.of(667, 393);
+        Layout layout = Layout.of(screen.contentWidth(), screen.viewport().height());
 
-        for (int i = 0; i < sections.size(); i++) {
-            Rect section = sections.get(i);
-            assertTrue(section.x() >= 0 && section.y() >= 0 && section.right() <= screen.contentWidth()
-                    && section.bottom() <= layout.height(), section + " leaves the content");
-            for (Rect other : sections.subList(i + 1, sections.size())) {
-                assertTrue(gap(section, other) >= HomeView.GAP, section + " is too close to " + other);
-            }
-        }
-    }
-
-    @ParameterizedTest(name = "{0}x{1}")
-    @MethodSource("screens")
-    void sectionsKeepRoomForTheirButtons(int width, int height) {
-        HubLayout screen = HubLayout.of(width, height);
-        HomeView.Layout layout = HomeView.Layout.of(screen.contentWidth(), screen.viewport().height());
-
-        assertTrue(layout.stage().height() >= HomeView.MIN_TOP_HEIGHT);
-        assertTrue(layout.hero().height() >= HomeView.MIN_HERO_HEIGHT);
-        assertTrue(layout.today().height() >= HomeView.MIN_TILE_HEIGHT);
-        assertEquals(layout.today().height(), layout.events().height());
-        assertTrue(layout.progress().height() >= HomeView.COMPACT_PROGRESS_HEIGHT);
-        assertTrue(Math.min(layout.today().width(), layout.events().width()) >= 125);
+        assertEquals(0, screen.maxScroll(layout.height()));
+        assertTrue(layout.hero().width() >= 300, layout.toString());
     }
 
     @Test
-    void twoColumnsShrinkToTheVisibleHeightBeforeTheyScroll() {
-        for (int height = HomeView.MIN_HEIGHT; height <= HomeView.HEIGHT; height++) {
-            HomeView.Layout layout = HomeView.Layout.of(660, height);
-            assertEquals(height, layout.height());
-            assertEquals(height, layout.stage().height());
-            assertTrue(layout.progress().height() >= HomeView.MIN_PROGRESS_HEIGHT, "progress is squeezed at " + height);
-        }
-        assertEquals(HomeView.HEIGHT, HomeView.Layout.of(660, 1000).height());
-    }
-
-    @Test
-    void aShortScreenPutsTheStageBesideTheHeroAndProgress() {
-        HubLayout screen = HubLayout.of(480, 270);
-        HomeView.Layout layout = HomeView.Layout.of(screen.contentWidth(), screen.viewport().height());
-
-        assertEquals(new Rect(0, 0, 145, 172), layout.stage());
-        assertEquals(new Rect(155, 0, 209, 90), layout.hero());
-        assertEquals(new Rect(155, 100, 209, 72), layout.progress());
-        assertEquals(new Rect(0, 182, 177, 104), layout.today());
-        assertEquals(new Rect(187, 182, 177, 104), layout.events());
-    }
-
-    @Test
-    void aWiderShortScreenAlsoShowsWhereTheTilesStart() {
-        HubLayout screen = HubLayout.of(640, 360);
-        HomeView.Layout layout = HomeView.Layout.of(screen.contentWidth(), screen.viewport().height());
-
-        assertEquals(new Rect(0, 0, 209, 210), layout.stage());
-        assertEquals(new Rect(219, 0, 305, 110), layout.hero());
-        assertEquals(new Rect(219, 120, 305, 90), layout.progress());
-        assertEquals(new Rect(0, 220, 257, 104), layout.today());
-        assertEquals(new Rect(267, 220, 257, 104), layout.events());
-        assertTrue(layout.today().y() < screen.viewport().height());
-    }
-
-    @ParameterizedTest(name = "{0}x{1}")
-    @CsvSource({"427, 240", "480, 270", "640, 360", "1920, 1080"})
-    void stageHeroAndProgressNeedNoScrolling(int width, int height) {
-        HubLayout screen = HubLayout.of(width, height);
-        assertFirstScreen(HomeView.Layout.of(screen.contentWidth(), screen.viewport().height()), screen.viewport().height());
-    }
-
-    @Test
-    void everySideBySideSizeKeepsTheMainActionsInView() {
-        for (int width = HomeView.SIDE_BY_SIDE; width <= 660; width++) {
-            for (int height = HomeView.MIN_TOP_HEIGHT; height <= HomeView.HEIGHT; height++) {
-                assertFirstScreen(HomeView.Layout.of(width, height), height);
+    void sectionsStayInsideTheContentWithoutOverlap() {
+        for (int width = HubLayout.MIN_CONTENT_WIDTH; width <= 660; width++) {
+            for (int height = 60; height <= HomeView.HEIGHT; height += 5) {
+                Layout layout = Layout.of(width, height);
+                List<Rect> sections = List.of(layout.stage(), layout.hero(), layout.today(), layout.road());
+                for (int i = 0; i < sections.size(); i++) {
+                    Rect section = sections.get(i);
+                    assertTrue(section.x() >= 0 && section.y() >= 0 && section.right() <= width && section.bottom() <= layout.height(), section + " leaves " + layout);
+                    for (Rect other : sections.subList(i + 1, sections.size())) {
+                        assertTrue(gap(section, other) >= HomeView.ROW_GAP, section + " is too close to " + other);
+                    }
+                }
+                assertTrue(layout.stage().height() >= HomeView.MIN_TOP_HEIGHT && layout.hero().height() >= HomeView.MIN_HERO_HEIGHT
+                        && layout.today().height() >= HomeView.MIN_TODAY_HEIGHT && layout.road().height() >= HomeView.MIN_ROAD_HEIGHT, layout.toString());
             }
         }
     }
 
     @Test
-    void theNarrowestContentStacksTheSections() {
-        HomeView.Layout layout = HomeView.Layout.of(HomeView.SIDE_BY_SIDE - 1, 200);
-        List<Rect> sections = List.of(layout.stage(), layout.hero(), layout.today(), layout.events(), layout.progress());
-
-        for (int i = 0; i < sections.size(); i++) {
-            assertEquals(HomeView.SIDE_BY_SIDE - 1, sections.get(i).width());
-            assertEquals(i == 0 ? 0 : sections.get(i - 1).bottom() + HomeView.GAP, sections.get(i).y());
+    void theHeroPartsNeverTouchEachOther() {
+        for (int width = HubLayout.MIN_CONTENT_WIDTH; width <= 660; width++) {
+            for (int height = 60; height <= HomeView.HEIGHT; height += 5) {
+                Rect hero = Layout.of(width, height).hero();
+                HomeView.Banner banner = HomeView.Banner.of(hero);
+                List<Rect> parts = List.of(banner.label(), banner.title(), banner.middle(), banner.ring(), banner.button());
+                for (int i = 0; i < parts.size(); i++) {
+                    Rect part = parts.get(i);
+                    assertEquals(part, part.intersect(hero), part + " leaves " + hero);
+                    for (Rect other : parts.subList(i + 1, parts.size())) {
+                        assertTrue(gap(part, other) >= 0, part + " covers " + other + " in " + hero);
+                    }
+                }
+                assertTrue(banner.middle().height() >= 18 && banner.middle().width() >= 60, banner.toString());
+            }
         }
+    }
+
+    @ParameterizedTest(name = "{0}x{1}")
+    @CsvSource({"427, 240", "480, 270", "640, 360", "667, 393", "960, 540"})
+    void theStageAndHeroNeedNoScrolling(int width, int height) {
+        HubLayout screen = HubLayout.of(width, height);
+        Layout layout = Layout.of(screen.contentWidth(), screen.viewport().height());
+
+        assertTrue(Math.max(layout.stage().bottom(), layout.hero().bottom()) <= screen.viewport().height(), layout.toString());
     }
 
     @ParameterizedTest(name = "{0}x{1}")
     @MethodSource("screens")
     void theStageScrollsAlongWithTheContent(int width, int height) {
         HubLayout screen = HubLayout.of(width, height);
-        Rect stage = HomeView.Layout.of(screen.contentWidth(), screen.viewport().height()).stage();
+        Rect stage = Layout.of(screen.contentWidth(), screen.viewport().height()).stage();
 
         for (int scroll : new int[] {0, 37}) {
-            assertEquals(new Rect(screen.viewport().x(), screen.originY(scroll), stage.width(), stage.height()),
-                    HomeView.stageArea(screen.viewport(), scroll));
+            assertEquals(new Rect(screen.viewport().x(), screen.originY(scroll), stage.width(), stage.height()), HomeView.stageArea(screen.viewport(), scroll));
+        }
+    }
+
+    @ParameterizedTest(name = "{0}x{1} {2}")
+    @MethodSource("pages")
+    void nothingOverlapsOrLeavesThePageOnAnyScreen(int width, int height, String json) {
+        HubPage page = HubPage.window(Tab.OVERVIEW, width, height).show(json);
+
+        page.canvas().assertInside(page.content());
+        page.canvas().assertTextsApart();
+        for (HubPage.Target target : page.targets()) {
+            assertEquals(target.area(), target.area().intersect(page.content()), target + " leaves the page");
+            assertFalse(target.label().isBlank(), target + " has no name");
+        }
+    }
+
+    @ParameterizedTest(name = "{0}x{1} {2}")
+    @MethodSource("pages")
+    void everyTargetCanBeReachedByMouse(int width, int height, String json) {
+        HubPage page = HubPage.window(Tab.OVERVIEW, width, height).show(json);
+
+        for (HubPage.Target target : page.targets()) {
+            // The smallest window cuts off the right side of every tab.
+            if (target.area().x() + target.area().width() / 2 >= page.visible().right()) {
+                assertEquals(160, width, target + " is out of reach");
+                continue;
+            }
+            page.point(target.area());
+            assertEquals(target.label(), page.hovered().orElseThrow().label());
         }
     }
 
@@ -220,84 +237,88 @@ class HomeViewTest {
     void aLiveEventComesFirst() {
         HomeView.Hero hero = HomeView.hero(snapshot(LIVE, RTP));
 
-        assertEquals("Live event", hero.label());
+        assertEquals("LIVE NOW", hero.label());
         assertEquals("Mining Rush", hero.title());
-        assertEquals("", hero.task());
-        assertEquals("1m 30s left", hero.detail());
         assertEquals("View event", hero.action());
         assertTrue(hero.enabled());
     }
 
     @Test
-    void anOpenQuizAsksForAnAnswer() throws Exception {
-        HomeView.Hero hero = HomeView.hero(snapshot(QUIZ, RTP));
+    void theItemsToBringShowWhichOnesAreDone() {
+        HubPage page = page(leveling(OLD), HUNT);
+        ViewCanvas canvas = page.canvas();
 
-        assertEquals("Trivia", hero.title());
-        assertEquals(QUESTION, hero.task());
-        assertEquals("Answer now", hero.action());
-        assertEquals(Tab.EVENTS, tabAfterClicking(draw(snapshot(QUIZ, RTP), HUB), "Answer now"));
+        assertTrue(canvas.shows("LIVE NOW") && canvas.shows("Scavenger Hunt") && canvas.shows("14:22") && canvas.shows("time left"), canvas.joined());
+        assertTrue(items(page).containsAll(List.of(Items.CARVED_PUMPKIN, Items.QUARTZ, Items.RED_MUSHROOM, Items.PUFFERFISH)), items(page).toString());
+        assertTrue(canvas.shows("?"), "An item without a picture is not hidden");
+        Rect hero = Layout.of(660, 350).hero();
+        assertEquals(2, canvas.icons(ShopArt.Icon.CHECK).stream().filter(icon -> hero.contains(icon.x(), icon.y())).count());
+        assertEquals(List.of("Carved Pumpkin", "Done"), page.target("Step 1 of 5").orElseThrow().tip());
+        assertEquals(List.of("Some Unknown Thing", "Still to do"), page.target("Step 5 of 5").orElseThrow().tip());
+        assertEquals(List.of("14m 22s left"), page.target("Time left").orElseThrow().tip());
     }
 
     @Test
-    void anAnsweredQuizAndOtherEventsAreOnlyViewed() {
-        assertEquals("View event", HomeView.hero(snapshot(QUIZ.replace("\"canAnswer\":true", "\"canAnswer\":false"))).action());
-        assertEquals("View event", HomeView.hero(snapshot(DERBY)).action());
-        assertEquals("Catch fish", HomeView.hero(snapshot(DERBY)).task());
+    void aMobListShowsTheMobs() {
+        assertTrue(items(page(BOUNTY)).containsAll(List.of(Items.ZOMBIE_HEAD, Items.CREEPER_HEAD)));
     }
 
     @Test
-    void anOlderServerKeepsTheTimeUnderTheEventTitle() throws Exception {
-        Drawn drawn = draw(snapshot(LIVE), HUB);
+    void anOpenQuizShowsTheWholeQuestionAndAsksForAnAnswer() {
+        HubPage page = page(QUIZ, RTP);
 
-        int y = drawn.text("Live event").y();
-        assertEquals(y + 13, drawn.text("Mining Rush").y());
-        assertEquals(y + 24, drawn.text("1m 30s left").y());
-    }
-
-    @Test
-    void theWholeTaskIsReadableOnALargeScreen() throws Exception {
-        Drawn drawn = draw(snapshot(QUIZ), HUB);
-        Rect hero = HomeView.Layout.of(HUB.contentWidth(), HUB.viewport().height()).hero();
-
-        String shown = drawn.canvas().texts.stream().filter(text -> hero.contains(text.area().x(), text.area().y()) && !drawn.isLabel(text))
-                .map(Text::value).collect(Collectors.joining(" "));
-        assertTrue(shown.contains(QUESTION), shown);
-        assertEquals(drawn.text("Live event").y(), drawn.text("1m 12s left").y());
+        assertTrue(page.canvas().joined().contains("Which block do you place next to a bookshelf"), page.canvas().joined());
+        assertEquals(QUESTION, page.canvas().texts.stream().map(ViewCanvas.Text::value).filter(line -> QUESTION.contains(line)).collect(Collectors.joining(" ")));
+        assertEquals(List.of(), page.target(QUESTION).orElseThrow().tip());
+        page.click("Answer now");
+        assertEquals(Tab.EVENTS, page.tab());
     }
 
     @ParameterizedTest(name = "{0}x{1}")
     @MethodSource("screens")
-    void theTaskStaysAboveTheHeroButtonOnEveryScreen(int width, int height) throws Exception {
-        HubLayout screen = HubLayout.of(width, height);
-        Rect hero = HomeView.Layout.of(screen.contentWidth(), screen.viewport().height()).hero();
-        Drawn drawn = draw(snapshot(QUIZ), screen);
+    void aQuestionThatDoesNotFitIsInTheTooltip(int width, int height) {
+        HubPage page = HubPage.window(Tab.OVERVIEW, width, height).show(root(QUIZ));
 
-        assertTrue(drawn.values().stream().anyMatch(value -> value.startsWith("Which block")), drawn.values().toString());
-        for (Text text : drawn.canvas().texts) {
-            Rect area = text.area();
-            if (hero.contains(area.x(), area.y()) && !drawn.isLabel(text)) {
-                assertTrue(area.right() <= hero.right() - 8 && area.bottom() <= hero.bottom() - 28, text + " leaves the hero");
-            }
-        }
+        boolean cut = page.canvas().texts.stream().anyMatch(text -> text.value().endsWith("..."));
+        assertEquals(cut ? QUESTION : "", String.join(" ", page.target(QUESTION).orElseThrow().tip()));
     }
 
     @Test
-    void randomTeleportComesBeforeAnUpcomingEvent() {
-        HomeView.Hero hero = HomeView.hero(snapshot(UPCOMING, RTP));
+    void anOlderServerHasATimeWithoutARing() {
+        HubPage page = page(LIVE);
 
-        assertEquals("Explore Overworld", hero.title());
-        assertEquals("Ready", hero.detail());
-        assertEquals(UiPalette.TEXT, hero.detailColor());
-        assertEquals("Teleport now", hero.action());
-        assertTrue(hero.enabled());
+        assertTrue(page.canvas().shows("1m 30s left"));
+        assertTrue(page.target("Time left").isEmpty());
+        assertTrue(items(page).contains(Items.FIREWORK_ROCKET));
     }
 
     @Test
-    void aCooldownBlocksTheTeleport() {
-        HomeView.Hero hero = HomeView.hero(snapshot(RTP.replace("\"cooldown\":0", "\"cooldown\":75")));
+    void anEventThatJustEndedStaysReadable() {
+        HubPage page = page(HUNT.replace("\"remaining\":862", "\"remaining\":0"));
 
-        assertEquals("Ready in 1m 15s", hero.detail());
-        assertFalse(hero.enabled());
+        assertTrue(page.canvas().shows("0:00"));
+        assertEquals("View event", page.target("View event").orElseThrow().label());
+    }
+
+    @Test
+    void randomTeleportComesBeforeAnUpcomingEventAndStillNamesIt() {
+        HubPage page = page(UPCOMING, RTP);
+
+        assertTrue(page.canvas().shows("Explore Overworld") && page.canvas().shows("Ready") && page.canvas().shows("Next event in 10m 0s"), page.canvas().joined());
+        assertTrue(items(page).contains(Items.ENDER_PEARL));
+        page.click("Teleport now");
+        assertEquals(List.of("rtp:minecraft:overworld"), page.actions());
+    }
+
+    @Test
+    void aCooldownBlocksTheTeleportAndSaysWhy() {
+        HubPage page = page(WAITING);
+
+        assertTrue(page.canvas().shows("Ready in 1m 15s") && page.canvas().shows("Teleport now"));
+        assertFalse(HomeView.hero(snapshot(WAITING)).enabled());
+        assertEquals(List.of("Explore Overworld", "Ready in 1m 15s"), page.target("Teleport now").orElseThrow().tip());
+        page.press(InputConstants.KEY_DOWN);
+        assertEquals("Teleport now. Explore Overworld. Ready in 1m 15s", SPOKEN.getLast());
     }
 
     @ParameterizedTest
@@ -305,119 +326,54 @@ class HomeViewTest {
         "`\"rtp\":{\"dimensions\":[],\"cooldown\":0}`",
         "`\"rtp\":{\"dimensions\":[{\"id\":\"\",\"name\":\"Overworld\"}],\"cooldown\":0}`"})
     void theNextEventReplacesAnUnusableTeleport(String rtp) {
-        HomeView.Hero hero = HomeView.hero(snapshot(UPCOMING, rtp));
+        HubPage page = page(UPCOMING, rtp);
 
-        assertEquals("No live event", hero.title());
-        assertEquals("Next in 10m 0s", hero.detail());
-        assertEquals("View events", hero.action());
+        assertTrue(page.canvas().shows("Next event in 10m 0s"));
+        assertEquals(List.of("Trivia", "Type the answer."), page.target("Event 1 of 2").orElseThrow().tip());
+        assertEquals(List.of("Fishing Derby"), page.target("Event 2 of 2").orElseThrow().tip());
+        page.click("View events");
+        assertEquals(Tab.EVENTS, page.tab());
     }
 
     @Test
-    void anEmptySnapshotStillOffersOneAction() throws Exception {
-        HomeView.Hero hero = HomeView.hero(new JsonObject());
-        Drawn drawn = draw(new JsonObject(), HUB);
-
-        assertEquals("Levels and leaderboards", hero.title());
-        assertEquals("View progress", hero.action());
-        assertTrue(hero.enabled());
-        assertEquals(2, drawn.count("Not available on this server"), "Events and Leveling each say it once");
-        assertFalse(drawn.labels().contains("Event BossBar") || drawn.labels().contains("View events"), drawn.labels().toString());
+    void anUnknownNextEventIsNotInvented() {
+        assertEquals("No live event", HomeView.hero(snapshot("\"events\":{}")).title());
     }
 
     @Test
-    void submittingAnItemIsOfferedOnlyDuringAnEventThatTakesItems() {
-        assertEquals(List.of("Submit Event Item", "Event BossBar"), eventActions(snapshot(LIVE), false));
-        assertEquals(List.of("Event BossBar"), eventActions(snapshot(LIVE.replace("}", ",\"canSubmit\":false}")), false));
-        assertEquals(List.of("Event BossBar", "View events"), eventActions(snapshot(UPCOMING), false));
+    void anEmptySnapshotStillOffersAWay() {
+        HubPage page = HubPage.of(Tab.OVERVIEW, 660, 350).show("{}");
+
+        assertTrue(page.canvas().shows("Levels and leaderboards") && page.canvas().shows("Not available on this server"), page.canvas().joined());
+        assertTrue(page.target("Level 0").isEmpty());
+        page.click("View progress");
+        assertEquals(Tab.PROGRESS, page.tab());
     }
 
     @Test
-    void theEventCardOffersNothingTheHeroAlreadyDoes() {
-        assertEquals(List.of("Event BossBar"), eventActions(snapshot(UPCOMING), true));
-        assertEquals(List.of(), eventActions(new JsonObject(), true));
+    void theBadgesAndBarShowTheWayToTheNextLevel() {
+        HubPage page = page(leveling(OLD));
+
+        assertTrue(page.canvas().shows("64") && page.canvas().shows("65") && page.canvas().shows("131 XP to go"), page.canvas().joined());
+        assertEquals(List.of("2,170/2,301 XP", "131 XP to level 65"), page.target("Level 64").orElseThrow().tip());
+        page.click("Level 64");
+        assertEquals(Tab.PROGRESS, page.tab());
     }
 
     @Test
-    void theRunningEventIsNamedOnce() throws Exception {
-        Drawn drawn = draw(snapshot(LIVE.replace("}", ",\"score\":12,\"rank\":3,\"top\":[{\"name\":\"Ally\",\"value\":\"40\"}]}"), RTP), HUB);
+    void unfinishedLevelProgressDoesNotRoundToCompletion() {
+        HubPage page = page(leveling("\"level\":64,\"xp\":12460,\"needed\":12500"));
 
-        assertEquals(1, drawn.count("Mining Rush"));
-        assertEquals(1, drawn.count("1m 30s left"));
-        assertTrue(drawn.values().containsAll(List.of("Event standings", "Score: 12", "#3", "Top: Ally", "40")), drawn.values().toString());
+        assertEquals(List.of("12,460/12,500 XP", "40 XP to level 65"), page.target("Level 64").orElseThrow().tip());
     }
 
     @Test
-    void theGoalReplacesTheRank() throws Exception {
-        Drawn drawn = draw(snapshot(DERBY), HUB);
+    void theHighestLevelHasNoNextBadge() {
+        HubPage page = page(leveling("\"level\":100,\"xp\":0"));
 
-        assertTrue(drawn.values().containsAll(List.of("Event standings", "Score: 15", "15/50 points", "Top: Ally", "40")), drawn.values().toString());
-        assertFalse(drawn.values().contains("#3"), drawn.values().toString());
-        assertEquals(UiPalette.MUTED, drawn.color("15/50 points"));
-    }
-
-    @Test
-    void aReachedGoalTurnsGreen() throws Exception {
-        String reached = DERBY.replace("\"progress\":15", "\"progress\":65").replace("\"reached\":false", "\"reached\":true");
-
-        assertEquals(UiPalette.GREEN, draw(snapshot(reached), HUB).color("65/50 points"));
-    }
-
-    @ParameterizedTest(name = "{0}x{1}")
-    @MethodSource("screens")
-    void theGoalCountIsNeverCutOff(int width, int height) throws Exception {
-        Drawn drawn = draw(snapshot(DERBY), HubLayout.of(width, height));
-
-        assertEquals(1, drawn.count("15/50 points") + drawn.count("15/50"), drawn.values().toString());
-    }
-
-    @ParameterizedTest
-    @CsvSource({"true", "false"})
-    void theNextEventIsAnnouncedOnce(boolean teleport) throws Exception {
-        Drawn drawn = draw(teleport ? snapshot(UPCOMING, RTP) : snapshot(UPCOMING), HUB);
-
-        assertEquals(1, drawn.count("Next in 10m 0s"));
-        assertEquals(1, drawn.count("View events"));
-        assertTrue(drawn.labels().contains("Event BossBar"));
-    }
-
-    @Test
-    void theHeroHoldsTheOnlyFilledButton() throws Exception {
-        Drawn drawn = draw(snapshot(LIVE, RTP), HUB);
-        Rect hero = HomeView.Layout.of(HUB.contentWidth(), HUB.viewport().height()).hero();
-        Rect label = drawn.label("View event");
-
-        List<Rect> filled = drawn.fills(UiPalette.CYAN);
-        assertEquals(1, filled.size(), filled.toString());
-        assertTrue(hero.contains(label.x(), label.y()) && filled.getFirst().contains(label.x(), label.y())
-                && filled.getFirst().contains(label.right() - 1, label.bottom() - 1), label + " leaves " + filled);
-        assertEquals(Tab.EVENTS, tabAfterClicking(drawn, "View event"));
-    }
-
-    @Test
-    void aBlockedTeleportIsNotFilled() throws Exception {
-        Drawn drawn = draw(snapshot(RTP.replace("\"cooldown\":0", "\"cooldown\":75")), HUB);
-
-        assertTrue(drawn.labels().contains("Teleport now"));
-        assertEquals(List.of(), drawn.fills(UiPalette.CYAN));
-    }
-
-    @Test
-    void theBalanceIsLeftToTheShell() throws Exception {
-        assertEquals(0, draw(snapshot("\"economy\":{\"balance\":\"52,150 coins\"}"), HUB).count("52,150 coins"));
-    }
-
-    @Test
-    void theGoalCountsDownToTheNextLevel() {
-        HomeView.Goal goal = HomeView.goal(leveling("\"level\":12,\"xp\":120,\"needed\":480"));
-
-        assertEquals(new HomeView.Goal("Level 12", "Next: level 13", "360 XP to go", 0.25, UiPalette.CYAN, ""), goal);
-    }
-
-    @Test
-    void theHighestLevelHasNoNextGoal() {
-        HomeView.Goal goal = HomeView.goal(leveling("\"level\":100,\"xp\":0"));
-
-        assertEquals(new HomeView.Goal("Level 100", "Max level reached", "", 1, UiPalette.GREEN, ""), goal);
+        assertTrue(page.canvas().shows("Highest level reached") && page.canvas().shows("Max level"), page.canvas().joined());
+        assertFalse(page.canvas().shows("101"));
+        assertEquals(1, HomeView.goal(object("\"level\":100,\"xp\":0")).fraction());
     }
 
     @Test
@@ -427,157 +383,413 @@ class HomeViewTest {
     }
 
     @Test
-    void theGoalNamesTheNextUnlock() {
-        assertEquals("Sparkle trail", HomeView.goal(leveling(DAILY)).unlock());
+    void theWardrobeOpensOnlyWhereTheServerHasIt() {
+        HubPage page = page(leveling(OLD));
+        page.click("Wardrobe");
+        assertEquals(List.of("menu:wardrobe"), page.actions());
+
+        page.offer(Actions.Menu.SHOP);
+        assertTrue(page.target("Wardrobe").isEmpty());
+        assertTrue(page.canvas().shows("Wardrobe"));
     }
 
     @Test
-    void todayShowsTheServerValuesWithTheTrackedChallengeFirst() {
-        assertEquals(List.of(
-                new Entry("", List.of(new Line("Login XP earned", UiPalette.GREEN, "Streak 4", UiPalette.MUTED))),
-                new Entry("", List.of(new Line("Daily XP", UiPalette.TEXT, "150/600", UiPalette.MUTED))),
-                new Entry("", List.of(new Line("Goals 1/3", UiPalette.TEXT, "Bonus +60 XP", UiPalette.MUTED))),
-                new Entry("minecraft:egg", List.of(new Line("Catch", UiPalette.CYAN, "3/10", UiPalette.MUTED),
-                        new Line("+40 XP, tracked", UiPalette.MUTED, "Free reroll", UiPalette.MUTED))),
-                new Entry("minecraft:chest", List.of(new Line("Craft", UiPalette.TEXT, "1/8", UiPalette.MUTED))),
-                new Entry("minecraft:stone", List.of(new Line("Mine stone", UiPalette.GREEN, "Done", UiPalette.GREEN)))),
-                HomeView.todayEntries(leveling(DAILY)));
+    void thePinnedChallengeComesFirstAndADoneOneLast() {
+        assertEquals(List.of("Mine 2560 Deepslate or Tuff", "Collect 128 Wheat", "Defeat 25 Creepers", "Craft 4 Enchanting Tables"),
+                HomeView.quests(object(OLD)).stream().map(Quest::title).toList());
+    }
+
+    @Test
+    void theRingsShowTheThingWithItsProgress() {
+        HubPage page = page(leveling(OLD));
+        ViewCanvas canvas = page.canvas();
+
+        assertTrue(canvas.shows("Your challenges today") && canvas.shows("1 of 4 done") && canvas.shows("+1 more"), canvas.joined());
+        assertTrue(canvas.shows("640/2,560") && canvas.shows("Collect Wheat") && canvas.shows("100/128") && canvas.shows("Defeat Creepers"), canvas.joined());
+        assertTrue(items(page).containsAll(List.of(Items.STONE, Items.WHEAT, Items.CREEPER_HEAD)), items(page).toString());
+        assertEquals(1, canvas.icons(ShopArt.Icon.PIN).size());
+        assertEquals(List.of("100 of 128", "+50 XP, 75 coins", "Medium"), page.target("Collect 128 Wheat").orElseThrow().tip());
+        assertEquals(List.of("17 of 25", "+100 XP", "Bonus"), page.target("Defeat 25 Creepers").orElseThrow().tip());
+    }
+
+    @Test
+    void aNewerServerNamesTheExactThing() {
+        assertTrue(items(page(leveling(NEW))).contains(Items.TUFF));
+    }
+
+    @Test
+    void aDoneChallengeIsGreen() {
+        ViewCanvas canvas = page(leveling("\"challenges\":[{\"title\":\"Bake 16 Bread\",\"progress\":16,\"target\":16}]")).canvas();
+
+        assertTrue(canvas.shows("Bake Bread") && canvas.shows("All done"));
+        assertEquals(UiPalette.GREEN, canvas.color("Bake Bread"));
+        assertEquals(UiPalette.GREEN, canvas.color("Done"));
     }
 
     @ParameterizedTest
-    @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
-        "`\"claimed\":false,\"streak\":0`                | Login XP pending | Streak 0",
-        "`\"streak\":1`                                  | ``               | Streak 1",
-        "`\"dailyXp\":600,\"dailyCap\":600`              | Daily XP         | 600/600",
-        "`\"dailyXp\":25`                                | Daily XP         | 25",
-        "`\"bonusPaid\":true,\"bonusXp\":60`             | ``               | Bonus earned"})
-    void aPartialSnapshotShowsOnlyWhatItKnows(String fields, String left, String right) {
-        List<Entry> entries = HomeView.todayEntries(leveling(fields));
+    @CsvSource(delimiter = '|', value = {
+        "Craft 4 Enchanting Tables | 4 | Craft Enchanting Tables; Enchanting Tables",
+        "Travel 5,000 Blocks | 5000 | Travel Blocks; Blocks",
+        "Use 3 Portals | 5 | Use 3 Portals",
+        "Win an event | 1 | Win an event"})
+    void aTitleOnlyLosesTheNumberOfItsProgress(String title, int target, String titles) {
+        Quest quest = HomeView.quests(object("\"challenges\":[{\"title\":\"" + title + "\",\"progress\":0,\"target\":" + target + "}]")).getFirst();
 
-        assertEquals(1, entries.size());
-        assertEquals(left, entries.getFirst().lines().getFirst().left());
-        assertEquals(right, entries.getFirst().lines().getFirst().right());
+        assertEquals(List.of(titles.split("; ")), quest.titles());
     }
 
     @ParameterizedTest
-    @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
-        "`,\"rerollPrice\":0`    | Free reroll",
-        "`,\"rerollPrice\":5000,\"rerollLabel\":\"50 coins\"` | Reroll: 50 coins",
-        "`,\"rerollPrice\":5000` | Paid reroll",
-        "``                      | ``"})
-    void theFirstOpenChallengeShowsItsRewardAndReroll(String price, String reroll) {
-        List<Entry> entries = HomeView.todayEntries(leveling(
-                "\"challenges\":[{\"title\":\"Craft\",\"progress\":0,\"target\":8,\"xp\":30" + price + "}]"));
-
-        assertEquals(new Line("+30 XP", UiPalette.MUTED, reroll, UiPalette.MUTED), entries.getLast().lines().getLast());
-    }
-
-    @ParameterizedTest
-    @CsvSource({"'', 0/3", "0, 1/3", "2, 1/3", "'0,1,2', 3/3"})
+    @CsvSource({"'', 0 of 3 done", "0, 1 of 3 done", "2, 1 of 3 done", "'2,3', 1 of 3 done", "'0,1,2', All done"})
     void allBonusChoicesCountAsOneGoal(String done, String goals) {
         List<String> completed = List.of(done.split(","));
-        String challenges = IntStream.range(0, 5).mapToObj(i -> "{\"title\":\"Goal\",\"progress\":"
-                + (completed.contains(String.valueOf(i)) ? 5 : 1) + ",\"target\":5,\"bonus\":" + (i >= 2) + "}").collect(Collectors.joining(","));
+        String challenges = IntStream.range(0, 5).mapToObj(i -> "{\"title\":\"Goal\",\"progress\":" + (completed.contains(String.valueOf(i)) ? 5 : 1)
+                + ",\"target\":5,\"bonus\":" + (i >= 2) + "}").collect(Collectors.joining(","));
 
-        assertEquals("Goals " + goals, HomeView.todayEntries(leveling("\"challenges\":[" + challenges + "]")).getFirst().lines().getFirst().left());
+        assertEquals(goals, HomeView.goals(HomeView.quests(object("\"challenges\":[" + challenges + "]"))));
+    }
+
+    @ParameterizedTest(name = "paid {0}, chicken {1}: {2}")
+    @CsvSource(delimiter = '|', value = {
+        "false | 5  | Mine 8 Stone; Defeat 25 Creepers; Defeat 10 Chickens | 0 of 2 done",
+        "false | 10 | Mine 8 Stone; Defeat 10 Chickens                     | 1 of 2 done",
+        "true  | 10 | Mine 8 Stone; Defeat 10 Chickens                     | 1 of 2 done",
+        "true  | 5  | Mine 8 Stone                                         | 0 of 1 done"})
+    void aClosedBonusIsNoLongerOffered(boolean paid, int chickens, String titles, String goals) {
+        String bonus = "\"bonusPaid\":" + paid + """
+                ,"challenges":[{"title":"Defeat 25 Creepers","bonus":true,"progress":24,"target":25,"xp":100,"coins":"150 coins","tracked":true},
+                {"title":"Mine 8 Stone","progress":1,"target":8,"xp":20},{"title":"Defeat 10 Chickens","bonus":true,"progress":%d,"target":10,"xp":100}]"""
+                .formatted(chickens);
+        List<Quest> quests = HomeView.quests(object(bonus));
+        ViewCanvas canvas = page(leveling(bonus)).canvas();
+
+        assertEquals(Set.of(titles.split("; ")), quests.stream().map(Quest::title).collect(Collectors.toSet()));
+        assertEquals(goals, HomeView.goals(quests));
+        assertTrue(canvas.shows(goals), canvas.joined());
+        assertEquals(titles.contains("Creepers"), canvas.shows("Defeat Creepers"));
+        assertEquals(titles.contains("Creepers"), page(leveling(bonus)).target("Defeat 25 Creepers").isPresent());
     }
 
     @Test
-    void aServerWithoutDailyValuesHasNoEntries() {
-        assertEquals(List.of(), HomeView.todayEntries(null));
-        assertEquals(List.of(), HomeView.todayEntries(leveling("\"level\":12,\"xp\":120,\"needed\":480")));
-    }
-
-    @ParameterizedTest(name = "{0}x{1}")
-    @MethodSource("screens")
-    void theTrackedChallengeFitsAboveTheButtonsOnEveryScreen(int width, int height) throws Exception {
-        HubLayout screen = HubLayout.of(width, height);
-        Rect today = HomeView.Layout.of(screen.contentWidth(), screen.viewport().height()).today();
-        Drawn drawn = draw(DAILY, screen);
-
-        assertEquals(new Rect(today.x() + 8, today.y() + 54, 16, 16), drawn.canvas().icons.get("minecraft:egg"));
-        assertTrue(drawn.values().containsAll(List.of("Login XP earned", "Streak 4", "150/600", "Goals 1/3", "Bonus +60 XP", "3/10",
-                "Free reroll")),
-                drawn.values().toString());
-        int buttons = drawn.label("Today").y();
-        for (Text text : drawn.canvas().texts) {
-            Rect area = text.area();
-            if (today.contains(area.x(), area.y()) && !drawn.isLabel(text)) {
-                assertTrue(area.right() <= today.right() - 8 && area.y() + 11 <= buttons, text + " leaves the Today card");
-            }
-        }
-    }
-
-    @ParameterizedTest(name = "{0}x{1}")
-    @CsvSource({"550, 450", "427, 240", "640, 480", "1920, 1080"})
-    void theTodayButtonsNeverShortenTheirLabels(int width, int height) throws Exception {
-        assertTrue(draw(DAILY, HubLayout.of(width, height)).labels().containsAll(List.of("Today", "Dailies", "Reward")));
-    }
-
-    @Test
-    void aPaidRerollKeepsItsPriceOnANarrowCard() throws Exception {
-        String challenge = "\"challenges\":[{\"title\":\"Craft\",\"progress\":0,\"target\":8,\"xp\":30,\"tracked\":true,"
-                + "\"rerollPrice\":125050,\"rerollLabel\":\"1,250.50 coins\"}]";
-
-        assertTrue(draw(challenge, HubLayout.of(427, 240)).values().contains("Reroll: 1,250.50 coins"));
-    }
-
-    @Test
-    void theLargestTodayCardShowsEveryChallenge() throws Exception {
-        assertEquals(List.of("minecraft:egg", "minecraft:chest", "minecraft:stone"),
-                List.copyOf(draw(DAILY, HubLayout.of(1920, 1080)).canvas().icons.keySet()));
-    }
-
-    @Test
-    void theProgressCardShowsTheNextUnlockAndKeepsTheLeader() throws Exception {
-        Drawn drawn = draw(DAILY, HubLayout.of(1920, 1080));
-
-        assertTrue(drawn.values().containsAll(List.of("Next: level 13", "Next unlock: Sparkle trail", "Top: Ally")), drawn.values().toString());
-    }
-
-    @ParameterizedTest(name = "{0}x{1}")
-    @MethodSource("screens")
-    void theNextUnlockFitsAboveTheButtonsOnEveryScreen(int width, int height) throws Exception {
-        HubLayout screen = HubLayout.of(width, height);
-        Rect progress = HomeView.Layout.of(screen.contentWidth(), screen.viewport().height()).progress();
-        Drawn drawn = draw(DAILY, screen);
-
-        assertEquals(1, drawn.count("Next unlock: Sparkle trail"));
-        int buttons = drawn.label("Progress").y();
-        for (Text text : drawn.canvas().texts) {
-            Rect area = text.area();
-            if (progress.contains(area.x(), area.y()) && !drawn.isLabel(text)) {
-                assertTrue(area.right() <= progress.right() - 8 && area.y() + 11 <= buttons, text + " leaves the progress card");
-            }
-        }
-    }
-
-    @Test
-    void theLevelBarIsDrawnOnlyOnTheStage() throws Exception {
-        Drawn drawn = draw(DAILY, HUB);
-        Rect stage = HomeView.Layout.of(HUB.contentWidth(), HUB.viewport().height()).stage();
-
-        List<Rect> tracks = drawn.fills(UiPalette.BACKDROP);
-        assertEquals(1, tracks.size(), tracks.toString());
-        assertTrue(stage.contains(tracks.getFirst().x(), tracks.getFirst().y()));
-        assertTrue(drawn.values().containsAll(List.of("Level 12", "120/480 XP", "360 XP to go")), drawn.values().toString());
+    void aFinishedBonusWithoutATitleAlsoClosesTheOthers() {
+        assertEquals(List.of(), HomeView.quests(object("""
+                "challenges":[{"bonus":true,"progress":5,"target":5},{"title":"Defeat 25 Creepers","bonus":true,"progress":1,"target":25}]""")));
     }
 
     @ParameterizedTest
-    @CsvSource(delimiter = '|', quoteCharacter = '`', value = {"true | Today", "false | Today's overview"})
-    void theTodayButtonOpensTheTodayTab(boolean daily, String label) throws Exception {
-        Drawn drawn = draw(daily ? DAILY : "\"level\":12", HUB);
+    @CsvSource(delimiter = '|', value = {
+        "12460    | 12500     | 12,460/12,500 | 12,460 of 12,500",
+        "999999   | 1000000   | 1 to go       | 999,999 of 1,000,000",
+        "99960000 | 100000000 | 40.0k to go   | 99,960,000 of 100,000,000",
+        "63.96    | 64        | 63/64         | 63 of 64",
+        "-5       | 8         | 0/8           | 0 of 8",
+        "12500    | 12500     | Done          | 12,500 of 12,500"})
+    void onlyAFinishedChallengeLooksFinished(String progress, String target, String count, String tip) {
+        // Three narrow rings, so the largest numbers need their short form.
+        String quest = "{\"title\":\"Mine Stone\",\"progress\":" + progress + ",\"target\":" + target + "}";
+        HubPage page = HubPage.window(Tab.OVERVIEW, 427, 240).show(root(leveling("\"challenges\":[" + String.join(",", quest, quest, quest) + "]")));
 
-        assertEquals(Tab.TODAY, tabAfterClicking(drawn, label));
+        assertEquals(3, page.canvas().texts.stream().filter(text -> text.value().equals(count)).count(), page.canvas().joined());
+        assertEquals(tip, page.target("Mine Stone").orElseThrow().tip().getFirst());
+        assertEquals(count.equals("Done"), page.canvas().shows("All done"));
     }
 
     @Test
-    void anOlderServerKeepsTheThreeFullButtons() throws Exception {
-        Drawn drawn = draw("\"level\":12,\"xp\":120,\"needed\":480", HubLayout.of(1920, 1080));
+    void onlyTheFirstLineOfADescriptionIsTheTitle() {
+        HubPage page = page(leveling("\"challenges\":[{\"title\":\"Craft 16 Bread \\n Any bread counts\",\"progress\":2,\"target\":16}]"));
 
-        assertTrue(drawn.labels().containsAll(List.of("Today's overview", "Daily Challenges", "Daily Reward")));
-        assertTrue(drawn.values().contains("Your daily goals"));
-        assertEquals(Map.of(), drawn.canvas().icons);
+        assertTrue(page.canvas().shows("Craft Bread") && page.canvas().shows("2/16"), page.canvas().joined());
+        assertFalse(page.canvas().joined().contains("counts"), page.canvas().joined());
+        assertTrue(items(page).contains(Items.BREAD));
+        assertEquals(List.of("2 of 16"), page.target("Craft 16 Bread").orElseThrow().tip());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"Mine 2560 Deepslate or Tuff", "1 more challenge"})
+    void theChallengesLeadToToday(String label) {
+        HubPage page = page(leveling(OLD));
+        page.click(label);
+        assertEquals(Tab.TODAY, page.tab());
+    }
+
+    @Test
+    void anOlderServerKeepsTheWaysToTheDailyMenus() {
+        HubPage page = page(leveling(LEVEL));
+        page.click("Daily Challenges");
+        page.click("Daily Reward");
+        assertEquals(List.of("menu:dailies", "menu:daily_reward"), page.actions());
+
+        page.offer(Actions.Menu.DAILIES);
+        assertTrue(page.target("Daily Reward").isEmpty());
+        page.click("Today's overview");
+        assertEquals(Tab.TODAY, page.tab());
+    }
+
+    @Test
+    void theOldUnlockTextBecomesOnePlacePerReward() {
+        assertEquals(List.of(next(65, "Unbroken"), next(65, "650 coins")), road(OLD, 4));
+        assertEquals(List.of(next(65, "Unbroken", "650 coins")), road(OLD, 1));
+        assertEquals(List.of(next(0, "Sparkle trail")), road(LEVEL + ",\"nextUnlock\":\"Sparkle trail\"", 4));
+        assertEquals(List.of(), road(LEVEL + ",\"nextUnlock\":\"Level 65\"", 4));
+        assertEquals(List.of(), road(LEVEL, 4));
+    }
+
+    @Test
+    void aNewerServerShowsTheRoadWithoutLevelsThatGiveNothing() {
+        assertEquals(List.of(65, 70, 80), road(NEW, 4).stream().map(Stop::level).toList());
+        assertEquals(List.of(true, false, false), road(NEW, 4).stream().map(Stop::next).toList());
+
+        HubPage page = page(leveling(NEW));
+        ViewCanvas canvas = page.canvas();
+        assertTrue(Stream.of("What you unlock next", "Lv. 64", "You", "Lv. 65", "Unbroken", "Lv. 70", "Lv. 80", "+2 more").allMatch(canvas::shows), canvas.joined());
+        assertEquals(List.of("+2 claim chunks", "Sky Walker", "900 coins"), page.target("Level 80: +2 claim chunks").orElseThrow().tip());
+        assertTrue(items(page).contains(Items.GRASS_BLOCK));
+        page.click("Level 65: Unbroken");
+        assertEquals(Tab.PROGRESS, page.tab());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({"TITLE, minecraft:name_tag", "NAME_GRADIENT, minecraft:magenta_dye", "JOIN_MESSAGE, minecraft:feather", "LEAVE_MESSAGE, minecraft:feather",
+        "DEATH_MESSAGE, minecraft:feather", "TRAIL, minecraft:glowstone_dust", "LEVEL_UP_EFFECT, minecraft:firework_rocket"})
+    void aDescribedUnlockHasItsOwnPicture(String kind, String item) {
+        ViewCanvas canvas = unlocks("{\"kind\":\"" + kind + "\"}");
+
+        Item expected = BuiltInRegistries.ITEM.get(ResourceLocation.parse(item));
+        assertEquals(2, items(canvas).stream().filter(expected::equals).count(), items(canvas).toString());
+        assertEquals(List.of(), canvas.icons(ShopArt.Icon.STAR));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"TRAIL", "LEVEL_UP_EFFECT"})
+    void aKnownParticleIsShownItself(String kind) throws Exception {
+        try (SpriteContents contents = new SpriteContents(ResourceLocation.withDefaultNamespace("flame"), new FrameSize(8, 8),
+                new NativeImage(8, 8, false), ResourceMetadata.EMPTY)) {
+            field(ParticleSprites.class, "index").set(null, Map.of("minecraft:flame", new OneSprite(new TextureAtlasSprite(
+                    ResourceLocation.withDefaultNamespace("particles"), contents, 16, 16, 0, 0) {
+            })));
+
+            ViewCanvas known = unlocks("{\"kind\":\"" + kind + "\",\"resourceId\":\"minecraft:flame\"}");
+            ViewCanvas unknown = unlocks("{\"kind\":\"" + kind + "\",\"resourceId\":\"othermod:sparkle\"}");
+
+            Rect road = Layout.of(660, 350).road();
+            assertEquals(2, known.quads().stream().filter(quad -> holds(road, quad.area())).count(), known.quads().toString());
+            assertEquals(0, unknown.quads().stream().filter(quad -> holds(road, quad.area())).count());
+            assertEquals(items(known).size() + 2, items(unknown).size());
+            assertEquals(List.of(), known.icons(ShopArt.Icon.STAR));
+        }
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @CsvSource({"VIP, 16755200, 0xFFFFAA00, 1.5", "A, 255, 0xFF0000FF, 2", "A, 0, 0xFFE8ECF5, 2", "WWWW, 16777215, 0xFFFFFFFF, 1"})
+    void aBadgeIsShownInItsOwnColor(String text, int color, String shown, float scale) {
+        ViewCanvas canvas = unlocks("{\"kind\":\"BADGE\",\"text\":\"" + text + "\",\"color\":" + color + "}");
+
+        assertEquals(2, canvas.texts.stream().filter(drawn -> drawn.value().equals(text)).count(), canvas.joined());
+        assertEquals(Long.decode(shown).intValue(), canvas.color(text));
+        assertEquals(scale, canvas.text(text).scale());
+        assertEquals(List.of(), canvas.icons(ShopArt.Icon.STAR));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"{\"kind\":\"BADGE\"}", "{\"kind\":\"PET\"}", "{}", "null"})
+    void anUnlockWithoutAKnownPictureKeepsTheStar(String icon) {
+        assertEquals(2, unlocks(icon).icons(ShopArt.Icon.STAR).size());
+    }
+
+    @Test
+    void coinsAreGoldAtEveryDistance() {
+        String old = ",\"milestones\":[{\"level\":65,\"rewards\":[\"650 coins\"]},{\"level\":70,\"rewards\":[\"$5.00\"]}]";
+        for (ViewCanvas canvas : List.of(unlocks("{\"kind\":\"COINS\"}"), page(leveling(LEVEL + old)).canvas())) {
+            List<Rect> coins = canvas.icons(ShopArt.Icon.COIN);
+            assertEquals(6, coins.size());
+            assertTrue(coins.stream().allMatch(coin -> canvas.fills.stream().anyMatch(fill -> holds(coin, fill.area()) && fill.color() == UiPalette.GOLD)));
+        }
+    }
+
+    @Test
+    void onlyTheFirstRewardGetsTheIconOfItsLevel() {
+        String fields = LEVEL + ",\"milestones\":[{\"level\":65,\"rewards\":[\"Unbroken\",\"650 coins\",\"Sky Walker\"],\"icon\":{\"kind\":\"TITLE\"}}]";
+
+        assertEquals(List.of(true, false, false), road(fields, 4).stream().map(stop -> stop.icon().isPresent()).toList());
+        ViewCanvas canvas = page(leveling(fields)).canvas();
+        assertEquals(1, items(canvas).stream().filter(Items.NAME_TAG::equals).count());
+        assertEquals(1, canvas.icons(ShopArt.Icon.STAR).size());
+    }
+
+    @Test
+    void onlyWhatIsFurtherAwayIsDimmed() {
+        ViewCanvas canvas = unlocks("{\"kind\":\"BADGE\",\"text\":\"A\",\"color\":255}");
+
+        List<Rect> badges = canvas.texts.stream().filter(text -> text.value().equals("A")).map(ViewCanvas.Text::area).toList();
+        List<Rect> dimmed = canvas.fills.stream().filter(fill -> fill.z() == 200 && alpha(fill.color()) < 0xFF).map(ViewCanvas.Fill::area).toList();
+        assertEquals(1, dimmed.size());
+        assertFalse(holds(dimmed.getFirst(), badges.getFirst()));
+        assertTrue(holds(dimmed.getFirst(), badges.getLast()));
+    }
+
+    static Stream<Arguments> heroes() {
+        return Stream.of(new int[] {660, 350}, new int[] {465, 240}, new int[] {320, 200}, new int[] {250, 300}, new int[] {204, 120})
+                .flatMap(size -> Stream.of(HUNT, BOUNTY, LONG_HUNT, QUIZ, UPCOMING, RTP, RTP.replace("overworld", "the_nether"), RTP.replace("overworld", "the_end"),
+                        WAITING, LIVE, EXTREME).map(json -> arguments(size[0], size[1], json)));
+    }
+
+    @ParameterizedTest(name = "{0}x{1} {2}")
+    @MethodSource("heroes")
+    void theLandscapeIsOneEvenSkyAboveTheGround(int width, int height, String json) {
+        HubPage page = HubPage.of(Tab.OVERVIEW, width, height).show(root(json));
+        ViewCanvas canvas = page.canvas();
+        Rect hero = Layout.of(width, height).hero();
+        HomeView.Banner banner = HomeView.Banner.of(hero);
+        int sky = canvas.fills.indexOf(new ViewCanvas.Fill(hero, SKY, 0));
+        assertTrue(sky >= 0, canvas.fills.toString());
+
+        List<Integer> layers = List.of(SKY, canvas.fills.get(sky + 2).color(), canvas.fills.get(sky + 1).color());
+        assertEquals(3, Set.copyOf(layers).size());
+        int[][] painted = painted(canvas, hero);
+        for (int x = 0; x < hero.width(); x++) {
+            int deepest = 0;
+            for (int y = 0; y < hero.height(); y++) {
+                Rect pixel = new Rect(hero.x() + x, hero.y() + y, 1, 1);
+                // The icon of a note starts one pixel above its text.
+                if (Stream.of(banner.label(), banner.middle(), banner.button()).anyMatch(part -> gap(part, pixel) < 1)) {
+                    continue;
+                }
+                int layer = layers.indexOf(painted[x][y]);
+                assertTrue(layer >= deepest, "Color " + Integer.toHexString(painted[x][y]) + " at " + pixel + " in " + hero);
+                deepest = layer;
+            }
+            assertEquals(2, deepest, "No ground at " + x + " in " + hero);
+        }
+        // Only the ring itself is no fill, so there is no glow or gradient either.
+        boolean ring = page.target("Time left").isPresent();
+        assertTrue(canvas.quads().stream().map(ViewCanvas.Quad::area).filter(area -> gap(area, hero) < 0)
+                .allMatch(area -> ring && holds(banner.ring(), area)), canvas.quads().toString());
+    }
+
+    @Test
+    void theGroundHasTheOutlineOfTheDesign() {
+        Rect hero = Layout.of(660, 350).hero();
+        ViewCanvas canvas = page(leveling(NEW), HUNT).canvas();
+
+        List<Rect> grass = canvas.fills.stream().filter(fill -> fill.color() == 0xFF304823).map(ViewCanvas.Fill::area).toList();
+        List<Integer> heights = IntStream.range(0, 27).map(column -> hero.x() + 16 * column + 8)
+                .mapToObj(x -> grass.stream().filter(area -> area.x() <= x && x < area.right()).findFirst().orElseThrow())
+                .map(area -> (hero.bottom() - area.y()) / 16).toList();
+        assertEquals(List.of(2, 2, 3, 3, 2, 2, 1, 1, 2, 2, 2, 3, 3, 4, 4, 3, 3, 2, 2, 2, 3, 3, 2, 2, 1, 1, 1), heights);
+        assertEquals(hero.right(), grass.getLast().right());
+    }
+
+    @ParameterizedTest(name = "{0}x{1} {2}")
+    @MethodSource("heroes")
+    void everyTextOnTheLandscapeStandsOut(int width, int height, String json) {
+        ViewCanvas canvas = HubPage.of(Tab.OVERVIEW, width, height).show(root(json)).canvas();
+
+        Rect hero = Layout.of(width, height).hero();
+        Rect button = HomeView.Banner.of(hero).button();
+        int[][] painted = painted(canvas, hero);
+        List<ViewCanvas.Text> texts = canvas.texts.stream().filter(text -> holds(hero, text.area()) && !holds(button, text.area())).toList();
+        assertTrue(texts.size() >= 2, texts.toString());
+        for (ViewCanvas.Text text : texts) {
+            Rect area = text.area();
+            for (int x = area.x(); x < area.right(); x++) {
+                for (int y = area.y(); y < area.bottom(); y++) {
+                    int behind = painted[x - hero.x()][y - hero.y()];
+                    assertTrue(contrast(text.color(), behind) >= 4, text + " on " + Integer.toHexString(behind));
+                }
+            }
+        }
+    }
+
+    @Test
+    void withoutAKnownUnlockTheRoadLeadsToTheNextLevel() {
+        ViewCanvas canvas = page(leveling(LEVEL)).canvas();
+
+        assertTrue(canvas.shows("Your next level") && canvas.shows("Lv. 65") && canvas.shows("Next level"), canvas.joined());
+    }
+
+    @Test
+    void theTopBarAlreadyLeadsToProgressAndEconomy() {
+        HubPage page = page(leveling(OLD));
+
+        assertTrue(page.target("Progress").isEmpty() && page.target("Economy").isEmpty());
+    }
+
+    @ParameterizedTest(name = "{0}x{1}")
+    @CsvSource({"160, 120", "270, 200"})
+    void aWindowWithoutPillsKeepsTheLinks(int width, int height) {
+        HubPage page = HubPage.window(Tab.OVERVIEW, width, height).show(root(leveling(OLD)));
+
+        page.click("Economy");
+        assertEquals(List.of("menu:economy_hub"), page.actions());
+        page.click("Progress");
+        assertEquals(Tab.PROGRESS, page.tab());
+    }
+
+    @Test
+    void aServerWithoutHeaderValuesKeepsTheLinksInTheRoad() throws Exception {
+        topBar(HeaderStats.EMPTY);
+        HubPage page = page(leveling(OLD));
+
+        Rect road = Layout.of(660, 350).road();
+        assertEquals(350, page.content().height());
+        for (String link : List.of("Progress", "Economy")) {
+            Rect area = page.target(link).orElseThrow().area();
+            assertEquals(area, area.intersect(road));
+        }
+        assertTrue(page.offer(Actions.Menu.SHOP).target("Economy").isEmpty());
+    }
+
+    @Test
+    void theKeyboardReachesEveryTargetAndSpeaksIt() {
+        HubPage page = page(leveling(NEW), HUNT);
+
+        assertTrue(page.press(InputConstants.KEY_DOWN));
+        assertEquals("View event. Scavenger Hunt", SPOKEN.getLast());
+        assertTrue(page.press(InputConstants.KEY_UP));
+        assertEquals("Step 3 of 5. Red Mushroom. Still to do", SPOKEN.getLast());
+        assertTrue(page.press(InputConstants.KEY_DOWN));
+        assertTrue(page.press(InputConstants.KEY_RETURN));
+        assertEquals(Tab.EVENTS, page.tab());
+    }
+
+    @ParameterizedTest(name = "{0}x{1}")
+    @CsvSource({"960, 540", "667, 393", "427, 240", "160, 120"})
+    void everyTargetIsWithinReachOfTheArrows(int width, int height) {
+        HubPage page = HubPage.window(Tab.OVERVIEW, width, height).show(root(leveling(NEW), RTP));
+        List<String> wanted = page.targets().stream().map(HubPage.Target::label).toList();
+        int[] keys = {InputConstants.KEY_DOWN, InputConstants.KEY_RIGHT, InputConstants.KEY_UP, InputConstants.KEY_LEFT};
+        new Random(1).ints(1_500, 0, keys.length).forEach(key -> page.press(keys[key]));
+        for (String label : wanted) {
+            assertTrue(SPOKEN.stream().anyMatch(line -> line.startsWith(label)), label + " was never chosen");
+        }
+    }
+
+    @Test
+    void aNewSnapshotReplacesTheOldValues() {
+        HubPage page = page(leveling(OLD));
+        page.show(root(leveling(OLD.replace("\"progress\":100", "\"progress\":101"))));
+
+        assertTrue(page.canvas().shows("101/128"));
+    }
+
+    @Test
+    void anUnreadableSnapshotKeepsTheLastOneOnScreen() {
+        HubPage page = page(leveling(OLD));
+        page.show("oops");
+
+        assertTrue(page.canvas().shows("100/128"));
+    }
+
+    @Test
+    void unreadableFieldsAreLeftOut() {
+        ViewCanvas canvas = HubPage.of(Tab.OVERVIEW, 660, 350).show(MALFORMED).canvas();
+
+        assertTrue(canvas.shows("Odd") && canvas.shows("Half") && canvas.shows("0/8") && canvas.shows("0 of 1 done"), canvas.joined());
+        assertFalse(canvas.shows("time left") || canvas.shows("No"), canvas.joined());
+    }
+
+    @Test
+    void theBalanceIsLeftToTheShell() {
+        assertFalse(page("\"economy\":{\"balance\":\"52,150 coins\"}").canvas().shows("52,150 coins"));
     }
 
     @Test
@@ -587,39 +799,91 @@ class HomeViewTest {
         assertEquals("[VIP] Ally", HomeView.name(null, "[VIP] ", "Ally").getString());
     }
 
-    private static void assertFirstScreen(HomeView.Layout layout, int visible) {
-        for (Rect section : List.of(layout.stage(), layout.hero(), layout.progress())) {
-            assertTrue(section.bottom() <= visible, section + " needs scrolling at height " + visible);
+    private static HubPage page(String... sections) {
+        return HubPage.of(Tab.OVERVIEW, 660, 350).show(root(sections));
+    }
+
+    private static List<Item> items(HubPage page) {
+        return items(page.canvas());
+    }
+
+    private static Stop next(int level, String... rewards) {
+        return new Stop(level, List.of(rewards), true, Optional.empty());
+    }
+
+    /** A road where the first reward of level 65 and of level 70 have this icon. */
+    private static ViewCanvas unlocks(String icon) {
+        String place = "{\"level\":%d,\"rewards\":[\"Something\"],\"icon\":" + icon + "}";
+        return page(leveling(LEVEL + ",\"milestones\":[" + place.formatted(65) + "," + place.formatted(70) + "]")).canvas();
+    }
+
+    private static List<Item> items(ViewCanvas canvas) {
+        return canvas.stacks.stream().map(drawn -> drawn.stack().getItem()).toList();
+    }
+
+    private static int alpha(int color) {
+        return color >>> 24;
+    }
+
+    /** The color of every pixel of this area after all fills, by x and then y. */
+    private static int[][] painted(ViewCanvas canvas, Rect area) {
+        int[][] painted = new int[area.width()][area.height()];
+        for (ViewCanvas.Fill fill : canvas.fills) {
+            Rect part = fill.area().intersect(area);
+            for (int x = part.x(); x < part.right(); x++) {
+                for (int y = part.y(); y < part.bottom(); y++) {
+                    int below = painted[x - area.x()][y - area.y()];
+                    painted[x - area.x()][y - area.y()] = FastColor.ARGB32.opaque(FastColor.ARGB32.lerp(alpha(fill.color()) / 255F, below, fill.color()));
+                }
+            }
         }
+        return painted;
+    }
+
+    /** The contrast ratio of WCAG, from 1 to 21. */
+    private static double contrast(int a, int b) {
+        double first = luminance(a) + 0.05;
+        double second = luminance(b) + 0.05;
+        return Math.max(first, second) / Math.min(first, second);
+    }
+
+    private static double luminance(int color) {
+        double[] light = IntStream.of(16, 8, 0).mapToDouble(shift -> (color >> shift & 0xFF) / 255.0)
+                .map(value -> value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4)).toArray();
+        return 0.2126 * light[0] + 0.7152 * light[1] + 0.0722 * light[2];
+    }
+
+    private static boolean holds(Rect outer, Rect inner) {
+        return inner.equals(inner.intersect(outer));
+    }
+
+    private static List<Stop> road(String fields, int room) {
+        JsonObject leveling = object(fields);
+        return HomeView.road(leveling, HomeView.goal(leveling), room);
     }
 
     private static int gap(Rect a, Rect b) {
-        int horizontal = Math.max(a.x() - b.right(), b.x() - a.right());
-        int vertical = Math.max(a.y() - b.bottom(), b.y() - a.bottom());
-        return Math.max(horizontal, vertical);
+        return Math.max(Math.max(a.x() - b.right(), b.x() - a.right()), Math.max(a.y() - b.bottom(), b.y() - a.bottom()));
     }
 
-    private static Object tabAfterClicking(Drawn drawn, String label) throws ReflectiveOperationException {
-        Rect button = HUB.toScreen(drawn.label(label), 0);
-        List<BetterUiScreen.Hit> hits = ((List<?>) field(BetterUiScreen.class, "hits").get(drawn.screen())).stream()
-                .map(BetterUiScreen.Hit.class::cast).toList();
-        BetterUiScreen.hitAt(hits, button.x(), button.y()).orElseThrow().action().run();
-        return field(BetterUiScreen.class, "tab").get(drawn.screen());
+    private static String leveling(String fields) {
+        return "\"leveling\":{" + fields + "}";
     }
 
-    private static Drawn draw(String leveling, HubLayout layout) throws ReflectiveOperationException {
-        return draw(snapshot("\"leveling\":{" + leveling + "}"), layout);
+    private static String root(String... sections) {
+        return "{" + String.join(",", sections) + "}";
     }
 
-    private static Drawn draw(JsonObject root, HubLayout layout) throws ReflectiveOperationException {
-        BetterUiScreen screen = new BetterUiScreen(Tab.OVERVIEW);
-        Canvas canvas = new Canvas();
-        field(Screen.class, "font").set(screen, FONT);
-        field(BetterUiScreen.class, "layout").set(screen, layout);
-        field(BetterUiScreen.class, "graphics").set(screen, canvas);
-        HomeView.draw(screen, root, layout.contentWidth(), layout.viewport().height());
+    private static JsonObject object(String fields) {
+        return JsonParser.parseString("{" + fields + "}").getAsJsonObject();
+    }
 
-        return new Drawn(screen, canvas);
+    private static JsonObject snapshot(String... sections) {
+        return object(String.join(",", sections));
+    }
+
+    private static void topBar(HeaderStats stats) throws ReflectiveOperationException {
+        field(ClientUi.class, "header").set(null, stats);
     }
 
     private static Field field(Class<?> owner, String name) throws ReflectiveOperationException {
@@ -628,90 +892,31 @@ class HomeViewTest {
         return field;
     }
 
-    private static List<String> eventActions(JsonObject root, boolean nextInHero) {
-        return HomeView.eventActions(null, HubData.section(root, "events"), nextInHero).stream().map(HubContent.Action::label).toList();
-    }
-
-    private static JsonObject leveling(String fields) {
-        return JsonParser.parseString("{" + fields + "}").getAsJsonObject();
-    }
-
-    private static JsonObject snapshot(String... sections) {
-        return JsonParser.parseString("{" + String.join(",", sections) + "}").getAsJsonObject();
-    }
-
-    private record Text(String value, Rect area, int color) {}
-
-    private record Fill(Rect area, int color) {}
-
-    /** Home drawn by the real screen, in content coordinates. */
-    private record Drawn(BetterUiScreen screen, Canvas canvas) {
-        private List<String> values() {
-            return canvas.texts.stream().map(Text::value).toList();
-        }
-
-        private long count(String value) {
-            return values().stream().filter(value::equals).count();
-        }
-
-        private Rect text(String value) {
-            return find(value).area();
-        }
-
-        private int color(String value) {
-            return find(value).color();
-        }
-
-        private Text find(String value) {
-            return canvas.texts.stream().filter(text -> text.value().equals(value)).findFirst().orElseThrow();
-        }
-
-        private List<Rect> fills(int color) {
-            return canvas.fills.stream().filter(fill -> fill.color() == color).map(Fill::area).toList();
-        }
-
-        private boolean isLabel(Text text) {
-            return canvas.buttons.stream().anyMatch(button -> button.contains(text.area().x(), text.area().y()));
-        }
-
-        private List<String> labels() {
-            return canvas.texts.stream().filter(this::isLabel).map(Text::value).toList();
-        }
-
-        private Rect label(String label) {
-            return canvas.texts.stream().filter(text -> isLabel(text) && text.value().equals(label)).findFirst().orElseThrow().area();
-        }
-    }
-
-    private static final class Canvas extends GuiGraphics {
-        private final List<Text> texts = new ArrayList<>();
-        private final List<Rect> buttons = new ArrayList<>();
-        private final List<Fill> fills = new ArrayList<>();
-        private final Map<String, Rect> icons = new LinkedHashMap<>();
-
-        private Canvas() {
-            super(Minecraft.getInstance(), null);
+    private record OneSprite(TextureAtlasSprite sprite) implements SpriteSet {
+        @Override
+        public TextureAtlasSprite get(int age, int lifetime) {
+            return sprite;
         }
 
         @Override
-        public int drawString(Font font, String text, int x, int y, int color, boolean shadow) {
-            texts.add(new Text(text, new Rect(x, y, font.width(text), 8), color));
-            return x + font.width(text);
+        public TextureAtlasSprite get(RandomSource random) {
+            return sprite;
+        }
+    }
+
+    private static final class Narrator extends GameNarrator {
+        private Narrator() {
+            super(null);
         }
 
         @Override
-        public void fill(int left, int top, int right, int bottom, int color) {
-            fills.add(new Fill(new Rect(left, top, right - left, bottom - top), color));
-            if (bottom - top == 20) {
-                buttons.add(new Rect(left, top, right - left, 20));
-            }
+        public boolean isActive() {
+            return false;
         }
 
         @Override
-        public void renderItem(ItemStack stack, int x, int y) {
-            Matrix4f pose = pose().last().pose();
-            int size = Math.round(16 * pose.m00());
-            icons.put(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(), new Rect(Math.round(pose.m30()), Math.round(pose.m31()), size, size));
+        public void sayNow(String text) {
+            SPOKEN.add(text);
         }
     }
 }

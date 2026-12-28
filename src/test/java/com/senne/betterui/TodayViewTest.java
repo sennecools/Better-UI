@@ -5,33 +5,26 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonParser;
-import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.blaze3d.platform.InputConstants;
 import com.senne.betterui.HubLayout.Rect;
-import com.senne.betterui.Network.UiActionPayload;
+import com.senne.betterui.HubPage.Target;
+import com.senne.betterui.ShopArt.Icon;
 import com.senne.betterui.TodayView.Layout;
 import com.senne.betterui.TodayView.Measure;
+import com.senne.betterui.TodayView.Quest;
+import com.senne.betterui.ViewCanvas.Stack;
+import com.senne.betterui.ViewCanvas.Text;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.stream.Collectors;
+import java.util.OptionalLong;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import net.minecraft.Util;
+import net.minecraft.client.GameNarrator;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.multiplayer.ClientPacketListener;
-import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.network.protocol.Packet;
-import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.item.ItemStack;
-import org.joml.Matrix4f;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,6 +35,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import sun.misc.Unsafe;
 
 class TodayViewTest {
+    private static final int BUTTON = 17;
     private static final String STATUS = """
             "level":12,"xp":120,"needed":480,"nextUnlock":"Level 15: Title, $50.00","claimed":true,"streak":4,"dailyXp":150,"dailyCap":600""";
     private static final String MINE = """
@@ -70,76 +64,57 @@ class TodayViewTest {
     private static final String LONG_BONUS = """
             {"id":"2026-12-26:3:1","title":"Complete quest: The Long Road to the Allthemodium Smithing Template","difficulty":"Nightmare","bonus":true,"icon":"minecraft:book","progress":0,"target":1,"xp":600,"coins":"$5,000.00","tracked":false,"rerollPrice":0}""";
     private static final String HARD = """
-            {"id":"2026-12-26:4:1","title":"Mine 2,500 Deepslate","difficulty":"Hard","bonus":false,"icon":"minecraft:deepslate","progress":0,"target":2500,"xp":120,"coins":"2,500 coins","tracked":false,"rerollPrice":0}""";
+            {"id":"2026-12-26:4:1","title":"Mine 2,500 Deepslate","difficulty":"Hard","bonus":false,"icon":"minecraft:stone","progress":0,"target":2500,"xp":120,"coins":"2,500 coins","tracked":false,"rerollPrice":0}""";
     private static final String LONG_DAY = String.join(",", LONG, MEDIUM, LORE, LONG_BONUS, BONUS_A, BONUS_B);
 
-    private static final List<UiActionPayload> SENT = new ArrayList<>();
-    private static List<String> serverCommands;
+    // What the servers of 27 December 2026 really send, before and after they name the things that count.
+    private static final String SENT = """
+            {"id":"2026-12-27:0:0","title":"Collect 128 Wheat","bonus":false,"icon":"minecraft:chest","progress":100,"target":128,"xp":50,"coins":"75 coins","difficulty":"Medium","tracked":false,"rerollPrice":0},
+            {"id":"2026-12-27:1:0","title":"Craft 4 Enchanting Tables","bonus":false,"icon":"minecraft:crafting_table","progress":4,"target":4,"xp":90,"coins":"150 coins","difficulty":"Hard","tracked":false},
+            {"id":"2026-12-27:2:0","title":"Mine 2560 Deepslate or Tuff","bonus":false,"icon":"minecraft:stone","progress":640,"target":2560,"xp":160,"coins":"300 coins","difficulty":"Expert","tracked":false,"rerollPrice":0},
+            {"id":"2026-12-27:3:0","title":"Defeat 25 Creepers","bonus":true,"icon":"minecraft:zombie_head","progress":17,"target":25,"xp":100,"coins":"150 coins","tracked":false,"rerollPrice":0}""";
+    private static final String NAMED = SENT
+            .replace("\"id\":\"2026-12-27:0:0\"", "\"id\":\"2026-12-27:0:0\",\"subjects\":[{\"kind\":\"item\",\"id\":\"minecraft:wheat\"}]")
+            .replace("\"id\":\"2026-12-27:2:0\"", "\"id\":\"2026-12-27:2:0\",\"subjects\":[{\"kind\":\"block\",\"id\":\"minecraft:deepslate\"},{\"kind\":\"block\",\"id\":\"minecraft:tuff\"}]");
+    private static final String RESET = ",\"resetIn\":15600";
 
-    private long now;
-    private final TodayView view = new TodayView(() -> now);
+    private static final List<String> SPOKEN = new ArrayList<>();
 
     @BeforeAll
     static void startClient() throws Exception {
-        NativeMenuScreenTest.startClient();
-        LocalPlayer player = allocate(LocalPlayer.class);
-        field(LocalPlayer.class, "connection").set(player, allocate(Connection.class));
-        Minecraft.getInstance().player = player;
+        HubPage.startClient();
+        Unsafe unsafe = (Unsafe) field(Unsafe.class, "theUnsafe").get(null);
+        field(Minecraft.class, "narrator").set(Minecraft.getInstance(), unsafe.allocateInstance(Narrator.class));
     }
 
     @AfterAll
     static void stopClient() throws Exception {
-        NativeMenuScreenTest.stopClient();
+        HubPage.stopClient();
     }
 
     @BeforeEach
     void reset() {
-        SENT.clear();
-        serverCommands = List.of("daily", "today", "dailies");
-        now = 10_000;
-    }
-
-    @Test
-    void compactScreensGiveTheExpectedViewports() {
-        assertEquals(new Rect(0, 0, 364, 172), atOrigin(HubLayout.of(480, 270).viewport()));
-        assertEquals(new Rect(0, 0, 524, 238), atOrigin(HubLayout.of(640, 360).viewport()));
+        SPOKEN.clear();
+        at(10_000);
     }
 
     @ParameterizedTest
-    @CsvSource({"660, 350", "544, 238", "524, 238"})
-    void aNormalDayFillsWideViewportsWithoutScrolling(int width, int height) throws Exception {
-        Layout layout = Layout.of(width, height, 3, 3, sizes(44, 91, 71));
+    @CsvSource({"660, 350", "551, 271", "544, 238", "524, 238"})
+    void aNormalDayFitsWideWindowsWithoutScrolling(int width, int height) {
+        for (String day : List.of(day(REGULAR + "," + OPEN_BONUS), day(REGULAR + "," + BONUS_A), day(SENT), day(NAMED) + RESET)) {
+            HubPage page = show(day, width, height);
 
-        assertEquals(height, layout.height());
-        assertEquals(height, draw(day(REGULAR + "," + OPEN_BONUS), width, height).height());
-        assertEquals(1, layout.regular().stream().map(Rect::y).distinct().count());
-        assertEquals(1, layout.bonus().stream().map(Rect::y).distinct().count());
+            assertTrue(page.content().height() <= height, () -> page.content() + " for " + day);
+        }
     }
 
     @ParameterizedTest
-    @CsvSource({"364, 172", "364, 162", "204, 90"})
-    void narrowViewportsStackAndScroll(int width, int height) throws Exception {
-        Layout layout = Layout.of(width, height, 3, 3, sizes(44, 53, 53));
+    @CsvSource({"364, 172", "325, 150", "304, 194", "244, 150", "204, 90"})
+    void narrowWindowsScroll(int width, int height) {
+        HubPage page = show(day(REGULAR + "," + OPEN_BONUS), width, height);
 
-        assertTrue(layout.height() > height);
-        assertTrue(draw(day(REGULAR + "," + OPEN_BONUS), width, height).height() > height);
-        for (Rect card : layout.regular()) {
-            assertEquals(width, card.width());
-        }
-    }
-
-    @Test
-    void everyCardGetsTheHeightItsTextNeeds() {
-        for (int width : new int[] {204, 364, 524, 660}) {
-            Layout layout = Layout.of(width, 172, 5, 3, UNEVEN);
-            for (int i = 0; i < 5; i++) {
-                assertTrue(layout.regular().get(i).height() >= UNEVEN.card(false, i, layout.regular().get(i).width()));
-            }
-            for (int i = 0; i < 3; i++) {
-                assertTrue(layout.bonus().get(i).height() >= UNEVEN.card(true, i, layout.bonus().get(i).width()));
-            }
-            assertTrue(layout.xp().height() >= UNEVEN.xp(layout.xp().width()));
-        }
+        assertTrue(page.content().height() > height);
+        assertEquals(width, page.content().width());
     }
 
     @Test
@@ -148,297 +123,598 @@ class TodayViewTest {
             for (int height : new int[] {60, 162, 172, 238, 350, 600}) {
                 for (int regular = 0; regular <= 9; regular++) {
                     for (int bonus = 0; bonus <= 3; bonus++) {
-                        Layout layout = Layout.of(width, height, regular, bonus, UNEVEN);
-                        String name = width + "x" + height + " with " + regular + "+" + bonus;
-                        List<Rect> outer = Stream.concat(Stream.of(layout.streak(), layout.xp(), layout.heading(), layout.notice()),
-                                        Stream.concat(layout.regular().stream(), layout.bonus().stream()))
-                                .filter(rect -> rect.height() > 0).toList();
-                        Rect content = new Rect(0, 0, width, layout.height());
+                        for (int with = 0; with < 4; with++) {
+                            boolean streak = with % 2 == 1;
+                            boolean reset = with >= 2;
+                            Layout layout = Layout.of(width, height, streak, regular, bonus, reset, UNEVEN);
+                            String name = width + "x" + height + " with " + regular + "+" + bonus + ", streak " + streak + ", reset " + reset;
+                            List<Rect> parts = Stream.of(List.of(layout.streak(), layout.coins(), layout.xp(), layout.heading(), layout.reset(), layout.notice()),
+                                    layout.regular(), layout.bonus()).flatMap(List::stream).filter(rect -> rect.height() > 0).toList();
+                            Rect content = new Rect(0, 0, width, layout.height());
 
-                        assertEquals(regular, layout.regular().size(), name);
-                        assertEquals(bonus, layout.bonus().size(), name);
-                        assertTrue(layout.height() >= height, name);
-                        assertApart(outer, name);
-                        outer.forEach(rect -> assertInside(rect, content, name));
+                            assertEquals(regular, layout.regular().size(), name);
+                            assertEquals(bonus, layout.bonus().size(), name);
+                            assertEquals(streak, layout.streak().height() > 0, name);
+                            assertEquals(reset, layout.reset().height() > 0, name);
+                            assertEquals(bonus > 1 || bonus == 1 && width < TodayView.ROW_WIDTH, layout.heading().height() > 0, name);
+                            assertEquals(regular + bonus == 0, layout.notice().height() > 0, name);
+                            assertApart(parts, name);
+                            parts.forEach(rect -> assertInside(rect, content, name));
+                        }
                     }
                 }
             }
         }
     }
 
-    @ParameterizedTest
-    @CsvSource({"660, 350", "544, 238", "524, 238", "480, 200", "364, 172", "364, 162", "320, 160", "319, 160", "204, 90"})
-    void nothingDrawnOverlapsOrLeavesItsCard(int width, int height) throws Exception {
-        String closed = "," + OPEN_BONUS.replace(BONUS_C, BONUS_DONE) + "],\"bonusPaid\":true,\"bonusXp\":60";
-        for (String day : List.of(day(REGULAR + "," + OPEN_BONUS), day(LONG_DAY), day(LONG_DAY + "," + BONUS_DONE), day(HARD + "," + LONG_BONUS), STATUS + ",\"challenges\":[" + REGULAR + closed, day(MINE), day(BONUS_A), day(""), STATUS)) {
-            Drawn drawn = draw(day, width, height);
-            Rect content = new Rect(0, 0, width, drawn.height());
-            List<Rect> pieces = new ArrayList<>(drawn.canvas().buttons);
-            pieces.addAll(drawn.canvas().icons.values());
-            pieces.addAll(drawn.canvas().bars);
-            drawn.canvas().texts.stream().filter(text -> !drawn.isLabel(text)).forEach(text -> pieces.add(text.area()));
-
-            assertApart(pieces, day);
-            for (Rect piece : pieces) {
-                assertInside(piece, content, day);
-                boolean inCard = drawn.canvas().cards.stream().anyMatch(card -> card.intersect(piece).equals(piece));
-                assertTrue(inCard || drawn.isBonusHeading(piece), () -> piece + " crosses a card edge in " + day);
+    @Test
+    void everyCardGetsTheHeightItsTextNeeds() {
+        for (int width : new int[] {204, 364, 524, 660}) {
+            for (int height : new int[] {90, 350}) {
+                Layout layout = Layout.of(width, height, true, 5, 3, true, UNEVEN);
+                for (int i = 0; i < 5; i++) {
+                    assertTrue(layout.regular().get(i).height() >= needed(false, i, layout.regular().get(i).width()));
+                }
+                for (int i = 0; i < 3; i++) {
+                    assertTrue(layout.bonus().get(i).height() >= needed(true, i, layout.bonus().get(i).width()));
+                }
+                assertTrue(layout.xp().height() >= UNEVEN.xp(layout.xp().width()));
             }
         }
     }
 
     @ParameterizedTest
-    @CsvSource({"660, 350", "524, 238", "364, 172"})
-    void aNormalDayIsNeverCutOff(int width, int height) throws Exception {
-        List<String> values = draw(day(REGULAR + "," + OPEN_BONUS), width, height).values();
-
-        assertTrue(values.stream().noneMatch(value -> value.endsWith("...") || value.endsWith("…")), values::toString);
-        assertTrue(values.containsAll(List.of("4-day login streak", "Login XP auto-claimed", "150 / 600", "Next unlock: Level 15: Title, $50.00",
-                "64 / 64", "1 / 8", "+30 XP", "Reroll $50.00", "Reroll Free", "Completed", "Finish any ONE bonus, the others then close", "+60 XP")), values::toString);
-    }
-
-    @ParameterizedTest
-    @CsvSource({"660, 350", "524, 238", "480, 200", "364, 172", "320, 160", "319, 160", "204, 90"})
-    void longChallengesAreReadInFull(int width, int height) throws Exception {
-        List<String> values = draw(day(LONG_DAY), width, height).values();
-        String text = String.join(" ", values);
-
-        assertTrue(values.stream().noneMatch(value -> value.endsWith("...") || value.isEmpty()), values::toString);
-        for (String expected : List.of(LONG_TITLE + " Expert", "Mine 12,500 blocks Medium", "Catch 10 fish Hard Only counts in rivers of the Overworld Auto-fishers do not count",
-                "Complete quest: The Long Road to the Allthemodium Smithing Template Nightmare")) {
-            assertTrue(text.contains(expected), () -> expected + " is missing from " + values);
+    @CsvSource({"660, 350", "551, 271", "544, 238", "524, 238", "480, 200", "479, 200", "364, 172", "325, 150", "320, 160", "319, 160", "304, 194", "299, 160", "244, 150", "204, 90"})
+    void nothingDrawnOverlapsOrLeavesThePage(int width, int height) {
+        String closed = "," + OPEN_BONUS.replace(BONUS_C, BONUS_DONE);
+        for (String day : List.of(day(REGULAR + "," + OPEN_BONUS), day(LONG_DAY), day(LONG_DAY + "," + BONUS_DONE), day(HARD + "," + LONG_BONUS),
+                day(REGULAR + closed).replace("\"bonusPaid\":false", "\"bonusPaid\":true"), day(REGULAR + "," + BONUS_DONE), day(MINE), day(BONUS_A),
+                day(LONG + "," + MEDIUM + "," + LORE + "," + HARD), day(SENT) + RESET, day(NAMED) + RESET, day(""), day("") + RESET, STATUS)) {
+            assertTidy(show(day, width, height), day);
         }
-        assertTrue(values.containsAll(List.of("0 / 2,500", "1,250 / 12,500", "+1,250 XP", "$1,250.00", "+35 XP", "$25.00", "+40 XP", "+600 XP", "$5,000.00")), values::toString);
+        assertTidy(page(width, height).show("{}"), "nothing");
+        // Between the two presses of a swap the texts are different.
+        HubPage page = show(day(LONG_DAY), width, height);
+        page.click(target(page, "Swap: "));
+        assertTidy(page, "armed");
     }
 
     @ParameterizedTest
-    @CsvSource({"524, 238, true", "364, 172, true", "364, 162, true", "320, 160, true", "204, 90, false"})
-    void aChallengeIsReadAtOnceOnCompactScreens(int width, int height, boolean withoutScrolling) throws Exception {
-        Drawn drawn = draw(day(HARD + "," + MEDIUM), width, height);
-        List<Text> first = drawn.cardTexts(0);
+    @CsvSource({"660, 350", "551, 271", "524, 238", "364, 172", "204, 90"})
+    void longChallengesAreReadInFull(int width, int height) {
+        HubPage page = show(day(LONG_DAY), width, height);
+        String text = page.canvas().joined();
 
-        assertEquals("Mine 2,500 Deepslate Hard 0 / 2,500 +120 XP 2,500 coins", joined(first));
-        assertEquals("Mine 12,500 blocks Medium 1,250 / 12,500 +35 XP $25.00", joined(drawn.cardTexts(1)));
-        assertTrue(first.getLast().area().bottom() - first.getFirst().area().y() <= height);
-        assertTrue(!withoutScrolling || first.getLast().area().bottom() <= height, first::toString);
-    }
-
-    @ParameterizedTest
-    @CsvSource({"660, 350", "544, 238", "524, 238", "480, 200"})
-    void aSingleBonusLinesItsActionsUpWithTheLastColumn(int width, int height) throws Exception {
-        Drawn drawn = draw(day(REGULAR + "," + BONUS_A), width, height);
-        List<Rect> buttons = drawn.canvas().buttons;
-
-        assertEquals(List.of("Daily coins", "Track", "Reroll $50.00", "Untrack", "Reroll Free", "Track", "Reroll Free"), drawn.labels());
-        for (int column = 3; column <= 4; column++) {
-            assertEquals(buttons.get(column).x(), buttons.get(column + 2).x());
-            assertEquals(buttons.get(column).width(), buttons.get(column + 2).width());
+        for (String expected : List.of(LONG_TITLE, "Mine 12,500 blocks", "Only counts in rivers of the Overworld", "Auto-fishers do not count",
+                "Complete quest: The Long Road to the Allthemodium Smithing Template", "Nightmare", "Expert", "Medium", "Hard", "0 of 2,500",
+                "1,250 of 12,500", "+1,250 XP", "$1,250.00", "+35 XP", "$25.00", "+40 XP", "+600 XP", "$5,000.00")) {
+            assertTrue(text.contains(expected), () -> expected + " is missing from " + text);
         }
-    }
-
-    @ParameterizedTest
-    @ValueSource(ints = {204, 319, 320, 364, 479, 480, 524, 660})
-    void noActionStretchesAcrossTheScreen(int width) throws Exception {
-        String used = CRAFT.replace(",\"rerollPrice\":5000,\"rerollLabel\":\"$50.00\"", "");
-        for (String day : List.of(CRAFT, used, CRAFT + "," + CATCH, REGULAR + "," + BONUS_A, REGULAR + "," + BONUS_A + "," + BONUS_B)) {
-            List<Rect> buttons = draw(day(day), width, 238).canvas().buttons;
-
-            assertTrue(buttons.stream().allMatch(button -> button.width() <= 200), () -> buttons + " in " + day);
-        }
+        assertFalse(text.contains("..."), text);
     }
 
     @ParameterizedTest
     @CsvSource({"660, 350", "524, 238", "364, 172", "204, 90"})
-    void aLongUnlockIsReadInFull(int width, int height) throws Exception {
+    void aLongUnlockIsReadInFull(int width, int height) {
         String unlock = "Level 20: Sparkle trail, Aurora gradient, $20,000.00, +2 claim chunks, +1 force-load chunks, +1 homes";
-        List<String> values = draw(day(REGULAR).replace("Level 15: Title, $50.00", unlock), width, height).values();
+        String text = show(day(REGULAR).replace("Level 15: Title, $50.00", unlock), width, height).canvas().joined();
 
-        assertTrue(String.join(" ", values).contains("Next unlock: " + unlock), values::toString);
+        assertTrue(text.contains("At level 20: " + unlock.substring(10)), text);
     }
 
     @ParameterizedTest
-    @CsvSource({"660, 350", "524, 238", "364, 172", "204, 90"})
-    void theConfirmButtonStaysUnderThePointer(int width, int height) throws Exception {
-        Drawn before = draw(day(LONG_DAY), width, height);
-        before.click("Reroll $50.00");
-        now += TodayView.MIN_CONFIRM_MILLIS;
-        Drawn armed = draw(day(LONG_DAY), width, height);
+    @CsvSource({"524, 238", "364, 172", "325, 150", "304, 194"})
+    void theFirstChallengeIsReadAtOnceOnCompactScreens(int width, int height) {
+        HubPage page = show(day(HARD + "," + MEDIUM), width, height);
 
-        assertTrue(armed.values().contains("Loses progress"), armed.values()::toString);
-        assertEquals(before.canvas().buttons, armed.canvas().buttons);
-        assertEquals(before.height(), armed.height());
-    }
-
-    @Test
-    void coloursKeepTheirMeaning() throws Exception {
-        draw(day(LONG_DAY), 660, 350).click("Reroll $50.00");
-        List<Text> texts = draw(day(LONG_DAY + "," + MINE), 660, 350).canvas().texts;
-
-        assertEquals(List.of("$1,250.00", "$25.00", "$5,000.00"), colored(texts, UiPalette.GOLD));
-        assertEquals(List.of("Loses progress"), colored(texts, UiPalette.RED));
-        assertEquals(List.of("Login XP auto-claimed", "Completed"), colored(texts, UiPalette.GREEN));
-    }
-
-    @Test
-    void challengeCardsShowLargeItemIcons() throws Exception {
-        Map<String, Rect> icons = draw(day(REGULAR + "," + OPEN_BONUS), 660, 350).canvas().icons;
-
-        for (String item : List.of("minecraft:stone", "minecraft:chest", "minecraft:cod")) {
-            assertEquals(32, icons.get(item).width());
+        for (String text : List.of("Mine 2,500 Deepslate", "Hard", "0 of 2,500", "+120 XP", "2,500")) {
+            Rect area = page.canvas().text(text).area();
+            assertEquals(area, area.intersect(page.visible()), text);
         }
     }
 
     @Test
-    void trackingSendsThePlainId() throws Exception {
-        draw(day(CRAFT), 660, 350).click("Track");
-        draw(day(CATCH), 660, 350).click("Untrack");
+    void aChallengeShowsABigPictureOfTheThingThatCounts() {
+        HubPage page = show(day(NAMED), 660, 350);
 
-        assertEquals(List.of(new UiActionPayload("today_track", "2026-12-23:0:1"), new UiActionPayload("today_track", "2026-12-23:2:0")), SENT);
+        assertEquals(64, stack(page, "minecraft:wheat").area().width());
+        assertEquals(64, stack(page, "minecraft:enchanting_table").area().width());
+        assertEquals(48, stack(page, "minecraft:creeper_head").area().width());
+        Stack front = stack(page, "minecraft:deepslate");
+        Stack behind = stack(page, "minecraft:tuff");
+        assertEquals(64, front.area().width());
+        assertEquals(48, behind.area().width());
+        assertTrue(behind.z() < front.z());
+        assertEquals(front.area().bottom(), behind.area().bottom());
     }
 
     @Test
-    void finishedAndClosedChallengesCanOnlyBeUntracked() throws Exception {
-        assertEquals(List.of("Daily coins"), draw(day(MINE), 660, 350).labels());
-        assertEquals(List.of("Daily coins", "Untrack"), draw(day(MINE.replace("\"tracked\":false", "\"tracked\":true")), 660, 350).labels());
-        assertEquals(List.of("Daily coins", "Untrack"), draw(day(BONUS_A + "," + BONUS_B + "," + BONUS_DONE), 660, 350).labels());
+    void anOlderServerShowsTheThingInTheTitleOrTheKind() {
+        HubPage page = show(day(SENT), 660, 350);
+
+        assertEquals(64, stack(page, "minecraft:wheat").area().width());
+        assertEquals(64, stack(page, "minecraft:stone").area().width());
+        assertTrue(page.canvas().stacks.stream().noneMatch(stack -> item(stack).equals("minecraft:chest")));
     }
 
     @Test
-    void oneFinishedBonusClosesTheOthers() throws Exception {
-        List<String> open = draw(day(OPEN_BONUS), 660, 350).values();
-        assertTrue(open.contains("Finish any ONE bonus, the others then close"));
-        assertFalse(open.contains("Another bonus was done"));
+    void aChallengeWithoutAnyPictureKeepsItsText() {
+        HubPage page = show(day(CRAFT.replace("Craft 8 chests", "Do something").replace("minecraft:chest", "")), 660, 350);
 
-        List<String> completed = draw(day(BONUS_A + "," + BONUS_DONE), 660, 350).values();
-        assertTrue(completed.containsAll(List.of("Bonus completed, the others are closed", "Another bonus was done", "Completed")), completed::toString);
-
-        List<String> paid = draw(day(BONUS_A + "," + BONUS_DONE).replace("\"bonusPaid\":false", "\"bonusPaid\":true"), 660, 350).values();
-        assertTrue(paid.containsAll(List.of("Bonus paid, the others are closed", "Another bonus was done", "Bonus paid")), paid::toString);
-    }
-
-    @Test
-    void aFinishedBonusLeavesRegularChallengesOpen() throws Exception {
-        List<String> labels = draw(day(CRAFT + "," + BONUS_A + "," + BONUS_DONE), 660, 350).labels();
-
-        assertEquals(List.of("Daily coins", "Track", "Reroll $50.00"), labels);
+        assertTrue(page.canvas().shows("Do something"));
+        assertEquals(List.of("minecraft:gold_ingot", "minecraft:experience_bottle"), page.canvas().stacks.stream().map(TodayViewTest::item).toList());
     }
 
     @ParameterizedTest
-    @CsvSource({"Reroll $50.00, Confirm $50.00, 2026-12-23:0:1 5000", "Reroll Free, Confirm Free, 2026-12-23:2:0 0"})
-    void rerollSendsTheShownPriceAfterASecondPress(String reroll, String confirm, String arg) throws Exception {
-        String day = day(CRAFT + "," + CATCH);
-        draw(day, 660, 350).click(reroll);
-        assertEquals(List.of(), SENT);
+    @CsvSource({"0, 128, 0", "1, 128, 1", "40, 64, 10", "100, 128, 13", "127, 128, 15", "128, 128, 16", "1000000, 2147483647, 1"})
+    void theBarShowsALittleAndIsOnlyFullWhenDone(int progress, int target, int filled) {
+        HubPage page = show(day(CRAFT.replace("\"progress\":1", "\"progress\":" + progress).replace("\"target\":8", "\"target\":" + target)), 660, 350);
+        int color = progress == target ? UiPalette.GREEN : UiPalette.CYAN;
+        int top = page.canvas().text("Craft 8 chests").area().bottom();
 
-        now += TodayView.MIN_CONFIRM_MILLIS;
-        Drawn armed = draw(day, 660, 350);
-        assertTrue(armed.values().contains("Loses progress"));
-        armed.click(confirm);
-
-        assertEquals(List.of(new UiActionPayload("today_reroll", arg)), SENT);
-        assertTrue(draw(day, 660, 350).labels().contains(reroll));
+        assertEquals(filled, page.canvas().fills.stream().filter(fill -> fill.color() == color && fill.area().height() == 8 && fill.area().y() >= top).count());
     }
 
     @Test
-    void aDoubleClickDoesNotConfirm() throws Exception {
-        Drawn drawn = draw(day(CRAFT), 660, 350);
-        drawn.click("Reroll $50.00");
-        now += TodayView.MIN_CONFIRM_MILLIS - 1;
-        drawn.click("Reroll $50.00");
+    void aShortChallengeHasOnePiecePerStep() {
+        HubPage page = show(day(CRAFT), 660, 350);
+        int top = page.canvas().text("Craft 8 chests").area().bottom();
 
-        assertEquals(List.of(), SENT);
+        assertEquals(7, page.canvas().fills.stream()
+                .filter(fill -> fill.color() == UiPalette.BORDER && fill.area().height() == 8 && fill.area().y() >= top).count());
     }
 
     @Test
-    void confirmationExpiresAndNeverCoversAnotherOffer() throws Exception {
-        draw(day(CRAFT), 660, 350).click("Reroll $50.00");
-        now += TodayView.MIN_CONFIRM_MILLIS;
-        String dearer = day(CRAFT.replace("5000", "7500").replace("$50.00", "$75.00"));
-        draw(dearer, 660, 350).click("Reroll $75.00");
-        assertEquals(List.of(), SENT);
+    void coloursKeepTheirMeaning() {
+        HubPage page = show(day(LONG + "," + MEDIUM + "," + MINE + "," + BONUS_A), 660, 350);
+        ViewCanvas canvas = page.canvas();
 
-        now += TodayView.MAX_CONFIRM_MILLIS + 1;
-        draw(dearer, 660, 350).click("Reroll $75.00");
-        assertEquals(List.of(), SENT);
+        assertEquals(UiPalette.GOLD, canvas.color("$1,250.00"));
+        assertEquals(UiPalette.GREEN, canvas.color("+1,250 XP"));
+        assertEquals(UiPalette.GREEN, canvas.color("Done!"));
+        assertEquals(UiPalette.GREEN, canvas.color("Login XP is in"));
+        assertEquals(UiPalette.GOLD, canvas.color("Bonus of the day"));
+        assertTrue(canvas.texts.stream().noneMatch(text -> text.color() == UiPalette.RED));
+
+        page.click("Swap: " + LONG_TITLE);
+        assertEquals(List.of("Loses progress", "Confirm: $50.00"),
+                page.canvas().texts.stream().filter(text -> text.color() == UiPalette.RED).map(Text::value).toList());
+    }
+
+    @Test
+    void doneAndPinnedCardsStandOut() {
+        HubPage page = show(day(REGULAR), 660, 350);
+        List<Integer> edges = page.canvas().fills.stream().filter(fill -> fill.area().width() == 1 && fill.area().height() > 100).map(ViewCanvas.Fill::color).distinct().toList();
+
+        assertTrue(edges.containsAll(List.of(UiPalette.GREEN, UiPalette.CYAN)), edges::toString);
+        assertEquals(1, page.canvas().icons(Icon.CHECK).size());
+        assertEquals(2, page.canvas().icons(Icon.PIN).size());
+        assertEquals(2, page.canvas().icons(Icon.DICE).size());
+    }
+
+    @Test
+    void trackingSendsThePlainId() {
+        HubPage page = show(day(CRAFT + "," + CATCH), 660, 350);
+        assertTrue(page.canvas().shows("Show"));
+        assertTrue(page.canvas().shows("On screen"));
+
+        page.click("On screen: Craft 8 chests");
+        page.click("On screen: Catch 10 fish");
+
+        assertEquals(List.of("today_track:2026-12-23:0:1", "today_track:2026-12-23:2:0"), page.actions());
+    }
+
+    @Test
+    void finishedAndClosedChallengesCanOnlyBeTakenOffTheScreen() {
+        assertEquals(List.of("Open daily coins"), labels(show(day(MINE), 660, 350)));
+        assertEquals(List.of("Open daily coins", "On screen: Mine 64 stone in the Overworld"),
+                labels(show(day(MINE.replace("\"tracked\":false", "\"tracked\":true")), 660, 350)));
+        assertEquals(List.of("Open daily coins", "On screen: Smelt 128 iron"), labels(show(day(BONUS_A + "," + BONUS_B + "," + BONUS_DONE), 660, 350)));
+    }
+
+    @Test
+    void oneFinishedBonusClosesTheOthers() {
+        ViewCanvas open = show(day(OPEN_BONUS), 660, 350).canvas();
+        assertTrue(open.shows("Finish one of these for the bonus, the others then close"));
+        assertFalse(open.shows("Another bonus was done"));
+
+        ViewCanvas done = show(day(BONUS_A + "," + BONUS_DONE), 660, 350).canvas();
+        assertTrue(done.shows("Bonus done, the others are closed"));
+        assertTrue(done.shows("Another bonus was done"));
+        assertTrue(done.shows("Done!"));
+
+        ViewCanvas paid = show(day(BONUS_A + "," + BONUS_DONE).replace("\"bonusPaid\":false", "\"bonusPaid\":true"), 660, 350).canvas();
+        assertTrue(paid.shows("Bonus paid, the others are closed"));
+        assertTrue(paid.shows("Done! Bonus is in"));
+    }
+
+    @Test
+    void aFinishedBonusLeavesRegularChallengesOpen() {
+        assertEquals(List.of("Open daily coins", "On screen: Craft 8 chests", "Swap: Craft 8 chests"),
+                labels(show(day(CRAFT + "," + BONUS_A + "," + BONUS_DONE), 660, 350)));
+    }
+
+    @Test
+    void noOfferMeansNoSwap() {
+        String used = CRAFT.replace(",\"rerollPrice\":5000,\"rerollLabel\":\"$50.00\"", "");
+
+        assertEquals(List.of("Open daily coins", "On screen: Craft 8 chests"), labels(show(day(used), 660, 350)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"Craft 8 chests, $50.00, 2026-12-23:0:1 5000", "Catch 10 fish, free, 2026-12-23:2:0 0"})
+    void aSwapSendsTheShownPriceAfterASecondPress(String title, String price, String arg) {
+        HubPage page = show(day(CRAFT + "," + CATCH), 660, 350);
+        assertTrue(page.canvas().shows("Swap: " + price));
+        page.click("Swap: " + title);
+        assertEquals(List.of(), page.actions());
+        assertTrue(page.canvas().shows("Loses progress"));
+        assertTrue(page.canvas().shows("Confirm: " + price));
+
+        at(10_000 + TodayView.MIN_CONFIRM_MILLIS);
+        page.click("Swap: " + title);
+        assertEquals(List.of("today_reroll:" + arg), page.actions());
+        assertTrue(page.canvas().shows("Swap: " + price));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"660, 350", "551, 271", "524, 238", "364, 172", "320, 150", "319, 150", "244, 150", "204, 90"})
+    void theVerbAndTheExactPriceAreOnTheButtonBeforeBothPresses(int width, int height) {
+        for (String price : List.of("50 coins", "250 coins", "1,000 coins")) {
+            for (String bonus : List.of(BONUS_A, BONUS_A + "," + BONUS_B + "," + BONUS_B.replace(":4:0", ":4:1").replace("iron", "gold"))) {
+                String challenges = (NAMED + "," + bonus).replaceAll("\"rerollPrice\":\\d+(,\"rerollLabel\":\"[^\"]*\")?",
+                        "\"rerollPrice\":100000,\"rerollLabel\":\"" + price + "\"");
+                List<Target> swaps = show(day(challenges), width, height).targets().stream().filter(target -> target.label().startsWith("Swap")).toList();
+                assertEquals(challenges.split("rerollPrice").length - 1, swaps.size());
+                for (Target swap : swaps) {
+                    String name = swap.label() + " for " + price + " at " + width;
+                    at(10_000);
+                    HubPage page = show(day(challenges), width, height);
+                    assertEquals(List.of("Swap: " + price), on(page, swap.area()), name);
+                    assertTidy(page, name);
+
+                    page.click(swap.label());
+                    assertEquals(List.of("Confirm: " + price), on(page, swap.area()), name);
+                    assertEquals(Optional.of(swap.area()), page.target(swap.label()).map(Target::area), name);
+                    assertTrue(page.canvas().shows("Loses progress"), name);
+                    assertEquals(List.of(), page.actions(), name);
+                    assertTidy(page, name);
+
+                    at(10_000 + TodayView.MIN_CONFIRM_MILLIS);
+                    page.click(swap.label());
+                    assertEquals(1, page.actions().size(), name);
+                    assertTrue(page.actions().getFirst().matches("today_reroll:2026-12-2\\d:\\d:\\d 100000"), name);
+                }
+            }
+        }
+    }
+
+    @Test
+    void thePinStaysBesideALongPrice() {
+        String paid = CATCH.replace("\"rerollPrice\":0", "\"rerollPrice\":100000,\"rerollLabel\":\"1,000 coins\"");
+        for (int width : new int[] {660, 551, 524, 319, 204}) {
+            HubPage page = show(day(paid + "," + CRAFT + "," + MINE), width, 238);
+            Rect pin = target(page, "On screen: Catch").area();
+            assertTrue(pin.width() >= BUTTON, () -> pin + " at " + width);
+            page.click("On screen: Catch 10 fish");
+            assertEquals(List.of("today_track:2026-12-23:2:0"), page.actions());
+        }
+    }
+
+    @Test
+    void aDoubleClickDoesNotConfirm() {
+        HubPage page = show(day(CRAFT), 660, 350);
+        page.click("Swap: Craft 8 chests");
+        at(10_000 + TodayView.MIN_CONFIRM_MILLIS - 1);
+        page.click("Swap: Craft 8 chests");
+
+        assertEquals(List.of(), page.actions());
+    }
+
+    @Test
+    void confirmationExpiresAndNeverCoversAnotherOffer() {
+        HubPage page = show(day(CRAFT), 660, 350);
+        page.click("Swap: Craft 8 chests");
+        at(10_000 + TodayView.MIN_CONFIRM_MILLIS);
+        page.show(root(day(CRAFT.replace("5000", "7500").replace("$50.00", "$75.00"))));
+        assertFalse(page.canvas().shows("Loses progress"));
+        page.click("Swap: Craft 8 chests");
+        assertEquals(List.of(), page.actions());
+
+        at(10_000 + TodayView.MIN_CONFIRM_MILLIS + TodayView.MAX_CONFIRM_MILLIS + 1);
+        page.draw();
+        assertFalse(page.canvas().shows("Loses progress"));
+        page.click("Swap: Craft 8 chests");
+        assertEquals(List.of(), page.actions());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"660, 350", "551, 271", "524, 238", "364, 172", "204, 90"})
+    void theConfirmButtonStaysUnderThePointer(int width, int height) {
+        HubPage page = show(day(LONG_DAY), width, height);
+        Rect content = page.content();
+        page.click("Swap: " + LONG_TITLE);
+        List<Rect> before = page.targets().stream().map(Target::area).toList();
+        assertTrue(page.canvas().shows("Loses progress"));
+
+        at(10_000 + TodayView.MAX_CONFIRM_MILLIS + 1);
+        page.draw();
+        assertFalse(page.canvas().shows("Loses progress"));
+        assertEquals(before, page.targets().stream().map(Target::area).toList());
+        assertEquals(content, page.content());
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"", ",\"rerollLabel\":\"\"", ",\"rerollLabel\":\"1,000,000,000,000,000,000 server coins\""})
-    void anUnreadablePriceOpensTheServerMenuInstead(String label) throws Exception {
-        Drawn drawn = draw(day(CRAFT.replace(",\"rerollLabel\":\"$50.00\"", label)), 204, 238);
+    void anUnreadablePriceOpensTheServerMenuInstead(String label) {
+        for (int width : new int[] {204, 364, 660}) {
+            HubPage page = show(day(CRAFT.replace(",\"rerollLabel\":\"$50.00\"", label)), width, 238 > width ? 90 : 172);
 
-        assertTrue(drawn.values().stream().noneMatch(value -> value.contains("5000") || value.contains("5,000")), drawn.values()::toString);
-        drawn.click("Reroll in Dailies");
-        assertEquals(List.of(new UiActionPayload("menu", "dailies")), SENT);
+            assertFalse(page.canvas().joined().contains("5000"));
+            page.click("Swap in Dailies: Craft 8 chests");
+            assertEquals(List.of("menu:dailies"), page.actions());
+        }
     }
 
     @Test
-    void noOfferMeansNoReroll() throws Exception {
-        String used = CRAFT.replace(",\"rerollPrice\":5000,\"rerollLabel\":\"$50.00\"", "");
+    void theKeyboardSwapsWithTwoPressesAndTheNarratorSaysSo() {
+        HubPage page = show(day(CRAFT), 660, 350);
+        walk(page, "Swap: Craft 8 chests");
+        assertEquals("Swap: Craft 8 chests. Another challenge, for $50.00. 1 of 8, +30 XP", SPOKEN.getLast());
 
-        assertEquals(List.of("Daily coins", "Track"), draw(day(used), 660, 350).labels());
+        press(page, InputConstants.KEY_RETURN);
+        assertEquals("Loses progress. Press again to swap for $50.00", SPOKEN.getLast());
+        assertEquals(List.of(), page.actions());
+        at(10_000 + TodayView.MIN_CONFIRM_MILLIS);
+        press(page, InputConstants.KEY_RETURN);
+        assertEquals(List.of("today_reroll:2026-12-23:0:1 5000"), page.actions());
     }
 
     @Test
-    void coinsOpenTheirOwnClaim() throws Exception {
-        draw(day(REGULAR), 660, 350).click("Daily coins");
-        assertEquals(List.of(new UiActionPayload("today_claim", "")), SENT);
+    void theKeyboardKeepsItsChoiceWhenAChallengeGoesOnScreen() {
+        HubPage page = show(day(CRAFT), 660, 350);
+        walk(page, "On screen: Craft 8 chests");
+        press(page, InputConstants.KEY_RETURN);
+        page.show(root(day(CRAFT.replace("\"tracked\":false", "\"tracked\":true"))));
+        press(page, InputConstants.KEY_RETURN);
 
-        SENT.clear();
-        draw("\"level\":12", 660, 350).click("Daily coins");
-        assertEquals(List.of(new UiActionPayload("menu", "daily_reward")), SENT);
-    }
-
-    @Test
-    void coinsAreDisabledWithoutTheCommand() throws Exception {
-        serverCommands = List.of();
-        Drawn drawn = draw(day(REGULAR), 660, 350);
-
-        assertTrue(drawn.labels().contains("Daily coins"));
-        assertTrue(drawn.hitAt("Daily coins").isEmpty());
+        assertEquals(List.of("today_track:2026-12-23:0:1", "today_track:2026-12-23:0:1"), page.actions());
     }
 
     @ParameterizedTest
-    @CsvSource({"true, Login XP auto-claimed", "false, Login XP not claimed yet"})
-    void loginStatusFollowsTheServer(String claimed, String text) throws Exception {
-        assertTrue(draw(day(REGULAR).replace("\"claimed\":true", "\"claimed\":" + claimed), 660, 350).values().contains(text));
+    @CsvSource({"660, 350", "551, 271", "364, 172", "204, 90"})
+    void theKeyboardReachesEverythingAndTheNarratorReadsIt(int width, int height) {
+        HubPage page = show(day(NAMED + "," + BONUS_A) + RESET, width, height);
+
+        for (Target target : page.targets()) {
+            walk(page, target.label());
+            assertEquals(target.area(), target.area().intersect(page.visible()), target.label());
+        }
+        assertTrue(SPOKEN.containsAll(List.of("4 days in a row. Login XP is in", "XP today. 150 of 600. At level 15: Title, $50.00",
+                "Craft 4 Enchanting Tables. Done, 4 of 4, +90 XP, 150 coins, Hard", "New challenges in 4 hours 20 minutes")
+                .stream().filter(text -> width > 204 || !text.startsWith("New")).toList()), SPOKEN::toString);
+        assertEquals(List.of(), page.actions());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {479, 364, 320, 319, 250, 204})
+    void theDownArrowPassesEveryChallengeOfOneColumn(int width) {
+        for (String challenges : List.of(NAMED + "," + BONUS_A, NAMED + "," + BONUS_A + "," + BONUS_B, MINE + "," + CRAFT, CRAFT, CRAFT + "," + MINE + "," + BONUS_A,
+                CRAFT.replace("$50.00", "1,000 coins") + "," + NAMED + "," + BONUS_B)) {
+            HubPage page = show(day(challenges) + RESET, width, 150);
+            SPOKEN.clear();
+            for (int step = 0; step < 30; step++) {
+                press(page, InputConstants.KEY_DOWN);
+            }
+            for (Target button : buttons(page)) {
+                String title = button.label().replaceFirst("^(On screen|Swap): ", "");
+                assertTrue(title.equals("Open daily coins") || SPOKEN.stream().anyMatch(text -> text.contains(": " + title + ".")),
+                        () -> title + " is skipped at " + width + " in " + SPOKEN);
+            }
+        }
     }
 
     @Test
-    void aZeroCapIsNotShownAsALimit() throws Exception {
-        List<String> values = draw(day(REGULAR).replace("\"dailyCap\":600", "\"dailyCap\":0"), 660, 350).values();
-
-        assertTrue(values.contains("150"));
-        assertFalse(values.contains("150 / 0"));
+    void aSingleBonusIsNamedAtEveryWidth() {
+        for (int width : new int[] {660, 551, 364, 319, 204}) {
+            assertTrue(show(day(CRAFT + "," + BONUS_A), width, 200).canvas().shows("Bonus of the day"), () -> "at " + width);
+        }
     }
 
     @Test
-    void anOlderServerFallsBackToItsMenus() throws Exception {
-        Drawn drawn = draw("\"level\":12,\"xp\":120,\"needed\":480", 364, 172);
-        assertTrue(drawn.values().containsAll(List.of("Level 12", "120/480 XP", "Open them in the server menu")), drawn.values()::toString);
-        assertTrue(drawn.values().stream().noneMatch(value -> value.contains("streak") || value.contains("Login XP")), drawn.values()::toString);
+    void aFinishedChallengeHasNothingToPress() {
+        HubPage page = show(day(MINE), 660, 350);
+        String card = "Mine 64 stone in the Overworld. Done, 64 of 64, +35 XP";
+        walk(page, card);
+        press(page, InputConstants.KEY_RETURN);
+        page.click(card);
 
-        drawn.click("Today's overview");
-        drawn.click("Daily Challenges");
-        assertEquals(List.of(new UiActionPayload("menu", "today"), new UiActionPayload("menu", "dailies")), SENT);
+        assertEquals(List.of(), page.actions());
+        assertTrue(page.canvas().tips.isEmpty());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"Mine 2560 Deepslate or Tuff, 2560, 'Mine 2,560 Deepslate or Tuff'", "Earn 1000000 XP, 1000000, 'Earn 1,000,000 XP'",
+            "'Mine 2,560 Deepslate', 2560, 'Mine 2,560 Deepslate'", "Collect 128 Wheat, 128, Collect 128 Wheat", "Mine 25600 Stone, 2560, Mine 25600 Stone",
+            "Smelt 1024 Iron Ingots, 2048, Smelt 1024 Iron Ingots", "Complete quest: 2560 Stars, 2560, Complete quest: 2560 Stars",
+            "Craft 5 Stacks of 2560 Things, 2560, Craft 5 Stacks of 2560 Things", "Visit 2560, 2560, Visit 2560"})
+    void onlyTheGoalOfAPlainTitleIsGrouped(String title, int target, String shown) {
+        Quest quest = TodayView.quest(JsonParser.parseString("{\"title\":\"" + title + "\",\"progress\":0,\"target\":" + target + "}").getAsJsonObject(), false);
+
+        assertEquals(shown, quest.shown());
+        assertEquals(title, quest.title());
+        assertEquals(title, quest.name());
+        assertEquals(title, TodayView.quest(JsonParser.parseString("{\"title\":\"" + title + "\"}").getAsJsonObject(), false).shown());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"660, 350", "551, 271"})
+    void aTitleOnTwoLinesLeavesNoWordAlone(int width, int height) {
+        HubPage page = show(day(NAMED + "," + BONUS_A + "," + BONUS_B), width, height);
+
+        for (String line : List.of("Craft 4", "Enchanting Tables", "Mine 2,560", "Deepslate or Tuff")) {
+            assertTrue(page.canvas().shows(line), () -> line + " is not a line of " + page.canvas().texts);
+        }
+        assertFalse(page.canvas().joined().contains("2560"));
+        assertTidy(page, "two lines at " + width);
     }
 
     @Test
-    void aServerWithoutLevelingSaysSo() throws Exception {
-        serverCommands = List.of("daily");
-        Drawn drawn = draw(null, 364, 172);
+    void aGroupedTitleKeepsTheWordsAndActionsOfTheServer() {
+        HubPage page = show(day(SENT), 660, 350);
+        assertEquals(64, stack(page, "minecraft:stone").area().width());
+        assertEquals(List.of("Open daily coins", "On screen: Collect 128 Wheat", "Swap: Collect 128 Wheat", "On screen: Mine 2560 Deepslate or Tuff",
+                "Swap: Mine 2560 Deepslate or Tuff", "On screen: Defeat 25 Creepers", "Swap: Defeat 25 Creepers"), labels(page));
 
-        assertEquals(2, drawn.values().stream().filter("Not available on this server"::equals).count());
-        assertEquals(List.of("Daily coins"), drawn.labels());
+        page.click("On screen: Mine 2560 Deepslate or Tuff");
+        page.click("Swap: Mine 2560 Deepslate or Tuff");
+        at(10_000 + TodayView.MIN_CONFIRM_MILLIS);
+        page.click("Swap: Mine 2560 Deepslate or Tuff");
+        assertEquals(List.of("today_track:2026-12-27:2:0", "today_reroll:2026-12-27:2:0 0"), page.actions());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"660, 350", "551, 271", "524, 238"})
+    void cardsBesideEachOtherLineUp(int width, int height) {
+        HubPage page = show(day(NAMED + "," + BONUS_A + "," + BONUS_B), width, height);
+        List<Stack> pictures = Stream.of("minecraft:wheat", "minecraft:enchanting_table", "minecraft:deepslate").map(item -> stack(page, item)).toList();
+        List<Text> progress = Stream.of("100 of 128", "4 of 4", "640 of 2,560").map(page.canvas()::text).toList();
+        List<Text> titles = Stream.of("Collect 128", "Craft 4", "Mine 2,560")
+                .map(start -> page.canvas().texts.stream().filter(text -> text.value().startsWith(start)).findFirst().orElseThrow()).toList();
+
+        assertEquals(1, pictures.stream().map(stack -> stack.area().width()).distinct().count());
+        assertEquals(1, pictures.stream().map(stack -> stack.area().y()).distinct().count());
+        assertEquals(1, progress.stream().map(text -> text.area().y()).distinct().count());
+        assertEquals(1, titles.stream().map(Text::scale).distinct().count());
+        assertEquals(1, Stream.of("Collect 128 Wheat", "Mine 2560 Deepslate or Tuff")
+                .map(title -> page.target("Swap: " + title).orElseThrow().area().y()).distinct().count());
     }
 
     @Test
-    void anEmptyDayStillLinksToTheMenus() throws Exception {
-        Drawn drawn = draw(day(""), 660, 350);
+    void everyButtonExplainsItself() {
+        HubPage page = show(day(NAMED), 660, 350);
+        page.point(target(page, "On screen: ").area());
+        assertEquals(List.of("Keeps its progress on your screen", "100 of 128, +50 XP, 75 coins, Medium"), page.canvas().tips.getFirst().lines());
 
-        assertTrue(drawn.values().contains("No challenges for today yet"));
-        assertEquals(List.of("Daily coins", "Today's overview", "Daily Challenges"), drawn.labels());
-        assertEquals(350, drawn.height());
+        page.click("Swap: Collect 128 Wheat");
+        assertEquals(List.of("Loses progress", "Press again to swap free"), page.canvas().tips.getFirst().lines());
+        assertTrue(buttons(page).stream().noneMatch(target -> target.label().isEmpty() || target.tip().isEmpty()));
+    }
+
+    @Test
+    void coinsOpenTheirOwnMenuAndPromiseNothing() {
+        HubPage page = show(day(REGULAR), 660, 350);
+        assertTrue(page.canvas().shows("Open"));
+        assertTrue(page.canvas().shows("One reward every day"));
+        assertFalse(page.canvas().shows("Collect"));
+        assertFalse(page.canvas().joined().contains("ready"));
+        page.click("Open daily coins");
+        assertEquals(List.of("today_claim:"), page.actions());
+
+        HubPage older = show("\"level\":12", 660, 350);
+        older.click("Open daily coins");
+        assertEquals(List.of("menu:daily_reward"), older.actions());
+    }
+
+    @Test
+    void coinsAreOffWithoutTheCommand() {
+        HubPage page = show(day(REGULAR), 660, 350).offer(Actions.Menu.TODAY, Actions.Menu.DAILIES);
+
+        assertTrue(page.canvas().shows("Not on this server"));
+        assertTrue(page.target("Open daily coins").isEmpty());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, Login XP is in", "false, Login XP is not in yet"})
+    void loginStatusFollowsTheServer(String claimed, String text) {
+        for (int width : new int[] {204, 660}) {
+            assertTrue(show(day(REGULAR).replace("\"claimed\":true", "\"claimed\":" + claimed), width, 90).canvas().shows(text));
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0, No streak yet", "1, 1 day", "4, 4 days", "1234, '1,234 days'"})
+    void theStreakIsCounted(int days, String text) {
+        assertTrue(show(day(REGULAR).replace("\"streak\":4", "\"streak\":" + days), 660, 350).canvas().shows(text));
+    }
+
+    @Test
+    void aStreakThatWasNotSentIsLeftOut() {
+        HubPage page = show(day(REGULAR).replace("\"claimed\":true,\"streak\":4,", ""), 660, 350);
+        String text = page.canvas().joined();
+
+        assertFalse(text.contains("streak") || text.contains("Login XP") || text.contains("in a row"), text);
+        assertTrue(page.canvas().icons(Icon.FLAME).isEmpty());
+        assertTidy(page, "no streak");
+    }
+
+    @Test
+    void aZeroCapIsNotShownAsALimit() {
+        ViewCanvas canvas = show(day(REGULAR).replace("\"dailyCap\":600", "\"dailyCap\":0"), 660, 350).canvas();
+
+        assertTrue(canvas.shows("150 XP"));
+        assertFalse(canvas.joined().contains("of 0"));
+    }
+
+    @Test
+    void fullXpIsGreen() {
+        assertEquals(UiPalette.MUTED, show(day(REGULAR), 660, 350).canvas().color("150 of 600"));
+        assertEquals(UiPalette.GREEN, show(day(REGULAR).replace("\"dailyXp\":150", "\"dailyXp\":600"), 660, 350).canvas().color("600 of 600"));
+    }
+
+    @Test
+    void newChallengesAreOnlyAnnouncedWhenTheServerKnows() {
+        assertFalse(show(day(REGULAR), 660, 350).canvas().joined().contains("New challenges"));
+        assertTrue(show(day(REGULAR) + RESET, 660, 350).canvas().shows("New challenges in 4 hours 20 minutes"));
+        assertTrue(show(day(REGULAR) + ",\"resetIn\":0", 660, 350).canvas().shows("New challenges soon"));
+        assertTrue(show(day("") + RESET, 660, 350).canvas().shows("New challenges in 4 hours 20 minutes"));
+        for (String wrong : List.of("-1", "\"soon\"", "null", "1.5")) {
+            assertFalse(show(day(REGULAR) + ",\"resetIn\":" + wrong, 660, 350).canvas().joined().contains("New challenges"), wrong);
+        }
+        assertTrue(show(day(REGULAR) + ",\"resetIn\":86340", 204, 90).canvas().shows("New challenges in 23h 59m"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1, 1 minute", "60, 1 minute", "61, 2 minutes", "3600, 1 hour", "3601, 1 hour 1 minute", "86400, 24 hours"})
+    void theTimeLeftIsRoundedUpToMinutes(long seconds, String text) {
+        assertEquals("New challenges in " + text, TodayView.reset(OptionalLong.of(seconds)).getFirst());
+    }
+
+    @Test
+    void anOlderServerFallsBackToItsMenus() {
+        HubPage page = show("\"level\":12,\"xp\":120,\"needed\":480", 364, 172);
+        for (String text : List.of("Level 12", "120/480 XP", "Open them in the server menu")) {
+            assertTrue(page.canvas().shows(text), text);
+        }
+
+        page.click("Today's overview");
+        page.click("Daily Challenges");
+        assertEquals(List.of("menu:today", "menu:dailies"), page.actions());
+    }
+
+    @Test
+    void aServerWithoutLevelingSaysSo() {
+        HubPage page = page(660, 350).show("{}").offer(Actions.Menu.DAILY_REWARD);
+
+        assertEquals(1, page.canvas().texts.stream().filter(text -> text.value().equals("Not available on this server") && text.area().y() > 64).count());
+        assertEquals(List.of("Open daily coins"), labels(page));
+    }
+
+    @Test
+    void anEmptyDayStillLinksToTheMenus() {
+        HubPage page = show(day(""), 660, 350);
+
+        assertTrue(page.canvas().shows("No challenges for today yet"));
+        assertEquals(List.of("Open daily coins", "Today's overview", "Daily Challenges"), labels(page));
+        assertEquals(350, page.content().height());
+    }
+
+    @Test
+    void aNewSnapshotIsShownAtOnce() {
+        HubPage page = show(day(CRAFT), 660, 350);
+        page.show(root(day(CRAFT.replace("\"progress\":1", "\"progress\":2"))));
+
+        assertTrue(page.canvas().shows("2 of 8"));
     }
 
     private static final Measure UNEVEN = new Measure() {
@@ -448,52 +724,110 @@ class TodayViewTest {
         }
 
         @Override
-        public int card(boolean bonus, int index, int width) {
-            return (bonus ? 71 : 91) + 11 * (index % 3) + (width < 200 ? 22 : 0);
+        public int row(boolean bonus, int first, List<Rect> cells) {
+            return IntStream.range(0, cells.size()).map(i -> needed(bonus, first + i, cells.get(i).width())).max().orElseThrow();
         }
     };
 
-    private static Measure sizes(int xp, int regular, int bonus) {
-        return new Measure() {
-            @Override
-            public int xp(int width) {
-                return xp;
-            }
-
-            @Override
-            public int card(boolean extra, int index, int width) {
-                return extra ? bonus : regular;
-            }
-        };
+    private static int needed(boolean bonus, int index, int width) {
+        return (bonus ? 71 : 91) + 11 * (index % 3) + (width < 200 ? 22 : 0);
     }
 
-    private static String joined(List<Text> texts) {
-        return texts.stream().map(Text::value).collect(Collectors.joining(" "));
+    private static void assertTidy(HubPage page, String name) {
+        ViewCanvas canvas = page.canvas();
+        canvas.assertInside(page.content());
+        canvas.assertTextsApart();
+        List<Rect> buttons = buttons(page).stream().map(Target::area).toList();
+        assertApart(buttons, name);
+        page.targets().forEach(target -> assertInside(target.area(), page.content(), name));
+        for (Rect button : buttons) {
+            assertTrue(button.width() <= TodayView.MAX_BUTTON, () -> button + " in " + name);
+            for (Text text : canvas.texts) {
+                Rect shared = text.area().intersect(button);
+                assertTrue(shared.width() == 0 || shared.height() == 0 || shared.equals(text.area()), () -> text + " crosses " + button + " in " + name);
+            }
+        }
+        for (Stack stack : canvas.stacks) {
+            for (Rect other : Stream.concat(buttons.stream(), canvas.texts.stream().map(Text::area)).toList()) {
+                Rect shared = stack.area().intersect(other);
+                assertTrue(shared.width() == 0 || shared.height() == 0, () -> stack + " covers " + other + " in " + name);
+            }
+        }
+        assertFalse(canvas.joined().contains("..."), () -> canvas.joined() + " in " + name);
     }
 
-    private static List<String> colored(List<Text> texts, int color) {
-        return texts.stream().filter(text -> text.color() == color).map(Text::value).toList();
+    private static void press(HubPage page, int key) {
+        assertTrue(page.press(key));
+        page.keyReleased(key, 0, 0);
+    }
+
+    private static HubPage page(int width, int height) {
+        return HubPage.of(Tab.TODAY, width, height);
+    }
+
+    private static HubPage show(String leveling, int width, int height) {
+        return page(width, height).show(root(leveling));
+    }
+
+    private static String root(String leveling) {
+        String root = "{\"leveling\":{" + leveling + "}}";
+        JsonParser.parseString(root);
+        return root;
     }
 
     private static String day(String challenges) {
         return STATUS + ",\"challenges\":[" + challenges + "],\"bonusPaid\":false,\"bonusXp\":60";
     }
 
-    private Drawn draw(String leveling, int width, int height) throws ReflectiveOperationException {
-        BetterUiScreen screen = new BetterUiScreen(Tab.TODAY);
-        Canvas canvas = new Canvas();
-        // A tall viewport at the origin keeps every hit unclipped and in content coordinates.
-        Rect viewport = new Rect(0, 0, width, 4_000);
-        field(Screen.class, "font").set(screen, Minecraft.getInstance().font);
-        field(BetterUiScreen.class, "layout").set(screen, new HubLayout(viewport, viewport, new Rect(0, 0, 0, 0), width));
-        field(BetterUiScreen.class, "graphics").set(screen, canvas);
-        String root = leveling == null ? "{}" : "{\"leveling\":{" + leveling + "}}";
-        int drawn = view.draw(screen, JsonParser.parseString(root).getAsJsonObject(), width, height);
-        return new Drawn(screen, canvas, drawn);
+    private static List<Target> buttons(HubPage page) {
+        return page.targets().stream().filter(target -> target.area().height() == BUTTON).toList();
     }
 
-    private static Rect atOrigin(Rect rect) {
-        return new Rect(0, 0, rect.width(), rect.height());
+    private static List<String> on(HubPage page, Rect button) {
+        return page.canvas().texts.stream().filter(text -> text.area().equals(text.area().intersect(button))).map(Text::value).toList();
+    }
+
+    private static List<String> labels(HubPage page) {
+        return buttons(page).stream().map(Target::label).toList();
+    }
+
+    /** Walks with the arrow keys to the target, like a player who sees where it is. */
+    private static void walk(HubPage page, String label) {
+        Target goal = page.target(label).orElseThrow();
+        for (int step = 0; step < 30 && !chosen(page).equals(Optional.of(goal)); step++) {
+            Rect at = chosen(page).map(Target::area).orElse(new Rect(0, 0, 0, 0));
+            int dx = goal.area().x() + goal.area().width() / 2 - at.x() - at.width() / 2;
+            int dy = goal.area().y() + goal.area().height() / 2 - at.y() - at.height() / 2;
+            boolean down = step % 5 == 4 ? Math.abs(dy) < Math.abs(dx) : Math.abs(dy) >= Math.abs(dx);
+            press(page, down ? dy > 0 ? InputConstants.KEY_DOWN : InputConstants.KEY_UP : dx > 0 ? InputConstants.KEY_RIGHT : InputConstants.KEY_LEFT);
+        }
+        assertEquals(Optional.of(goal), chosen(page));
+    }
+
+    /** The one that was spoken last. */
+    private static Optional<Target> chosen(HubPage page) {
+        return SPOKEN.isEmpty() ? Optional.empty() : page.targets().stream().filter(target -> spoken(target).equals(SPOKEN.getLast())).findFirst();
+    }
+
+    private static String spoken(Target target) {
+        return String.join(". ", Stream.concat(Stream.of(target.label()), target.tip().stream()).toList());
+    }
+
+    private static Target target(HubPage page, String start) {
+        return page.targets().stream().filter(target -> target.label().startsWith(start)).findFirst().orElseThrow();
+    }
+
+    private static Stack stack(HubPage page, String item) {
+        return page.canvas().stacks.stream().filter(stack -> item(stack).equals(item)).findFirst()
+                .orElseThrow(() -> new AssertionError(item + " is not among " + page.canvas().stacks));
+    }
+
+    private static String item(Stack stack) {
+        return BuiltInRegistries.ITEM.getKey(stack.stack().getItem()).toString();
+    }
+
+    private static void at(long millis) {
+        Util.timeSource = () -> millis * 1_000_000;
     }
 
     private static void assertInside(Rect inner, Rect outer, String name) {
@@ -509,113 +843,25 @@ class TodayViewTest {
         }
     }
 
-    private static <T> T allocate(Class<T> type) throws ReflectiveOperationException {
-        return type.cast(((Unsafe) field(Unsafe.class, "theUnsafe").get(null)).allocateInstance(type));
-    }
-
-    private static Field field(Class<?> owner, String name) throws ReflectiveOperationException {
+    private static Field field(Class<?> owner, String name) throws NoSuchFieldException {
         Field field = owner.getDeclaredField(name);
         field.setAccessible(true);
         return field;
     }
 
-    private record Text(String value, Rect area, int color) {
-    }
-
-    private record Drawn(BetterUiScreen screen, Canvas canvas, int height) {
-        private List<String> values() {
-            return canvas.texts.stream().map(Text::value).toList();
-        }
-
-        private boolean isLabel(Text text) {
-            return canvas.buttons.stream().anyMatch(button -> button.contains(text.area().x(), text.area().y()));
-        }
-
-        /** The first two cards are the streak and the daily XP. */
-        private List<Text> cardTexts(int challenge) {
-            Rect card = canvas.cards.get(challenge + 2);
-            return canvas.texts.stream().filter(text -> !isLabel(text) && card.contains(text.area().x(), text.area().y())).toList();
-        }
-
-        private boolean isBonusHeading(Rect area) {
-            return canvas.texts.stream().anyMatch(text -> text.area().equals(area) && area.x() == 0
-                    && Stream.of("Finish any ONE bonus", "Bonus ", "Daily bonus").anyMatch(text.value()::startsWith));
-        }
-
-        private List<String> labels() {
-            return canvas.texts.stream().filter(this::isLabel).map(Text::value).toList();
-        }
-
-        @SuppressWarnings("unchecked")
-        private Optional<BetterUiScreen.Hit> hitAt(String label) throws ReflectiveOperationException {
-            Rect area = canvas.texts.stream().filter(text -> isLabel(text) && text.value().equals(label)).findFirst().orElseThrow().area();
-            return BetterUiScreen.hitAt((List<BetterUiScreen.Hit>) field(BetterUiScreen.class, "hits").get(screen), area.x(), area.y());
-        }
-
-        private void click(String label) throws ReflectiveOperationException {
-            hitAt(label).orElseThrow().action().run();
-        }
-    }
-
-    private static final class Canvas extends GuiGraphics {
-        private final List<Text> texts = new ArrayList<>();
-        private final List<Rect> buttons = new ArrayList<>();
-        private final List<Rect> cards = new ArrayList<>();
-        private final List<Rect> bars = new ArrayList<>();
-        private final Map<String, Rect> icons = new LinkedHashMap<>();
-
-        private Canvas() {
-            super(Minecraft.getInstance(), null);
+    private static final class Narrator extends GameNarrator {
+        private Narrator() {
+            super(null);
         }
 
         @Override
-        public int drawString(Font font, String text, int x, int y, int color, boolean shadow) {
-            texts.add(new Text(text, new Rect(x, y, font.width(text), 8), color));
-            return x + font.width(text);
+        public boolean isActive() {
+            return false;
         }
 
         @Override
-        public void fill(int left, int top, int right, int bottom, int color) {
-            Rect area = new Rect(left, top, right - left, bottom - top);
-            if (area.height() == 20) {
-                buttons.add(area);
-            } else if (area.height() == 4 && color == UiPalette.BACKDROP) {
-                bars.add(area);
-            } else if (area.height() >= TodayView.STREAK_HEIGHT && area.width() > 2) {
-                cards.add(area);
-            }
-        }
-
-        @Override
-        public void renderItem(ItemStack stack, int x, int y) {
-            Matrix4f pose = pose().last().pose();
-            int size = Math.round(16 * pose.m00());
-            icons.put(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(), new Rect(Math.round(pose.m30()), Math.round(pose.m31()), size, size));
-        }
-    }
-
-    private static final class Connection extends ClientPacketListener {
-        private Connection() {
-            super(null, null, null);
-        }
-
-        @Override
-        public CommandDispatcher<SharedSuggestionProvider> getCommands() {
-            CommandDispatcher<SharedSuggestionProvider> dispatcher = new CommandDispatcher<>();
-            for (String command : serverCommands) {
-                dispatcher.register(LiteralArgumentBuilder.<SharedSuggestionProvider>literal(command).executes(context -> 1));
-            }
-            return dispatcher;
-        }
-
-        @Override
-        public boolean hasChannel(ResourceLocation payloadId) {
-            return true;
-        }
-
-        @Override
-        public void send(Packet<?> packet) {
-            SENT.add((UiActionPayload) ((ServerboundCustomPayloadPacket) packet).payload());
+        public void sayNow(String message) {
+            SPOKEN.add(message);
         }
     }
 }
