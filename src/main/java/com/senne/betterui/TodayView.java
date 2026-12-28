@@ -57,8 +57,8 @@ final class TodayView {
     private static final int LARGE_LINE = 14;
     private static final float LARGE = 1.5F;
     private static final int ITEM = 16;
-    private static final int BUTTON = 17;
-    private static final int BUTTON_GAP = 3;
+    private static final int BUTTON = Ui.Button.SMALL.height;
+    private static final int BUTTON_GAP = Ui.SMALL;
     private static final int LABEL_PAD = 8;
     private static final int ICON_GAP = 4;
     private static final int BAR = 8;
@@ -1247,10 +1247,10 @@ final class TodayView {
             String done = ShopArt.fitting(s.font(), paid ? List.of("Done! Bonus is in", "Done!") : List.of("Done!"),
                     last.width() - ShopArt.chipWidth(s.font(), Icon.CHECK, ""));
             int width = ShopArt.chipWidth(s.font(), Icon.CHECK, done);
-            ShopArt.chip(s.graphics(), s.font(), Icon.CHECK, done, last.x() + (last.width() - width) / 2, last.y() + 5, UiPalette.GREEN);
+            ShopArt.chip(s.graphics(), s.font(), Icon.CHECK, done, last.x() + (last.width() - width) / 2, last.y() + (BUTTON - GLYPH) / 2, UiPalette.GREEN);
         } else if (quest.closed()) {
             String closed = ShopArt.fitting(s.font(), List.of("Another bonus was done", "Closed"), last.width());
-            centered(s, closed, last.x() + last.width() / 2, last.y() + 5, UiPalette.MUTED);
+            centered(s, closed, last.x() + last.width() / 2, last.y() + (BUTTON - GLYPH) / 2, UiPalette.MUTED);
         }
     }
 
@@ -1298,7 +1298,7 @@ final class TodayView {
 
     private static void button(BetterUiScreen s, Rect area, @Nullable Icon icon, List<String> labels, Look look, String label, List<String> tip,
                                Runnable action) {
-        ShopArt.button(s.graphics(), s.font(), area, icon, labels, look, s.pointed(area));
+        Ui.button(s.graphics(), s.font(), area, icon, labels, look, s.pointed(area));
         if (look != Look.OFF) {
             s.hit(area, label, tip, action);
         }

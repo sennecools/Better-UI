@@ -34,23 +34,17 @@ final class RtpHub {
 
     private static final int GLYPH = 8;
     private static final int ITEM = 16;
-    private static final int GAP = 4;
-    private static final int WIDE = 500;
     private static final int LARGE_FROM = 300;
     private static final int HINT_FROM = 140;
     private static final int LEFT_SHARE = 408;
     private static final int SHARE_SUM = 637;
     private static final int BESIDE_FROM = 300;
-    private static final int LOW_SEARCH = 20;
-    private static final int SIDE_ROW = 18;
-    private static final int STACKED_FROM = 34;
-    private static final int CANCEL_WIDTH = 50;
-    private static final int CHIP_GAP = 10;
+    private static final int STACKED_FROM = 2 * GLYPH + Ui.SMALL;
     private static final int ROW_PITCH = 18;
     private static final int LEAST_HEAP = 25;
     private static final int ROOMY_CARD = 120;
     private static final int LARGE_NAME_FROM = 100;
-    private static final int CARD_ROW = GLYPH + 3;
+    private static final int CARD_ROW = GLYPH + Ui.TIGHT;
     private static final int GLOW = 60;
 
     // The measures of the landscape in the sketch, which scale with its real size.
@@ -69,7 +63,6 @@ final class RtpHub {
     private static final int PLATE = 0xBE;
     private static final List<Rect> CLOUDS = List.of(new Rect(40, 26, 60, 7), new Rect(130, 48, 44, 7), new Rect(236, 20, 70, 7));
 
-    private static final String ELLIPSIS = "...";
     private static final String FREE = "Free";
     private static final String EVERY = "Every ";
     private static final String READY_IN = "Ready in ";
@@ -132,48 +125,31 @@ final class RtpHub {
             boolean large = area.height() >= LARGE_FROM;
             boolean hinted = area.height() >= HINT_FROM;
             Rect hint = band(area, area.bottom() - (hinted ? GLYPH : 0), area.bottom());
-            Rect body = band(area, area.y(), hinted ? hint.y() - 6 : area.bottom());
-            int gap = area.width() >= WIDE ? 10 : 6;
+            int gap = PageFrame.of(area).size().gap;
+            Rect body = band(area, area.y(), hinted ? hint.y() - gap : area.bottom());
             Rect left = new Rect(body.x(), body.y(), Math.max(0, body.width() - gap) * LEFT_SHARE / SHARE_SUM, body.height());
             Rect right = new Rect(left.right() + gap, body.y(), body.right() - left.right() - gap, body.height());
 
             boolean beside = left.width() >= BESIDE_FROM;
-            int pitch = large ? 6 : 4;
-            int offerHeight = beside ? large ? 58 : 36 : large ? 72 : 54;
-            int searchHeight = left.height() < offerHeight + pitch + LOW_SEARCH ? 0 : large ? 36 : LOW_SEARCH;
-            Rect search = band(left, left.bottom() - searchHeight, left.bottom());
-            int offerBottom = searchHeight == 0 ? left.bottom() : search.y() - pitch;
+            int pitch = large ? Ui.NORMAL : Ui.SMALL;
+            int pad = large ? Ui.WIDE : Ui.NORMAL;
+            int main = (large ? Ui.Button.LARGE : Ui.Button.NORMAL).height;
+            int offerHeight = 2 * pad + main + (beside ? 0 : Ui.SMALL + Ui.LINE);
+            int row = left.height() < offerHeight + pitch + Ui.Button.NORMAL.height ? 0 : main;
+            Rect search = band(left, left.bottom() - row, left.bottom());
+            int offerBottom = row == 0 ? left.bottom() : search.y() - pitch;
             Rect offer = band(left, offerBottom - offerHeight, offerBottom);
-            Rect inner = inset(offer, large ? 10 : 6);
-            Rect side = band(inner, inner.bottom() - SIDE_ROW, inner.bottom());
-            Rect button = band(inner, inner.y(), side.y() - GAP);
+            Rect inner = inset(offer, pad);
+            Rect button = band(inner, inner.y(), inner.y() + main);
+            Rect side = band(inner, button.bottom() + Ui.SMALL, inner.bottom());
             if (beside) {
-                button = new Rect(inner.x(), inner.y(), large ? inner.width() * 214 / 388 : inner.width() / 2, inner.height());
-                int start = button.right() + (large ? 16 : 10);
+                button = new Rect(inner.x(), inner.y(), inner.width() * 55 / 100, inner.height());
+                int start = button.right() + Ui.WIDE;
                 side = new Rect(start, inner.y(), inner.right() - start, inner.height());
             }
             int half = Math.max(0, right.height() - pitch) / 2;
             return new Places(band(left, left.y(), offer.y() - pitch), offer, button, side, search,
                     band(right, right.y(), right.y() + half), band(right, right.bottom() - half, right.bottom()), hint);
-        }
-
-        private boolean stacked() {
-            return side.height() >= STACKED_FROM;
-        }
-
-        /** Beside or below the teleport button, never under a pointer that rests on it. */
-        Rect confirm() {
-            return stacked() ? band(side, side.y(), side.y() + (side.height() - GAP) / 2)
-                    : new Rect(side.x(), side.y(), side.width() - cancelWidth() - GAP, side.height());
-        }
-
-        Rect cancel() {
-            return stacked() ? band(side, confirm().bottom() + GAP, side.bottom())
-                    : new Rect(side.right() - cancelWidth(), side.y(), cancelWidth(), side.height());
-        }
-
-        private int cancelWidth() {
-            return Math.min(CANCEL_WIDTH, side.width() / 3);
         }
     }
 
@@ -198,6 +174,8 @@ final class RtpHub {
     @Nullable
     private Status status;
     private boolean armed;
+    /** False when the price of the random teleport did not fit in the last frame; nothing is paid that the player can't see. */
+    private boolean priced = true;
     private boolean aimed;
     private long takeOff;
 
@@ -224,10 +202,13 @@ final class RtpHub {
             }
         }
         List<MenuLayout.Cell> cells = new ArrayList<>();
-        place(cells, RANDOM, places.button());
         if (armed) {
-            add(cells, RtpView.CONFIRM, places.confirm());
-            add(cells, RtpView.CANCEL, places.cancel());
+            PageFrame.Answers answers = PageFrame.split(places.button());
+            // The first arrow key stops at Cancel.
+            add(cells, RtpView.CANCEL, answers.no());
+            add(cells, RtpView.CONFIRM, answers.yes());
+        } else {
+            place(cells, RANDOM, places.button());
         }
         place(cells, SEARCH, places.search());
         place(cells, BIOMES, places.biomes());
@@ -238,7 +219,7 @@ final class RtpHub {
     /** Whether the random teleport can be pressed: the server offers it and its cooldown is over. */
     boolean open() {
         Offer random = offers.get(RANDOM);
-        return random != null && random.teleports() && !waiting();
+        return random != null && random.teleports() && !waiting() && (priced || !random.paid());
     }
 
     private boolean waiting() {
@@ -319,8 +300,8 @@ final class RtpHub {
     }
 
     private static List<String> confirmLabels(Offer offer) {
-        return offer.price().isEmpty() ? List.of("Confirm: price unknown", "Confirm")
-                : List.of("Confirm: pay " + offer.price(), "Pay " + offer.price(), "Pay " + offer.prices().getLast(), "Confirm");
+        return offer.price().isEmpty() ? List.of("Confirm: price unknown", "Confirm", "Yes")
+                : List.of("Pay " + offer.price(), "Pay " + offer.prices().getLast(), "Confirm", "Yes");
     }
 
     private void place(List<MenuLayout.Cell> cells, int slot, Rect box) {
@@ -376,7 +357,7 @@ final class RtpHub {
             float pearlScale = roomy ? 1.5F : 1;
             int pearl = Math.round(ITEM * pearlScale);
             int pearlX = area.x() + area.width() * PEARL_X / SCENE_WIDTH;
-            int pearlY = Scenery.ground(kind, area, pearlX) - pearl / 2 - (roomy ? ITEM : GAP);
+            int pearlY = Scenery.ground(kind, area, pearlX) - pearl / 2 - (roomy ? ITEM : Ui.SMALL);
             int startX = head.right() + pearl / 2;
             int startY = head.y() + HEAD / 2;
             int rise = Math.max(0, Math.min(area.height() * 70 / SCENE_HEIGHT, Math.min(startY, pearlY) - area.y() - pearl / 2 - 2));
@@ -402,24 +383,24 @@ final class RtpHub {
         // The countdown stands on the button, so it is not repeated here.
         private Rect plate(Rect area, String title) {
             boolean roomy = area.height() >= ROOMY_SCENE;
-            int margin = roomy ? 10 : 3;
-            int padX = roomy ? 8 : 5;
-            int padY = roomy ? 5 : 3;
+            int margin = roomy ? Ui.WIDE : Ui.SMALL;
+            int padX = roomy ? Ui.NORMAL : Ui.SMALL;
+            int padY = roomy ? Ui.SMALL : Ui.TIGHT;
             int room = area.width() - 2 * (margin + padX);
-            float scale = roomy ? ShopArt.scaleFor(font, title, room, 2, 1) : 1;
+            float scale = roomy ? Ui.Type.TITLE.in(font, title, room) : 1;
             scale = scale == 0 ? 1 : scale;
-            String name = fit(title, (int) (room / scale));
-            String state = status == null || waiting() && offers.containsKey(RANDOM) ? "" : fit(statusText(status), room - 9);
+            String name = Ui.fit(font, title, (int) (room / scale));
+            String state = status == null || waiting() && offers.containsKey(RANDOM) ? "" : Ui.fit(font, statusText(status), room - 9);
             int nameHeight = (int) (GLYPH * scale);
             int width = Math.max((int) Math.ceil(font.width(name) * scale), state.isEmpty() ? 0 : font.width(state) + 9);
             Rect plate = new Rect(area.x() + margin, area.y() + margin, width + 2 * padX,
-                    nameHeight + (state.isEmpty() ? 0 : GAP + GLYPH) + 2 * padY).intersect(area);
+                    nameHeight + (state.isEmpty() ? 0 : Ui.SMALL + GLYPH) + 2 * padY).intersect(area);
             ShopArt.panel(g, plate, MenuPainter.alpha(UiPalette.BACKDROP, PLATE), 0);
             int x = plate.x() + padX;
             int y = plate.y() + padY;
             ShopArt.text(g, font, name, x, y, scale, UiPalette.TEXT);
             if (!state.isEmpty()) {
-                int line = y + nameHeight + GAP;
+                int line = y + nameHeight + Ui.SMALL;
                 g.fill(x, line + 1, x + 5, line + 6, status.tone().color);
                 ShopArt.text(g, font, state, x + 9, line, 1, status.tone().color);
             }
@@ -461,67 +442,59 @@ final class RtpHub {
 
         private void random(int pointed) {
             Offer random = offers.get(RANDOM);
-            panel(places.offer(), UiPalette.RAISED, 0);
+            card(places.offer(), false);
             if (random == null) {
                 return;
             }
-            boolean next = open() && !armed;
-            List<String> labels = waiting() ? List.of(statusText(status), status.text()) : List.of(random.name());
-            button(places.button(), labels, next ? Look.PRIMARY : Look.OFF, next && pointed == RANDOM);
+            priced = terms(random, places.side());
+            Look main = open() ? Look.PRIMARY : Look.OFF;
             if (armed) {
-                button(places.confirm(), confirmLabels(random), Look.PRIMARY, pointed == RtpView.CONFIRM);
-                button(places.cancel(), List.of("Cancel", "No"), Look.QUIET, pointed == RtpView.CANCEL);
+                PageFrame.Answers answers = PageFrame.split(places.button());
+                button(answers.yes(), confirmLabels(random), main, open() && pointed == RtpView.CONFIRM);
+                button(answers.no(), List.of("Cancel", "No"), Look.QUIET, pointed == RtpView.CANCEL);
             } else {
-                terms(random, places.side());
+                List<String> labels = waiting() ? List.of(statusText(status), status.text()) : List.of(random.name());
+                button(places.button(), labels, main, open() && pointed == RANDOM);
             }
         }
 
-        private void terms(Offer offer, Rect side) {
-            if (side.height() < SIDE_ROW) {
-                return;
+        /** Whether the price, if there is one, could be shown. */
+        private boolean terms(Offer offer, Rect side) {
+            if (side.height() < GLYPH) {
+                return false;
             }
-            if (side.height() < 2 * GLYPH + GAP) {
+            if (side.height() < STACKED_FROM) {
                 Chips line = inLine(offer, offer.pauses(), side.width());
                 if (line != null) {
                     chips(line, offer, side.x(), side.y() + (side.height() - GLYPH) / 2);
                 }
-                return;
+                return line != null;
             }
-            int room = side.width() - Icon.COIN.width() - GAP;
-            String price = ShopArt.fitting(font, offer.prices(), room);
-            String pause = ShopArt.fitting(font, offer.pauses(), room);
-            String promise = offer.paid() && open() && side.height() >= STACKED_FROM
-                    ? ShopArt.fitting(font, List.of(CONFIRMS, "You confirm first"), side.width()) : "";
-            int rows = (int) Stream.of(price, pause, promise).filter(text -> !text.isEmpty()).count();
-            int pitch = rows < 2 ? 0 : Math.min(ROW_PITCH, (side.height() - GLYPH) / (rows - 1));
-            int y = side.y() + (side.height() - GLYPH - Math.max(0, rows - 1) * pitch) / 2;
+            int room = side.width() - Icon.COIN.width() - Ui.SMALL;
+            String price = Ui.fitting(font, offer.prices(), room);
+            String pause = Ui.fitting(font, offer.pauses(), room);
+            int pitch = price.isEmpty() || pause.isEmpty() ? 0 : Math.min(ROW_PITCH, side.height() - GLYPH);
+            int y = side.y() + (side.height() - GLYPH - pitch) / 2;
             if (!price.isEmpty()) {
                 ShopArt.chip(g, font, Icon.COIN, price, side.x(), y, priceColor(offer));
-                y += pitch;
             }
             if (!pause.isEmpty()) {
-                ShopArt.chip(g, font, Icon.CLOCK, pause, side.x(), y, UiPalette.MUTED);
-                y += pitch;
+                ShopArt.chip(g, font, Icon.CLOCK, pause, side.x(), y + pitch, UiPalette.MUTED);
             }
-            if (!promise.isEmpty()) {
-                ShopArt.text(g, font, promise, side.x(), y, 1, UiPalette.MUTED);
-            }
+            return !price.isEmpty();
         }
 
         private void search(boolean hovered) {
             Offer search = offers.get(SEARCH);
             Rect row = places.search();
-            if (search == null || row.height() < GLYPH) {
+            int x = row.x() + Ui.NORMAL;
+            int textX = x + Icon.FIND.width() + Ui.NORMAL;
+            if (search == null || row.height() < GLYPH || textX > row.right()) {
                 return;
             }
-            panel(row, hovered ? UiPalette.HOVER : UiPalette.RAISED, hovered ? UiPalette.CYAN : 0);
-            int x = row.x() + (row.height() >= 36 ? 12 : 8);
-            int textX = x + Icon.FIND.width() + GLYPH;
-            String label = ShopArt.fitting(font, Stream.of(search.note(), search.name()).filter(text -> !text.isEmpty()).toList(),
-                    row.right() - GAP - textX);
-            if (textX > row.right()) {
-                return;
-            }
+            card(row, hovered);
+            String label = Ui.fitting(font, Stream.of(search.note(), search.name()).filter(text -> !text.isEmpty()).toList(),
+                    row.right() - Ui.SMALL - textX);
             int y = row.y() + (row.height() - GLYPH) / 2;
             ShopArt.icon(g, Icon.FIND, x, y, 1, UiPalette.CYAN);
             ShopArt.text(g, font, label, textX, y, 1, hovered ? UiPalette.TEXT : UiPalette.MUTED);
@@ -533,30 +506,30 @@ final class RtpHub {
             if (offer == null) {
                 return;
             }
-            panel(box, hovered ? UiPalette.HOVER : UiPalette.RAISED, hovered ? UiPalette.CYAN : 0);
+            card(box, hovered);
             boolean roomy = box.height() >= ROOMY_CARD;
-            Rect inner = inset(box, roomy ? 12 : 6);
+            Rect inner = inset(box, roomy ? Ui.WIDE : Ui.SMALL);
             boolean priced = !offer.price().isEmpty() || !offer.cooldown().isEmpty();
             boolean oneRow = inLine(offer, List.of(offer.pause()), inner.width()) != null;
             int termsY = inner.bottom() - (priced ? oneRow ? GLYPH : GLYPH + CARD_ROW : 0);
-            int bottom = priced ? termsY - (roomy ? 20 : 5) : inner.bottom();
+            int bottom = priced ? termsY - (roomy ? Ui.WIDE + Ui.NORMAL : Ui.SMALL) : inner.bottom();
 
-            int arrowRoom = Icon.RIGHT.width() + GAP;
+            int arrowRoom = Icon.RIGHT.width() + Ui.SMALL;
             int nameRoom = inner.width() - (priced ? 0 : arrowRoom);
-            float scale = box.height() >= LARGE_NAME_FROM ? ShopArt.scaleFor(font, offer.name(), nameRoom, 2, 1) : 1;
+            float scale = box.height() >= LARGE_NAME_FROM ? Ui.Type.TITLE.in(font, offer.name(), nameRoom) : 1;
             scale = scale == 0 ? 1 : scale;
             int nameHeight = (int) (GLYPH * scale);
             List<String> shortage = shortage(offer);
-            String note = ShopArt.fitting(font, shortage.isEmpty() ? List.of(offer.note()) : shortage, inner.width());
-            int noteHeight = GLYPH + (roomy ? 5 : 3);
-            boolean noted = !note.isEmpty() && bottom - noteHeight - nameHeight - GAP - inner.y() >= LEAST_HEAP;
+            String note = Ui.fitting(font, shortage.isEmpty() ? List.of(offer.note()) : shortage, inner.width());
+            int noteHeight = GLYPH + (roomy ? Ui.SMALL : Ui.TIGHT);
+            boolean noted = !note.isEmpty() && bottom - noteHeight - nameHeight - Ui.SMALL - inner.y() >= LEAST_HEAP;
             int nameY = bottom - (noted ? noteHeight : 0) - nameHeight;
             if (nameY < inner.y() || inner.width() < arrowRoom) {
                 return;
             }
 
-            heap(blocks, band(inner, inner.y(), nameY - GAP), box, light);
-            ShopArt.text(g, font, fit(offer.name(), (int) (nameRoom / scale)), inner.x(), nameY, scale, hovered ? UiPalette.CYAN : UiPalette.TEXT);
+            heap(blocks, band(inner, inner.y(), nameY - Ui.SMALL), box, light);
+            ShopArt.text(g, font, Ui.fit(font, offer.name(), (int) (nameRoom / scale)), inner.x(), nameY, scale, hovered ? UiPalette.CYAN : UiPalette.TEXT);
             if (noted) {
                 ShopArt.text(g, font, note, inner.x(), bottom - GLYPH, 1, shortage.isEmpty() ? UiPalette.MUTED : UiPalette.ORANGE);
             }
@@ -568,7 +541,7 @@ final class RtpHub {
             if (roomy) {
                 g.fill(inner.x(), termsY - 12, inner.right(), termsY - 11, UiPalette.BORDER);
             }
-            if (cardTerms(offer, inner, termsY) <= arrowX - GAP) {
+            if (cardTerms(offer, inner, termsY) <= arrowX - Ui.SMALL) {
                 ShopArt.icon(g, Icon.RIGHT, arrowX, inner.bottom() - GLYPH, 1, UiPalette.CYAN);
             }
         }
@@ -576,14 +549,14 @@ final class RtpHub {
         /** Returns the right edge of the last row, where the arrow stands if there is room. */
         private int cardTerms(Offer offer, Rect inner, int top) {
             List<String> pauses = List.of(offer.pause());
-            Chips besideArrow = inLine(offer, pauses, inner.width() - Icon.RIGHT.width() - GAP);
+            Chips besideArrow = inLine(offer, pauses, inner.width() - Icon.RIGHT.width() - Ui.SMALL);
             Chips line = besideArrow == null ? inLine(offer, pauses, inner.width()) : besideArrow;
             if (line != null) {
                 return chips(line, offer, inner.x(), top);
             }
             int right = inner.x();
-            String price = ShopArt.fitting(font, offer.prices(), inner.width() - Icon.COIN.width() - GAP);
-            String pause = ShopArt.fitting(font, pauses, inner.width() - Icon.CLOCK.width() - GAP);
+            String price = Ui.fitting(font, offer.prices(), inner.width() - Icon.COIN.width() - Ui.SMALL);
+            String pause = Ui.fitting(font, pauses, inner.width() - Icon.CLOCK.width() - Ui.SMALL);
             if (!price.isEmpty()) {
                 ShopArt.chip(g, font, Icon.COIN, price, inner.x(), top, priceColor(offer));
             }
@@ -618,9 +591,8 @@ final class RtpHub {
                 labels.add(STAND_STILL);
                 labels.add("Don't move");
             }
-            String label = ShopArt.fitting(font, labels, strip.width());
-            ShopArt.text(g, font, label, strip.x() + (strip.width() - font.width(label)) / 2, strip.y(), 1,
-                    shortage.isEmpty() ? UiPalette.MUTED : UiPalette.ORANGE);
+            String label = Ui.fitting(font, labels, strip.width());
+            Ui.text(g, font, label, strip, Ui.Type.BODY, Ui.Align.RIGHT, shortage.isEmpty() ? UiPalette.MUTED : UiPalette.ORANGE);
         }
 
         @Nullable
@@ -635,7 +607,7 @@ final class RtpHub {
                 for (String pause : pauses) {
                     int width = (price.isEmpty() ? 0 : ShopArt.chipWidth(font, Icon.COIN, price))
                             + (pause.isEmpty() ? 0 : ShopArt.chipWidth(font, Icon.CLOCK, pause))
-                            + (price.isEmpty() || pause.isEmpty() ? 0 : CHIP_GAP);
+                            + (price.isEmpty() || pause.isEmpty() ? 0 : Ui.NORMAL);
                     if (width <= room) {
                         return new Chips(price, pause);
                     }
@@ -650,7 +622,7 @@ final class RtpHub {
                 right = ShopArt.chip(g, font, Icon.COIN, line.price(), x, y, priceColor(offer));
             }
             if (!line.pause().isEmpty()) {
-                right = ShopArt.chip(g, font, Icon.CLOCK, line.pause(), line.price().isEmpty() ? x : right + CHIP_GAP, y, UiPalette.MUTED);
+                right = ShopArt.chip(g, font, Icon.CLOCK, line.pause(), line.price().isEmpty() ? x : right + Ui.NORMAL, y, UiPalette.MUTED);
             }
             return right;
         }
@@ -659,15 +631,15 @@ final class RtpHub {
             return offer.price().isEmpty() ? UiPalette.MUTED : lacks(balance, offer.price()) ? UiPalette.RED : UiPalette.GOLD;
         }
 
-        private void panel(Rect box, int fill, int outline) {
+        private void card(Rect box, boolean hovered) {
             if (box.width() > 2 && box.height() > 2) {
-                ShopArt.panel(g, box, fill, outline);
+                Ui.card(g, box, Ui.State.PLAIN, hovered);
             }
         }
 
         private void button(Rect box, List<String> labels, Look look, boolean hovered) {
-            if (box.width() > 2 * GAP && box.height() >= GLYPH) {
-                ShopArt.button(g, font, box, null, labels, look, hovered);
+            if (box.width() > 2 * Ui.SMALL && box.height() >= GLYPH) {
+                Ui.button(g, font, box, null, labels, look, hovered);
             }
         }
 
@@ -679,14 +651,6 @@ final class RtpHub {
         @SuppressWarnings("deprecation")
         private void together(Runnable fills) {
             g.drawManaged(fills);
-        }
-
-        private String fit(String value, int room) {
-            if (font.width(value) <= room) {
-                return value;
-            }
-            int start = room - font.width(ELLIPSIS);
-            return start < 0 ? "" : font.plainSubstrByWidth(value, start).stripTrailing() + ELLIPSIS;
         }
     }
 }

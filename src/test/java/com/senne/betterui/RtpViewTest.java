@@ -32,7 +32,10 @@ class RtpViewTest {
     private static final int NEXT = 50;
     private static final int NOTHING = -1;
 
-    private final RtpView view = new RtpView(() -> "minecraft:the_nether");
+    /** Every look at the clock is later by this much: enough to settle a question, unless a test clicks faster. */
+    private long step = RtpView.SETTLE_MILLIS;
+    private long now;
+    private final RtpView view = new RtpView(() -> "minecraft:the_nether", () -> now += step);
 
     @BeforeAll
     static void startClient() throws Exception {
@@ -92,8 +95,22 @@ class RtpViewTest {
             show(0);
         }
 
+        /** An arrow of the strip: the pages here first, then the slot of the server. */
+        private void arrowTo(boolean next) {
+            int target = page + (next ? 1 : -1);
+            if (target >= 0 && target < layout.pages()) {
+                show(target);
+            } else {
+                send(view.serverPage(next));
+            }
+        }
+
         private void click(int id) {
             assertNotNull(cell(layout, id), "no cell for " + id + " in " + layout);
+            send(id);
+        }
+
+        private void send(int id) {
             int slot = view.press(id, 0, false);
             arrange();
             if (slot == NOTHING) {
@@ -157,9 +174,7 @@ class RtpViewTest {
         }
 
         private void walkToTheLastLocalPage() {
-            while (cell(layout, RtpView.LOCAL_NEXT) != null) {
-                click(RtpView.LOCAL_NEXT);
-            }
+            show(layout.pages() - 1);
         }
     }
 
@@ -225,11 +240,8 @@ class RtpViewTest {
     @Test
     void aFreePreviewThatNobodyChoseIsConfirmed() {
         Host host = new Host(LARGE, picker(9, FREE));
-        for (int press = 0; press < 4; press++) {
-            host.click(RtpView.TELEPORT);
-            assertEquals(List.of(), host.sent);
-            assertNotNull(cell(host.layout, RtpView.CONFIRM));
-        }
+        host.click(RtpView.TELEPORT);
+        assertEquals(List.of(), host.sent);
         host.click(RtpView.CANCEL);
         assertUnconfirmed(host.layout);
         host.click(RtpView.TELEPORT);
@@ -259,11 +271,13 @@ class RtpViewTest {
 
         host.receive(structures);
         assertEquals(RtpView.TELEPORT, host.at(x, y), "the big button is under the pointer now");
+        step = RtpView.SETTLE_MILLIS - 1;
         for (int press = 0; press < 3; press++) {
             host.click(host.at(x, y));
             assertEquals(List.of(45, 24), host.sent, "the earlier choice of the same slot is forgotten");
-            assertFalse(box(host.layout, RtpView.CONFIRM).contains(x, y));
+            assertEquals(RtpView.CONFIRM, host.at(x, y));
         }
+        step = RtpView.SETTLE_MILLIS;
         host.click(RtpView.CONFIRM);
         assertEquals(List.of(45, 24, 0), host.sent);
     }
@@ -272,7 +286,7 @@ class RtpViewTest {
     void aChoiceStaysAChoiceOnAnotherLocalPage() {
         Host host = new Host(LARGE, picker(45, FREE));
         host.click(3);
-        host.click(RtpView.LOCAL_NEXT);
+        host.arrowTo(true);
         host.click(RtpView.TELEPORT);
         assertEquals(List.of(3), host.sent);
     }
@@ -296,7 +310,7 @@ class RtpViewTest {
         List<MenuEntry> picker = picker(3, FREE);
         Host host = new Host(LARGE, picker);
         host.click(1);
-        host.click(link);
+        host.send(link);
         host.receive(picker);
         host.click(RtpView.TELEPORT);
         assertEquals(List.of(link), host.sent);
@@ -318,22 +332,50 @@ class RtpViewTest {
     }
 
     @Test
-    void pressingTheSameSpotOrButtonAgainNeverConfirms() {
+    void clickingOnInTheSameSpotNeverPays() {
         for (List<MenuEntry> menu : List.of(hub(READY, PAID), picker(9, PAID))) {
             int teleport = menu.getFirst().slot() == 4 ? RANDOM : RtpView.TELEPORT;
-            MenuLayout.Cell button = cell(arrange(LARGE, menu), teleport);
-            for (int press = 0; press < 5; press++) {
-                assertEquals(NOTHING, view.press(teleport, 0, false));
-                MenuLayout layout = arrange(LARGE, menu);
-                assertEquals(button, cell(layout, teleport), "the button stays under the pointer");
-                assertEquals(0, area(box(layout, teleport).intersect(box(layout, RtpView.CONFIRM))));
+            for (int part : new int[]{1, 5, 9}) {
+                Host host = new Host(LARGE, menu);
+                Rect button = box(host.layout, teleport);
+                int x = button.x() + button.width() * part / 10;
+                int y = button.y() + button.height() / 2;
+                step = RtpView.SETTLE_MILLIS - 1;
+                for (int press = 0; press < 5; press++) {
+                    host.click(host.at(x, y));
+                    assertEquals(List.of(), host.sent);
+                    assertNotNull(cell(host.layout, RtpView.CONFIRM), "a fast press answers nothing");
+                    assertNull(cell(host.layout, teleport), "the answers replace the button");
+                }
+                step = RtpView.SETTLE_MILLIS;
+                host.click(RtpView.CONFIRM);
+                assertEquals(1, host.sent.size(), "after a moment the same button pays");
             }
         }
         List<MenuEntry> picker = picker(9, PAID);
         for (int press = 0; press < 5; press++) {
+            arrange(LARGE, picker);
             assertEquals(NOTHING, view.press(7, 0, false));
             assertUnconfirmed(arrange(LARGE, picker));
         }
+    }
+
+    @Test
+    void aPriceThatDoesNotFitIsNeverPaid() {
+        List<MenuEntry> dear = picker(9, PAID.replace("$250", "$12,345,678.90"));
+        Rect small = new Rect(0, 0, 244, 150);
+        arrange(small, dear);
+        assertFalse(draw().joined().contains("12,345"));
+        assertEquals(NOTHING, view.press(RtpView.TELEPORT, 0, false));
+        assertUnconfirmed(arrange(small, dear));
+        assertTrue(view.describe(RtpView.TELEPORT, slot -> ItemStack.EMPTY).contains("Price: $12,345,678.90"));
+
+        arrange(LARGE, dear);
+        view.press(RtpView.TELEPORT, 0, false);
+        assertNull(cell(arrange(LARGE, dear), RtpView.CONFIRM), "only the next frame shows that it fits");
+        draw();
+        view.press(RtpView.TELEPORT, 0, false);
+        assertNotNull(cell(arrange(LARGE, dear), RtpView.CONFIRM));
     }
 
     @ParameterizedTest
@@ -401,7 +443,7 @@ class RtpViewTest {
         host.click(RtpView.TELEPORT);
         assertNotNull(cell(host.layout, RtpView.CONFIRM));
         if (arrow) {
-            host.click(RtpView.LOCAL_NEXT);
+            host.arrowTo(true);
         } else {
             host.turn(1);
         }
@@ -479,23 +521,27 @@ class RtpViewTest {
             assertEquals(slot, view.press(slot, button, false));
             assertEquals(NOTHING, view.press(slot, button, true));
         }
-        for (int slot : new int[]{45, PREVIOUS, NEXT, 52, 53}) {
+        for (int slot : new int[]{45, PREVIOUS, NEXT, 52}) {
             arrange(LARGE, picker(9, PAID));
             assertEquals(slot, view.press(slot, button, false));
             assertEquals(NOTHING, view.press(slot, button, true));
         }
-        assertEquals(NOTHING, view.press(49, button, false), "the page label is no button");
+        for (int slot : new int[]{49, 53}) {
+            assertNull(cell(arrange(LARGE, picker(9, PAID)), slot));
+            assertEquals(NOTHING, view.press(slot, button, false), "the page label and Close are no buttons");
+        }
     }
 
     @Test
     void missingControlsAreNeitherShownNorForwarded() {
         List<MenuEntry> single = without(picker(3, PAID), 46, PREVIOUS, NEXT, 52);
         MenuLayout layout = arrange(LARGE, single);
-        for (int slot : new int[]{46, PREVIOUS, NEXT, 52, RtpView.LOCAL_PREVIOUS, RtpView.LOCAL_NEXT}) {
+        for (int slot : new int[]{46, PREVIOUS, NEXT, 52}) {
             assertNull(cell(layout, slot));
             assertEquals(NOTHING, view.press(slot, 0, false));
         }
-        assertEquals(cell(arrange(LARGE, picker(45, PAID)), 53), cell(layout, 53), "close stays under the pointer");
+        assertNull(layout.pager(), "one page has no arrows");
+        assertEquals(cell(arrange(LARGE, picker(45, PAID)), 45), cell(layout, 45));
     }
 
     @Test
@@ -503,7 +549,7 @@ class RtpViewTest {
         List<MenuEntry> half = List.of(card(RANDOM, "Badlands", PAID), card(22, "Beach", PAID), card(24, "Structures", ""));
         assertEquals(List.of(), arrange(LARGE, half).cells());
         assertNull(view.searchFrame());
-        for (int slot : new int[]{RANDOM, 22, 24, 45, RtpView.TELEPORT, RtpView.CONFIRM, RtpView.LOCAL_NEXT}) {
+        for (int slot : new int[]{RANDOM, 22, 24, 45, RtpView.TELEPORT, RtpView.CONFIRM, NEXT}) {
             assertEquals(NOTHING, view.press(slot, 0, false));
         }
         assertEquals(List.of(), view.describe(RANDOM, slot -> ItemStack.EMPTY));
@@ -546,10 +592,10 @@ class RtpViewTest {
                     assertEquals(List.of(slot), host.sent);
                 }
                 reached.addAll(shown);
-                last = cell(host.layout, RtpView.LOCAL_NEXT) == null;
+                last = host.page == host.layout.pages() - 1;
                 if (!last) {
                     host.sent.clear();
-                    host.click(RtpView.LOCAL_NEXT);
+                    host.arrowTo(true);
                     assertEquals(List.of(), host.sent);
                 }
             }
@@ -558,28 +604,29 @@ class RtpViewTest {
     }
 
     @Test
-    void theServerArrowsAreOnlyAtTheEndsOfItsPage() {
+    void theStripTurnsTheseCardsBeforeItAsksTheServer() {
         Host host = new Host(LARGE, picker(45, PAID));
+        assertEquals(List.of(NEXT, PREVIOUS), List.of(view.serverPage(true), view.serverPage(false)));
+        assertEquals(PageFrame.of(LARGE).pager(), host.layout.pager());
         int last = host.layout.pages() - 1;
         assertTrue(last > 1, "45 destinations take several pages");
-        for (int page = 0; page <= last; page++) {
+        for (int page = 1; page <= last; page++) {
+            host.arrowTo(true);
             assertEquals(page, host.page);
-            assertEquals(page == 0, cell(host.layout, PREVIOUS) != null);
-            assertEquals(page > 0, cell(host.layout, RtpView.LOCAL_PREVIOUS) != null);
-            assertEquals(page == last, cell(host.layout, NEXT) != null);
-            assertEquals(page < last, cell(host.layout, RtpView.LOCAL_NEXT) != null);
-            for (int hidden : new int[]{page == 0 ? RtpView.LOCAL_PREVIOUS : PREVIOUS, page == last ? RtpView.LOCAL_NEXT : NEXT}) {
-                assertEquals(NOTHING, view.press(hidden, 0, false), "an arrow that is not shown does nothing");
-            }
-            if (page < last) {
-                host.click(RtpView.LOCAL_NEXT);
-            }
         }
         for (int page = last - 1; page >= 0; page--) {
-            host.click(RtpView.LOCAL_PREVIOUS);
+            host.arrowTo(false);
             assertEquals(page, host.page);
         }
         assertEquals(List.of(), host.sent);
+        host.arrowTo(false);
+        assertEquals(List.of(PREVIOUS), host.sent);
+
+        arrange(LARGE, without(picker(3, PAID), PREVIOUS));
+        assertEquals(List.of(NEXT, NOTHING), List.of(view.serverPage(true), view.serverPage(false)));
+        assertNotNull(arrange(LARGE, picker(3, PAID)).pager(), "one page here, but the server has more");
+        arrange(LARGE, hub(READY, PAID));
+        assertEquals(NOTHING, view.serverPage(true));
     }
 
     @Test
@@ -595,12 +642,12 @@ class RtpViewTest {
     }
 
     @Test
-    void theArrowKeysSkipThePageLabelAndClose() {
-        MenuLayout layout = arrange(LARGE, picker(45, PAID));
-        for (MenuLayout.Cell cell : layout.cells()) {
-            assertEquals(cell.slot() != 49 && cell.slot() != 53, view.focusable(cell.slot()), "cell " + cell.slot());
-        }
-        assertEquals(53, view.press(53, 0, false), "the mouse can still close");
+    void whileThePickerAsksOnlyItsAnswersTakeTheArrowKeys() {
+        List<MenuEntry> picker = picker(45, PAID);
+        assertTrue(arrange(LARGE, picker).cells().stream().allMatch(cell -> view.focusable(cell.slot())));
+        view.press(RtpView.TELEPORT, 0, false);
+        assertEquals(List.of(RtpView.CANCEL, RtpView.CONFIRM), arrange(LARGE, picker).cells().stream().map(MenuLayout.Cell::slot)
+                .filter(view::focusable).toList(), "the first arrow key does not stop at the payment");
     }
 
     @ParameterizedTest
@@ -625,17 +672,12 @@ class RtpViewTest {
         host.selected = NOTHING;
         host.arrow(0, 1);
         assertEquals(RANDOM, host.selected);
-        for (int press = 0; press < 4; press++) {
-            host.enter();
-            assertEquals(RANDOM, host.selected);
-            assertNotNull(cell(host.layout, RtpView.CONFIRM));
-            assertEquals(List.of(), host.sent, "Enter alone never pays");
-        }
-        assertEquals(Set.of(RANDOM, RtpView.CONFIRM, RtpView.CANCEL), host.reachable(RANDOM));
-
-        host.selected = NOTHING;
+        host.enter();
+        assertEquals(NOTHING, host.selected, "Enter alone never pays");
+        assertNotNull(cell(host.layout, RtpView.CONFIRM));
         host.arrow(1, 0);
-        assertEquals(RANDOM, host.selected, "after arming by mouse the first arrow does not stop at the payment");
+        assertEquals(RtpView.CANCEL, host.selected, "the first arrow does not stop at the payment");
+        assertEquals(Set.of(RtpView.CONFIRM, RtpView.CANCEL), host.reachable(RtpView.CANCEL));
         host.selected = RtpView.CANCEL;
         host.enter();
         assertUnconfirmed(host.layout);
@@ -654,12 +696,12 @@ class RtpViewTest {
         List<MenuEntry> first = without(serverPage(0, 45, "Page 1 of 2"), PREVIOUS);
         List<MenuEntry> second = without(serverPage(45, 1, "Page 2 of 2"), NEXT);
         Host host = new Host(LARGE, first);
-        assertNull(cell(host.layout, PREVIOUS));
+        assertEquals(NOTHING, view.serverPage(false));
         host.walkToTheLastLocalPage();
         int last = host.page;
         List<Integer> shown = destinations(host.layout);
 
-        host.click(NEXT);
+        host.arrowTo(true);
         assertEquals(List.of(NEXT), host.sent);
         assertEquals(last, host.page, "the old page stays until the server answers");
         assertEquals(shown, destinations(host.layout));
@@ -667,20 +709,20 @@ class RtpViewTest {
         host.receive(second);
         assertEquals(0, host.page);
         assertEquals(List.of(0), destinations(host.layout));
-        assertNull(cell(host.layout, NEXT));
-        assertNull(cell(host.layout, RtpView.LOCAL_NEXT));
+        assertEquals(1, host.layout.pages());
+        assertEquals(NOTHING, view.serverPage(true));
         host.sent.clear();
         host.click(RtpView.TELEPORT);
         host.click(RtpView.CONFIRM);
         assertEquals(List.of(0), host.sent, "number 46 is slot 0 of its own page");
 
         host.sent.clear();
-        host.click(PREVIOUS);
+        host.arrowTo(false);
         assertEquals(List.of(PREVIOUS), host.sent);
         host.receive(first);
         assertEquals(last, host.page, "going back continues at the last cards");
         assertEquals(shown, destinations(host.layout));
-        host.click(RtpView.LOCAL_PREVIOUS);
+        host.arrowTo(false);
         assertEquals(last - 1, host.page, "and only once");
         host.receive(first);
         assertEquals(last - 1, host.page);
@@ -691,7 +733,7 @@ class RtpViewTest {
         List<MenuEntry> second = serverPage(45, 45, "Page 2 of 3");
         List<MenuEntry> first = serverPage(0, 45, "Page 1 of 3");
         Host host = new Host(LARGE, second);
-        host.click(PREVIOUS);
+        host.send(PREVIOUS);
         List<MenuEntry> half = new ArrayList<>(second);
         half.subList(0, 45).clear();
         half.addAll(0, first.subList(0, 45));
@@ -700,7 +742,7 @@ class RtpViewTest {
         host.receive(first);
         assertEquals(host.layout.pages() - 1, host.page);
 
-        host.click(NEXT);
+        host.send(NEXT);
         half = new ArrayList<>(first);
         half.subList(0, 45).clear();
         half.addAll(0, second.subList(0, 45));
@@ -715,7 +757,7 @@ class RtpViewTest {
         Host host = new Host(LARGE, picker);
         host.walkToTheLastLocalPage();
         int last = host.page;
-        host.click(NEXT);
+        host.send(NEXT);
         host.receive(picker);
         assertEquals(last, host.page);
         host.turn(-1);
@@ -723,9 +765,9 @@ class RtpViewTest {
         while (host.page > 0) {
             host.turn(-1);
         }
-        host.click(PREVIOUS);
+        host.send(PREVIOUS);
         host.receive(picker);
-        host.click(RtpView.LOCAL_NEXT);
+        host.arrowTo(true);
         assertEquals(1, host.page);
         List<MenuEntry> other = new ArrayList<>(picker);
         other.replaceAll(entry -> entry.slot() == 49 ? new MenuEntry(49, "Page 1 of 3", "", entry.role()) : entry);
@@ -737,7 +779,7 @@ class RtpViewTest {
     void typingWhileThePageIsOnItsWayStartsAtTheFirstMatch() {
         Host host = new Host(LARGE, picker(45, PAID));
         host.walkToTheLastLocalPage();
-        host.click(NEXT);
+        host.send(NEXT);
         host.type("biome");
         assertEquals(0, host.page);
         assertEquals(0, destinations(host.layout).getFirst());
@@ -752,14 +794,13 @@ class RtpViewTest {
             host.turn(1);
         }
         assertEquals(host.layout.pages() - 1, host.page);
-        assertNotNull(cell(host.layout, NEXT));
         assertEquals(List.of(), host.sent, "a scroll wheel never clicks for the player");
     }
 
     @Test
     void openingAnotherListStartsAtItsFirstPage() {
         Host host = new Host(LARGE, picker(45, PAID));
-        host.click(PREVIOUS);
+        host.send(PREVIOUS);
         host.receive(hub(READY, PAID));
         List<MenuEntry> other = new ArrayList<>(picker(45, PAID));
         other.replaceAll(entry -> entry.slot() == 49 ? new MenuEntry(49, "Page 1 of 1", "", entry.role()) : entry);
@@ -785,7 +826,7 @@ class RtpViewTest {
                     assertNotNull(cell(host.layout, RtpView.CONFIRM));
                     assertApart(area, host.layout, view.searchFrame());
                 }
-                assertNull(host.layout.pager());
+                assertEquals(PageFrame.of(area).pager(), host.layout.pager());
             }
         }
     }

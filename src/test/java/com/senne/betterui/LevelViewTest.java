@@ -75,7 +75,7 @@ class LevelViewTest {
     @Test
     void aButtonThatWasNotSentIsNotThere() {
         arrange(LARGE, menu());
-        assertShows(draw(-1), "Challenges", "Wardrobe");
+        assertShows(draw(-1), "Daily Challenges", "Wardrobe");
         arrange(LARGE, without(menu(), 20));
         assertFalse(layout.cells().stream().anyMatch(cell -> cell.slot() == 20));
         assertEquals(-1, view.press(20, 0, false));
@@ -138,8 +138,11 @@ class LevelViewTest {
             ViewCanvas canvas = draw(20);
             canvas.assertInside(area);
             canvas.assertTextsApart();
-            assertShows(canvas, "63", "65", "70", "35/300", "+12", "+3", "+2");
+            assertShows(canvas, "63", "65", "70", width > 480 ? "35/300" : "35", "+12", "+3", "+2");
             List<Cell> cells = layout.cells();
+            Rect wardrobe = rect(cells.get(1));
+            assertEquals(area.right(), wardrobe.right());
+            assertEquals(PageFrame.of(area).foot().y(), wardrobe.y());
             for (int i = 0; i < cells.size(); i++) {
                 for (Cell other : cells.subList(i + 1, cells.size())) {
                     Rect overlap = rect(cells.get(i)).intersect(rect(other));

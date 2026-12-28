@@ -5,6 +5,8 @@ import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.MenuLayout.Cell;
 import com.senne.betterui.ShopArt.Icon;
 import com.senne.betterui.ShopArt.Look;
+import com.senne.betterui.Ui.Align;
+import com.senne.betterui.Ui.Type;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -40,9 +42,6 @@ final class ShopsView implements MenuView {
     private static final int ROWS = 2;
     private static final int MAX_COLUMNS = 6;
     private static final int MAX_FAVORITES = 3;
-    private static final int WIDE_FROM = 500;
-    private static final int LARGE_FROM = 320;
-    private static final int MEDIUM_FROM = 200;
     private static final int WIDE_COLUMN = 84;
     private static final int COLUMN = 72;
     private static final int LEAST_ROW = 50;
@@ -54,22 +53,14 @@ final class ShopsView implements MenuView {
     private static final int ROOMY_STALL = 100;
     private static final int LOW_STALL = 64;
     private static final int VISIT_FROM = 150;
-    private static final int GAP = 4;
-    private static final int GLYPH = 8;
     private static final int ICON = 16;
     private static final int STRIPE = 17;
     private static final int BOARD = 8;
     private static final int SEAM = 32;
     private static final int POST = 3;
-    private static final int BACK_WIDTH = 70;
-    private static final int SMALL_BACK = 40;
-    private static final int PAGE_BUTTON = 62;
-    private static final int SMALL_PAGE_BUTTON = 20;
-    private static final int PAGER = 90;
+    private static final int SIGN = 11;
     private static final int OVER_ITEM_Z = 200;
     private static final float[] HEAD_SCALES = {4.5F, 4, 3, 2.5F, 2, 1.5F, 1};
-    private static final float SMALL = 0.75F;
-    private static final String ELLIPSIS = "...";
 
     private static final int WALL = 0xFF211912;
     private static final int WALL_LINE = 0xFF17110C;
@@ -83,12 +74,6 @@ final class ShopsView implements MenuView {
     private static final int SERVER_CLOTH = 0xFF792AAC;
     private static final int[] CLOTHS = {0xFF3AAFD9, 0xFF70B919, 0xFFA12722, 0xFFF07613, 0xFF158991, 0xFFED8DAC, 0xFF546D1B,
             0xFFF8C627, 0xFF35399D, 0xFF724728};
-    private static final List<Rect> FULL_HEART = List.of(new Rect(1, 0, 2, 1), new Rect(4, 0, 2, 1), new Rect(0, 1, 7, 3),
-            new Rect(1, 4, 5, 1), new Rect(2, 5, 3, 1), new Rect(3, 6, 1, 1));
-    private static final List<Rect> OPEN_HEART = List.of(new Rect(1, 0, 2, 1), new Rect(4, 0, 2, 1), new Rect(0, 1, 1, 3),
-            new Rect(3, 1, 1, 1), new Rect(6, 1, 1, 3), new Rect(1, 4, 1, 1), new Rect(5, 4, 1, 1), new Rect(2, 5, 1, 1),
-            new Rect(4, 5, 1, 1), new Rect(3, 6, 1, 1));
-    private static final int HEART_SIZE = 7;
 
     /** One shop as the server describes it. */
     record Shop(int slot, String name, String owner, long offers, String description, boolean favorite) {
@@ -132,7 +117,7 @@ final class ShopsView implements MenuView {
     private record Row(boolean favorites, List<Shop> shops) {
     }
 
-    private record Heading(String text, boolean favorites, int y) {
+    private record Heading(boolean favorites, int y) {
     }
 
     /** The parts of one stall from top to bottom; what is left between the cloth and the shelf is for the head. */
@@ -171,10 +156,11 @@ final class ShopsView implements MenuView {
     private final List<Heading> headings = new ArrayList<>();
     private List<Shop> shops = List.of();
     private List<Cell> cells = List.of();
-    private Rect body = new Rect(0, 0, 0, 0);
+    private List<Integer> controls = List.of();
+    private PageFrame frame = PageFrame.of(new Rect(0, 0, 0, 0));
+    private Rect body = frame.body();
     private Rect hint = body;
-    private boolean wide;
-    private boolean large;
+    private boolean titled;
     private String own = "";
     private boolean settling;
     private long movedAt;
@@ -210,16 +196,19 @@ final class ShopsView implements MenuView {
     public MenuLayout arrange(Rect area, List<MenuEntry> entries, String query, int page) {
         shops = entries.stream().filter(entry -> entry.slot() < PLACES).map(Shop::of).filter(shop -> shop != null).toList();
         own = player.get();
-        wide = area.width() >= WIDE_FROM;
-        large = wide && area.height() >= LARGE_FROM;
-        int foot = large ? 26 : area.height() >= MEDIUM_FROM ? 20 : FlatButton.HEIGHT;
-        body = new Rect(area.x(), area.y(), area.width(), area.height() - foot - (large ? 10 : area.height() >= MEDIUM_FROM ? 6 : GAP));
+        controls = entries.stream().map(MenuEntry::slot).filter(slot -> slot >= PLACES).toList();
+        frame = PageFrame.of(area);
+        body = frame.body();
+        int top = frame.title().height() + frame.size().gap;
+        titled = body.height() - top >= ROWS * LEAST_ROW + frame.size().gap;
+        if (titled) {
+            body = new Rect(body.x(), body.y() + top, body.width(), body.height() - top);
+        }
 
         List<Row> rows = rows();
         int pages = Math.max(1, Math.ceilDiv(rows.size(), ROWS));
         int current = Math.clamp(page, 0, pages - 1);
-        boolean later = has(entries, PREVIOUS_PAGE);
-        placeRows(rows.subList(current * ROWS, Math.min(rows.size(), (current + 1) * ROWS)), later);
+        placeRows(rows.subList(current * ROWS, Math.min(rows.size(), (current + 1) * ROWS)));
 
         List<Cell> placed = new ArrayList<>();
         for (Stall stall : stalls) {
@@ -227,7 +216,14 @@ final class ShopsView implements MenuView {
             placed.add(cell(HEART + stall.shop().slot(), stall.heart()));
             placed.add(cell(stall.shop().slot(), stall.box()));
         }
-        Rect pager = placeFoot(placed, entries, new Rect(area.x(), area.bottom() - foot, area.width(), foot), current, pages);
+        Rect pager = pages > 1 || serverPage(false) != NONE || serverPage(true) != NONE ? frame.pager() : null;
+        int left = body.x();
+        if (controls.contains(BACK)) {
+            placed.add(cell(BACK, frame.back()));
+            left = frame.back().right() + Ui.WIDE;
+        }
+        Rect foot = frame.foot();
+        hint = new Rect(left, foot.y(), (pager == null ? foot.right() : pager.x() - frame.size().gap) - left, foot.height());
         cells = List.copyOf(placed);
         return new MenuLayout(cells, current, pages, pager);
     }
@@ -240,6 +236,9 @@ final class ShopsView implements MenuView {
 
     @Override
     public int press(int slot, int button, boolean shift) {
+        if (!shift && (slot == serverPage(false) || slot == serverPage(true))) {
+            return slot;
+        }
         if (shift || cells.stream().noneMatch(cell -> cell.slot() == slot)) {
             return NONE;
         }
@@ -260,6 +259,12 @@ final class ShopsView implements MenuView {
     @Override
     public int sentButton(int id, int button) {
         return heart(id) ? 1 : button;
+    }
+
+    @Override
+    public int serverPage(boolean next) {
+        int slot = next ? NEXT_PAGE : PREVIOUS_PAGE;
+        return controls.contains(slot) ? slot : NONE;
     }
 
     @Override
@@ -310,16 +315,12 @@ final class ShopsView implements MenuView {
         return !shop.server() && !own.isEmpty() && shop.owner().equals(own);
     }
 
-    private static boolean has(List<MenuEntry> entries, int slot) {
-        return entries.stream().anyMatch(entry -> entry.slot() == slot);
-    }
-
-    private int gap() {
-        return wide ? 7 : GAP;
+    private boolean large() {
+        return frame.size() == PageFrame.Size.LARGE;
     }
 
     private int columns(boolean favorites) {
-        int columns = Math.clamp((body.width() + gap()) / ((wide ? WIDE_COLUMN : COLUMN) + gap()), 1, MAX_COLUMNS);
+        int columns = Math.clamp((body.width() + frame.size().gap) / ((large() ? WIDE_COLUMN : COLUMN) + frame.size().gap), 1, MAX_COLUMNS);
         return favorites ? Math.clamp(columns - 1, 1, MAX_FAVORITES) : columns;
     }
 
@@ -335,19 +336,20 @@ final class ShopsView implements MenuView {
         return rows;
     }
 
-    private void placeRows(List<Row> rows, boolean later) {
+    private void placeRows(List<Row> rows) {
         stalls.clear();
         headings.clear();
         if (rows.isEmpty()) {
             return;
         }
-        int between = large ? 10 : wide ? 6 : GAP;
-        int caption = large ? 18 : wide ? 13 : 11;
+        int gap = frame.size().gap;
+        int caption = headingType().height() + Ui.SMALL;
         boolean mixed = rows.size() > 1 && rows.get(0).favorites() != rows.get(1).favorites();
-        int captions = (mixed ? 2 : 1) * caption;
+        int captions = !shops.getFirst().favorite() ? 0 : (mixed ? 2 : 1) * caption;
         // Room for two rows, also when the last page has one, so stalls keep their size.
-        int free = body.height() - between - captions;
-        boolean headed = low(free, mixed) >= LEAST_ROW;
+        int free = body.height() - gap - captions;
+        // Without favorites the title of the page says it all.
+        boolean headed = captions > 0 && low(free, mixed) >= LEAST_ROW;
         if (!headed) {
             free += captions;
         }
@@ -356,17 +358,17 @@ final class ShopsView implements MenuView {
         for (int i = 0; i < rows.size(); i++) {
             Row row = rows.get(i);
             if (headed && (i == 0 || mixed)) {
-                headings.add(new Heading(heading(row.favorites(), later), row.favorites(), y));
+                headings.add(new Heading(row.favorites(), y));
                 y += caption;
             }
             int height = Math.min(row.favorites() ? TALL_ROW : LOW_ROW + (mixed ? 0 : 20), i == 0 ? free - second : second);
             int columns = columns(row.favorites());
             for (int column = 0; column < row.shops().size(); column++) {
-                int left = column * (body.width() + gap()) / columns;
-                int right = (column + 1) * (body.width() + gap()) / columns - gap();
+                int left = column * (body.width() + gap) / columns;
+                int right = (column + 1) * (body.width() + gap) / columns - gap;
                 stalls.add(Stall.of(row.shops().get(column), new Rect(body.x() + left, y, right - left, height)));
             }
-            y += height + between;
+            y += height + gap;
         }
     }
 
@@ -376,41 +378,8 @@ final class ShopsView implements MenuView {
         return mixed && lower >= LEAST_ROW ? lower : free / 2;
     }
 
-    private String heading(boolean favorites, boolean later) {
-        return favorites ? "Your favorites" : shops.getFirst().favorite() ? "All other shops" : later ? "More shops" : "All shops";
-    }
-
-    // The server turns 45 shops at once, so its buttons wait at the ends of the local pages. Their room stays free.
-    @Nullable
-    private Rect placeFoot(List<Cell> placed, List<MenuEntry> entries, Rect row, int page, int pages) {
-        int gap = wide ? 6 : 2;
-        int button = wide ? PAGE_BUTTON : SMALL_PAGE_BUTTON;
-        int right = row.right();
-        if (has(entries, NEXT_PAGE) || has(entries, PREVIOUS_PAGE)) {
-            if (page == pages - 1 && has(entries, NEXT_PAGE)) {
-                placed.add(cell(NEXT_PAGE, new Rect(right - button, row.y(), button, row.height())));
-            }
-            right -= button + gap;
-        }
-        Rect pager = null;
-        if (pages > 1) {
-            pager = new Rect(right - PAGER, row.y() + (row.height() - FlatButton.HEIGHT) / 2, PAGER, FlatButton.HEIGHT);
-            right -= PAGER + gap;
-        }
-        if (has(entries, PREVIOUS_PAGE)) {
-            if (page == 0) {
-                placed.add(cell(PREVIOUS_PAGE, new Rect(right - button, row.y(), button, row.height())));
-            }
-            right -= button + gap;
-        }
-        int left = row.x();
-        if (has(entries, BACK)) {
-            int width = wide ? BACK_WIDTH : SMALL_BACK;
-            placed.add(cell(BACK, new Rect(left, row.y(), width, row.height())));
-            left += width + (wide ? 12 : GAP);
-        }
-        hint = new Rect(left, row.y(), right - left, row.height());
-        return pager;
+    private Type headingType() {
+        return large() ? Type.HEADING : Type.BODY;
     }
 
     private static Cell cell(int slot, Rect area) {
@@ -431,42 +400,40 @@ final class ShopsView implements MenuView {
         }
 
         void draw() {
+            if (titled) {
+                Ui.text(g, font, TITLE, frame.title(), Type.TITLE, Align.LEFT, UiPalette.TEXT);
+            }
             headings.forEach(this::heading);
             stalls.forEach(this::stall);
-            for (Cell cell : cells) {
-                Rect box = new Rect(cell.x(), cell.y(), cell.width(), cell.height());
-                switch (cell.slot()) {
-                    case BACK -> button(Icon.BACK, List.of("Back"), box, UiPalette.MUTED, pointed == BACK);
-                    case PREVIOUS_PAGE -> button(Icon.LEFT, List.of("Previous", "Prev"), box, UiPalette.CYAN, pointed == PREVIOUS_PAGE);
-                    case NEXT_PAGE -> button(Icon.RIGHT, List.of("Next"), box, UiPalette.CYAN, pointed == NEXT_PAGE);
-                    default -> {
-                    }
-                }
+            if (controls.contains(BACK)) {
+                Ui.back(g, font, frame.back(), pointed == BACK);
             }
             if (shops.isEmpty()) {
-                centered(NO_SHOPS, body, body.y() + (body.height() - GLYPH) / 2, UiPalette.MUTED);
+                Ui.text(g, font, NO_SHOPS, body, Type.BODY, Align.CENTER, UiPalette.MUTED);
             } else {
                 hint();
             }
         }
 
         private void heading(Heading heading) {
-            float scale = large ? 1.5F : 1;
+            Type type = headingType();
             int left = body.x();
             if (heading.favorites()) {
-                heart(true, left + 1, heading.y() + (int) (GLYPH * scale - HEART_SIZE + 1) / 2, UiPalette.GOLD);
-                left += HEART_SIZE + (large ? 7 : GAP);
+                ShopArt.icon(g, Icon.HEART, left, heading.y() + (type.height() - Icon.HEART.height()) / 2, 1, UiPalette.GOLD);
+                left += Icon.HEART.width() + Ui.SMALL;
             }
-            ShopArt.text(g, font, heading.text(), left, heading.y(), scale, UiPalette.TEXT);
+            Ui.text(g, font, heading.favorites() ? "Your favorites" : "All other shops",
+                    new Rect(left, heading.y(), body.right() - left, type.height()), type, Align.LEFT, UiPalette.TEXT);
         }
 
         private void hint() {
-            int start = HEART_SIZE + GAP + 1;
-            String text = ShopArt.fitting(font, List.of("Click a heart to keep a shop on top", "Click a heart to keep it on top",
+            int start = Icon.HEART_OPEN.width() + Ui.SMALL;
+            String text = Ui.fitting(font, List.of("Click a heart to keep a shop on top", "Click a heart to keep it on top",
                     "Heart: keep on top"), hint.width() - start);
             if (!text.isEmpty()) {
-                heart(false, hint.x(), hint.y() + (hint.height() - HEART_SIZE) / 2, UiPalette.GOLD);
-                ShopArt.text(g, font, text, hint.x() + start, middle(hint), 1, UiPalette.MUTED);
+                ShopArt.icon(g, Icon.HEART_OPEN, hint.x(), hint.y() + (hint.height() - Icon.HEART_OPEN.height()) / 2, 1, UiPalette.GOLD);
+                Ui.text(g, font, text, new Rect(hint.x() + start, hint.y(), hint.width() - start, hint.height()), Type.BODY, Align.LEFT,
+                        UiPalette.MUTED);
             }
         }
 
@@ -478,46 +445,37 @@ final class ShopsView implements MenuView {
             wall(stall);
             boolean tagged = head(stall);
             awning(stall);
+            int inset = stall.text() >= 44 ? Ui.WIDE : Ui.SMALL;
+            Rect text = new Rect(box.x() + inset, box.bottom() - stall.text(), box.width() - 2 * inset, stall.text());
             if (stall.visits()) {
-                favorite(stall, hovered, tagged);
-            } else {
-                boolean roomy = box.height() >= ROOMY_STALL;
-                int top = box.bottom() - stall.text() + (roomy ? 7 : box.height() >= LOW_STALL ? GAP : 2);
-                centered(shop.name(), box, top, nameColor(shop, tagged));
-                centered(shop.count(), box, top + (roomy ? 13 : box.height() >= LOW_STALL ? 10 : 9), UiPalette.MUTED);
+                Ui.Button size = stall.text() >= 34 ? Ui.Button.NORMAL : Ui.Button.SMALL;
+                int width = size.width(font, null, "Visit");
+                Rect visit = new Rect(text.right() - width, text.y() + (text.height() - size.height) / 2, width, size.height);
+                Ui.button(g, font, visit, null, List.of("Visit"), Look.QUIET, hovered);
+                text = new Rect(text.x(), text.y(), visit.x() - Ui.SMALL - text.x(), text.height());
             }
+            label(stall, text, tagged);
             keep(stall);
             if (hovered) {
                 over(() -> ShopArt.panel(g, box, 0, UiPalette.CYAN));
             }
         }
 
-        private int nameColor(Shop shop, boolean tagged) {
-            return mine(shop) && !tagged ? UiPalette.CYAN : UiPalette.TEXT;
+        private void label(Stall stall, Rect room, boolean tagged) {
+            Shop shop = stall.shop();
+            boolean roomy = room.height() >= 34;
+            Type type = stall.visits() && roomy ? Type.HEADING : Type.BODY;
+            Align align = stall.visits() ? Align.LEFT : Align.CENTER;
+            int gap = roomy ? Ui.SMALL : Ui.TIGHT;
+            int top = room.y() + (room.height() - type.height() - gap - Type.BODY.height()) / 2;
+            Ui.text(g, font, shop.name(), new Rect(room.x(), top, room.width(), type.height()), type, align, nameColor(shop, tagged));
+            List<String> count = stall.visits() ? List.of(shop.owner() + ", " + shop.count(), shop.count()) : List.of(shop.count());
+            Ui.text(g, font, Ui.fitting(font, count, room.width()), new Rect(room.x(), top + type.height() + gap, room.width(), Type.BODY.height()),
+                    Type.BODY, align, UiPalette.MUTED);
         }
 
-        private void favorite(Stall stall, boolean hovered, boolean tagged) {
-            Shop shop = stall.shop();
-            Rect box = stall.box();
-            int height = stall.text() >= 44 ? 25 : stall.text() >= 34 ? 20 : FlatButton.HEIGHT;
-            int width = stall.text() >= 44 ? 53 : Math.max(40, font.width("Visit") + 2 * GAP + 2);
-            int inset = stall.text() >= 44 ? 11 : 6;
-            int top = box.bottom() - stall.text();
-            Rect visit = new Rect(box.right() - inset - width, top + (stall.text() - height) / 2, width, height);
-            ShopArt.button(g, font, visit, null, List.of("Visit"), Look.PRIMARY, hovered);
-
-            int left = box.x() + inset;
-            int room = visit.x() - GAP - left;
-            float scale = stall.text() < 34 ? 0 : ShopArt.scaleFor(font, shop.name(), room, 1.5F);
-            int name = top + (stall.text() >= 44 ? 8 : stall.text() >= 34 ? 5 : 3);
-            if (scale > 0) {
-                ShopArt.text(g, font, shop.name(), left, name, scale, nameColor(shop, tagged));
-            } else {
-                line(shop.name(), left, name + (stall.text() >= 34 ? 2 : 0), room, nameColor(shop, tagged));
-            }
-            String count = ShopArt.fitting(font, List.of(shop.owner() + ", " + shop.count(), shop.count()), room);
-            line(count.isEmpty() ? shop.count() : count, left, name + (stall.text() >= 44 ? 18 : stall.text() >= 34 ? 15 : 10), room,
-                    UiPalette.MUTED);
+        private int nameColor(Shop shop, boolean tagged) {
+            return mine(shop) && !tagged ? UiPalette.CYAN : UiPalette.TEXT;
         }
 
         // The picture is the item of the server: the head of the owner, or the star of an admin shop.
@@ -540,14 +498,14 @@ final class ShopsView implements MenuView {
             Rect heart = stall.heart();
             int width = font.width("Yours") + 6;
             int left = stall.box().right() - heart.right() + stall.box().x();
-            // The corner of a head is empty, so the sign may stand over that part of the picture.
-            boolean covers = left + width > middle - size * 3 / 8 && heart.y() + 13 > stage.bottom() - size * 3 / 4;
-            if (!mine(stall.shop()) || covers) {
+            // The corner of a head is empty, so the sign may hang over that part of the picture, a little higher if needed.
+            int top = left + width <= middle - size * 3 / 8 ? heart.y() : Math.min(heart.y(), stage.bottom() - size * 3 / 4 - SIGN);
+            if (!mine(stall.shop()) || top < stage.y()) {
                 return false;
             }
             over(() -> {
-                ShopArt.panel(g, new Rect(left, heart.y(), width, 13), UiPalette.BACKDROP, 0);
-                ShopArt.text(g, font, "Yours", left + POST, heart.y() + POST, 1, UiPalette.CYAN);
+                ShopArt.panel(g, new Rect(left, top, width, SIGN), UiPalette.BACKDROP, 0);
+                ShopArt.text(g, font, "Yours", left + POST, top + Ui.TIGHT, 1, UiPalette.CYAN);
             });
             return true;
         }
@@ -558,16 +516,10 @@ final class ShopsView implements MenuView {
             boolean favorite = stall.shop().favorite();
             over(() -> {
                 ShopArt.panel(g, box, UiPalette.BACKDROP, hovered ? UiPalette.GOLD : 0);
-                heart(favorite, box.x() + (box.width() - HEART_SIZE) / 2, box.y() + (box.height() - HEART_SIZE + 1) / 2,
+                Icon icon = favorite ? Icon.HEART : Icon.HEART_OPEN;
+                ShopArt.icon(g, icon, box.x() + (box.width() - icon.width()) / 2, box.y() + (box.height() - icon.height() + 1) / 2, 1,
                         favorite || hovered ? UiPalette.GOLD : UiPalette.MUTED);
             });
-        }
-
-        @SuppressWarnings("deprecation")
-        private void heart(boolean full, int x, int y, int color) {
-            // On its own every fill is a draw call.
-            g.drawManaged(() -> (full ? FULL_HEART : OPEN_HEART).forEach(run ->
-                    g.fill(x + run.x(), y + run.y(), x + run.right(), y + run.bottom(), color)));
         }
 
         @SuppressWarnings("deprecation")
@@ -577,6 +529,7 @@ final class ShopsView implements MenuView {
             int right = box.right() - POST;
             int top = box.y() + stall.awning();
             int bottom = stall.shelfTop();
+            // On its own every fill is a draw call.
             g.drawManaged(() -> {
                 g.fill(left, top, right, bottom, WALL);
                 for (int row = 0; top + (row + 1) * BOARD <= bottom; row++) {
@@ -614,58 +567,11 @@ final class ShopsView implements MenuView {
             });
         }
 
-        private void button(Icon icon, List<String> labels, Rect box, int color, boolean hovered) {
-            ShopArt.panel(g, box, hovered ? UiPalette.HOVER : UiPalette.RAISED, hovered ? UiPalette.CYAN : 0);
-            String label = ShopArt.fitting(font, labels, box.width() - 2 * POST - icon.width() - POST);
-            int width = icon.width() + (label.isEmpty() ? 0 : POST + font.width(label));
-            int left = box.x() + (box.width() - width) / 2;
-            ShopArt.icon(g, icon, left, box.y() + (box.height() - icon.height()) / 2, 1, color);
-            if (!label.isEmpty()) {
-                ShopArt.text(g, font, label, left + icon.width() + POST, middle(box), 1, UiPalette.TEXT);
-            }
-        }
-
-        private static int middle(Rect box) {
-            return box.y() + (box.height() - GLYPH + 1) / 2;
-        }
-
         private void over(Runnable drawing) {
             g.pose().pushPose();
             g.pose().translate(0, 0, OVER_ITEM_Z);
             drawing.run();
             g.pose().popPose();
-        }
-
-        private void centered(String value, Rect box, int top, int color) {
-            int room = box.width() - 2 * GAP;
-            float scale = scale(value, room);
-            String shown = fit(value, room, scale);
-            int width = Math.round(font.width(shown) * scale);
-            text(shown, box.x() + (box.width() - width) / 2, top, scale, color);
-        }
-
-        private void line(String value, int left, int top, int room, int color) {
-            float scale = scale(value, room);
-            text(fit(value, room, scale), left, top, scale, color);
-        }
-
-        private void text(String value, int left, int top, float scale, int color) {
-            if (!value.isEmpty()) {
-                ShopArt.text(g, font, value, left, top + Math.round(GLYPH * (1 - scale) / 2), scale, color);
-            }
-        }
-
-        private float scale(String value, int room) {
-            return font.width(value) <= room ? 1 : SMALL;
-        }
-
-        private String fit(String value, int room, float scale) {
-            int space = (int) (room / scale);
-            if (font.width(value) <= space) {
-                return value;
-            }
-            int start = space - font.width(ELLIPSIS);
-            return start < 0 ? "" : font.plainSubstrByWidth(value, start).stripTrailing() + ELLIPSIS;
         }
     }
 }

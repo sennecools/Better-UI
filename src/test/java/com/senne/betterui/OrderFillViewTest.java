@@ -13,6 +13,7 @@ import com.senne.betterui.ShopArt.Icon;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.function.Function;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.font.FontSet;
@@ -68,8 +69,8 @@ class OrderFillViewTest {
         ViewCanvas canvas = draw(LARGE, open(), -1);
         for (String text : List.of("Kai wants", "x128", "Oak Log", "0.50", "each", "You have 96", "Enough for 96 of the 128",
                 "How many do you sell?", "1", "item", "Sell 1", "16", "items", "8", "Sell 16", "64", "32", "Sell 64", "96", "48", "Sell all 96",
-                "Another amount", "Up to 96 items", "Type amount", "Back", "Prices are before tax",
-                "You see what you receive before you confirm")) {
+                "Another amount", "Up to 96 items", "Type amount", "Back",
+                "Prices are before tax. You confirm before you sell")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
         assertEquals(UiPalette.GREEN, canvas.color("You have 96"));
@@ -87,6 +88,8 @@ class OrderFillViewTest {
         assertTrue(canvas.joined().contains("Only 20 wanted"), canvas.joined());
         assertFalse(canvas.shows("Sell 16"));
         assertFalse(canvas.shows("Sell 64"));
+        assertFalse(canvas.fills.stream().anyMatch(fill -> fill.color() == UiPalette.CYAN && !inButton(fill.area(), limited(), 13)),
+                "only the main button is cyan without a pointer");
         assertEquals(UiPalette.MUTED, canvas.color("80"), "the value of what cannot be sold");
         assertTrue(canvas.shows("Sell all 10"));
     }
@@ -185,6 +188,15 @@ class OrderFillViewTest {
         assertEquals(List.of(), describe(22));
     }
 
+    @Test
+    void onlyAnAmountWithATotalOrAReasonHasItsOwnTooltip() {
+        assertFalse(view.ownTooltip(10), "nothing is known before the menu is read");
+        view.arrange(LARGE, limited(), "", 0);
+        assertEquals(List.of(10, 11, 12, 13), IntStream.range(0, 27).filter(view::ownTooltip).boxed().toList());
+        view.arrange(LARGE, order("a gift", 20, 10, "Sell 1", "Cannot sell 16", "Cannot sell 64", "Sell 10"), "", 0);
+        assertEquals(List.of(11, 12), IntStream.range(0, 27).filter(view::ownTooltip).boxed().toList(), "without a total only the reasons");
+    }
+
     @ParameterizedTest
     @CsvSource({"660, 350", "551, 271", "364, 172"})
     void everythingFitsWithoutOverlapInBothFonts(int width, int height) {
@@ -209,12 +221,25 @@ class OrderFillViewTest {
     }
 
     @Test
-    void largeAmountsAreMadeSmallerAndNeverCut() {
+    void aLargeAmountIsShownWholeOrOnlyByTheTooltipAndTheNarrator() {
+        ViewCanvas large = draw(LARGE, huge(), -1);
+        for (String text : List.of("1,234,567.89", "1000000")) {
+            assertTrue(large.joined().contains(text), "Missing " + text + " in " + large.joined());
+        }
         for (Rect area : WINDOWS) {
             ViewCanvas canvas = draw(area, huge(), -1);
-            for (String text : List.of("1,234,567.89", "19,753,086.24", "79,012,344.96", "1000000", "1,234,567,890,000")) {
-                assertTrue(canvas.joined().contains(text), "Missing " + text + " in " + canvas.joined());
+            for (ViewCanvas.Text text : canvas.texts) {
+                assertTrue(text.scale() >= 1, text + " is too small to read");
+                assertFalse(text.value().matches(".*\\d.*\\.\\.\\."), text + " is cut");
             }
+        }
+        assertEquals(List.of("Sell 1000000", "1,234,567,890,000 before tax"), describe(13));
+    }
+
+    @Test
+    void theWayBackHasItsOwnPlace() {
+        for (Rect area : WINDOWS) {
+            assertEquals(PageFrame.of(area).back(), rect(cell(view.arrange(area, open(), "", 0), 22)));
         }
     }
 
@@ -266,6 +291,10 @@ class OrderFillViewTest {
         ViewCanvas canvas = draw(LARGE, open(), -1);
         Rect card = rect(cell(view.arrange(LARGE, open(), "", 0), slot));
         return canvas.stacks.stream().filter(stack -> stack.area().equals(stack.area().intersect(card))).toList();
+    }
+
+    private boolean inButton(Rect part, List<MenuEntry> entries, int slot) {
+        return part.equals(part.intersect(rect(cell(view.arrange(LARGE, entries, "", 0), slot))));
     }
 
     private static List<MenuEntry> open() {

@@ -148,12 +148,15 @@ class CategoriesViewTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"551, 271", "364, 172", "325, 150", "244, 150", "228, 130"})
+    @CsvSource({"551, 271", "480, 200", "364, 172", "325, 150", "244, 150"})
     void noNameIsCutOff(int width, int height) {
         ViewCanvas canvas = show(new Rect(37, 21, width, height), NAMES);
         for (String name : NAMES) {
             assertTrue(canvas.shows(name), "Missing: " + name + " in: " + canvas.joined());
         }
+        assertTrue(canvas.texts.stream().allMatch(text -> text.scale() >= 1), canvas.texts.toString());
+        List<Cell> cells = view.arrange(new Rect(37, 21, width, height), menu(NAMES), "", 0).cells();
+        assertEquals(PageFrame.of(new Rect(37, 21, width, height)).back(), rect(cells.getLast()));
     }
 
     @ParameterizedTest

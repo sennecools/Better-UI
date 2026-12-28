@@ -27,8 +27,6 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.ConfirmLinkScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.network.chat.FormattedText;
-import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
@@ -41,7 +39,7 @@ import org.jetbrains.annotations.Nullable;
 
 /** LagWatch: how the whole server runs, kept apart from what the claims of this player cost. */
 final class LagWatchView {
-    static final int GAP = 10;
+    static final int GAP = Ui.NORMAL;
     static final int SIDE_BY_SIDE = 480;
     static final int MAX_CAUSES = 5;
     static final int MIN_PLOT = 34;
@@ -69,11 +67,11 @@ final class LagWatchView {
     private static final float ARC_GAP = 1;
     private static final int MAX_SLOT = 12;
 
-    private static final int PAD = 8;
-    private static final int WIDE_PAD = 12;
+    private static final int PAD = Ui.NORMAL;
+    private static final int WIDE_PAD = Ui.WIDE;
     private static final int WIDE_CARD = 400;
     private static final int GLYPH = 8;
-    private static final int LINE = 10;
+    private static final int LINE = Ui.LINE;
     private static final int ITEM = 16;
     private static final int BIG_HEIGHT = 320;
     private static final int BIG_WIDTH = 200;
@@ -88,31 +86,27 @@ final class LagWatchView {
     private static final int SUMMARY_GAP = 9;
 
     private static final int SCAN_WIDTH = 100;
-    private static final int SCAN_HEIGHT = 20;
     private static final int MIN_ROWS = 162;
     private static final int MAX_ROWS = 190;
     private static final int MIN_MAP = 140;
-    private static final int COLUMN_GAP = 12;
+    private static final int COLUMN_GAP = Ui.WIDE;
     private static final int MIN_PITCH = 30;
     private static final int MAX_PITCH = 44;
     private static final int ROW_TEXT = 35;
     private static final int STATE = 40;
+    private static final int LARGE_STATE = 100;
+    private static final int STATE_PICTURE = 48;
     private static final int TIP_FIXED = 22;
     private static final int TIP_GOAL = 54;
     private static final int TIP_PICTURE = 32;
     private static final int TIP_WITH_PICTURE = 300;
-    private static final int OVERLAY_HEIGHT = 22;
     private static final int NOTE = 16;
     private static final int MAX_CELL = 40;
     private static final int LEAST_COLUMN = 3;
     private static final int GROUND = 0xFF243049;
-    private static final int SWITCH_WIDTH = 26;
-    private static final int SWITCH_HEIGHT = 12;
-    private static final int KNOB = 11;
     private static final int LIMIT_LINE = 0xA0FF5C5C;
 
     private static final String SPYGLASS = "minecraft:spyglass";
-    private static final String ELLIPSIS = "...";
     private static final Pattern TOGETHER = Pattern.compile("(.+) \\(([\\d,]{1,12}) together\\)");
     private static final Pattern COST = Pattern.compile("(\\d{1,9}(?:\\.\\d{1,6})?) ms/t\\b.*");
 
@@ -195,7 +189,7 @@ final class LagWatchView {
             int content = beside ? Math.max(map, list) : map == 0 ? list : list + GAP + map;
             int tip = tipLines == 0 ? 0 : TIP_FIXED + tipLines * LINE;
 
-            int extra = Math.max(0, height - top - content - PAD - 1 - (tip == 0 ? 0 : PAD + tip) - PAD - OVERLAY_HEIGHT - bottom);
+            int extra = Math.max(0, height - top - content - PAD - 1 - (tip == 0 ? 0 : PAD + tip) - PAD - Ui.Button.NORMAL.height - bottom);
             int note = extra >= NOTE ? NOTE : 0;
             int tipExtra = tip == 0 ? 0 : Math.clamp(TIP_GOAL - tip, 0, extra - note);
             content += extra - note - tipExtra;
@@ -207,9 +201,9 @@ final class LagWatchView {
                     : beside ? new Rect(left, listArea.y(), mapWidth, content) : new Rect(left, listArea.bottom() + GAP, inner, map);
             Rect divider = new Rect(left, listArea.y() + content + PAD, inner, 1);
             Rect tipArea = new Rect(left, divider.bottom() + (tip == 0 ? 0 : PAD), inner, tip);
-            Rect overlay = new Rect(left, tipArea.bottom() + PAD, inner, OVERLAY_HEIGHT);
+            Rect overlay = new Rect(left, tipArea.bottom() + PAD, inner, Ui.Button.NORMAL.height);
             Rect noteArea = new Rect(left, overlay.bottom() + (note == 0 ? 0 : PAD), inner, note == 0 ? 0 : GLYPH);
-            return new Body(pad, new Rect(left + inner - SCAN_WIDTH, card.y() + top - 9 - SCAN_HEIGHT, SCAN_WIDTH, SCAN_HEIGHT), mapArea,
+            return new Body(pad, new Rect(left + inner - SCAN_WIDTH, card.y() + top - 9 - Ui.Button.NORMAL.height, SCAN_WIDTH, Ui.Button.NORMAL.height), mapArea,
                     rows(listArea, causes), causes == 0 ? listArea : new Rect(left, listArea.y(), 0, 0), divider, tipArea, overlay, noteArea,
                     noteArea.bottom() + bottom - card.y());
         }
@@ -302,7 +296,7 @@ final class LagWatchView {
             double scale = peak <= CALM_SCALE ? CALM_SCALE : SPIKE_SCALE;
             List<String> peaks = history.peaks(peak);
             return new Graph(area, plot, history.title(shown.size()), LagWatchView.bars(shown, plot, scale), plot.bottom() - barHeight(BUDGET, scale, plot.height()),
-                    ShopArt.fitting(font, peaks, area.width()), "", summary, history.viewer(),
+                    Ui.fitting(font, peaks, area.width()), "", summary, history.viewer(),
                     lines(history.title(shown.size()), peaks.getFirst(), "Above 50 ms per tick the game slows down",
                             Boolean.TRUE.equals(history.averaged()) ? "Every bar is an average, not a single tick" : "", scan));
         }
@@ -541,7 +535,7 @@ final class LagWatchView {
             }
             int room = inner - 2 * PAD;
             boolean pictured = !entry.picture().isEmpty() && room >= TIP_WITH_PICTURE;
-            return new Tip(entry, pictured, split(font, entry.cause().fix(), room - (pictured ? TIP_PICTURE + PAD : 0)));
+            return new Tip(entry, pictured, Ui.wrap(font, entry.cause().fix(), room - (pictured ? TIP_PICTURE + PAD : 0), Integer.MAX_VALUE));
         }
     }
 
@@ -568,7 +562,7 @@ final class LagWatchView {
         private static List<String> summary(JsonObject lagWatch, Font font, int room) {
             String text = HubData.string(lagWatch, "summary");
             OptionalLong age = HubExtras.whole(lagWatch, "summaryAge");
-            return text.isEmpty() ? List.of() : split(font, age.isEmpty() ? text : text + " · " + ago(age.getAsLong()).getFirst(), room);
+            return text.isEmpty() ? List.of() : Ui.wrap(font, age.isEmpty() ? text : text + " · " + ago(age.getAsLong()).getFirst(), room, Integer.MAX_VALUE);
         }
 
         boolean shows(JsonObject other, int width, int height, Font font, @Nullable ResourceLocation current) {
@@ -594,7 +588,7 @@ final class LagWatchView {
             strip(s, page.live(), layout.server());
             base(s, page);
             Rect card = layout.history();
-            ShopArt.panel(s.graphics(), card, UiPalette.RAISED, 0);
+            Ui.card(s.graphics(), card, Ui.State.PLAIN, false);
             ShopArt.text(s.graphics(), s.font(), SERVER, card.x() + PAD, card.y() + PAD, 1, UiPalette.TEXT);
             history(s, page.graph());
         } else {
@@ -607,7 +601,7 @@ final class LagWatchView {
 
     private static int unavailable(BetterUiScreen s, int width) {
         Rect card = new Rect(0, 0, width, 2 * PAD + LINE + GLYPH + 1);
-        ShopArt.panel(s.graphics(), card, UiPalette.RAISED, 0);
+        Ui.card(s.graphics(), card, Ui.State.PLAIN, false);
         ShopArt.text(s.graphics(), s.font(), "LagWatch", PAD, PAD, 1, UiPalette.TEXT);
         ShopArt.text(s.graphics(), s.font(), "Not available on this server", PAD, PAD + LINE + 1, 1, UiPalette.MUTED);
         s.hit(card, "LagWatch: Not available on this server", List.of(), null);
@@ -628,7 +622,7 @@ final class LagWatchView {
     private static void server(BetterUiScreen s, Live live, Meter meter, Rect card) {
         GuiGraphics g = s.graphics();
         Font font = s.font();
-        ShopArt.panel(g, card, UiPalette.RAISED, 0);
+        Ui.card(g, card, Ui.State.PLAIN, false);
         int pad = meter.big() ? WIDE_PAD : PAD;
         int inner = card.width() - 2 * pad;
         ShopArt.text(g, font, SERVER, pad, meter.big() ? 10 : PAD, 1, UiPalette.TEXT);
@@ -637,14 +631,14 @@ final class LagWatchView {
         ShopArt.text(g, font, "fast", meter.cx() - meter.radius(), ends, 1, live.measured() ? UiPalette.GREEN : UiPalette.DISABLED);
         ShopArt.text(g, font, "slow", meter.cx() + meter.radius() - font.width("slow"), ends, 1, live.measured() ? UiPalette.RED : UiPalette.DISABLED);
 
-        float size = Math.max(1, meter.big() ? ShopArt.scaleFor(font, live.verdict(), inner, 2, 1.5F) : ShopArt.scaleFor(font, live.verdict(), inner, 1.5F));
+        float size = Math.max(1, (meter.big() ? Ui.Type.TITLE : Ui.Type.HEADING).in(font, live.verdict(), inner));
         int verdict = meter.cy() + (meter.big() ? 26 : 18);
-        centered(g, font, cut(font, live.verdict(), inner), meter.cx(), verdict, size, live.color());
+        centered(g, font, Ui.fit(font, live.verdict(), inner), meter.cx(), verdict, size, live.color());
         int load = meter.cy() + (meter.big() ? 48 : 35);
-        centered(g, font, ShopArt.fitting(font, live.load(), inner), meter.cx(), load, 1, UiPalette.MUTED);
+        centered(g, font, Ui.fitting(font, live.load(), inner), meter.cx(), load, 1, UiPalette.MUTED);
         if (!live.speed().isEmpty() && meter.big()) {
             centered(g, font, live.speed(), meter.cx(), meter.cy() + 70, 3, live.speedColor());
-            String unit = ShopArt.fitting(font, List.of("ticks per second (20 is full speed)", "ticks per second"), inner);
+            String unit = Ui.fitting(font, List.of("ticks per second (20 is full speed)", "ticks per second"), inner);
             centered(g, font, unit, meter.cx(), meter.cy() + 97, 1, UiPalette.MUTED);
         } else if (!live.speed().isEmpty()) {
             centered(g, font, live.speed() + " ticks per second", meter.cx(), load + 11, 1, live.speedColor());
@@ -656,18 +650,18 @@ final class LagWatchView {
     private static void strip(BetterUiScreen s, Live live, Rect card) {
         GuiGraphics g = s.graphics();
         Font font = s.font();
-        ShopArt.panel(g, card, UiPalette.RAISED, 0);
+        Ui.card(g, card, Ui.State.PLAIN, false);
         ShopArt.text(g, font, SERVER, card.x() + PAD, card.y() + PAD, 1, UiPalette.TEXT);
         gauge(g, live, card.x() + PAD + STRIP_RADIUS, card.y() + STRIP_TOP + STRIP_RADIUS, STRIP_RADIUS);
         int x = card.x() + PAD + 2 * STRIP_RADIUS + COLUMN_GAP;
         int room = card.right() - PAD - x;
-        float size = Math.max(1, ShopArt.scaleFor(font, live.verdict(), room, 2, 1.5F));
+        float size = Math.max(1, Ui.Type.TITLE.in(font, live.verdict(), room));
         int y = card.y() + STRIP_TOP + 2;
-        ShopArt.text(g, font, cut(font, live.verdict(), room), x, y, size, live.color());
+        ShopArt.text(g, font, Ui.fit(font, live.verdict(), room), x, y, size, live.color());
         y += Math.round(GLYPH * size) + 5;
-        ShopArt.text(g, font, ShopArt.fitting(font, live.load(), room), x, y, 1, UiPalette.MUTED);
+        ShopArt.text(g, font, Ui.fitting(font, live.load(), room), x, y, 1, UiPalette.MUTED);
         if (!live.speed().isEmpty()) {
-            String speed = ShopArt.fitting(font, List.of(live.speed() + " ticks per second", live.speed() + " TPS"), room);
+            String speed = Ui.fitting(font, List.of(live.speed() + " ticks per second", live.speed() + " TPS"), room);
             ShopArt.text(g, font, speed, x, y + LINE + 1, 1, live.speedColor());
         }
         s.hit(card, SERVER, live.facts(), null);
@@ -698,7 +692,7 @@ final class LagWatchView {
         int foot = plot.bottom() + 6;
         if (!graph.bars().isEmpty()) {
             ShopArt.text(g, font, graph.highest(), area.x(), foot, 1, UiPalette.MUTED);
-            String limit = ShopArt.fitting(font, List.of("Limit 50 ms", "50 ms"), area.width() - font.width(graph.highest()) - PAD);
+            String limit = Ui.fitting(font, List.of("Limit 50 ms", "50 ms"), area.width() - font.width(graph.highest()) - PAD);
             ShopArt.text(g, font, limit, area.right() - font.width(limit), foot, 1, UiPalette.RED);
         }
         if (!graph.summary().isEmpty()) {
@@ -808,12 +802,12 @@ final class LagWatchView {
         Rect card = page.layout().base();
         Body body = page.body();
         Scan scan = page.scan();
-        ShopArt.panel(g, card, UiPalette.RAISED, 0);
+        Ui.card(g, card, Ui.State.PLAIN, false);
         int x = card.x() + body.pad();
         int room = body.scan().x() - GAP - x;
-        ShopArt.text(g, font, ShopArt.fitting(font, List.of("What costs the most in your base?", "What costs the most?", "Your base"), room),
+        ShopArt.text(g, font, Ui.fitting(font, List.of("What costs the most in your base?", "What costs the most?", "Your base"), room),
                 x, body.scan().y() + 1, 1, UiPalette.TEXT);
-        ShopArt.text(g, font, ShopArt.fitting(font, scan.ages(), room), x, body.scan().y() + 12, 1, UiPalette.MUTED);
+        ShopArt.text(g, font, Ui.fitting(font, scan.ages(), room), x, body.scan().y() + 12, 1, UiPalette.MUTED);
         scanButton(s, scan.scanned(), body.scan());
 
         if (scan.ground() != null) {
@@ -831,17 +825,14 @@ final class LagWatchView {
         }
         overlay(s, scan.overlay(), body.overlay());
         if (body.note().height() > 0) {
-            ShopArt.text(g, font, ShopArt.fitting(font, List.of("This is only your own claims, not the whole server.", "Only your own claims"), body.note().width()),
-                    body.note().x(), body.note().y(), 1, UiPalette.DISABLED);
+            ShopArt.text(g, font, Ui.fitting(font, List.of("This is only your own claims, not the whole server.", "Only your own claims"), body.note().width()),
+                    body.note().x(), body.note().y(), 1, UiPalette.MUTED);
         }
     }
 
     private static void scanButton(BetterUiScreen s, boolean again, Rect area) {
-        ShopArt.button(s.graphics(), s.font(), area, null, List.of(""), Look.PRIMARY, s.pointed(area));
-        String label = again ? "Scan again" : "Scan my base";
-        int left = area.x() + (area.width() - ITEM - 4 - s.font().width(label)) / 2;
-        ShopArt.item(s.graphics(), s.font(), Pictures.item(SPYGLASS), left, area.y() + (area.height() - ITEM) / 2, 1, 0, 0);
-        ShopArt.text(s.graphics(), s.font(), label, left + ITEM + 4, area.y() + (area.height() - GLYPH) / 2 + 1, 1, UiPalette.BACKDROP);
+        Ui.itemButton(s.graphics(), s.font(), area, Pictures.item(SPYGLASS), List.of(again ? "Scan again" : "Scan my base", "Scan"), Look.PRIMARY,
+                s.pointed(area));
         s.hit(area, SCAN, List.of("Measures what your own claims cost"), () -> s.action("lagwatch_scan", ""));
     }
 
@@ -872,8 +863,8 @@ final class LagWatchView {
         List<String> captionTexts = ground.hotspots() ? List.of("Hottest spot of each cause", "Hottest spots")
                 : List.of("Your chunks: higher = heavier", "Higher = heavier");
         int y = back + depth + 6;
-        centered(g, font, ShopArt.fitting(font, captionTexts, area.width()), cx, y, 1, UiPalette.MUTED);
-        centered(g, font, cut(font, outside, area.width()), cx, y + LINE, 1, UiPalette.MUTED);
+        centered(g, font, Ui.fitting(font, captionTexts, area.width()), cx, y, 1, UiPalette.MUTED);
+        centered(g, font, Ui.fit(font, outside, area.width()), cx, y + LINE, 1, UiPalette.MUTED);
         s.hit(area, CHUNKS, pointed == null ? tip : List.of(pointed.name(), pointed.cost()), null);
     }
 
@@ -898,9 +889,9 @@ final class LagWatchView {
         int x = row.x() + ROW_TEXT;
         int width = row.width() - ROW_TEXT;
         int color = cause.measured() ? heat(entry.share()) : UiPalette.TEXT;
-        String cost = cut(font, cause.cost(), cause.measured() ? width : width / 2);
+        String cost = Ui.fit(font, cause.cost(), cause.measured() ? width : width / 2);
         ShopArt.text(g, font, cost, row.right() - font.width(cost), row.y() + 1, 1, color);
-        ShopArt.text(g, font, cut(font, cause.name(), width - font.width(cost) - 6), x, row.y() + 1, 1, hovered ? UiPalette.CYAN : UiPalette.TEXT);
+        ShopArt.text(g, font, Ui.fit(font, cause.name(), width - font.width(cost) - 6), x, row.y() + 1, 1, hovered ? UiPalette.CYAN : UiPalette.TEXT);
         if (cause.measured()) {
             ShopArt.bar(g, new Rect(x, row.y() + 11, width, 4), entry.share(), color);
         }
@@ -908,7 +899,7 @@ final class LagWatchView {
             ShopArt.icon(g, Icon.EYE, row.right() - Icon.EYE.width(), row.y() + 19, 1, UiPalette.CYAN);
         }
         int room = width - (entry.shows() ? Icon.EYE.width() + 3 : 0);
-        ShopArt.text(g, font, ShopArt.fitting(font, entry.positions(), room), x, row.y() + 19, 1, UiPalette.MUTED);
+        ShopArt.text(g, font, Ui.fitting(font, entry.positions(), room), x, row.y() + 19, 1, UiPalette.MUTED);
         s.hit(row, entry.shows() ? SHOW + cause.name() : cause.name(), entry.tip(), !entry.shows() ? null : () -> {
             s.action("lagwatch_highlight", cause.argument());
             s.onClose();
@@ -919,6 +910,10 @@ final class LagWatchView {
         GuiGraphics g = s.graphics();
         String title = scan.calm() ? "No costly spots" : scan.scanned() ? "No causes for your base yet" : "No scan yet";
         String detail = scan.calm() ? "Your last scan looks good" : scan.scanned() ? "" : "See what costs the most";
+        if (area.height() >= LARGE_STATE) {
+            largeState(s, scan.calm(), title, detail, area);
+            return;
+        }
         int text = Math.max(s.font().width(title), s.font().width(detail));
         boolean pictured = area.width() >= 2 * ITEM + PAD + text;
         int left = area.x() + (area.width() - text - (pictured ? 2 * ITEM + PAD : 0)) / 2;
@@ -934,6 +929,27 @@ final class LagWatchView {
         s.hit(area, title, detail.isEmpty() ? List.of() : List.of(detail), null);
     }
 
+    /** The only thing in the card, so it takes the middle of its room. */
+    private static void largeState(BetterUiScreen s, boolean calm, String title, String detail, Rect area) {
+        GuiGraphics g = s.graphics();
+        int middle = area.x() + area.width() / 2;
+        int y = area.y() + (area.height() - STATE_PICTURE - Ui.WIDE - Ui.Type.TITLE.height() - Ui.SMALL - GLYPH) / 2;
+        if (calm) {
+            int scale = STATE_PICTURE / Icon.CHECK.width();
+            ShopArt.icon(g, Icon.CHECK, middle - Icon.CHECK.width() * scale / 2, y + (STATE_PICTURE - Icon.CHECK.height() * scale) / 2, scale,
+                    UiPalette.GREEN);
+        } else {
+            ShopArt.item(g, s.font(), Pictures.item(SPYGLASS), middle - STATE_PICTURE / 2, y, (float) STATE_PICTURE / ITEM, 0, 0);
+        }
+        Rect heading = new Rect(area.x(), y + STATE_PICTURE + Ui.WIDE, area.width(), Ui.Type.TITLE.height());
+        Ui.text(g, s.font(), title, heading, Ui.Type.TITLE, Ui.Align.CENTER, calm ? UiPalette.GREEN : UiPalette.TEXT);
+        if (!detail.isEmpty()) {
+            Ui.text(g, s.font(), detail, new Rect(area.x(), heading.bottom() + Ui.SMALL, area.width(), GLYPH), Ui.Type.BODY, Ui.Align.CENTER,
+                    UiPalette.MUTED);
+        }
+        s.hit(area, title, detail.isEmpty() ? List.of() : List.of(detail), null);
+    }
+
     private static void tip(BetterUiScreen s, Tip tip, Rect area) {
         GuiGraphics g = s.graphics();
         Font font = s.font();
@@ -946,7 +962,7 @@ final class LagWatchView {
             x += TIP_PICTURE + PAD;
         }
         int y = area.y() + (area.height() - GLYPH - 2 - tip.lines().size() * LINE) / 2;
-        ShopArt.text(g, font, ShopArt.fitting(font, List.of(TIP + ": " + cause.name(), TIP), area.right() - PAD - x), x, y, 1, UiPalette.TEXT);
+        ShopArt.text(g, font, Ui.fitting(font, List.of(TIP + ": " + cause.name(), TIP), area.right() - PAD - x), x, y, 1, UiPalette.TEXT);
         for (int i = 0; i < tip.lines().size(); i++) {
             ShopArt.text(g, font, tip.lines().get(i), x, y + GLYPH + 4 + i * LINE, 1, UiPalette.MUTED);
         }
@@ -960,17 +976,17 @@ final class LagWatchView {
         boolean hovered = s.pointed(area);
         String does = "Marks the heavy spots around you in color";
         if (on == null) {
-            ShopArt.button(g, font, area, Icon.EYE, List.of("Show or hide heavy spots", "Heavy spots"), Look.QUIET, hovered);
+            Ui.button(g, font, area, Icon.EYE, List.of("Show or hide heavy spots", "Heavy spots"), Look.QUIET, hovered);
         } else {
-            ShopArt.button(g, font, area, null, List.of(""), Look.QUIET, hovered);
+            Ui.button(g, font, area, null, List.of(""), Look.QUIET, hovered);
             int y = area.y() + (area.height() - GLYPH) / 2 + 1;
             ShopArt.icon(g, Icon.EYE, area.x() + PAD, y, 1, UiPalette.CYAN);
             int x = area.x() + PAD + Icon.EYE.width() + 4;
-            Rect track = new Rect(area.right() - PAD - SWITCH_WIDTH, area.y() + (area.height() - SWITCH_HEIGHT) / 2, SWITCH_WIDTH, SWITCH_HEIGHT);
-            ShopArt.text(g, font, ShopArt.fitting(font, List.of("Show heavy spots in the world", "Show heavy spots", "Heavy spots"), track.x() - PAD - x),
+            Rect track = new Rect(area.right() - PAD - Ui.SWITCH_WIDTH, area.y() + (area.height() - Ui.SWITCH_HEIGHT) / 2,
+                    Ui.SWITCH_WIDTH, Ui.SWITCH_HEIGHT);
+            ShopArt.text(g, font, Ui.fitting(font, List.of("Show heavy spots in the world", "Show heavy spots", "Heavy spots"), track.x() - PAD - x),
                     x, y, 1, UiPalette.TEXT);
-            ShopArt.panel(g, track, on ? UiPalette.GREEN : UiPalette.BORDER, 0);
-            ShopArt.panel(g, new Rect(on ? track.right() - KNOB - 1 : track.x() + 1, track.y() + 1, KNOB, SWITCH_HEIGHT - 2), UiPalette.TEXT, 0);
+            Ui.toggle(g, track, on, true, hovered);
         }
         s.hit(area, OVERLAY, on == null ? List.of(does) : List.of(on ? "It is on now" : "It is off now", does), () -> s.action("lagwatch_overlay_toggle", ""));
     }
@@ -995,17 +1011,5 @@ final class LagWatchView {
 
     private static void centered(GuiGraphics g, Font font, String text, int middle, int y, float scale, int color) {
         ShopArt.text(g, font, text, middle - Math.round(font.width(text) * scale / 2), y, scale, color);
-    }
-
-    private static String cut(Font font, String text, int room) {
-        if (font.width(text) <= room) {
-            return text;
-        }
-        int left = room - font.width(ELLIPSIS);
-        return left < 0 ? "" : font.plainSubstrByWidth(text, left) + ELLIPSIS;
-    }
-
-    private static List<String> split(Font font, String text, int width) {
-        return font.getSplitter().splitLines(text, width, Style.EMPTY).stream().map(FormattedText::getString).toList();
     }
 }

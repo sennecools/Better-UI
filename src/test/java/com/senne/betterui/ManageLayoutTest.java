@@ -1,7 +1,6 @@
 package com.senne.betterui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -23,16 +22,16 @@ class ManageLayoutTest {
     @Test
     void theLargestMenuFollowsTheSketch() {
         ManageLayout layout = ManageLayout.of(new Rect(0, 0, 660, 350), 0);
-        assertEquals(new Rect(0, 16, 176, 306), layout.buyer().panel());
+        assertEquals(new Rect(0, 28, 176, 294), layout.buyer().panel());
         assertEquals(80, layout.buyer().item().width());
-        assertEquals(new Rect(186, 16, 474, 104), layout.deal().panel());
-        assertEquals(new Rect(198, 54, 200, 54), layout.deal().gets().box());
-        assertEquals(new Rect(448, 54, 200, 54), layout.deal().pays().box());
-        assertEquals(new Rect(186, 128, 474, 194), layout.stock().panel());
-        assertEquals(new Rect(199, 178, 162, 54), layout.stock().shop().grid());
-        assertEquals(new Rect(485, 178, 162, 76), layout.stock().own().grid());
-        assertEquals(new Rect(0, 332, 90, 18), layout.back());
-        assertEquals(new Rect(550, 332, 110, 18), layout.remove());
+        assertEquals(new Rect(184, 28, 476, 104), layout.deal().panel());
+        assertEquals(new Rect(196, 66, 201, 54), layout.deal().gets().box());
+        assertEquals(new Rect(447, 66, 201, 54), layout.deal().pays().box());
+        assertEquals(new Rect(184, 140, 476, 182), layout.stock().panel());
+        assertEquals(new Rect(197, 190, 162, 54), layout.stock().shop().grid());
+        assertEquals(new Rect(485, 190, 162, 76), layout.stock().own().grid());
+        assertEquals(new Rect(0, 330, 72, 20), layout.back());
+        assertEquals(new Rect(80, 330, 110, 20), layout.remove());
     }
 
     @ParameterizedTest
@@ -105,15 +104,13 @@ class ManageLayoutTest {
     }
 
     @Test
-    void thePagerFitsBetweenTheButtonsAndThePageStaysInRange() {
+    void thePagerStandsAtTheRightAndThePageStaysInRange() {
         Rect area = new Rect(37, 21, 228, 130);
         assertEquals(ManageLayout.of(area, 0), ManageLayout.of(area, -3));
         assertEquals(ManageLayout.of(area, 1), ManageLayout.of(area, 9));
         assertEquals(1, ManageLayout.of(area, 9).page());
         for (ManageLayout page : pages(area)) {
-            assertNotNull(page.pager());
-            assertTrue(page.pager().width() >= 90);
-            assertEquals(FlatButton.HEIGHT, page.pager().height());
+            assertEquals(PageFrame.of(area).pager(), page.pager());
         }
         ManageLayout whole = ManageLayout.of(new Rect(37, 21, 524, 238), 4);
         assertEquals(0, whole.page());

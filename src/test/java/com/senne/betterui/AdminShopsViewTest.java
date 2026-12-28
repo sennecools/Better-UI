@@ -2,6 +2,8 @@ package com.senne.betterui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.mojang.blaze3d.font.GlyphInfo;
@@ -49,7 +51,7 @@ class AdminShopsViewTest {
     void theDirectoryShowsTheSketch() {
         MenuLayout layout = view.arrange(LARGE, sketch(), "", 0);
         ViewCanvas canvas = draw(-1);
-        for (String text : List.of("Admin shops", "Shops run by the server, not by a player", "Admins only", "Create admin shop",
+        for (String text : List.of("Admin shops", "Admins only", "Create admin shop",
                 "You type a name first", "Building Supplies", "26 listings", "Event Shop", "Empty, nothing for sale", "Nether Market",
                 "Server Shop", "Starter Shop", "1 listing", "Back", "One crate is one listing")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
@@ -58,6 +60,9 @@ class AdminShopsViewTest {
         assertEquals(UiPalette.ORANGE, canvas.color("Empty, nothing for sale"));
         assertEquals(6, canvas.stacks.size());
         assertEquals(1, layout.pages());
+        assertNull(layout.pager());
+        assertEquals(2, canvas.text("Admin shops").scale());
+        assertEquals(PageFrame.of(LARGE).back(), box(layout, BACK));
         assertEquals(CREATE, layout.cells().getFirst().slot(), "The new shop stands first");
         assertEquals(box(layout, CREATE).y(), box(layout, 1).y());
         assertTrue(box(layout, CREATE).bottom() < box(layout, 2).y());
@@ -91,15 +96,18 @@ class AdminShopsViewTest {
     @Test
     void nothingIsSentWhileANewShopIsMade() {
         List<MenuEntry> entries = processing();
+        entries.add(control(NEXT));
         assertTrue(AdminShopsView.supports(entries));
-        view.arrange(LARGE, entries, "", 0);
-        for (int slot : new int[]{0, 4, BACK, CREATE}) {
+        assertNotNull(view.arrange(LARGE, entries, "", 0).pager());
+        for (int slot : new int[]{0, 4, BACK, CREATE, NEXT}) {
             assertEquals(-1, view.press(slot, 0, false));
         }
+        assertEquals(-1, view.serverPage(true));
         ViewCanvas canvas = draw(CREATE);
         assertTrue(canvas.shows("Processing..."));
         assertFalse(canvas.shows("Create admin shop"));
         assertEquals(UiPalette.DISABLED, canvas.color("Manage"));
+        assertEquals(UiPalette.DISABLED, canvas.color("Back"));
         assertEquals(List.of("Processing..."), describe(CREATE));
         view.arrange(LARGE, sketch(), "", 0);
         assertEquals(CREATE, view.press(CREATE, 0, false));
@@ -115,9 +123,9 @@ class AdminShopsViewTest {
         for (int page = 0; page < pages; page++) {
             MenuLayout layout = view.arrange(area, entries, "", page);
             List<Integer> slots = layout.cells().stream().map(Cell::slot).toList();
-            assertEquals(page == 0, slots.contains(PREVIOUS));
+            assertFalse(slots.contains(PREVIOUS) || slots.contains(NEXT), "The menu draws the arrows");
+            assertEquals(PageFrame.of(area).pager(), layout.pager());
             assertEquals(page == 0, slots.contains(CREATE));
-            assertEquals(page == pages - 1, slots.contains(NEXT));
             assertTrue(slots.contains(BACK));
             List<Rect> places = new ArrayList<>(slots.stream().map(slot -> box(layout, slot)).toList());
             places.add(layout.pager());
@@ -126,6 +134,8 @@ class AdminShopsViewTest {
         }
         assertEquals(IntStream.range(0, 45).boxed().toList(), reached);
         assertEquals(pages - 1, view.arrange(area, entries, "", 99).page());
+        assertEquals(NEXT, view.press(view.serverPage(true), 0, false));
+        assertEquals(PREVIOUS, view.press(view.serverPage(false), 0, false));
     }
 
     @ParameterizedTest
@@ -145,13 +155,6 @@ class AdminShopsViewTest {
                 }
             }
         }
-    }
-
-    @Test
-    void aSecondClickOnNextDoesNotHitPrevious() {
-        Rect next = box(view.arrange(LARGE, List.of(shop(0, "Spawn", 3), control(BACK), control(CREATE), control(NEXT)), "", 0), NEXT);
-        Rect previous = box(view.arrange(LARGE, List.of(shop(0, "Spawn", 3), control(PREVIOUS), control(BACK), control(CREATE)), "", 0), PREVIOUS);
-        assertEquals(0, next.intersect(previous).width());
     }
 
     @Test

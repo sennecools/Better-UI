@@ -2,8 +2,9 @@ package com.senne.betterui;
 
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.MenuLayout.Cell;
-import com.senne.betterui.ShopArt.Icon;
-import com.senne.betterui.ShopArt.Look;
+import com.senne.betterui.Ui.Align;
+import com.senne.betterui.Ui.State;
+import com.senne.betterui.Ui.Type;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -33,22 +34,18 @@ final class CategoriesView implements MenuView {
     private static final List<String> MARKET = List.of("Market: every item", "Market: all");
     private static final List<String> LISTING = List.of("Listing: stays the same", "Listing: no change");
 
-    private static final int GAP = 4;
+    private static final int GAP = Ui.SMALL;
     private static final int GLYPH = 8;
     private static final int LINE = 10;
     private static final int SPRITE = 16;
     private static final int BOARD = 20;
     private static final int CARD_TEXT = 2 * GLYPH + 2 * LINE + 3 * GAP;
     private static final int PLANK_LINES = 8;
-    private static final int GRID_COLUMNS = 4;
+    private static final int LEAST_TILE = 70;
+    private static final int LEAST_ROW = 26;
     private static final int GRID_GAP = 2;
-    private static final float[] LARGE = {2, 1.5F, 1};
-    private static final float[] SMALL = {1, 0.75F, 0.5F};
     private static final float[] ICONS = {2, 1.5F, 1};
-    private static final String ELLIPSIS = "...";
 
-    private static final int ALL_FILL = 0xFF16303F;
-    private static final int ALL_HOVER = 0xFF1D4055;
     private static final int WALL = 0xFF1A1512;
     private static final int WALL_LINE = 0xFF120E0C;
     private static final int POST = 0xFF3B2A1C;
@@ -148,19 +145,17 @@ final class CategoriesView implements MenuView {
             return new MenuLayout(cells, 0, 1, null);
         }
         wide = area.width() >= 480 && area.height() >= 200;
-        boolean large = wide && area.height() >= 300;
-        int gap = large ? 10 : wide ? 6 : GAP;
-        int back = large ? 26 : wide ? 22 : FlatButton.HEIGHT;
-        title = new Rect(area.x(), area.y(), area.width(), wide ? 2 * GLYPH : GLYPH);
-        Rect foot = new Rect(area.x(), area.bottom() - back, Math.min(area.width(), 70), back);
-        Rect body = new Rect(area.x(), title.bottom() + gap, area.width(), foot.y() - 2 * gap - title.bottom());
+        PageFrame frame = PageFrame.of(area);
+        title = frame.title();
+        int top = title.bottom() + frame.size().gap;
+        Rect body = new Rect(area.x(), top, area.width(), frame.body().bottom() - top);
         List<Cell> placed = new ArrayList<>();
         if (wide) {
             shelve(placed, body);
         } else {
             grid(placed, body);
         }
-        placed.add(cell(BACK, foot));
+        placed.add(cell(BACK, frame.back()));
         cells = List.copyOf(placed);
         return new MenuLayout(cells, 0, 1, null);
     }
@@ -189,12 +184,13 @@ final class CategoriesView implements MenuView {
     }
 
     private void grid(List<Cell> placed, Rect body) {
-        int rows = (choices.size() + GRID_COLUMNS - 1) / GRID_COLUMNS;
+        int columns = body.width() / LEAST_TILE >= 4 || (body.height() + GRID_GAP) / (LEAST_ROW + GRID_GAP) < 4 ? 4 : 3;
+        int rows = Math.ceilDiv(choices.size(), columns);
         for (Choice choice : choices) {
-            int column = choice.slot() % GRID_COLUMNS;
-            int row = choice.slot() / GRID_COLUMNS;
-            int left = body.x() + column * (body.width() + GRID_GAP) / GRID_COLUMNS;
-            int right = body.x() + (column + 1) * (body.width() + GRID_GAP) / GRID_COLUMNS - GRID_GAP;
+            int column = choice.slot() % columns;
+            int row = choice.slot() / columns;
+            int left = body.x() + column * (body.width() + GRID_GAP) / columns;
+            int right = body.x() + (column + 1) * (body.width() + GRID_GAP) / columns - GRID_GAP;
             int top = body.y() + row * (body.height() + GRID_GAP) / rows;
             int bottom = body.y() + (row + 1) * (body.height() + GRID_GAP) / rows - GRID_GAP;
             placed.add(cell(choice.slot(), new Rect(left, top, right - left, bottom - top)));
@@ -259,29 +255,19 @@ final class CategoriesView implements MenuView {
         }
 
         void draw() {
-            heading();
+            text(Ui.fitting(font, HEADING, title.width()), title, Type.TITLE, Align.LEFT, UiPalette.TEXT);
             shelves.forEach(this::shelf);
             for (Cell cell : cells) {
                 Rect box = new Rect(cell.x(), cell.y(), cell.width(), cell.height());
                 boolean hovered = cell.slot() == pointed;
                 if (cell.slot() == BACK) {
-                    ShopArt.button(g, font, box, Icon.BACK, List.of(BACK_NAME), Look.QUIET, hovered);
+                    Ui.back(g, font, box, hovered);
                 } else if (!wide) {
                     tile(choices.get(cell.slot()), box, hovered);
                 } else if (cell.slot() == ALL) {
                     everything(box, hovered);
                 } else {
                     place(choices.get(cell.slot()), box, hovered);
-                }
-            }
-        }
-
-        private void heading() {
-            for (String text : HEADING) {
-                float scale = ShopArt.scaleFor(font, text, title.width(), wide ? LARGE : SMALL);
-                if (scale > 0) {
-                    ShopArt.text(g, font, text, title.x(), title.y(), scale, UiPalette.TEXT);
-                    return;
                 }
             }
         }
@@ -319,13 +305,13 @@ final class CategoriesView implements MenuView {
                     thing(things.get(i), wall, wall.bottom(), scene.middle(), scale, Math.round((i - (things.size() - 1) / 2F) * 30 * scale));
                 }
             }
-            Rect label = new Rect(box.x() + 5, box.bottom() - BOARD + 2, box.width() - 10, BOARD - 4);
+            Rect label = new Rect(box.x() + Ui.TIGHT, box.bottom() - BOARD + 2, box.width() - 2 * Ui.TIGHT, BOARD - 4);
             ShopArt.panel(g, label, hovered ? UiPalette.HOVER : UiPalette.BACKDROP, hovered ? UiPalette.CYAN : 0);
-            name(choice.name(), label, label.y() + (label.height() - GLYPH) / 2, hovered ? UiPalette.CYAN : UiPalette.TEXT);
+            text(choice.name(), inside(label, label.y(), label.height()), Type.BODY, Align.CENTER, hovered ? UiPalette.CYAN : UiPalette.TEXT);
         }
 
         private void everything(Rect box, boolean hovered) {
-            ShopArt.panel(g, box, hovered ? ALL_HOVER : ALL_FILL, UiPalette.CYAN);
+            Ui.card(g, box, State.PLAIN, hovered);
             Rect picture = new Rect(box.x() + GAP, box.y() + GAP, box.width() - 2 * GAP, box.height() - CARD_TEXT - 2 * GAP);
             glow(picture, UiPalette.CYAN);
             float scale = Math.min(Scenes.MOST_BARREL, Math.min(picture.width() / Scenes.BARREL_WIDTH, picture.height() / Scenes.BARREL_HEIGHT));
@@ -333,31 +319,28 @@ final class CategoriesView implements MenuView {
             Scenes.BEHIND_BARREL.forEach(thing -> thing(thing, picture, floor, 0, scale, Scenes.BEHIND_Z));
             thing(Scenes.BARREL, picture, floor, 0, scale, Scenes.BARREL_Z);
 
-            int room = box.width() - 2 * GAP;
-            int y = box.bottom() - CARD_TEXT;
-            float size = ShopArt.scaleFor(font, ALL_NAME, room, LARGE);
-            centered(ALL_NAME, center(box), y, size > 0 ? size : 0.75F, UiPalette.TEXT);
-            y += 2 * GLYPH + GAP;
-            centered(ShopArt.fitting(font, MARKET, room), center(box), y, 1, UiPalette.MUTED);
-            centered(ShopArt.fitting(font, LISTING, room), center(box), y + LINE, 1, UiPalette.MUTED);
+            Rect name = new Rect(picture.x(), box.bottom() - CARD_TEXT, picture.width(), 2 * GLYPH);
+            text(ALL_NAME, name, Type.TITLE, Align.CENTER, UiPalette.TEXT);
+            Rect market = new Rect(name.x(), name.bottom() + GAP, name.width(), GLYPH);
+            text(Ui.fitting(font, MARKET, market.width()), market, Type.BODY, Align.CENTER, UiPalette.MUTED);
+            text(Ui.fitting(font, LISTING, market.width()), new Rect(market.x(), market.y() + LINE, market.width(), GLYPH), Type.BODY, Align.CENTER,
+                    UiPalette.MUTED);
         }
 
         private void tile(Choice choice, Rect box, boolean hovered) {
-            boolean all = choice.slot() == ALL;
-            ShopArt.panel(g, box, all ? hovered ? ALL_HOVER : ALL_FILL : hovered ? UiPalette.HOVER : UiPalette.RAISED,
-                    all || hovered ? UiPalette.CYAN : 0);
-            int text = box.bottom() - GLYPH - 2;
-            int height = text - box.y() - 3;
+            Ui.card(g, box, State.PLAIN, hovered);
+            int text = box.bottom() - GLYPH - 1;
+            int height = text - box.y() - 1;
             for (float scale : ICONS) {
                 int size = Math.round(SPRITE * scale);
                 if (size <= height && size <= box.width()) {
-                    ShopArt.item(g, font, stacks.apply(choice.slot()), center(box) - size / 2, box.y() + 2 + (height - size) / 2, scale, 0, 0);
+                    ShopArt.item(g, font, stacks.apply(choice.slot()), center(box) - size / 2, box.y() + 1 + (height - size) / 2, scale, 0, 0);
                     break;
                 }
             }
             if (text >= box.y()) {
-                boolean fits = !all || font.width(ALL_NAME) <= box.width() - 2 * GAP;
-                name(fits ? choice.name() : "All", box, text, all || hovered ? UiPalette.CYAN : UiPalette.TEXT);
+                boolean all = choice.slot() == ALL && font.width(ALL_NAME) > box.width() - 2 * GAP;
+                text(all ? "All" : choice.name(), inside(box, text, GLYPH), Type.BODY, Align.CENTER, hovered ? UiPalette.CYAN : UiPalette.TEXT);
             }
         }
 
@@ -382,23 +365,12 @@ final class CategoriesView implements MenuView {
             }
         }
 
-        private void name(String value, Rect box, int y, int color) {
-            int room = box.width() - 2;
-            float scale = ShopArt.scaleFor(font, value, room, SMALL);
-            String text = scale > 0 ? value : clipped(value, room);
-            float drawn = scale > 0 ? scale : 1;
-            centered(text, center(box), y + Math.round(GLYPH * (1 - drawn) / 2), drawn, color);
+        private void text(String value, Rect box, Type type, Align align, int color) {
+            Ui.text(g, font, value, box, type, align, color);
         }
 
-        private String clipped(String value, int room) {
-            int head = room - font.width(ELLIPSIS);
-            return head < 0 ? "" : font.plainSubstrByWidth(value, head).stripTrailing() + ELLIPSIS;
-        }
-
-        private void centered(String value, int x, int y, float scale, int color) {
-            if (!value.isEmpty()) {
-                ShopArt.text(g, font, value, x - Math.round(font.width(value) * scale) / 2, y, scale, color);
-            }
+        private static Rect inside(Rect box, int y, int height) {
+            return new Rect(box.x() + 1, y, box.width() - 2, height);
         }
 
         // Half steps keep the pixels of an item even; only a very small one needs less.

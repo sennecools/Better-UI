@@ -52,7 +52,6 @@ final class EventStage {
     private static final int LIVE_DOT = 5;
     private static final int LIVE_TEXT = 10;
 
-    private static final int DONE_FILL = 0xFF17302A;
     private static final int SLOT_GAP = 6;
     private static final int SLOT_PAD = 4;
     private static final int MIN_SLOT = 48;
@@ -699,7 +698,7 @@ final class EventStage {
     }
 
     private void tile(GuiGraphics g, Step step, List<String> name, int nameLines, Rect r, boolean roomy) {
-        ShopArt.panel(g, r, step.done() ? DONE_FILL : UiPalette.BACKDROP, step.done() ? UiPalette.GREEN : UiPalette.BORDER);
+        ShopArt.panel(g, r, step.done() ? UiPalette.DONE_FILL : UiPalette.BACKDROP, step.done() ? UiPalette.GREEN : UiPalette.BORDER);
         int text = NAME_GAP + nameLines * NAME_LINE + (roomy ? STATE_LINE : 0);
         int room = Math.min(r.width(), r.height() - text) - 2 * SLOT_PAD;
         // Half steps keep the pixels of an item even; the small tile leaves its corner free for the check.
@@ -744,7 +743,7 @@ final class EventStage {
     }
 
     private void row(GuiGraphics g, Step step, List<String> name, Rect r) {
-        ShopArt.panel(g, r, step.done() ? DONE_FILL : UiPalette.BACKDROP, step.done() ? UiPalette.GREEN : UiPalette.BORDER);
+        ShopArt.panel(g, r, step.done() ? UiPalette.DONE_FILL : UiPalette.BACKDROP, step.done() ? UiPalette.GREEN : UiPalette.BORDER);
         thing(g, step, r.x() + 3, r.y() + (r.height() - ITEM) / 2, ITEM);
         int y = r.y() + (r.height() - name.size() * NAME_LINE + NAME_LINE - GLYPH) / 2;
         for (String line : name) {
@@ -1043,7 +1042,7 @@ final class EventStage {
         Lines lines = new Lines(1, wrap(message, width - left - PANEL_PAD));
         return Part.of(Math.max(height, lines.height() + PANEL_PAD), (s, area) -> {
             GuiGraphics g = s.graphics();
-            ShopArt.panel(g, area, DONE_FILL, UiPalette.GREEN);
+            ShopArt.panel(g, area, UiPalette.DONE_FILL, UiPalette.GREEN);
             ShopArt.icon(g, Icon.CHECK, area.x() + PANEL_PAD, area.y() + (area.height() - Icon.CHECK.height()) / 2, 1, UiPalette.GREEN);
             lines(g, lines, area.x() + left, area.y() + (area.height() - lines.height()) / 2, UiPalette.TEXT);
         });
@@ -1053,7 +1052,7 @@ final class EventStage {
         int send = font.width(SEND) + 2 * PANEL_PAD;
         answer.draw(s, area.x(), area.y(), area.width() - send - SLOT_PAD);
         Rect button = new Rect(area.right() - send, area.y(), send, AnswerBox.HEIGHT);
-        ShopArt.button(s.graphics(), font, button, null, List.of(SEND), answer.waiting() ? Look.OFF : Look.PRIMARY, s.pointed(button));
+        Ui.button(s.graphics(), font, button, null, List.of(SEND), answer.waiting() ? Look.OFF : Look.PRIMARY, s.pointed(button));
         s.hit(button, SEND, howTip, () -> answer.send(s));
     }
 
@@ -1112,7 +1111,7 @@ final class EventStage {
         boolean known = !state.isEmpty();
         String now = state.toLowerCase(Locale.ROOT);
         List<String> shown = known ? List.of(BAR + ": " + now, "BossBar [" + state + "]") : List.of(BAR, "BossBar");
-        ShopArt.button(s.graphics(), font, area, Icon.EYE, shown, Look.QUIET, s.pointed(area));
+        Ui.button(s.graphics(), font, area, Icon.EYE, shown, Look.QUIET, s.pointed(area));
         s.hit(area, BAR, known ? List.of("It is " + now + " now", BAR_TIP) : List.of(BAR_TIP), () -> s.action("event_toggle_bossbar", ""));
     }
 

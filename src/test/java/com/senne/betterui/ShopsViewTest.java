@@ -68,7 +68,7 @@ class ShopsViewTest {
     void theStreetShowsTheSketch() {
         MenuLayout layout = view.arrange(LARGE, sketch(), "", 0);
         ViewCanvas canvas = draw(-1);
-        for (String text : List.of("Your favorites", "Jade's shop", "Jade, 12 offers", "Kai's Farm", "Redstone Works", "All other shops",
+        for (String text : List.of("Shops", "Your favorites", "Jade's shop", "Jade, 12 offers", "Kai's Farm", "Redstone Works", "All other shops",
                 "Server Shop", "34 offers", "Efe's shop", "Steve's Shop", "Yours", "Sunny's shop", "1 offer", "Back",
                 "Click a heart to keep a shop on top")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
@@ -84,20 +84,13 @@ class ShopsViewTest {
         assertTrue(box(layout, 0).bottom() < box(layout, 3).y());
         assertEquals(LARGE.right(), box(layout, 2).right());
         assertEquals(LARGE.right(), box(layout, 8).right());
-        assertEquals(LARGE.bottom(), box(layout, BACK).bottom());
+        assertEquals(PageFrame.of(LARGE).back(), box(layout, BACK));
     }
 
     @ParameterizedTest
     @CsvSource({"660, 350", "551, 271", "364, 172"})
     void everyShopIsReachedInOrderBeforeTheNextServerPage(int width, int height) {
         Rect area = new Rect(37, 21, width, height);
-        List<MenuEntry> first = street(1, 0);
-        first.add(control(NEXT));
-        List<MenuEntry> last = street(1, 0);
-        last.add(control(PREVIOUS));
-        Rect next = box(view.arrange(area, first, "", 0), NEXT);
-        Rect previous = box(view.arrange(area, last, "", 0), PREVIOUS);
-        assertTrue(previous.right() <= next.x(), "A double click on Next must not go straight back");
         for (int favorites : new int[]{0, 1, 7, 45}) {
             List<MenuEntry> entries = street(45, favorites);
             entries.addAll(List.of(control(PREVIOUS), control(NEXT)));
@@ -106,12 +99,11 @@ class ShopsViewTest {
             for (int page = 0; page < pages; page++) {
                 MenuLayout layout = view.arrange(area, entries, "", page);
                 List<Integer> slots = layout.cells().stream().map(Cell::slot).toList();
-                assertEquals(page == 0, slots.contains(PREVIOUS), "Previous on local page " + page);
-                assertEquals(page == pages - 1, slots.contains(NEXT), "Next on local page " + page);
+                assertFalse(slots.contains(PREVIOUS) || slots.contains(NEXT), "The menu draws the arrows");
                 assertTrue(slots.contains(BACK));
                 List<Integer> shops = slots.stream().filter(slot -> slot < 45).toList();
                 List<Rect> places = new ArrayList<>(slots.stream().filter(slot -> slot < ShopsView.HEART).map(slot -> box(layout, slot)).toList());
-                assertNotNull(layout.pager());
+                assertEquals(PageFrame.of(area).pager(), layout.pager());
                 places.add(layout.pager());
                 assertApart(area, places);
                 for (int slot : shops) {
@@ -124,6 +116,22 @@ class ShopsViewTest {
             assertEquals(IntStream.range(0, 45).boxed().toList(), reached);
             assertEquals(pages - 1, view.arrange(area, entries, "", 99).page());
         }
+    }
+
+    @Test
+    void theServersPagesAreNamedForTheArrowsOfTheMenu() {
+        List<MenuEntry> entries = street(1, 0);
+        view.arrange(LARGE, entries, "", 0);
+        assertEquals(-1, view.serverPage(true));
+        assertEquals(-1, view.serverPage(false));
+        entries.add(control(NEXT));
+        MenuLayout layout = view.arrange(LARGE, entries, "", 0);
+        assertEquals(1, layout.pages());
+        assertEquals(PageFrame.of(LARGE).pager(), layout.pager());
+        assertEquals(NEXT, view.serverPage(true));
+        assertEquals(-1, view.serverPage(false));
+        assertEquals(NEXT, view.press(NEXT, 0, false));
+        assertEquals(-1, view.press(NEXT, 0, true));
     }
 
     @ParameterizedTest
@@ -254,8 +262,18 @@ class ShopsViewTest {
         List<MenuEntry> entries = List.of(shop(0, "Steve's Shop", "Steve", 5, "", false), shop(1, "Spawn", "Alex", 5, "", false));
         view.arrange(new Rect(0, 0, 244, 130), entries, "", 0);
         ViewCanvas canvas = draw(-1);
-        assertTrue(canvas.shows("Yours") || canvas.color("Steve's Shop") == UiPalette.CYAN, canvas.joined());
+        assertTrue(canvas.shows("Yours") || canvas.texts.stream()
+                .anyMatch(text -> text.value().startsWith("Steve's") && text.color() == UiPalette.CYAN), canvas.joined());
+        assertEquals("Steve's Shop", describe(0).getFirst());
+        assertEquals("Your shop", describe(0).get(1));
         assertEquals(UiPalette.TEXT, canvas.color("Spawn"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {329, 345, 350})
+    void everyRegularStallHasRoomForTheSign(int height) {
+        view.arrange(new Rect(13, 48, 660, height), sketch(), "", 0);
+        assertTrue(draw(-1).shows("Yours"));
     }
 
     @Test
@@ -266,15 +284,13 @@ class ShopsViewTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"0, false, All shops", "0, true, More shops", "2, false, All other shops", "2, true, All other shops"})
-    void theHeadingSaysNoMoreThanThePageKnows(int favorites, boolean later, String heading) {
-        List<MenuEntry> entries = street(5, favorites);
-        if (later) {
-            entries.add(control(PREVIOUS));
-        }
-        view.arrange(LARGE, entries, "", 0);
-        assertTrue(draw(-1).shows(heading), draw(-1).joined());
-        assertEquals(favorites > 0, draw(-1).shows("Your favorites"));
+    @ValueSource(ints = {0, 2})
+    void onlyFavoritesNeedHeadingsBelowTheTitle(int favorites) {
+        view.arrange(LARGE, street(5, favorites), "", 0);
+        ViewCanvas canvas = draw(-1);
+        assertEquals(2, canvas.text("Shops").scale());
+        assertEquals(favorites > 0, canvas.shows("Your favorites"));
+        assertEquals(favorites > 0, canvas.shows("All other shops"));
     }
 
     @ParameterizedTest
@@ -350,13 +366,13 @@ class ShopsViewTest {
 
     private static Rect leftOfHeart(MenuLayout layout, int slot) {
         Rect middle = middleOfHeart(layout, slot);
-        return new Rect(middle.x(), middle.y(), 1, 3);
+        return new Rect(middle.x(), middle.y(), 1, 1);
     }
 
-    // The three widest lines, which are one block in a full heart.
+    // The first of the widest lines, which is whole in a full heart.
     private static Rect middleOfHeart(MenuLayout layout, int slot) {
         Rect box = box(layout, ShopsView.HEART + slot);
-        return new Rect(box.x() + (box.width() - 7) / 2, box.y() + (box.height() - 6) / 2 + 1, 7, 3);
+        return new Rect(box.x() + (box.width() - 7) / 2, box.y() + (box.height() - 6) / 2 + 1, 7, 1);
     }
 
     private static boolean lit(ViewCanvas canvas, MenuLayout layout, int slot) {

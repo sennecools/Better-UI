@@ -58,7 +58,8 @@ class EconomyViewTest {
         ViewCanvas canvas = draw(-1);
         assertShows(canvas, "Steve", "2,500", "coins", "Buy and sell", "Earn and play", "Market", "Player and server shops", "My shop",
                 "Manage your listings", "Inbox", "Claim waiting items", "Daily reward", "Claim and see your streak", "Coinflip",
-                "Bet against other players", "✕ Close");
+                "Bet against other players");
+        assertFalse(canvas.joined().contains("Close"), "The cross of the window does that");
         assertEquals(3, canvas.text("2,500").scale());
         assertEquals(1.5F, canvas.text("coins").scale());
         assertEquals(UiPalette.GOLD, canvas.color("2,500"));
@@ -87,13 +88,13 @@ class EconomyViewTest {
     @Test
     void everyLinkSendsItsOwnSlotAndOnlyForAPlainClick() {
         arrange(LARGE, menu(COINS));
-        assertEquals(List.of(10, 11, 12, 14, 16, 4, 22), layout.cells().stream().map(Cell::slot).toList());
-        for (int slot : List.of(10, 11, 12, 14, 16, 22)) {
+        assertEquals(List.of(10, 11, 12, 14, 16, 4), layout.cells().stream().map(Cell::slot).toList());
+        for (int slot : LINKS) {
             assertEquals(slot, view.press(slot, 0, false));
             assertEquals(slot, view.press(slot, 1, false));
             assertEquals(-1, view.press(slot, 0, true));
         }
-        for (int slot : new int[]{4, 13, 15, 0, 1000}) {
+        for (int slot : new int[]{4, 22, 13, 15, 0, 1000}) {
             assertEquals(-1, view.press(slot, 0, false));
         }
     }
@@ -193,7 +194,7 @@ class EconomyViewTest {
         assertShows(canvas, "Games", "Play against other players");
         assertFalse(canvas.shows("Coinflip"));
         assertTrue(canvas.fills.stream().anyMatch(fill -> fill.color() == 0xFFF0A5A2 && inside(fill.area(), box(16))), "A pig");
-        assertEquals(List.of(10, 11, 12, 14, 16, 4, 22), layout.cells().stream().map(Cell::slot).toList());
+        assertEquals(List.of(10, 11, 12, 14, 16, 4), layout.cells().stream().map(Cell::slot).toList());
         assertEquals(16, view.press(16, 0, false));
         assertEquals(List.of("Games", "Play against other players"), view.describe(16, slot -> ItemStack.EMPTY));
 
@@ -244,12 +245,12 @@ class EconomyViewTest {
         DailyCalendar.Money money = DailyCalendar.Money.of(balance);
         assertTrue(canvas.shows(money.before() + money.number()), what);
         for (Set<String> names : List.of(Set.of("Market"), Set.of("My shop"), Set.of("Inbox"), Set.of("Daily reward", "Daily"),
-                Set.of("Coinflip"), Set.of("✕ Close", "Close"))) {
+                Set.of("Coinflip"))) {
             assertTrue(names.stream().anyMatch(canvas::shows), what + " misses " + names + " in " + canvas.joined());
         }
         assertEquals(12, canvas.stacks.size(), what);
         List<Cell> cells = layout.cells();
-        assertEquals(7, cells.size());
+        assertEquals(6, cells.size());
         for (int i = 0; i < cells.size(); i++) {
             Rect cell = rect(cells.get(i));
             assertEquals(cell, cell.intersect(area), what);

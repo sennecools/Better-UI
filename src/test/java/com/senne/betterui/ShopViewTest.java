@@ -73,7 +73,7 @@ class ShopViewTest {
         ViewCanvas canvas = draw(-1);
         for (String text : List.of("Diamond", "x16", "Jade's shop", "320", "20 each", "128 in stock", "Choose amount", "1,700 short",
                 "Elytra", "4,200", "Yours", "Steak", "Blaze Rod", "Sold out", "Newest first", "Favorite shops", "Back", "Shops",
-                "Buy orders", "Inbox", "My shop", "Next")) {
+                "Buy orders", "Inbox", "My shop")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
         assertEquals(2, canvas.texts.stream().filter(text -> text.value().equals("Featured")).count(), "On the stall and on the filter");
@@ -81,18 +81,18 @@ class ShopViewTest {
         assertFalse(canvas.shows("x1"));
         assertEquals(0, view.selected().slot());
         assertTrue(canvas.texts.stream().anyMatch(text -> text.value().equals("Diamond") && text.scale() == 2));
-        assertEquals(1.5F, canvas.text("Choose amount").scale());
+        assertEquals(2, canvas.text("Choose amount").scale());
         assertEquals(UiPalette.BACKDROP, canvas.color("Choose amount"));
         assertEquals(UiPalette.ORANGE, canvas.color("4,200"));
         assertEquals(UiPalette.ORANGE, canvas.color("1,700 short"));
         assertEquals(UiPalette.CYAN, canvas.color("Yours"));
         assertEquals(UiPalette.RED, canvas.color("Sold out"));
         assertEquals(UiPalette.GREEN, canvas.color("128 in stock"));
-        for (Icon icon : List.of(Icon.FIND, Icon.BACK, Icon.MAIL, Icon.RIGHT, Icon.CHECK)) {
+        for (Icon icon : List.of(Icon.FIND, Icon.BACK, Icon.MAIL, Icon.SORT, Icon.CHECK)) {
             assertEquals(1, canvas.icons(icon).size(), icon.toString());
         }
         assertEquals(1, layout.pages());
-        assertNull(layout.pager());
+        assertEquals(PageFrame.of(LARGE).pager(), layout.pager(), "The server has another page");
     }
 
     @Test
@@ -108,7 +108,7 @@ class ShopViewTest {
         }
         List<Cell> cards = layout.cells().stream().filter(cell -> cell.slot() < 36).toList();
         assertEquals(4, cards.stream().map(Cell::x).distinct().count());
-        assertEquals(LARGE.bottom(), rect(cell(layout, 46)).bottom());
+        assertEquals(PageFrame.of(LARGE).back(), rect(cell(layout, 46)));
     }
 
     @ParameterizedTest
@@ -124,14 +124,12 @@ class ShopViewTest {
             assertEquals(page, layout.page());
             List<Rect> rects = new ArrayList<>(layout.cells().stream().map(ShopViewTest::rect).toList());
             rects.add(view.searchFrame());
-            assertNotNull(layout.pager());
-            assertTrue(layout.pager().width() >= 84, "Previous, next and the page label need room");
+            assertEquals(PageFrame.of(area).pager(), layout.pager());
             rects.add(layout.pager());
             assertApart(area, rects);
             List<Integer> slots = slots(layout);
             assertTrue(slots.contains(ShopView.ACTION));
-            assertEquals(page == 0, slots.contains(45), "Previous server page on local page " + page);
-            assertEquals(page == layout.pages() - 1, slots.contains(53), "Next server page on local page " + page);
+            assertFalse(slots.contains(45) || slots.contains(53), "The menu draws the arrows");
             CONTROLS.keySet().stream().filter(slot -> !List.of(SEARCH, 45, 53).contains(slot))
                     .forEach(slot -> assertTrue(slots.contains(slot), "Missing " + slot));
             slots.stream().filter(slot -> slot < 36).forEach(reached::add);
@@ -207,10 +205,13 @@ class ShopViewTest {
 
     @Test
     void aSearchWithOnePageLeftReachesBothServerPages() {
-        List<Integer> slots = slots(view.arrange(LARGE, market(36), "chestplate 35", 0));
-        assertTrue(slots.contains(35) && slots.contains(45) && slots.contains(53));
-        assertEquals(53, view.press(53, 0, false));
-        assertEquals(45, view.press(45, 0, false));
+        MenuLayout layout = view.arrange(LARGE, market(36), "chestplate 35", 0);
+        assertTrue(slots(layout).contains(35));
+        assertNotNull(layout.pager());
+        assertEquals(53, view.press(view.serverPage(true), 0, false));
+        assertEquals(45, view.press(view.serverPage(false), 0, false));
+        view.arrange(LARGE, sketch(), "", 0);
+        assertEquals(-1, view.serverPage(false));
     }
 
     @ParameterizedTest
@@ -459,13 +460,15 @@ class ShopViewTest {
 
     @ParameterizedTest
     @CsvSource({"660, 350", "551, 251", "524, 218", "364, 152", "300, 150", "244, 130"})
-    void aPriceIsMadeSmallerAndNeverCut(int width, int height) {
+    void aPriceIsWholeOrLeftToTheTooltip(int width, int height) {
         List<MenuEntry> entries = new ArrayList<>(market(0));
         entries.add(listing(0, "Diamond", "$1,234,567.89", "3"));
         for (Font font : FONTS) {
             view.arrange(new Rect(0, 0, width, height), entries, "", 0);
-            assertEquals(2, draw(-1, font).texts.stream().filter(text -> text.value().equals("$1,234,567.89")).count(),
-                    "On the card and in the panel");
+            ViewCanvas canvas = draw(-1, font);
+            assertTrue(canvas.texts.stream().allMatch(text -> text.scale() >= 1), canvas.joined());
+            assertTrue(canvas.texts.stream().filter(text -> text.value().startsWith("$1,")).allMatch(text -> text.value().equals("$1,234,567.89")));
+            assertTrue(describe(0).contains("$1,234,567.89 each"));
         }
     }
 

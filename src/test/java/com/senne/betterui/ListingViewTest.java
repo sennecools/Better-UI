@@ -337,7 +337,7 @@ class ListingViewTest {
             ViewCanvas canvas = draw(new Rect(0, 0, width, height), bundle(), -1);
             assertFalse(canvas.joined().contains("..."), canvas.joined());
             assertTrue(canvas.joined().contains("Only 40 in stock"), canvas.joined());
-            assertTrue(canvas.shows("Add to favorites") || canvas.shows("Favorite"), canvas.joined());
+            assertTrue(canvas.shows("Favorite"), canvas.joined());
             for (String text : List.of("Oak Log", "16", "32", "64", "20", "40", "Another amount", "Type amount", "Back")) {
                 assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
             }
@@ -345,16 +345,35 @@ class ListingViewTest {
     }
 
     @Test
-    void largeAmountsAreMadeSmallerAndNeverCut() {
+    void aLargeAmountIsShownWholeOrOnlyByTheTooltipAndTheNarrator() {
         List<MenuEntry> entries = List.of(entry(4, "Oak Log", BUNDLE), entry(10, "Buy 1000000 items", "Total: 1,234,567,890.12 coins"),
                 entry(11, "Buy 2000000 items", "Total: $2,469,135,780.24"), entry(12, "Buy 4000000 items", "Total: 4,938,271,560.48 coins"));
         for (Rect area : WINDOWS) {
             ViewCanvas canvas = draw(area, entries, -1);
-            for (String text : List.of("1000000", "1,234,567,890.12", "$2,469,135,780.24", "4,938,271,560.48")) {
-                assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
+            assertTrue(canvas.shows("1000000"), canvas.joined());
+            for (ViewCanvas.Text text : canvas.texts) {
+                assertTrue(text.scale() >= 1, text + " is too small to read");
+                assertFalse(text.value().matches(".*\\d.*\\.\\.\\."), text + " is cut");
             }
             canvas.assertInside(area);
             canvas.assertTextsApart();
+        }
+        assertTrue(draw(LARGE, entries, -1).shows("1,234,567,890.12"));
+        assertEquals(List.of("Buy 1000000 items", "Total: 1,234,567,890.12 coins"), describe(10));
+    }
+
+    @Test
+    void theNarratorHearsTheTotalAndTheReason() {
+        view.arrange(LARGE, bundle(), "", 0);
+        assertEquals(List.of("Buy 16 items", "Total: 20 coins"), describe(10));
+        assertEquals(List.of("Buy 64 items", "Total: 80 coins", "Only 40 in stock"), describe(12));
+        assertEquals(List.of(), describe(4), "the item keeps its own tooltip");
+    }
+
+    @Test
+    void theWayBackHasItsOwnPlace() {
+        for (Rect area : WINDOWS) {
+            assertEquals(PageFrame.of(area).back(), rect(cell(view.arrange(area, everything(), "", 0), 27)));
         }
     }
 
@@ -383,13 +402,16 @@ class ListingViewTest {
     }
 
     @Test
-    void neverMoreThanOneAmountLightsUp() {
-        assertEquals(List.of(10), lit(-1));
-        assertEquals(List.of(10), lit(10));
+    void neverMoreThanOneAmountHasTheMainButton() {
+        assertEquals(List.of(10), main(-1));
+        assertEquals(List.of(10), main(10));
+        assertEquals(List.of(11), main(11));
+        assertEquals(List.of(), main(12), "an impossible amount");
+        assertEquals(List.of(), main(13));
+        assertEquals(List.of(), main(30));
+        assertEquals(List.of(), lit(-1), "a border needs a pointer");
         assertEquals(List.of(11), lit(11));
-        assertEquals(List.of(), lit(12), "an impossible amount");
-        assertEquals(List.of(), lit(13));
-        assertEquals(List.of(), lit(30));
+        assertEquals(List.of(), lit(12));
     }
 
     @ParameterizedTest
@@ -577,6 +599,13 @@ class ListingViewTest {
             Rect card = rect(cell(layout, slot));
             return canvas.fills(new Rect(card.x() + 1, card.y(), card.width() - 2, 1), UiPalette.CYAN);
         }).toList();
+    }
+
+    private List<Integer> main(int pointed) {
+        ViewCanvas canvas = draw(LARGE, bundle(), pointed);
+        MenuLayout layout = view.arrange(LARGE, bundle(), "", 0);
+        return Stream.of(10, 11, 12).filter(slot -> canvas.fills.stream().anyMatch(fill -> fill.color() == UiPalette.CYAN
+                && fill.area().width() > 40 && fill.area().height() > 2 && inside(fill.area(), rect(cell(layout, slot))))).toList();
     }
 
     private static boolean inside(Rect part, Rect whole) {

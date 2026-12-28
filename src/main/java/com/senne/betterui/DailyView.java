@@ -21,9 +21,6 @@ import org.jetbrains.annotations.Nullable;
 
 /** The daily reward: the streak, the reward of today and the road to the next big one, seven days at a time. */
 final class DailyView implements MenuView {
-    static final int EARLIER = FIRST_VIRTUAL;
-    static final int LATER = FIRST_VIRTUAL + 1;
-
     private static final int NONE = -1;
     private static final int WEEK = 7;
     private static final long MINUTE = 60_000;
@@ -31,17 +28,13 @@ final class DailyView implements MenuView {
     private static final int HOUR = 60;
     private static final int DAY = 24 * HOUR;
 
-    private static final int GAP = 6;
     private static final int GLYPH = 8;
-    private static final int LINE = 10;
-    private static final int TALL_FROM = 300;
-    private static final int BACK_WIDTH = 70;
+    private static final int ROOMY_HERO = 100;
     private static final int MOST_ROAD = 164;
     private static final int FLAME = 132;
     private static final int ROOMY_ROAD = 120;
     private static final int PILL_ROAD = 65;
     private static final int AMOUNT_ROAD = 42;
-    private static final int ARROW = 18;
     private static final int LEAST_TILE = 12;
     private static final int LEAST_TILE_GAP = 8;
     // The sizes of the sketch: a day with a bonus, today and any other day.
@@ -50,15 +43,9 @@ final class DailyView implements MenuView {
     private static final int ORDINARY = 46;
     private static final int BADGE_FROM = 40;
     private static final int DASH = 6;
-    private static final int LARGE_PANEL = 38;
 
-    private static final int DONE_FILL = 0xFF17302A;
-    private static final int GOLD_FILL = 0xFF2A2618;
-    private static final int GOLD_EDGE = 0xFFB9802C;
     private static final int CLAIMED_SHADE = 0x73;
     private static final int LATER_SHADE = 0x4D;
-    private static final int[] TITLE_SCALES = {3, 2, 1};
-    private static final float[] AMOUNT_SCALES = {2, 1.5F, 1};
     private static final List<Rect> SHIELD = List.of(new Rect(0, 0, 4, 1), new Rect(5, 0, 4, 1), new Rect(4, 1, 1, 1),
             new Rect(0, 1, 1, 3), new Rect(8, 1, 1, 3), new Rect(1, 4, 1, 1), new Rect(7, 4, 1, 1),
             new Rect(2, 5, 1, 1), new Rect(6, 5, 1, 1), new Rect(3, 6, 3, 1));
@@ -66,22 +53,18 @@ final class DailyView implements MenuView {
 
     /** How large the streak is written, from roomy to tight. */
     private enum Lettering {
-        HUGE(7, 2, 8, 13), LARGE(5, 2, 5, 6), MEDIUM(5, 1, 4, 5), SMALL(4, 1, 3, 4), TINY(3, 1, 2, 3);
+        LARGE(4, Ui.Type.TITLE), MEDIUM(4, Ui.Type.BODY), SMALL(3, Ui.Type.BODY);
 
         private final int number;
-        private final int caption;
-        private final int afterNumber;
-        private final int afterCaption;
+        private final Ui.Type caption;
 
-        Lettering(int number, int caption, int afterNumber, int afterCaption) {
+        Lettering(int number, Ui.Type caption) {
             this.number = number;
             this.caption = caption;
-            this.afterNumber = afterNumber;
-            this.afterCaption = afterCaption;
         }
 
         private int height() {
-            return GLYPH * number + afterNumber + GLYPH * caption + afterCaption + GLYPH;
+            return GLYPH * number + caption.height() + GLYPH + 2 * Ui.SMALL;
         }
 
         private static Lettering in(int height) {
@@ -90,7 +73,7 @@ final class DailyView implements MenuView {
                     return lettering;
                 }
             }
-            return TINY;
+            return SMALL;
         }
     }
 
@@ -195,8 +178,8 @@ final class DailyView implements MenuView {
     private List<String> timeLeft = List.of();
     @Nullable
     private Instant retriedAt;
-    /** The first day shown, or -1 to follow today. */
-    private int from = NONE;
+    /** The page the player turned to, or -1 to follow today. */
+    private int turned = NONE;
 
     private MenuLayout layout = EMPTY;
     private Rect hero = NOWHERE;
@@ -237,25 +220,25 @@ final class DailyView implements MenuView {
             layout = EMPTY;
             return layout;
         }
-        place(area);
+        // Another page than the last answer means that the player turned it; the host resets the view for that too.
+        if (page != layout.page()) {
+            turned = page;
+        }
+        PageFrame frame = PageFrame.of(area);
+        place(frame);
         List<Cell> cells = new ArrayList<>();
         cells.add(cell(DailyCalendar.ACTION, action));
         if (calendar.state().settled()) {
             tiles.forEach(tile -> cells.add(cell(tile.day().slot(), tile.box())));
-            if (pages() && first() > 0) {
-                cells.add(cell(EARLIER, arrow(true)));
-            }
-            if (pages() && first() < lastFirst()) {
-                cells.add(cell(LATER, arrow(false)));
-            }
             if (DailyCalendar.entry(read, DailyCalendar.STREAK) != null) {
-                cells.add(cell(DailyCalendar.STREAK, new Rect(hero.x(), hero.y(), side.x() - GAP - hero.x(), hero.height())));
+                cells.add(cell(DailyCalendar.STREAK, new Rect(hero.x(), hero.y(), side.x() - Ui.NORMAL - hero.x(), hero.height())));
             }
         }
         if (DailyCalendar.entry(read, DailyCalendar.BACK) != null) {
             cells.add(cell(DailyCalendar.BACK, back));
         }
-        layout = new MenuLayout(cells, 0, 1, null);
+        boolean paged = calendar.state().settled() && pages() > 1;
+        layout = paged ? new MenuLayout(cells, page(), pages(), frame.pager()) : new MenuLayout(cells, 0, 1, null);
         return layout;
     }
 
@@ -267,12 +250,6 @@ final class DailyView implements MenuView {
 
     @Override
     public int press(int slot, int button, boolean shift) {
-        if (slot == EARLIER || slot == LATER) {
-            if (calendar != null && calendar.state().settled() && pages()) {
-                from = turned(slot);
-            }
-            return NONE;
-        }
         if (shift || !pressable(slot) || slot == DailyCalendar.ACTION && justRetried()) {
             return NONE;
         }
@@ -291,14 +268,10 @@ final class DailyView implements MenuView {
         return since >= 0 && since < DOUBLE_CLICK;
     }
 
-    private int turned(int arrow) {
-        return arrow == EARLIER ? Math.max(0, first() - 1) / WEEK * WEEK : Math.min((first() / WEEK + 1) * WEEK, lastFirst());
-    }
-
     // The host also calls this when the server answers, so the days that wait for a claim stay.
     @Override
     public void reset() {
-        from = NONE;
+        turned = NONE;
     }
 
     @Override
@@ -307,7 +280,6 @@ final class DailyView implements MenuView {
             return List.of();
         }
         return switch (id) {
-            case EARLIER, LATER -> describeArrow(id);
             case DailyCalendar.ACTION -> describeAction(calendar);
             case DailyCalendar.STREAK -> describeStreak(calendar.streak());
             default -> tiles.stream().filter(tile -> tile.day().slot() == id).findFirst().map(this::describeDay).orElse(List.of());
@@ -402,32 +374,25 @@ final class DailyView implements MenuView {
         return opensAt == DailyCalendar.Opening.UNKNOWN ? TOMORROW : late() ? REOPEN : timeLeft();
     }
 
-    private boolean pages() {
-        return board != null && board.days().size() > WEEK;
+    private int pages() {
+        return board == null ? 1 : Math.max(1, Math.ceilDiv(board.days().size(), WEEK));
     }
 
-    private int lastFirst() {
-        return board == null ? 0 : Math.max(0, board.days().size() - WEEK);
+    private int page() {
+        return turned >= 0 && turned < pages() ? turned : board == null ? 0 : Math.max(0, board.index(board.today())) / WEEK;
     }
 
     // The last week is filled up with the days before it, so a cycle of 30 days does not end with two.
     private int first() {
-        if (board == null) {
-            return 0;
-        }
-        int start = from >= 0 ? from : Math.max(0, board.index(board.today())) / WEEK * WEEK;
-        return Math.min(start, lastFirst());
+        return board == null ? 0 : Math.min(page() * WEEK, Math.max(0, board.days().size() - WEEK));
     }
 
-    private void place(Rect area) {
-        boolean tall = area.height() >= TALL_FROM;
-        int footer = tall ? 20 : FlatButton.HEIGHT;
-        int footerGap = tall ? 11 : 5;
-        back = new Rect(area.x(), area.bottom() - footer, Math.min(BACK_WIDTH, area.width()), footer);
-        int free = area.height() - footer - footerGap - GAP;
-        int roadHeight = Math.min(MOST_ROAD, free * 52 / 100);
-        road = new Rect(area.x(), back.y() - footerGap - roadHeight, area.width(), roadHeight);
-        hero = new Rect(area.x(), area.y(), area.width(), road.y() - GAP - area.y());
+    private void place(PageFrame frame) {
+        Rect area = frame.body();
+        back = frame.back();
+        int roadHeight = Math.min(MOST_ROAD, (area.height() - Ui.NORMAL) * 52 / 100);
+        road = new Rect(area.x(), area.bottom() - roadHeight, area.width(), roadHeight);
+        hero = new Rect(area.x(), area.y(), area.width(), road.y() - Ui.NORMAL - area.y());
 
         int pad = Math.min(20, area.width() / 32);
         int flameHeight = Math.min(FLAME, hero.height() - 4);
@@ -435,14 +400,17 @@ final class DailyView implements MenuView {
         int sideWidth = Math.clamp(area.width() * 36L / 100, 100, 232);
         side = new Rect(hero.right() - sideWidth, hero.y(), sideWidth, hero.height());
 
-        int headingGap = hero.height() >= 100 ? 8 : 3;
-        int button = Math.clamp(hero.height() * 35L / 100, 18, 50);
-        int room = hero.height() - GLYPH - headingGap - button - 4;
-        warnings = calendar.state() == State.READY && calendar.mayPayNothing() ? Math.clamp(room / LINE, 0, 2) : 0;
-        int block = GLYPH + headingGap + button + (warnings > 0 ? 4 + warnings * LINE : 0);
+        int button = frame.size().main;
+        int room = hero.height() - GLYPH - headingGap() - button - Ui.SMALL;
+        warnings = calendar.state() == State.READY && calendar.mayPayNothing() ? Math.clamp(room / Ui.LINE, 0, 2) : 0;
+        int block = GLYPH + headingGap() + button + (warnings > 0 ? Ui.SMALL + warnings * Ui.LINE : 0);
         int top = side.y() + Math.max(0, side.height() - block) / 3;
-        action = new Rect(side.x(), top + GLYPH + headingGap, side.width(), button);
+        action = new Rect(side.x(), top + GLYPH + headingGap(), side.width(), button);
         placeTiles();
+    }
+
+    private int headingGap() {
+        return hero.height() >= ROOMY_HERO ? Ui.NORMAL : Ui.SMALL;
     }
 
     private void placeTiles() {
@@ -451,14 +419,13 @@ final class DailyView implements MenuView {
             return;
         }
         List<Day> shown = board.days().subList(first(), Math.min(board.days().size(), first() + WEEK));
-        Rect inner = pages() ? new Rect(road.x() + ARROW, road.y(), road.width() - 2 * ARROW, road.height()) : road;
         boolean roomy = road.height() >= ROOMY_ROAD;
         boolean pills = road.height() >= PILL_ROAD;
         int above = roomy ? 38 : pills ? 27 : 14;
         int below = roomy ? 32 : road.height() >= AMOUNT_ROAD ? 14 : 3;
 
         int scale = Math.clamp(road.height() - above - below, LEAST_TILE, PRIZE);
-        while (scale > LEAST_TILE && total(shown, scale) + shown.size() * LEAST_TILE_GAP > inner.width()) {
+        while (scale > LEAST_TILE && total(shown, scale) + shown.size() * LEAST_TILE_GAP > road.width()) {
             scale--;
         }
         int largest = 0;
@@ -469,15 +436,15 @@ final class DailyView implements MenuView {
         int line = road.y() + extra + above + largest / 2;
         pillTop = road.y() + extra + (roomy ? 8 : 3);
 
-        int space = inner.width() - total(shown, scale);
+        int space = road.width() - total(shown, scale);
         int before = 0;
         List<Tile> placed = new ArrayList<>();
         for (int i = 0; i < shown.size(); i++) {
             Day day = shown.get(i);
             int size = size(day, scale);
-            int left = inner.x() + before + i * space / shown.size();
+            int left = road.x() + before + i * space / shown.size();
             before += size;
-            int right = inner.x() + before + (i + 1) * space / shown.size();
+            int right = road.x() + before + (i + 1) * space / shown.size();
             placed.add(new Tile(day, "Day " + day.number(), day.total() == null ? "" : day.total().number(),
                     new Rect(left + (right - left - size) / 2, line - size / 2, size, size), left, right));
         }
@@ -503,20 +470,6 @@ final class DailyView implements MenuView {
     /** Whether midnight changes what the server said about this day: the open one, or the one after a collected day. */
     private boolean expires(Day day) {
         return board != null && day.number() == (board.state() == State.DONE ? board.today() + 1 : board.today());
-    }
-
-    private Rect arrow(boolean left) {
-        int height = Math.min(40, road.height() - 4);
-        return new Rect(left ? road.x() + 2 : road.right() - ARROW, road.y() + (road.height() - height) / 2, ARROW - 2, height);
-    }
-
-    private List<String> describeArrow(int arrow) {
-        String name = arrow == EARLIER ? "Earlier days" : "Later days";
-        if (!pages()) {
-            return List.of(name);
-        }
-        int start = turned(arrow);
-        return List.of(name, "Day " + board.days().get(start).number() + " to " + board.days().get(start + WEEK - 1).number());
     }
 
     private List<String> describeAction(DailyCalendar shown) {
@@ -612,10 +565,10 @@ final class DailyView implements MenuView {
         void draw() {
             streak();
             side();
-            ShopArt.panel(g, road, UiPalette.RAISED, 0);
+            Ui.card(g, road, Ui.State.PLAIN, false);
             road();
             if (DailyCalendar.entry(read, DailyCalendar.BACK) != null) {
-                ShopArt.button(g, font, back, Icon.BACK, List.of("Back"), Look.QUIET, pointed == DailyCalendar.BACK);
+                Ui.back(g, font, back, pointed == DailyCalendar.BACK);
             }
         }
 
@@ -626,58 +579,21 @@ final class DailyView implements MenuView {
             ShopArt.glow(g, cx, cy, light, UiPalette.ORANGE);
             CounterArt.flame(g, flame);
             int left = flame.right() + flame.x() - hero.x();
-            int room = side.x() - GAP - left;
+            int room = side.x() - Ui.NORMAL - left;
             if (late || board == null || board.streak().current().isEmpty()) {
-                title(left, room);
+                Ui.text(g, font, Ui.fitting(font, TITLES, room), new Rect(left, hero.y(), room, hero.height()), Ui.Type.HERO, Ui.Align.LEFT,
+                        UiPalette.TEXT);
                 return;
             }
             Lettering lettering = Lettering.in(hero.height());
             int y = hero.y() + Math.max(0, hero.height() - lettering.height()) / 4;
-            number(board.streak().current(), left, y, room, lettering.number);
-            y += GLYPH * lettering.number + lettering.afterNumber;
-            caption(left, y, room, lettering.caption);
-            y += GLYPH * lettering.caption + lettering.afterCaption;
-            rule(left, y, room);
-        }
-
-        private void title(int left, int room) {
-            for (int scale : TITLE_SCALES) {
-                String text = ShopArt.fitting(font, TITLES, room / scale);
-                if (!text.isEmpty() && GLYPH * scale <= hero.height()) {
-                    ShopArt.text(g, font, text, left, hero.y() + (hero.height() - GLYPH * scale) / 2, scale, UiPalette.TEXT);
-                    return;
-                }
-            }
-        }
-
-        private void number(String value, int left, int top, int room, int largest) {
-            int scale = largest;
-            while (scale > 1 && font.width(value) * scale > room) {
-                scale--;
-            }
-            int y = top + GLYPH * (largest - scale);
-            int depth = Math.max(1, scale / 2);
-            unshaded(value, left + depth, y + depth, scale, UiPalette.BORDER);
-            unshaded(value, left, y, scale, UiPalette.TEXT);
-        }
-
-        // The shadow of the font is one pixel of the letters, which is too little for a number this large.
-        private void unshaded(String value, int x, int y, int scale, int color) {
-            g.pose().pushPose();
-            g.pose().translate(x, y, 0);
-            g.pose().scale(scale, scale, 1);
-            g.drawString(font, value, 0, 0, color, false);
-            g.pose().popPose();
-        }
-
-        private void caption(int left, int y, int room, int largest) {
-            for (int scale = largest; scale > 0; scale--) {
-                String text = ShopArt.fitting(font, caption, room / scale);
-                if (!text.isEmpty()) {
-                    ShopArt.text(g, font, text, left, y + GLYPH * (largest - scale) / 2, scale, UiPalette.TEXT);
-                    return;
-                }
-            }
+            String count = board.streak().current();
+            float scale = Math.max(1, ShopArt.scaleFor(font, count, room, lettering.number, 3, 2, 1));
+            ShopArt.text(g, font, count, left, y + (int) (GLYPH * (lettering.number - scale)), scale, UiPalette.TEXT);
+            y += GLYPH * lettering.number + Ui.SMALL;
+            Ui.text(g, font, Ui.fitting(font, caption, room), new Rect(left, y, room, lettering.caption.height()), lettering.caption, Ui.Align.LEFT,
+                    UiPalette.TEXT);
+            rule(left, y + lettering.caption.height() + Ui.SMALL, room);
         }
 
         private void rule(int left, int y, int room) {
@@ -685,19 +601,14 @@ final class DailyView implements MenuView {
                 return;
             }
             int color = rule.color() == UiPalette.CYAN ? UiPalette.MUTED : rule.color();
-            String text = ShopArt.fitting(font, rule.texts(), room - SHIELD_WIDTH);
+            String text = Ui.fitting(font, rule.texts(), room - SHIELD_WIDTH);
             if (!text.isEmpty()) {
                 shield(left, y, rule.color());
-                text(text, left + SHIELD_WIDTH, y, color);
+                ShopArt.text(g, font, text, left + SHIELD_WIDTH, y, 1, color);
                 return;
             }
-            String bare = ShopArt.fitting(font, rule.texts(), room);
-            text(bare.isEmpty() ? cut(rule.texts().getLast(), room) : bare, left, y, color);
-        }
-
-        private String cut(String value, int room) {
-            int left = room - font.width("...");
-            return left <= 0 ? "" : font.plainSubstrByWidth(value, left) + "...";
+            String bare = Ui.fitting(font, rule.texts(), room);
+            ShopArt.text(g, font, bare.isEmpty() ? Ui.fit(font, rule.texts().getLast(), room) : bare, left, y, 1, color);
         }
 
         @SuppressWarnings("deprecation")
@@ -712,56 +623,53 @@ final class DailyView implements MenuView {
         private void side() {
             heading(late ? words.late() : words.heading());
             switch (shown.state()) {
-                case READY -> {
-                    boolean hovered = pointed == DailyCalendar.ACTION;
-                    ShopArt.button(g, font, action, null, late ? words.lateButton() : words.button(), Look.GOLD, hovered);
-                    g.fill(action.x() + 1, action.bottom() - 2, action.right() - 1, action.bottom(), GOLD_EDGE);
-                }
-                case FAILED -> ShopArt.button(g, font, action, null, words.button(), Look.OUTLINED, pointed == DailyCalendar.ACTION);
-                case LOADING, CLAIMING, UNAVAILABLE -> ShopArt.button(g, font, action, null, words.button(), Look.OFF, false);
+                case READY -> Ui.button(g, font, action, null, late ? words.lateButton() : words.button(), Look.GOLD,
+                        pointed == DailyCalendar.ACTION);
+                case FAILED -> Ui.button(g, font, action, null, words.button(), Look.PRIMARY, pointed == DailyCalendar.ACTION);
+                case LOADING, CLAIMING, UNAVAILABLE -> Ui.button(g, font, action, null, words.button(), Look.OFF, false);
                 case DONE -> waiting();
             }
             if (warnings > 0) {
-                text(ShopArt.fitting(font, LIMIT, side.width()), side.x(), action.bottom() + 4, UiPalette.RED);
+                ShopArt.text(g, font, Ui.fitting(font, LIMIT, side.width()), side.x(), action.bottom() + Ui.SMALL, 1, UiPalette.RED);
             }
             if (warnings > 1) {
-                text(ShopArt.fitting(font, USED_UP, side.width()), side.x(), action.bottom() + 4 + LINE, UiPalette.MUTED);
+                ShopArt.text(g, font, Ui.fitting(font, USED_UP, side.width()), side.x(), action.bottom() + Ui.SMALL + Ui.LINE, 1, UiPalette.MUTED);
             }
         }
 
         private void heading(List<String> texts) {
-            int y = action.y() - (hero.height() >= 100 ? 8 : 3) - GLYPH;
-            switch (shown.state()) {
-                case DONE -> {
-                    ShopArt.icon(g, Icon.CHECK, side.x(), y + 1, 1, UiPalette.GREEN);
-                    int left = Icon.CHECK.width() + 5;
-                    text(ShopArt.fitting(font, texts, side.width() - left), side.x() + left, y, UiPalette.GREEN);
-                }
-                case FAILED, UNAVAILABLE -> text(ShopArt.fitting(font, texts, side.width()), side.x(), y, UiPalette.RED);
-                case READY, LOADING, CLAIMING -> text(ShopArt.fitting(font, texts, side.width()), side.x(), y, UiPalette.TEXT);
+            int y = action.y() - headingGap() - GLYPH;
+            boolean done = shown.state() == State.DONE;
+            int left = done ? Icon.CHECK.width() + Ui.SMALL : 0;
+            if (done) {
+                ShopArt.icon(g, Icon.CHECK, side.x(), y + 1, 1, UiPalette.GREEN);
             }
+            ShopArt.text(g, font, Ui.fitting(font, texts, side.width() - left), side.x() + left, y, 1, switch (shown.state()) {
+                case DONE -> UiPalette.GREEN;
+                case FAILED, UNAVAILABLE -> UiPalette.RED;
+                case READY, LOADING, CLAIMING -> UiPalette.TEXT;
+            });
         }
 
         private void waiting() {
-            ShopArt.panel(g, action, UiPalette.RAISED, 0);
-            boolean large = action.height() >= LARGE_PANEL;
-            int iconScale = large ? 2 : 1;
-            int pad = large ? 14 : 5;
-            int icon = Icon.CLOCK.height() * iconScale;
-            ShopArt.icon(g, Icon.CLOCK, action.x() + pad, action.y() + (action.height() - icon) / 2, iconScale, UiPalette.MUTED);
-            int left = action.x() + pad + icon + (large ? 12 : 5);
-            int room = action.right() - 3 - left;
-            String label = ShopArt.fitting(font, waitLabel(shown), room);
+            Ui.card(g, action, Ui.State.PLAIN, false);
+            boolean large = action.height() >= Ui.Button.LARGE.height;
+            int pad = large ? Ui.NORMAL : Ui.SMALL;
+            int icon = Icon.CLOCK.height() * (large ? 2 : 1);
+            ShopArt.icon(g, Icon.CLOCK, action.x() + pad, action.y() + (action.height() - icon) / 2, large ? 2 : 1, UiPalette.MUTED);
+            int left = action.x() + pad + icon + pad;
+            int room = action.right() - Ui.TIGHT - left;
+            String label = Ui.fitting(font, waitLabel(shown), room);
             List<String> values = waitValue();
             int scale = large && font.width(values.getFirst()) * 2 <= room ? 2 : 1;
-            int gap = label.isEmpty() ? 0 : large ? 6 : 1;
+            int gap = label.isEmpty() ? 0 : large ? Ui.TIGHT : 1;
             int block = (label.isEmpty() ? 0 : GLYPH + gap) + GLYPH * scale;
             int y = action.y() + (action.height() - block) / 2;
             if (!label.isEmpty()) {
-                text(label, left, y, UiPalette.MUTED);
+                ShopArt.text(g, font, label, left, y, 1, UiPalette.MUTED);
                 y += GLYPH + gap;
             }
-            ShopArt.text(g, font, ShopArt.fitting(font, values, room / scale), left, y, scale, UiPalette.TEXT);
+            ShopArt.text(g, font, Ui.fitting(font, values, room / scale), left, y, scale, UiPalette.TEXT);
         }
 
         private void road() {
@@ -782,14 +690,6 @@ final class DailyView implements MenuView {
             for (Tile tile : tiles) {
                 tile(tile);
             }
-            if (shown.state().settled() && pages()) {
-                if (first() > 0) {
-                    CounterArt.arrow(g, inset(arrow(true), 1), pointed == EARLIER ? UiPalette.CYAN : UiPalette.MUTED, true);
-                }
-                if (first() < lastFirst()) {
-                    CounterArt.arrow(g, inset(arrow(false), 1), pointed == LATER ? UiPalette.CYAN : UiPalette.MUTED, false);
-                }
-            }
         }
 
         @SuppressWarnings("deprecation")
@@ -799,9 +699,6 @@ final class DailyView implements MenuView {
             g.drawManaged(() -> {
                 for (int i = 1; i <= tiles.size(); i++) {
                     Tile next = i < tiles.size() ? tiles.get(i) : null;
-                    if (next == null && pages()) {
-                        return;
-                    }
                     int start = tiles.get(i - 1).box().right() + 1;
                     int end = next == null ? road.right() - 3 : next.box().x() - 1;
                     int color = next == null ? UiPalette.BORDER : claimed(next) ? UiPalette.GREEN
@@ -822,13 +719,12 @@ final class DailyView implements MenuView {
             boolean named = today && !late;
             boolean gold = !stale && (today || day.milestone());
             boolean hovered = pointed == day.slot() && pressable(day.slot());
-            int fill = done ? DONE_FILL : gold ? GOLD_FILL : UiPalette.BACKDROP;
-            int edge = done ? UiPalette.GREEN : gold ? UiPalette.GOLD : UiPalette.BORDER;
-            ShopArt.panel(g, box, fill, hovered ? UiPalette.TEXT : edge);
-            if (gold && !done) {
-                ShopArt.panel(g, inset(box, 1), 0, edge);
+            Ui.State state = done ? Ui.State.DONE : gold ? Ui.State.GOLD : Ui.State.FIELD;
+            Ui.card(g, box, state, hovered);
+            if (state == Ui.State.GOLD) {
+                ShopArt.panel(g, inset(box, 1), 0, state.border);
             }
-            picture(day, box, fill, done && !today ? CLAIMED_SHADE : done || gold ? 0 : LATER_SHADE);
+            picture(day, box, state.fill, done && !today ? CLAIMED_SHADE : done || gold ? 0 : LATER_SHADE);
             if (done) {
                 badge(box);
             }
@@ -838,7 +734,8 @@ final class DailyView implements MenuView {
             }
             name(tile, box.y() - (roomy ? 12 : 11), named, gold ? UiPalette.TEXT : UiPalette.MUTED);
             if (!stale && road.height() >= AMOUNT_ROAD) {
-                amount(tile, box.bottom() + (roomy ? 8 : 3), !roomy ? 1 : day.milestone() ? 2 : today ? 1.5F : 1,
+                amount(tile, box.bottom() + (roomy ? 8 : 3), roomy && day.milestone() ? Ui.Type.TITLE
+                                : roomy && today ? Ui.Type.HEADING : Ui.Type.BODY,
                         !done || today ? UiPalette.GOLD : UiPalette.MUTED);
             }
         }
@@ -864,12 +761,12 @@ final class DailyView implements MenuView {
         }
 
         private void pill(Tile tile, List<String> texts, int color, int height) {
-            String text = ShopArt.fitting(font, texts, tile.room() - 10);
+            String text = Ui.fitting(font, texts, tile.room() - 10);
             if (!text.isEmpty()) {
                 int width = font.width(text) + 10;
                 Rect pill = new Rect(tile.center() - width / 2, pillTop, width, height);
                 ShopArt.panel(g, pill, color, 0);
-                text(text, pill.x() + 5, pillTop + (height - 7) / 2, UiPalette.BACKDROP);
+                ShopArt.text(g, font, text, pill.x() + 5, pillTop + (height - 7) / 2, 1, UiPalette.BACKDROP);
             }
         }
 
@@ -882,28 +779,26 @@ final class DailyView implements MenuView {
                 text = text.substring("Day ".length());
             }
             if (font.width(text) <= tile.room()) {
-                text(text, tile.center() - font.width(text) / 2, y, color);
+                ShopArt.text(g, font, text, tile.center() - font.width(text) / 2, y, 1, color);
             }
         }
 
-        private void amount(Tile tile, int y, float largest, int color) {
+        private void amount(Tile tile, int y, Ui.Type type, int color) {
             if (tile.number().isEmpty()) {
                 return;
             }
-            int width = ShopArt.chipWidth(font, Icon.COIN, tile.number());
-            for (float scale : AMOUNT_SCALES) {
-                if (scale <= largest && width * scale <= tile.room()) {
-                    g.pose().pushPose();
-                    g.pose().translate(tile.center() - (int) (width * scale / 2), y, 0);
-                    g.pose().scale(scale, scale, 1);
-                    ShopArt.chip(g, font, Icon.COIN, tile.number(), 0, 0, color);
-                    g.pose().popPose();
-                    return;
-                }
-            }
             int bare = font.width(tile.number());
-            if (bare <= tile.room()) {
-                text(tile.number(), tile.center() - bare / 2, y, color);
+            int width = ShopArt.chipWidth(font, Icon.COIN, tile.number());
+            // The coin grows with the number, so the number gets its share of the room.
+            float scale = type.in(font, tile.number(), tile.room() * bare / width);
+            if (scale > 0) {
+                g.pose().pushPose();
+                g.pose().translate(tile.center() - (int) (width * scale / 2), y, 0);
+                g.pose().scale(scale, scale, 1);
+                ShopArt.chip(g, font, Icon.COIN, tile.number(), 0, 0, color);
+                g.pose().popPose();
+            } else if (bare <= tile.room()) {
+                ShopArt.text(g, font, tile.number(), tile.center() - bare / 2, y, 1, color);
             }
         }
 
@@ -913,12 +808,6 @@ final class DailyView implements MenuView {
 
         private boolean claimed(Tile tile) {
             return tile.day().status() == Status.CLAIMED;
-        }
-
-        private void text(String value, int x, int y, int color) {
-            if (!value.isEmpty()) {
-                ShopArt.text(g, font, value, x, y, 1, color);
-            }
         }
     }
 }

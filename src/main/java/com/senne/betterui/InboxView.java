@@ -28,8 +28,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.network.chat.FormattedText;
-import net.minecraft.network.chat.Style;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
@@ -48,22 +46,17 @@ final class InboxView implements MenuView {
     private static final int PAGE_SIZE = 45;
     private static final int STATE_SLOT = 22;
     private static final String WORKING = "Working...";
+    private static final List<String> CLAIM = List.of("Claim");
 
     private static final int GLYPH = 8;
-    private static final int LINE = 10;
     private static final int SPRITE = 16;
-    private static final int GAP = 4;
-    private static final int WIDE_GAP = 7;
     private static final int OVER_ITEMS = 200;
-    private static final int LARGE_FROM = 220;
-    private static final int LARGEST_FROM = 300;
     private static final int LABELLED_FROM = 320;
-    private static final int ROOMY_FROM = 400;
     private static final int WIDE_FROM = 540;
+    private static final int LABELLED = 64;
     private static final int ICON_BUTTON = 20;
-    private static final int PAGE_BUTTON = 104;
-    private static final int PAGER = 96;
-    private static final int WIDEST_CLAIM_ALL = 211;
+    private static final int CLAIM_ALL_WIDTH = 96;
+    private static final int SMALL_CLAIM_ALL_WIDTH = 72;
 
     private static final int MIN_COLUMN = 150;
     private static final int MIN_CARD = 150;
@@ -77,14 +70,7 @@ final class InboxView implements MenuView {
     private static final int WIDEST_SMALL_CARD = 130;
     private static final int CLAIM_FROM = 136;
     private static final int CLAIM_WIDTH = 40;
-    private static final int CLAIM_HEIGHT = 15;
-    private static final float SMALL = 0.75F;
-    private static final int SMALL_LINE = 7;
     private static final int COUNT_BACKING = 0xD0;
-    private static final String ELLIPSIS = "...";
-    private static final List<Rect> RELOAD = List.of(new Rect(2, 0, 4, 1), new Rect(7, 0, 1, 1), new Rect(1, 1, 1, 1), new Rect(6, 1, 2, 1),
-            new Rect(0, 2, 1, 1), new Rect(5, 2, 3, 1), new Rect(0, 3, 1, 1), new Rect(0, 4, 1, 1), new Rect(7, 4, 1, 1),
-            new Rect(1, 5, 1, 1), new Rect(6, 5, 1, 1), new Rect(2, 6, 4, 1));
 
     /** Where something came from, with its label from long to short. */
     enum Source {
@@ -219,7 +205,7 @@ final class InboxView implements MenuView {
         /** Only a server page without neighbours holds everything, so only then the number is the whole inbox. */
         List<String> waiting() {
             int count = parcels.size();
-            return offers(PREVIOUS) ? List.of(count + " on this page")
+            return offers(PREVIOUS) ? List.of()
                     : offers(NEXT) ? List.of("More than " + count + " waiting", count + "+ waiting") : List.of(count + " waiting");
         }
     }
@@ -233,7 +219,6 @@ final class InboxView implements MenuView {
     private final Clock clock;
     private final BooleanSupplier full;
     private final ItemStack chest = new ItemStack(Items.ENDER_CHEST);
-    private final ItemStack compass = new ItemStack(Items.COMPASS);
     private final Map<Source, ItemStack> pictures = new EnumMap<>(Map.of(
             Source.BOUGHT, new ItemStack(Items.EMERALD), Source.ORDERS, new ItemStack(Items.WRITABLE_BOOK),
             Source.SHOP, new ItemStack(Items.BARREL), Source.OTHER, new ItemStack(Items.CHEST)));
@@ -278,15 +263,17 @@ final class InboxView implements MenuView {
         if (inbox == null) {
             return new MenuLayout(cells, 0, 1, null);
         }
-        boolean large = area.height() >= LARGE_FROM;
-        boolean largest = area.height() >= LARGEST_FROM;
-        int gap = largest ? 8 : large ? 6 : GAP;
-        int footHeight = largest ? 26 : large ? 20 : SPRITE;
-        head = new Rect(area.x(), area.y(), area.width(), large ? 2 * SPRITE : SPRITE);
-        int width = large ? Math.min(WIDEST_CLAIM_ALL, area.width() / 3) : Math.min(120, area.width() * 2 / 5);
+        PageFrame frame = PageFrame.of(area);
+        head = frame.title();
+        int width = frame.size() == PageFrame.Size.LARGE ? CLAIM_ALL_WIDTH : SMALL_CLAIM_ALL_WIDTH;
         claimAll = new Rect(head.right() - width, head.y(), width, head.height());
-        Rect foot = new Rect(area.x(), area.bottom() - footHeight, area.width(), footHeight);
-        room = new Rect(area.x(), head.bottom() + gap, area.width(), foot.y() - gap - head.bottom() - gap);
+        int top = head.bottom() + frame.size().gap;
+        room = new Rect(area.x(), top, area.width(), frame.body().bottom() - top);
+        // On a small page the place of the way back has no room for this name and the arrow.
+        Rect back = frame.back();
+        Rect market = new Rect(back.x(), back.y(), Math.max(back.width(), LABELLED), back.height());
+        buttons.put(MARKET, market);
+        buttons.put(REFRESH, frame.after(market, area.width() < LABELLED_FROM ? ICON_BUTTON : market.width()));
 
         List<List<Column>> pages = pages();
         int count = Math.max(1, pages.size());
@@ -301,35 +288,16 @@ final class InboxView implements MenuView {
         if (inbox.offers(CLAIM_ALL)) {
             placed.add(cell(CLAIM_ALL, claimAll));
         }
-        Rect pager = placeFoot(foot, large, current == 0, current == count - 1);
         buttons.forEach((slot, box) -> placed.add(cell(slot, box)));
         cells = List.copyOf(placed);
-        return new MenuLayout(cells, current, count, pager);
+        boolean turns = count > 1 || serverPage(false) >= 0 || serverPage(true) >= 0;
+        return new MenuLayout(cells, current, count, turns ? frame.pager() : null);
     }
 
-    // The pages of the server stand beyond the first and last page here, so none of the pages here is skipped.
-    @Nullable
-    private Rect placeFoot(Rect foot, boolean large, boolean first, boolean last) {
-        boolean labelled = foot.width() >= LABELLED_FROM;
-        boolean wide = foot.width() >= WIDE_FROM;
-        boolean roomy = large && foot.width() >= ROOMY_FROM;
-        int space = roomy ? 6 : GAP;
-        Rect market = new Rect(foot.x(), foot.y(), !labelled ? ICON_BUTTON : roomy ? 112 : 92, foot.height());
-        buttons.put(MARKET, market);
-        buttons.put(REFRESH, new Rect(market.right() + space, foot.y(), !labelled ? ICON_BUTTON : roomy ? 90 : 64, foot.height()));
-        int right = foot.right();
-        for (int slot : new int[] {NEXT, PREVIOUS}) {
-            if (inbox.offers(slot) && (slot == NEXT ? last : first)) {
-                int width = wide ? PAGE_BUTTON : ICON_BUTTON;
-                buttons.put(slot, new Rect(right - width, foot.y(), width, foot.height()));
-                right -= width + GAP;
-            }
-        }
-        if (first && last) {
-            return null;
-        }
-        int middle = wide ? foot.x() + (foot.width() - PAGER) / 2 : foot.right();
-        return new Rect(Math.min(middle, right - PAGER), foot.y() + (foot.height() - FlatButton.HEIGHT) / 2, PAGER, FlatButton.HEIGHT);
+    @Override
+    public int serverPage(boolean next) {
+        int slot = next ? NEXT : PREVIOUS;
+        return inbox != null && inbox.offers(slot) ? slot : NONE;
     }
 
     /** Every page holds the next items of the first sources that are left, so a source that is done gives its room to the others. */
@@ -337,10 +305,10 @@ final class InboxView implements MenuView {
         Map<Source, List<Parcel>> groups = new EnumMap<>(Source.class);
         inbox.parcels().forEach(parcel -> groups.computeIfAbsent(parcel.source(), source -> new ArrayList<>()).add(parcel));
         Map<Source, List<Parcel>> left = new EnumMap<>(groups);
-        int gap = room.width() >= WIDE_FROM ? WIDE_GAP : GAP;
+        int gap = room.width() >= WIDE_FROM ? Ui.NORMAL : Ui.SMALL;
         int most = Math.max(1, (room.width() + gap) / (MIN_COLUMN + gap));
         int header = room.height() >= 250 ? 35 : room.height() >= 190 ? 26 : 16;
-        int padding = room.height() >= 250 ? 10 : room.height() >= 190 ? 6 : GAP;
+        int padding = room.height() >= 190 ? Ui.NORMAL : Ui.SMALL;
         List<List<Column>> pages = new ArrayList<>();
         while (!left.isEmpty()) {
             List<Source> shown = left.keySet().stream().limit(most).toList();
@@ -371,7 +339,7 @@ final class InboxView implements MenuView {
 
     /** The places for as many of these cards as fit, at least one. */
     static List<Rect> places(Rect inner, int count) {
-        int gap = inner.height() >= 160 ? 6 : GAP;
+        int gap = Ui.SMALL;
         int half = (inner.width() - gap) / 2;
         int halfHeight = Math.min(HIGHEST_CARD, (inner.height() - gap) / 2);
         if ((count == 3 || count == 4) && half < WIDEST_SMALL_CARD && half >= SMALL_CARD_WIDTH && halfHeight >= SMALL_CARD_HEIGHT) {
@@ -422,7 +390,8 @@ final class InboxView implements MenuView {
     @Override
     public int press(int slot, int button, boolean shift) {
         boolean open = inbox != null && !inbox.working() && !shift && slot < FIRST_VIRTUAL;
-        return open && cells.stream().anyMatch(cell -> cell.slot() == slot) ? slot : NONE;
+        boolean turns = slot != NONE && (slot == serverPage(false) || slot == serverPage(true));
+        return open && (turns || cells.stream().anyMatch(cell -> cell.slot() == slot)) ? slot : NONE;
     }
 
     @Override
@@ -451,10 +420,8 @@ final class InboxView implements MenuView {
         return switch (id) {
             case STATE -> inbox.state() == State.ITEMS ? List.of() : said(inbox.state().title, inbox.state().hints.getFirst());
             case CLAIM_ALL -> said("Claim all", "Takes what fits in your inventory", full.getAsBoolean() ? "You have no empty slot" : "");
-            case MARKET -> said("Marketplace", wait);
+            case MARKET -> said("Market", wait);
             case REFRESH -> said("Refresh", wait);
-            case PREVIOUS -> said("Earlier items", wait);
-            case NEXT -> said("More items", wait);
             default -> List.of();
         };
     }
@@ -525,30 +492,24 @@ final class InboxView implements MenuView {
         }
 
         private void heading(Inbox inbox) {
-            boolean large = head.height() > SPRITE;
             boolean claims = inbox.offers(CLAIM_ALL);
             if (claims || inbox.working()) {
-                ShopArt.button(g, font, claimAll, null, List.of(claims ? "Claim all" : WORKING), claims ? Look.PRIMARY : Look.OFF, pointed == CLAIM_ALL);
+                Ui.button(g, font, claimAll, null, List.of(claims ? "Claim all" : WORKING), claims ? Look.PRIMARY : Look.OFF, pointed == CLAIM_ALL);
             }
-            ShopArt.item(g, font, chest, head.x(), head.y(), large ? 2 : 1, 0, 0);
-            int left = head.x() + head.height() + (large ? GLYPH : GAP);
-            int top = head.y() + (large ? 2 : GAP);
-            ShopArt.text(g, font, TITLE, left, top, large ? 2 : 1, UiPalette.TEXT);
+            Rect title = new Rect(head.x(), head.y(), claimAll.x() - Ui.NORMAL - head.x(), head.height());
+            Ui.text(g, font, TITLE, title, Ui.Type.TITLE, Ui.Align.LEFT, UiPalette.TEXT);
             if (inbox.state() != State.ITEMS) {
                 return;
             }
-            if (large) {
-                top += 20;
-            } else {
-                left += font.width(TITLE) + GLYPH;
-            }
-            int space = claimAll.x() - GLYPH - left;
-            String waiting = ShopArt.fitting(font, inbox.waiting(), space);
+            int left = title.x() + Math.round(font.width(TITLE) * Ui.Type.TITLE.in(font, TITLE, title.width())) + Ui.NORMAL;
+            int top = head.y() + (head.height() - GLYPH + 1) / 2;
+            int space = title.right() - left;
+            String waiting = Ui.fitting(font, inbox.waiting(), space);
             boolean crowded = full.getAsBoolean();
-            String warning = !crowded ? "" : ShopArt.fitting(font, List.of("No empty slot in your inventory", "No empty slot"),
+            String warning = !crowded ? "" : Ui.fitting(font, List.of("No empty slot in your inventory", "No empty slot"),
                     space - font.width(waiting) - GLYPH);
             if (warning.isEmpty() && crowded) {
-                warning = ShopArt.fitting(font, List.of("No empty slot"), space);
+                warning = Ui.fitting(font, List.of("No empty slot"), space);
                 waiting = warning.isEmpty() ? waiting : "";
             }
             text(waiting, left, top, UiPalette.MUTED);
@@ -556,18 +517,17 @@ final class InboxView implements MenuView {
         }
 
         private void column(Column column, Inbox inbox) {
-            ShopArt.panel(g, column.box(), UiPalette.RAISED, 0);
+            Ui.card(g, column.box(), Ui.State.PLAIN, false);
             Rect header = column.header();
-            float scale = header.height() >= 20 ? 1 : SMALL;
-            int size = Math.round(SPRITE * scale);
+            int size = header.height() >= 20 ? SPRITE : 3 * SPRITE / 4;
             int top = header.y() + (header.height() - GLYPH + 1) / 2;
-            ShopArt.item(g, font, pictures.get(column.source()), header.x(), header.y() + (header.height() - size) / 2, scale, 0, 0);
-            int left = header.x() + size + (scale < 1 ? GAP : 7);
+            ShopArt.item(g, font, pictures.get(column.source()), header.x(), header.y() + (header.height() - size) / 2, (float) size / SPRITE, 0, 0);
+            int left = header.x() + size + (size < SPRITE ? Ui.SMALL : Ui.NORMAL);
             // With more pages on the server this is not all there is.
             String total = inbox.offers(PREVIOUS) || inbox.offers(NEXT) ? "" : Integer.toString(column.total());
             int right = header.right() - font.width(total);
             text(total, right, top, UiPalette.MUTED);
-            text(ShopArt.fitting(font, column.source().labels, right - GAP - left), left, top, UiPalette.TEXT);
+            text(Ui.fitting(font, column.source().labels, right - Ui.SMALL - left), left, top, UiPalette.TEXT);
             column.cards().forEach(card -> card(card, inbox.working()));
         }
 
@@ -575,7 +535,7 @@ final class InboxView implements MenuView {
             Rect box = card.box();
             boolean hovered = !working && card.parcel().slot() == pointed;
             ShopArt.panel(g, box, UiPalette.BACKDROP, hovered ? UiPalette.CYAN : 0);
-            Look look = working ? Look.OFF : hovered ? Look.PRIMARY : null;
+            Look look = working ? Look.OFF : hovered ? Look.PRIMARY : Look.QUIET;
             if (box.width() < WIDEST_SMALL_CARD && box.height() >= SMALL_CARD_HEIGHT) {
                 small(card.parcel(), box, look);
             } else if (box.height() >= BIG_CARD) {
@@ -585,73 +545,73 @@ final class InboxView implements MenuView {
             }
         }
 
-        private void big(Parcel parcel, Rect box, @Nullable Look look) {
+        private void big(Parcel parcel, Rect box, Look look) {
             boolean roomy = box.height() >= ROOMY_CARD;
             int size = SPRITE * (roomy && box.width() >= 180 ? 4 : 3);
-            picture(parcel, new Rect(box.x() + (size > 48 ? 14 : 8), box.y() + (box.height() - size) / 2, size, size), box);
-            int left = box.x() + size + (size > 48 ? 26 : 16);
-            int width = box.right() - GLYPH - left;
-            int claimHeight = roomy ? 20 : CLAIM_HEIGHT;
-            Rect claim = new Rect(left, box.bottom() - (roomy ? LINE : 6) - claimHeight, width, claimHeight);
-            Name name = name(parcel.name(), width, 2);
-            String age = ShopArt.fitting(font, age(parcel), width);
-            int y = box.y() + (claim.y() - box.y() - name.height() - 18 - (age.isEmpty() ? 0 : GAP + GLYPH)) / 2;
-            name.draw(left, y, false, width);
-            y += name.height() + 2;
-            ShopArt.text(g, font, parcel.count(), left, y, scale(parcel.count(), width, 2, 1.5F, 1), UiPalette.TEXT);
-            text(age, left, y + 16 + GAP, UiPalette.MUTED);
-            claim(claim, look);
+            int side = size > 48 ? Ui.WIDE : Ui.NORMAL;
+            picture(parcel, new Rect(box.x() + side, box.y() + (box.height() - size) / 2, size, size), box);
+            int left = box.x() + size + 2 * side;
+            int width = box.right() - Ui.NORMAL - left;
+            int claimHeight = (roomy ? Ui.Button.NORMAL : Ui.Button.SMALL).height;
+            Rect claim = new Rect(left, box.bottom() - Ui.NORMAL - claimHeight, width, claimHeight);
+            List<String> name = Ui.wrap(font, parcel.name(), width, 2);
+            String age = Ui.fitting(font, age(parcel), width);
+            int number = Ui.Type.TITLE.height();
+            int height = name.size() * Ui.LINE + Ui.TIGHT + number + (age.isEmpty() ? 0 : Ui.SMALL + GLYPH);
+            int y = box.y() + (claim.y() - box.y() - height) / 2;
+            y = lines(name, left, y, width, Ui.Align.LEFT) + Ui.TIGHT;
+            Ui.number(g, font, List.of(parcel.count()), new Rect(left, y, width, number), Ui.Type.TITLE, Ui.Align.LEFT, UiPalette.TEXT);
+            text(age, left, y + number + Ui.SMALL, UiPalette.MUTED);
+            Ui.button(g, font, claim, null, CLAIM, look, false);
         }
 
-        private void small(Parcel parcel, Rect box, @Nullable Look look) {
+        private void small(Parcel parcel, Rect box, Look look) {
             boolean roomy = box.height() >= ROOMY_CARD;
-            int claimHeight = roomy ? 20 : CLAIM_HEIGHT;
-            Rect claim = new Rect(box.x() + (roomy ? GLYPH : 5), box.bottom() - (roomy ? GLYPH : 5) - claimHeight,
-                    box.width() - 2 * (roomy ? GLYPH : 5), claimHeight);
-            int width = box.width() - 2 * GAP;
-            String age = ShopArt.fitting(font, age(parcel), width);
-            int ageTop = claim.y() - GAP - GLYPH;
+            int side = roomy ? Ui.NORMAL : Ui.SMALL;
+            int claimHeight = (roomy ? Ui.Button.NORMAL : Ui.Button.SMALL).height;
+            Rect claim = new Rect(box.x() + side, box.bottom() - side - claimHeight, box.width() - 2 * side, claimHeight);
+            int width = box.width() - 2 * Ui.SMALL;
+            String age = Ui.fitting(font, age(parcel), width);
+            int ageTop = claim.y() - Ui.SMALL - GLYPH;
             text(age, box.x() + (box.width() - font.width(age)) / 2, ageTop, UiPalette.MUTED);
-            Name name = name(parcel.name(), width, 1);
-            int nameTop = (age.isEmpty() ? claim.y() - GAP : ageTop - 1) - name.height();
-            name.draw(box.x() + GAP, nameTop, true, width);
+            List<String> name = Ui.wrap(font, parcel.name(), width, 2);
+            int nameTop = (age.isEmpty() ? claim.y() - Ui.SMALL : ageTop - 1) - name.size() * Ui.LINE;
+            lines(name, box.x() + Ui.SMALL, nameTop, width, Ui.Align.CENTER);
             int size = nameTop - box.y() >= 36 ? 2 * SPRITE : nameTop - box.y() >= 28 ? 3 * SPRITE / 2 : SPRITE;
             Rect icon = new Rect(box.x() + (box.width() - size) / 2, box.y() + (nameTop - box.y() - size) / 2, size, size);
             picture(parcel, icon, box);
-            if (parcel.quantity() > 1) {
-                count(parcel.count(), box.right() - 5, nameTop - 3, box.width() / 2);
+            if (parcel.quantity() > 1 && font.width(parcel.count()) <= width - Ui.SMALL) {
+                count(parcel.count(), box.right() - Ui.SMALL - 1, nameTop - 3);
             }
-            claim(claim, look);
+            Ui.button(g, font, claim, null, CLAIM, look, false);
         }
 
-        private void row(Parcel parcel, Rect box, @Nullable Look look) {
+        private void row(Parcel parcel, Rect box, Look look) {
             int size = box.width() >= 170 && box.height() >= 40 ? 2 * SPRITE : 3 * SPRITE / 2;
-            picture(parcel, new Rect(box.x() + 5, box.y() + (box.height() - size) / 2, size, size), box);
-            int left = box.x() + 5 + size + 6;
-            int right = box.right() - 5;
+            picture(parcel, new Rect(box.x() + Ui.SMALL, box.y() + (box.height() - size) / 2, size, size), box);
+            int left = box.x() + size + 2 * Ui.SMALL;
+            int right = box.right() - Ui.SMALL;
             if (box.width() >= CLAIM_FROM) {
-                right -= CLAIM_WIDTH;
-                claim(new Rect(right, box.y() + (box.height() - CLAIM_HEIGHT) / 2, CLAIM_WIDTH, CLAIM_HEIGHT), look);
-                right -= 5;
+                int height = Ui.Button.SMALL.height;
+                Ui.button(g, font, new Rect(right - CLAIM_WIDTH, box.y() + (box.height() - height) / 2, CLAIM_WIDTH, height), null, CLAIM, look, false);
+                right -= CLAIM_WIDTH + Ui.SMALL;
             }
-            int width = right - left;
-            Name name = name(parcel.name(), width, box.height() >= 38 ? 2 : 1);
-            int y = box.y() + (box.height() - name.height() - GLYPH) / 2;
-            name.draw(left, y, false, width);
-            y += name.height();
-            float scale = scale(parcel.count(), width, 1, SMALL, 0.5F);
-            ShopArt.text(g, font, parcel.count(), left, y, scale, UiPalette.TEXT);
-            int after = left + Math.round(font.width(parcel.count()) * scale) + 6;
-            text(ShopArt.fitting(font, age(parcel), right - after), after, y, UiPalette.MUTED);
+            List<String> name = Ui.wrap(font, parcel.name(), right - left, box.height() >= 38 ? 2 : 1);
+            int y = lines(name, left, box.y() + (box.height() - name.size() * Ui.LINE - GLYPH) / 2, right - left, Ui.Align.LEFT);
+            if (Ui.number(g, font, List.of(parcel.count()), new Rect(left, y, right - left, GLYPH), Ui.Type.BODY, Ui.Align.LEFT, UiPalette.TEXT)) {
+                left += font.width(parcel.count()) + Ui.NORMAL;
+            }
+            text(Ui.fitting(font, age(parcel), right - left), left, y, UiPalette.MUTED);
         }
 
-        private void claim(Rect box, @Nullable Look look) {
-            if (look != null) {
-                ShopArt.button(g, font, box, null, List.of("Claim"), look, false);
-                return;
+        /** Returns where the next line would start. */
+        private int lines(List<String> lines, int left, int top, int width, Ui.Align align) {
+            int y = top;
+            for (String line : lines) {
+                Ui.text(g, font, line, new Rect(left, y, width, GLYPH), Ui.Type.BODY, align, UiPalette.TEXT);
+                y += Ui.LINE;
             }
-            ShopArt.panel(g, box, UiPalette.HOVER, 0);
-            text("Claim", box.x() + (box.width() - font.width("Claim")) / 2, box.y() + (box.height() - GLYPH + 1) / 2, UiPalette.CYAN);
+            return y;
         }
 
         private void picture(Parcel parcel, Rect icon, Rect box) {
@@ -662,122 +622,38 @@ final class InboxView implements MenuView {
             ShopArt.item(g, font, stacks.apply(parcel.slot()), icon.x(), icon.y(), (float) icon.width() / SPRITE, 0, 0);
         }
 
-        private void count(String value, int right, int bottom, int width) {
-            float scale = scale(value, width, 1, SMALL, 0.5F);
-            int wide = Math.round(font.width(value) * scale);
-            int top = bottom - Math.round(GLYPH * scale);
+        private void count(String value, int right, int bottom) {
+            int left = right - font.width(value);
             g.pose().pushPose();
             g.pose().translate(0, 0, OVER_ITEMS);
-            ShopArt.panel(g, new Rect(right - wide - 2, top - 1, wide + 3, bottom - top + 2), MenuPainter.alpha(UiPalette.BACKDROP, COUNT_BACKING), 0);
-            ShopArt.text(g, font, value, right - wide, top, scale, UiPalette.TEXT);
+            ShopArt.panel(g, new Rect(left - 2, bottom - GLYPH - 1, right - left + 3, GLYPH + 2), MenuPainter.alpha(UiPalette.BACKDROP, COUNT_BACKING), 0);
+            text(value, left, bottom - GLYPH, UiPalette.TEXT);
             g.pose().popPose();
         }
 
         private void state(State state) {
-            ShopArt.panel(g, room, UiPalette.RAISED, 0);
-            int width = room.width() - 2 * GLYPH;
+            Ui.card(g, room, Ui.State.PLAIN, false);
+            int color = state == State.FAILED ? UiPalette.RED : UiPalette.TEXT;
             int size = SPRITE * (room.height() >= 130 ? 4 : room.height() >= 76 ? 2 : 0);
-            float scale = scale(state.title, width, room.height() >= 130 ? 2 : 1, 1, SMALL);
-            String hint = ShopArt.fitting(font, state.hints, width);
+            Rect line = new Rect(room.x() + Ui.NORMAL, room.y(), room.width() - 2 * Ui.NORMAL, Ui.Type.TITLE.height());
+            String hint = Ui.fitting(font, state.hints, line.width());
+            int picture = size == 0 ? 0 : size + Ui.NORMAL;
+            int y = room.y() + (room.height() - picture - line.height() - (hint.isEmpty() ? 0 : Ui.SMALL + GLYPH)) / 2;
             int middle = room.x() + room.width() / 2;
-            int titleHeight = Math.round(GLYPH * scale);
-            int y = room.y() + (room.height() - (size == 0 ? 0 : size + GLYPH) - titleHeight - (hint.isEmpty() ? 0 : 6 + GLYPH)) / 2;
             if (size > 0) {
                 ShopArt.glow(g, middle, y + size / 2, Math.min(size * 3 / 4, y + size / 2 - room.y() - 1),
                         state == State.FAILED ? UiPalette.RED : UiPalette.CYAN);
                 ShopArt.item(g, font, chest, middle - size / 2, y, (float) size / SPRITE, 0, 0);
-                y += size + GLYPH;
             }
-            ShopArt.text(g, font, state.title, middle - Math.round(font.width(state.title) * scale / 2), y, scale,
-                    state == State.FAILED ? UiPalette.RED : UiPalette.TEXT);
-            text(hint, middle - font.width(hint) / 2, y + titleHeight + 6, UiPalette.MUTED);
+            Rect title = new Rect(line.x(), y + picture, line.width(), line.height());
+            Ui.text(g, font, state.title, title, Ui.Type.TITLE, Ui.Align.CENTER, color);
+            text(hint, middle - font.width(hint) / 2, title.bottom() + Ui.SMALL, UiPalette.MUTED);
         }
 
         private void button(int slot, Rect box, Inbox inbox) {
-            boolean hovered = !inbox.working() && slot == pointed;
-            boolean retry = slot == REFRESH && inbox.state() == State.FAILED;
-            ShopArt.panel(g, box, hovered ? UiPalette.HOVER : UiPalette.RAISED, hovered || retry ? UiPalette.CYAN : 0);
-            int color = inbox.working() ? UiPalette.DISABLED : UiPalette.TEXT;
-            int iconColor = inbox.working() ? UiPalette.DISABLED : UiPalette.CYAN;
-            switch (slot) {
-                case MARKET -> {
-                    int size = box.height() >= 20 ? SPRITE : 3 * SPRITE / 4;
-                    int left = labelled("Marketplace", size, box, color);
-                    ShopArt.item(g, font, compass, left, box.y() + (box.height() - size) / 2, (float) size / SPRITE, 0, 0);
-                }
-                case REFRESH -> {
-                    int left = labelled("Refresh", 8, box, color);
-                    int top = box.y() + (box.height() - 7) / 2;
-                    RELOAD.forEach(run -> g.fill(left + run.x(), top + run.y(), left + run.right(), top + run.bottom(), iconColor));
-                }
-                default -> {
-                    Icon icon = slot == PREVIOUS ? Icon.LEFT : Icon.RIGHT;
-                    int left = labelled(slot == PREVIOUS ? "Earlier items" : "More items", icon.width(), box, color);
-                    ShopArt.icon(g, icon, left, box.y() + (box.height() - icon.height()) / 2, 1, iconColor);
-                }
-            }
-        }
-
-        /** Writes the label where it fits and returns where the picture before it starts. */
-        private int labelled(String label, int size, Rect box, int color) {
-            String shown = ShopArt.fitting(font, List.of(label), box.width() - size - 3 * GAP);
-            int left = box.x() + (box.width() - size - (shown.isEmpty() ? 0 : GAP + font.width(shown))) / 2;
-            text(shown, left + size + GAP, box.y() + (box.height() - GLYPH + 1) / 2, color);
-            return left;
-        }
-
-        /** The lines of a name, all at one size. */
-        private record Name(Painter painter, List<String> lines, float scale) {
-            int height() {
-                return Math.max(LINE, lines.size() * pitch());
-            }
-
-            void draw(int left, int top, boolean centered, int width) {
-                int y = top + (height() - lines.size() * pitch()) / 2;
-                for (String line : lines) {
-                    int shift = centered ? (width - Math.round(painter.font.width(line) * scale)) / 2 : 0;
-                    ShopArt.text(painter.g, painter.font, line, left + shift, y, scale, UiPalette.TEXT);
-                    y += pitch();
-                }
-            }
-
-            private int pitch() {
-                return scale < 1 ? SMALL_LINE : LINE;
-            }
-        }
-
-        // A smaller name comes before a broken word or a cut one, and has room for one line more.
-        private Name name(String value, int width, int most) {
-            boolean whole = Stream.of(value.split(" ")).allMatch(word -> font.width(word) <= width) && split(value, width).size() <= most;
-            return whole ? new Name(this, split(value, width), 1) : new Name(this, wrap(value, (int) (width / SMALL), most + 1), SMALL);
-        }
-
-        private List<String> split(String value, int width) {
-            return font.getSplitter().splitLines(value, Math.max(1, width), Style.EMPTY).stream().map(FormattedText::getString).toList();
-        }
-
-        private List<String> wrap(String value, int width, int most) {
-            List<String> lines = split(value, width);
-            if (lines.size() <= most) {
-                return lines;
-            }
-            List<String> shown = new ArrayList<>(lines.subList(0, most - 1));
-            shown.add(fit(String.join(" ", lines.subList(most - 1, lines.size())), width));
-            return shown;
-        }
-
-        private String fit(String value, int width) {
-            if (font.width(value) <= width) {
-                return value;
-            }
-            int start = width - font.width(ELLIPSIS);
-            return start < 0 ? "" : font.plainSubstrByWidth(value, start).stripTrailing() + ELLIPSIS;
-        }
-
-        // Below the last step a text shrinks to exactly its room, so a number is never cut.
-        private float scale(String value, int width, float... largestFirst) {
-            float fitting = ShopArt.scaleFor(font, value, width, largestFirst);
-            return fitting > 0 ? fitting : (float) Math.max(1, width) / font.width(value);
+            boolean market = slot == MARKET;
+            Ui.button(g, font, box, market ? Icon.BACK : Icon.REFRESH, List.of(market ? "Market" : "Refresh"), inbox.working() ? Look.OFF : Look.QUIET,
+                    slot == pointed);
         }
 
         private void text(String value, int left, int top, int color) {

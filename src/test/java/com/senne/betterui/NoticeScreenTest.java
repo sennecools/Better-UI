@@ -116,6 +116,7 @@ class NoticeScreenTest {
         for (Rect part : List.of(layout.band(), layout.quiet(), view, layout.list().track(), layout.done(), layout.footer())) {
             assertEquals(part, part.intersect(layout.frame()), "outside the panel");
         }
+        assertEquals(PageFrame.of(ModalShell.of(width, height).content()).back(), layout.done());
         assertTrue(layout.band().bottom() < view.y() && view.bottom() < layout.done().y());
         assertEquals(columns, rows(screen).stream().map(AbstractWidget::getX).distinct().count());
         assertEquals(scrolls, rows(screen).stream().anyMatch(row -> row.getBottom() > view.bottom()));

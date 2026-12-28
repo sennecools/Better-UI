@@ -4,6 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.MenuLayout.Cell;
 import com.senne.betterui.ShopArt.Icon;
+import com.senne.betterui.ShopArt.Look;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -44,12 +45,8 @@ final class LevelView implements MenuView {
     private static final int OVER_ITEMS = 200;
     // The sizes of the sketch.
     private static final int SKETCH_WIDTH = 647;
-    private static final int SKETCH_HEIGHT = 345;
     private static final int PLAYER_SHARE = 236;
     private static final int SOURCES_SHARE = 440;
-    private static final int CHALLENGES_SHARE = 146;
-    private static final int WARDROBE_SHARE = 124;
-    private static final int FOOT_SHARE = 50;
     private static final int TOP_SHARE = 146;
     private static final int BOTH_ROWS = 281;
     private static final int LARGE_FROM = 120;
@@ -69,7 +66,6 @@ final class LevelView implements MenuView {
     private static final Wall DARK = new Wall(0xFF404247, 0xFF4C4E54, 0xFF2A2B30);
     private static final int STEP_SHADE = 0x5A000000;
 
-    private static final int GIFT_FILL = 0xFF2A2618;
     private static final int GIFT_COINS = 8;
     private static final int GIFT_ROW = 9;
     private static final int CHEST_WIDTH = 36;
@@ -119,10 +115,10 @@ final class LevelView implements MenuView {
     private enum Origin {
         LOGIN("Login", Items.OAK_DOOR, false, "Login"),
         PLAYTIME("Active time", Items.CLOCK, false, "Playtime", "Time"),
-        QUESTS("Quest", Items.KNOWLEDGE_BOOK, false, "Quests"),
+        QUESTS("Quest", Items.KNOWLEDGE_BOOK, false, "Quests", "Quest"),
         MINING("Mining", Items.DIAMOND_PICKAXE, false, "Mining", "Mine"),
         COMBAT("Combat", Items.DIAMOND_SWORD, false, "Combat", "Fight"),
-        COBBLEMON("Cobblemon", null, false, "Cobblemon", "Cobble"),
+        COBBLEMON("Cobblemon", null, false, "Cobblemon", "Cobble", "Mons"),
         CHALLENGES("Daily challenge", Items.WRITABLE_BOOK, true, "Challenges", "Daily"),
         BONUS("Daily bonus", null, true, "Bonus");
 
@@ -361,7 +357,6 @@ final class LevelView implements MenuView {
             Gift.HOMES, new ItemStack(Items.RED_BED));
     private final ItemStack unknown = new ItemStack(Items.EXPERIENCE_BOTTLE);
     private final ItemStack finished = new ItemStack(Items.NETHER_STAR);
-    private final ItemStack closet = new ItemStack(Items.ENDER_CHEST);
 
     @Nullable
     private Climb climb;
@@ -453,32 +448,29 @@ final class LevelView implements MenuView {
     }
 
     private void place(Rect area) {
-        int gap = area.height() >= 300 ? 7 : area.height() >= 180 ? 4 : 3;
-        int foot = Math.clamp(area.height() * FOOT_SHARE / SKETCH_HEIGHT, 16, 60);
-        int rows = area.height() - foot - 2 * gap;
+        PageFrame frame = PageFrame.of(area);
+        Rect body = frame.body();
+        int gap = frame.size().gap;
+        int rows = body.height() - gap;
         int top = rows * TOP_SHARE / BOTH_ROWS;
-        int second = area.y() + top + gap;
-        int third = area.bottom() - foot;
+        int second = body.y() + top + gap;
 
-        me = new Rect(area.x(), area.y(), area.width() * PLAYER_SHARE / SKETCH_WIDTH, top);
-        stairs = new Rect(me.right() + gap, area.y(), area.right() - me.right() - gap, top);
-        sources = new Rect(area.x(), second, area.width() * SOURCES_SHARE / SKETCH_WIDTH, rows - top);
-        unlock = new Rect(sources.right() + gap, second, area.right() - sources.right() - gap, rows - top);
+        me = new Rect(body.x(), body.y(), body.width() * PLAYER_SHARE / SKETCH_WIDTH, top);
+        stairs = new Rect(me.right() + gap, body.y(), body.right() - me.right() - gap, top);
+        sources = new Rect(body.x(), second, body.width() * SOURCES_SHARE / SKETCH_WIDTH, rows - top);
+        unlock = new Rect(sources.right() + gap, second, body.right() - sources.right() - gap, rows - top);
 
-        int right = area.right();
-        wardrobe = NOWHERE;
-        challenges = NOWHERE;
-        if (climb.has(WARDROBE)) {
-            int width = Math.min(170, area.width() * WARDROBE_SHARE / SKETCH_WIDTH);
-            wardrobe = new Rect(right - width, third, width, foot);
-            right = wardrobe.x() - gap;
-        }
-        if (climb.has(CHALLENGES)) {
-            int width = Math.min(200, area.width() * CHALLENGES_SHARE / SKETCH_WIDTH);
-            challenges = new Rect(right - width, third, width, foot);
-            right = challenges.x() - gap;
-        }
-        extras = new Rect(area.x(), third, right - area.x(), foot);
+        boolean large = frame.size() == PageFrame.Size.LARGE;
+        Rect foot = frame.foot();
+        wardrobe = climb.has(WARDROBE) ? cutRight(foot, large, "Wardrobe") : NOWHERE;
+        foot = climb.has(WARDROBE) ? new Rect(foot.x(), foot.y(), wardrobe.x() - gap - foot.x(), foot.height()) : foot;
+        challenges = climb.has(CHALLENGES) ? cutRight(foot, large, large ? "Daily Challenges" : "Challenges") : NOWHERE;
+        extras = climb.has(CHALLENGES) ? new Rect(foot.x(), foot.y(), challenges.x() - gap - foot.x(), foot.height()) : foot;
+    }
+
+    private static Rect cutRight(Rect row, boolean large, String label) {
+        int width = (large ? Ui.Button.NORMAL : Ui.Button.SMALL).width(SettingButton.font(), null, label);
+        return new Rect(row.right() - width, row.y(), width, row.height());
     }
 
     @Override
@@ -619,15 +611,15 @@ final class LevelView implements MenuView {
             unlock();
             extras();
             if (shown.has(CHALLENGES)) {
-                door(challenges, pointed == CHALLENGES, tools.get(Origin.CHALLENGES), "Daily Challenges", "Challenges");
+                Ui.button(g, font, challenges, null, List.of("Daily Challenges", "Challenges"), Look.QUIET, pointed == CHALLENGES);
             }
             if (shown.has(WARDROBE)) {
-                door(wardrobe, pointed == WARDROBE, closet, "Wardrobe");
+                Ui.button(g, font, wardrobe, null, List.of("Wardrobe"), Look.QUIET, pointed == WARDROBE);
             }
         }
 
         private void player() {
-            ShopArt.panel(g, me, UiPalette.RAISED, 0);
+            Ui.card(g, me, Ui.State.PLAIN, false);
             boolean large = me.height() >= LARGE_FROM;
             boolean roomy = me.height() >= ROOMY_FROM;
             int pad = large ? 12 : roomy ? 6 : 4;
@@ -636,10 +628,10 @@ final class LevelView implements MenuView {
             Way way = shown.way();
             int y = me.bottom() - pad - GLYPH - (large ? 4 : 0);
             if (way != null && roomy) {
-                ShopArt.text(g, font, ShopArt.fitting(font, way.amounts(), room), left, y, 1, UiPalette.MUTED);
+                ShopArt.text(g, font, Ui.fitting(font, way.amounts(), room), left, y, 1, UiPalette.MUTED);
                 y -= large ? 15 : 11;
             }
-            ShopArt.text(g, font, ShopArt.fitting(font, way == null ? List.of(TOP_LEVEL, "Maximum level", "Max level") : way.left(), room),
+            ShopArt.text(g, font, Ui.fitting(font, way == null ? List.of(TOP_LEVEL, "Maximum level", "Max level") : way.left(), room),
                     left, y, 1, way == null ? UiPalette.GOLD : UiPalette.TEXT);
             int thick = large ? 14 : roomy ? 8 : 5;
             int bar = y - (large ? 7 : 4) - thick;
@@ -659,12 +651,8 @@ final class LevelView implements MenuView {
             int line = GLYPH + (area.height() >= 60 ? 6 : 3);
             String count = Integer.toString(shown.level());
             String word = "Level ";
-            float scale = 0;
-            for (float larger : new float[]{3, 2, 1.5F}) {
-                if (scale == 0 && font.width(word + count) * larger <= room && GLYPH * larger + 2 * line <= area.height()) {
-                    scale = larger;
-                }
-            }
+            Ui.Type type = area.height() >= 60 ? Ui.Type.HERO : area.height() >= 38 ? Ui.Type.TITLE : Ui.Type.BODY;
+            float scale = type.in(font, word + count, room);
             if (scale == 0) {
                 scale = 1;
                 word = font.width(word + count) <= room ? word : font.width("Lv. " + count) <= room ? "Lv. " : "";
@@ -673,12 +661,12 @@ final class LevelView implements MenuView {
             boolean named = tall + 2 * line <= area.height();
             int y = cy - (tall + (named ? 2 : 1) * line) / 2;
             if (named) {
-                ShopArt.text(g, font, cut(shown.player(), room), left, y, 1, UiPalette.MUTED);
+                ShopArt.text(g, font, Ui.fit(font, shown.player(), room), left, y, 1, UiPalette.MUTED);
                 y += line;
             }
             ShopArt.text(g, font, word, left, y, scale, UiPalette.TEXT);
             ShopArt.text(g, font, count, left + Math.round(font.width(word) * scale), y, scale, starColor);
-            String total = ShopArt.fitting(font, List.of(shown.total() + " XP in total", shown.total() + " XP"), room);
+            String total = Ui.fitting(font, List.of(shown.total() + " XP in total", shown.total() + " XP"), room);
             ShopArt.text(g, font, total, left, y + tall + line - GLYPH, 1, UiPalette.MUTED);
         }
 
@@ -705,16 +693,16 @@ final class LevelView implements MenuView {
             for (int i = 0; i < count; i++) {
                 Rect step = step(i, lowest + i * rise);
                 int color = color(steps.get(i), milestone);
-                String number = ShopArt.fitting(font, List.of(Integer.toString(steps.get(i))), step.width());
-                centered(number, step.x() + step.width() / 2, step.y() + edge + Math.min(8, (step.height() - edge - GLYPH) / 2), 1,
+                String number = Ui.fitting(font, List.of(Integer.toString(steps.get(i))), step.width());
+                centered(number, step.x() + step.width() / 2, step.y() + edge + Math.min(8, (step.height() - edge - GLYPH) / 2),
                         color == 0 ? UiPalette.MUTED : color);
             }
 
             int pad = r.height() >= LARGE_FROM ? 12 : 5;
             int room = step(count - 1, lowest).x() - r.x() - pad;
             int under = r.y() + pad + (pad > 5 ? 15 : 11);
-            String reward = ShopArt.fitting(font, reward(), room);
-            String star = ShopArt.fitting(font, shown.star() == 0 ? List.of(TOP_STAR, "Maximum star") : List.of(
+            String reward = Ui.fitting(font, reward(), room);
+            String star = Ui.fitting(font, shown.star() == 0 ? List.of(TOP_STAR, "Maximum star") : List.of(
                     "Next star in " + levels(shown.star() - shown.level()), "Star in " + levels(shown.star() - shown.level())), room);
             ShopArt.text(g, font, reward, r.x() + pad, r.y() + pad, 1, UiPalette.GOLD);
             ShopArt.text(g, font, star, r.x() + pad, under, 1, UiPalette.TEXT);
@@ -843,11 +831,11 @@ final class LevelView implements MenuView {
 
         private void sources() {
             Rect r = sources;
-            ShopArt.panel(g, r, UiPalette.RAISED, 0);
+            Ui.card(g, r, Ui.State.PLAIN, false);
             Today today = shown.today();
             if (today == null) {
-                centered(ShopArt.fitting(font, List.of("XP today is not available", "No XP data"), r.width() - 8),
-                        r.x() + r.width() / 2, r.y() + (r.height() - GLYPH) / 2, 1, UiPalette.MUTED);
+                centered(Ui.fitting(font, List.of("XP today is not available", "No XP data"), r.width() - 8),
+                        r.x() + r.width() / 2, r.y() + (r.height() - GLYPH) / 2, UiPalette.MUTED);
                 return;
             }
             boolean large = r.height() >= LARGE_FROM;
@@ -855,7 +843,7 @@ final class LevelView implements MenuView {
             int pad = large ? 12 : 5;
             int room = r.width() - 2 * pad;
             List<String> totals = List.of(today.total() + " of " + today.cap() + " XP today", today.total() + "/" + today.cap() + " XP");
-            ShopArt.text(g, font, ShopArt.fitting(font, roomy ? List.of("Where your XP came from today", "Your XP today", "XP today") : totals,
+            ShopArt.text(g, font, Ui.fitting(font, roomy ? List.of("Where your XP came from today", "Your XP today", "XP today") : totals,
                     room), r.x() + pad, r.y() + (large ? 10 : 5), 1, UiPalette.TEXT);
 
             List<Source> all = today.sources();
@@ -874,25 +862,24 @@ final class LevelView implements MenuView {
                 g.fill(line, top, line + 1, amounts + GLYPH, UiPalette.BORDER);
             }
             if (roomy) {
-                String total = ShopArt.fitting(font, totals, room);
+                String total = Ui.fitting(font, totals, room);
                 ShopArt.text(g, font, total, r.x() + pad, foot, 1, UiPalette.MUTED);
-                String extra = split ? ShopArt.fitting(font, List.of("On top of the " + today.cap(), "On top"),
+                String extra = split ? Ui.fitting(font, List.of("On top of the " + today.cap(), "On top"),
                         room - font.width(total) - GLYPH) : "";
                 ShopArt.text(g, font, extra, r.right() - pad - font.width(extra), foot, 1, UiPalette.MUTED);
             }
 
-            float nameScale = all.stream().allMatch(source -> !ShopArt.fitting(font, source.names(), pitch).isEmpty()) ? 1 : 0.75F;
-            float amountScale = all.stream().allMatch(source -> font.width(source.amounts().getFirst()) <= pitch) ? 1 : 0.75F;
+            boolean whole = all.stream().allMatch(source -> font.width(source.amounts().getFirst()) <= pitch);
             for (int i = 0; i < all.size(); i++) {
                 Source source = all.get(i);
                 int cx = r.x() + 5 + pitch * i + pitch / 2 + (split && i >= counted ? between : 0);
                 tube(source, new Rect(cx - tube / 2, top, tube, bottom - top));
                 if (roomy) {
-                    String name = ShopArt.fitting(font, source.names(), (int) (pitch / nameScale));
-                    centered(name.isEmpty() ? cut(source.names().getLast(), (int) (pitch / nameScale)) : name, cx, names, nameScale,
+                    String name = Ui.fitting(font, source.names(), pitch);
+                    centered(name.isEmpty() ? Ui.fit(font, source.names().getLast(), pitch) : name, cx, names,
                             source.any() ? UiPalette.TEXT : UiPalette.MUTED);
                 }
-                centered(ShopArt.fitting(font, source.amounts(), (int) (pitch / amountScale)), cx, amounts, amountScale,
+                centered(whole ? source.amounts().getFirst() : Ui.fitting(font, List.of(source.amounts().getLast()), pitch), cx, amounts,
                         source.any() ? UiPalette.GREEN : UiPalette.MUTED);
             }
         }
@@ -937,21 +924,21 @@ final class LevelView implements MenuView {
 
         private void unlock() {
             Rect r = unlock;
-            ShopArt.panel(g, r, GIFT_FILL, UiPalette.GOLD);
+            Ui.card(g, r, Ui.State.GOLD, false);
             boolean large = r.height() >= LARGE_FROM;
             int cx = r.x() + r.width() / 2;
             Milestone next = shown.milestone();
-            centered(ShopArt.fitting(font, next == null ? List.of(NO_MILESTONE, "All milestones", "All done")
+            centered(Ui.fitting(font, next == null ? List.of(NO_MILESTONE, "All milestones", "All done")
                     : List.of("You get at level " + next.level(), "At level " + next.level()), r.width() - 6),
-                    cx, r.y() + (large ? 10 : 5), 1, UiPalette.GOLD);
+                    cx, r.y() + (large ? 10 : 5), UiPalette.GOLD);
             int top = r.y() + (large ? 24 : 15);
             Rect body = new Rect(r.x() + 4, top, r.width() - 8, r.bottom() - (large ? 8 : 3) - top);
             if (next == null) {
                 glow(r, cx, body.y() + body.height() / 2, 36, UiPalette.GOLD);
                 item(finished, body, 3);
             } else if (next.rewards().isEmpty()) {
-                centered(ShopArt.fitting(font, List.of("No rewards here", "No rewards"), body.width()), cx,
-                        body.y() + (body.height() - GLYPH) / 2, 1, UiPalette.MUTED);
+                centered(Ui.fitting(font, List.of("No rewards here", "No rewards"), body.width()), cx,
+                        body.y() + (body.height() - GLYPH) / 2, UiPalette.MUTED);
             } else if (next.rewards().size() <= 2 && body.height() >= 80) {
                 pictures(next.rewards(), body);
             } else {
@@ -967,12 +954,12 @@ final class LevelView implements MenuView {
                 int cx = picture.x() + picture.width() / 2;
                 glow(unlock, cx, picture.y() + picture.height() / 2, Math.min(width / 2, 40), UiPalette.GOLD);
                 gift(reward.gift(), picture, 3);
-                float scale = ShopArt.scaleFor(font, reward.value(), width - 4, 2, 1.5F, 1, 0.75F);
-                String value = scale > 0 ? reward.value() : reward.gift() == Gift.COSMETIC ? cut(reward.value(), width - 4) : "";
-                scale = scale == 0 ? 1 : scale;
-                centered(value, cx, body.bottom() - 13 - Math.round(GLYPH * scale), scale,
-                        reward.gift() == Gift.COINS ? UiPalette.GOLD : UiPalette.TEXT);
-                centered(ShopArt.fitting(font, reward.units(), width - 2), cx, body.bottom() - GLYPH, 1, UiPalette.MUTED);
+                Rect value = new Rect(cx - width / 2 + 2, body.bottom() - 13 - Ui.Type.TITLE.height(), width - 4, Ui.Type.TITLE.height());
+                if (reward.gift() == Gift.COSMETIC || font.width(reward.value()) <= value.width()) {
+                    Ui.text(g, font, reward.value(), value, Ui.Type.TITLE, Ui.Align.CENTER,
+                            reward.gift() == Gift.COINS ? UiPalette.GOLD : UiPalette.TEXT);
+                }
+                centered(Ui.fitting(font, reward.units(), width - 2), cx, body.bottom() - GLYPH, UiPalette.MUTED);
             }
         }
 
@@ -987,8 +974,8 @@ final class LevelView implements MenuView {
             for (int i = 0; i < Math.min(rewards.size(), places); i++) {
                 Rect place = new Rect(body.x() + i % columns * width, top + i / columns * height, width - 2, height);
                 if (i == fitting) {
-                    centered(ShopArt.fitting(font, List.of("+" + (rewards.size() - fitting) + " more"), place.width()),
-                            place.x() + place.width() / 2, place.y() + (height - GLYPH) / 2, 1, UiPalette.MUTED);
+                    centered(Ui.fitting(font, List.of("+" + (rewards.size() - fitting) + " more"), place.width()),
+                            place.x() + place.width() / 2, place.y() + (height - GLYPH) / 2, UiPalette.MUTED);
                 } else {
                     row(rewards.get(i), place);
                 }
@@ -1001,13 +988,13 @@ final class LevelView implements MenuView {
             int left = place.x() + size + 3;
             int room = place.right() - left;
             int color = reward.gift() == Gift.COINS ? UiPalette.GOLD : UiPalette.TEXT;
-            String unit = ShopArt.fitting(font, reward.units(), room);
+            String unit = Ui.fitting(font, reward.units(), room);
             if (place.height() >= 20 && !unit.isEmpty()) {
                 int y = place.y() + (place.height() - 2 * GLYPH - 2) / 2;
                 value(reward, left, y, room, color);
                 ShopArt.text(g, font, unit, left, y + GLYPH + 2, 1, UiPalette.MUTED);
             } else {
-                String label = ShopArt.fitting(font, reward.labels(), room);
+                String label = Ui.fitting(font, reward.labels(), room);
                 int y = place.y() + (place.height() - GLYPH) / 2;
                 if (label.isEmpty()) {
                     value(reward, left, y, room, color);
@@ -1018,11 +1005,8 @@ final class LevelView implements MenuView {
         }
 
         private void value(Reward reward, int x, int y, int room, int color) {
-            float scale = ShopArt.scaleFor(font, reward.value(), room, 1, 0.75F);
-            if (scale > 0) {
-                ShopArt.text(g, font, reward.value(), x, y, scale, color);
-            } else if (reward.gift() == Gift.COSMETIC) {
-                ShopArt.text(g, font, cut(reward.value(), room), x, y, 1, color);
+            if (reward.gift() == Gift.COSMETIC || font.width(reward.value()) <= room) {
+                ShopArt.text(g, font, Ui.fit(font, reward.value(), room), x, y, 1, color);
             }
         }
 
@@ -1048,75 +1032,38 @@ final class LevelView implements MenuView {
             if (perks.isEmpty()) {
                 return;
             }
-            boolean headed = extras.height() >= 44;
-            int top = extras.y() + (headed ? 14 : 0);
-            int height = extras.bottom() - top;
-            if (headed) {
-                ShopArt.text(g, font, ShopArt.fitting(font, List.of("Extra from your levels", "Extra"), extras.width()),
-                        extras.x(), extras.y() + 2, 1, UiPalette.MUTED);
-            }
-            int icon = height < 28 ? ITEM : Math.round(ITEM * Math.min(2, halves(height / (float) ITEM)));
-            for (float scale : height >= 28 ? new float[]{2, 1} : new float[]{1}) {
-                for (int form = height >= 20 ? 0 : 2; form <= 2; form++) {
-                    int needed = 0;
-                    for (Reward perk : perks) {
-                        needed += icon + 4 + perkWidth(perk, form, scale);
-                    }
-                    int free = extras.width() - needed - 6 * (perks.size() - 1);
-                    if (free >= 0 && (form < 2 || scale == 1)) {
-                        perks(perks, top, height, icon, form, scale, 6 + Math.min(18, free / perks.size()));
-                        return;
-                    }
+            for (int form = extras.height() >= Ui.Button.NORMAL.height ? 0 : 2; form <= 2; form++) {
+                int gap = form < 2 ? Ui.WIDE : Ui.SMALL;
+                int needed = gap * (perks.size() - 1);
+                for (Reward perk : perks) {
+                    needed += ITEM + Ui.SMALL + perkWidth(perk, form);
+                }
+                if (needed <= extras.width()) {
+                    perks(perks, form, gap);
+                    return;
                 }
             }
         }
 
         /** Form 0 has the long unit, 1 the short one and 2 none. */
-        private int perkWidth(Reward perk, int form, float scale) {
-            return Math.max(Math.round(font.width(perk.value()) * scale), font.width(unit(perk, form)));
+        private int perkWidth(Reward perk, int form) {
+            return Math.max(font.width(perk.value()), font.width(unit(perk, form)));
         }
 
         private static String unit(Reward perk, int form) {
             return form == 0 ? perk.units().getFirst() : form == 1 ? perk.units().getLast() : "";
         }
 
-        private void perks(List<Reward> perks, int top, int height, int icon, int form, float scale, int gap) {
+        private void perks(List<Reward> perks, int form, int gap) {
             int x = extras.x();
-            int tall = Math.round(GLYPH * scale);
-            int y = top + (height - tall - (form < 2 ? GLYPH + 2 : 0)) / 2;
+            int y = extras.y() + (extras.height() - GLYPH - (form < 2 ? GLYPH + Ui.TIGHT : 0)) / 2;
             for (Reward perk : perks) {
-                gift(perk.gift(), new Rect(x, top + (height - icon) / 2, icon, icon), 2);
-                ShopArt.text(g, font, perk.value(), x + icon + 4, y, scale, perk.nothing() ? UiPalette.MUTED : UiPalette.GREEN);
-                ShopArt.text(g, font, unit(perk, form), x + icon + 4, y + tall + 2, 1, UiPalette.MUTED);
-                x += icon + 4 + perkWidth(perk, form, scale) + gap;
+                gift(perk.gift(), new Rect(x, extras.y() + (extras.height() - ITEM) / 2, ITEM, ITEM), 1);
+                int left = x + ITEM + Ui.SMALL;
+                ShopArt.text(g, font, perk.value(), left, y, 1, perk.nothing() ? UiPalette.MUTED : UiPalette.GREEN);
+                ShopArt.text(g, font, unit(perk, form), left, y + GLYPH + Ui.TIGHT, 1, UiPalette.MUTED);
+                x = left + perkWidth(perk, form) + gap;
             }
-        }
-
-        private void door(Rect r, boolean hovered, ItemStack stack, String... labels) {
-            ShopArt.panel(g, r, hovered ? UiPalette.HOVER : UiPalette.RAISED, UiPalette.CYAN);
-            boolean large = r.height() >= 44;
-            int pad = large ? 9 : 4;
-            int size = Math.round(ITEM * Math.min(2, halves((r.height() - 8) / (float) ITEM)));
-            int picture = size + (large ? 6 : 3);
-            int arrow = Icon.RIGHT.width() + 3;
-            int room = r.width() - 2 * pad;
-            List<String> names = List.of(labels);
-            // A name comes before the arrow, and the arrow before the picture.
-            String label = ShopArt.fitting(font, names, room - picture - arrow);
-            boolean pointing = !label.isEmpty();
-            label = pointing ? label : ShopArt.fitting(font, names, room - picture);
-            boolean pictured = !label.isEmpty();
-            label = pictured ? label : ShopArt.fitting(font, names, room);
-            label = label.isEmpty() ? cut(names.getLast(), room) : label;
-            int left = pictured ? r.x() + pad + picture : r.x() + (r.width() - font.width(label)) / 2;
-            if (pictured) {
-                item(stack, new Rect(r.x() + pad, r.y() + (r.height() - size) / 2, size, size), 2);
-            }
-            if (pointing) {
-                ShopArt.icon(g, Icon.RIGHT, r.right() - pad - Icon.RIGHT.width(), r.y() + (r.height() - Icon.RIGHT.height()) / 2, 1,
-                        UiPalette.CYAN);
-            }
-            ShopArt.text(g, font, label, left, r.y() + (r.height() - GLYPH) / 2, 1, UiPalette.TEXT);
         }
 
         private void star(int cx, int cy, int size, int fill, int edge) {
@@ -1148,17 +1095,8 @@ final class LevelView implements MenuView {
             }
         }
 
-        private void centered(String value, int cx, int y, float scale, int color) {
-            ShopArt.text(g, font, value, cx - Math.round(font.width(value) * scale) / 2, y, scale, color);
-        }
-
-        /** Only for names; a number is never cut. */
-        private String cut(String value, int room) {
-            if (font.width(value) <= room) {
-                return value;
-            }
-            int dots = font.width("...");
-            return dots > room ? "" : font.plainSubstrByWidth(value, room - dots) + "...";
+        private void centered(String value, int cx, int y, int color) {
+            ShopArt.text(g, font, value, cx - font.width(value) / 2, y, 1, color);
         }
 
         // On its own every fill is a draw call; this makes it one for the whole picture.

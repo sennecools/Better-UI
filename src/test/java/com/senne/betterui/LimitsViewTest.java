@@ -114,16 +114,18 @@ class LimitsViewTest {
     void theLargestModalShowsFourGroupsNextToTheSelectedOne() {
         Layout layout = Layout.of(660, 350, 9);
 
-        assertEquals(new Rect(0, 0, 336, 350), layout.list());
-        assertEquals(new Rect(346, 0, 314, 350), layout.detail());
+        assertEquals(new Rect(0, 0, 338, 322), layout.list());
+        assertEquals(new Rect(346, 0, 314, 322), layout.detail());
+        assertEquals(PageFrame.of(new Rect(0, 0, 660, 350)).pager(), layout.pager());
         assertEquals(4, layout.rows());
         assertEquals(77, layout.rowHeight());
         assertEquals(350, layout.height());
         assertEquals(78, Layout.of(660, 350, 4).rowHeight());
+        assertNull(Layout.of(660, 350, 4).pager());
 
         Pane pane = Pane.of(layout.detail());
         assertEquals(new Rect(358, 26, 190, 190), pane.map());
-        assertEquals(new Rect(558, 26, 90, 190), pane.blocks());
+        assertEquals(new Rect(556, 26, 92, 190), pane.blocks());
         assertEquals(3, pane.perPage());
     }
 
@@ -135,9 +137,9 @@ class LimitsViewTest {
         assertEquals(238, Layout.of(544, 238, 3).height());
 
         Layout small = Layout.of(364, 162, 9);
-        assertEquals(197, small.height());
-        assertEquals(new Rect(0, 0, 154, 197), small.list());
-        assertEquals(new Rect(164, 0, 200, 197), small.detail());
+        assertEquals(209, small.height());
+        assertEquals(new Rect(0, 0, 156, 189), small.list());
+        assertEquals(new Rect(164, 0, 200, 189), small.detail());
         assertEquals(3, small.rows());
         assertEquals(2, Pane.of(small.detail()).perPage());
     }
@@ -146,8 +148,8 @@ class LimitsViewTest {
     void aNarrowScreenStacksThePanes() {
         Layout layout = Layout.of(264, 150, 2);
 
-        assertEquals(new Rect(0, 0, 264, 114), layout.list());
-        assertEquals(new Rect(0, 124, 264, LimitsView.MIN_DETAIL), layout.detail());
+        assertEquals(new Rect(0, 0, 264, 112), layout.list());
+        assertEquals(new Rect(0, 120, 264, LimitsView.MIN_DETAIL), layout.detail());
         assertEquals(layout.detail().bottom(), layout.height());
     }
 
@@ -168,8 +170,11 @@ class LimitsViewTest {
             assertTrue(detail.x() - list.right() >= LimitsView.GAP || detail.y() - list.bottom() >= LimitsView.GAP, "the panes overlap");
             assertTrue(layout.rowHeight() >= LimitsView.MIN_ROW);
             int rows = Math.min(groups, layout.rows());
-            int pager = groups > layout.rows() ? LimitsView.ROW_GAP + 17 : 0;
-            assertTrue(rows * (layout.rowHeight() + LimitsView.ROW_GAP) - LimitsView.ROW_GAP + pager <= list.height(), "rows leave the list");
+            assertEquals(groups > layout.rows(), layout.pager() != null);
+            if (layout.pager() != null) {
+                assertTrue(layout.pager().right() == content && layout.pager().y() >= list.bottom(), layout.pager() + " is not at the bottom right");
+            }
+            assertTrue(rows * (layout.rowHeight() + LimitsView.ROW_GAP) - LimitsView.ROW_GAP <= list.height(), "rows leave the list");
         }
     }
 
@@ -448,12 +453,14 @@ class LimitsViewTest {
         String position = x + ", " + y + ", " + z;
         assertEquals(advance, page.font().width("m"));
 
-        assertEquals("1 56 blocks " + position + " Steve", rowText(page, "", position));
-        assertEquals("2 The Nether " + position + " Ally Not here", rowText(page, "Block 2", position));
+        // In a low row the second line of a position takes the place of the owner.
+        boolean owner = width == 660 || page.canvas().shows(position);
+        assertEquals("1 56 blocks " + position + (owner ? " Steve" : ""), rowText(page, "", position));
+        assertEquals("2 The Nether " + position + (owner ? " Ally" : "") + " Not here", rowText(page, "Block 2", position));
         page.canvas().assertInside(page.content());
         page.canvas().assertTextsApart();
         for (ViewCanvas.Text text : page.canvas().texts) {
-            assertTrue(text.scale() >= (width == 660 ? 1 : 0.75F), text + " is too small to read");
+            assertTrue(text.scale() >= 1, text + " is too small to read");
         }
 
         HubPage shorter = positionPage(width, height, advance, 1, 2, 3, true);
@@ -482,11 +489,11 @@ class LimitsViewTest {
 
     @ParameterizedTest(name = "{0}x{1}")
     @CsvSource({"660, 350", "551, 271", "364, 172", "204, 70"})
-    void evenAnImpossiblePositionStaysCompleteInsideItsRow(int width, int height) throws Exception {
+    void anImpossiblePositionIsLeftToTheTooltip(int width, int height) throws Exception {
         for (int advance : new int[] {DEFAULT_ADVANCE, MODERN_ADVANCE}) {
             HubPage page = positionPage(width, height, advance, Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE, true);
 
-            assertEquals("1 56 blocks -2147483648, -2147483648, -2147483648 Steve", rowText(page, "", "-2147483648, -2147483648, -2147483648"));
+            assertEquals("1 56 blocks Steve", rowText(page, "", "-2147483648, -2147483648, -2147483648"));
             page.canvas().assertInside(page.content());
             page.canvas().assertTextsApart();
         }

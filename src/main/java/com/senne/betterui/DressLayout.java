@@ -21,14 +21,14 @@ record DressLayout(Rect stage, Rect action, List<Rect> tabs, Rect options, Rect 
     private static final int MIN_CARD_WIDTH = 100;
     private static final int MIN_MESSAGE_WIDTH = 150;
     private static final int MAX_COLUMNS = 3;
-    private static final int SEARCH_HEIGHT = 20;
-    private static final int BUTTON_HEIGHT = 16;
+    private static final int SEARCH_HEIGHT = Ui.Button.NORMAL.height;
+    private static final int BUTTON_HEIGHT = Ui.Button.SMALL.height;
     private static final int PAGE_BUTTON = 56;
     private static final int GUTTER = 8;
     private static final int TRACK_WIDTH = 4;
     private static final int MIN_THUMB = 12;
     private static final int ACTION_MARGIN = 12;
-    private static final int ACTION_HEIGHT = 26;
+    private static final int ACTION_HEIGHT = Ui.Button.NORMAL.height;
     private static final int DRAWER_WIDTH = 230;
     private static final int DRAWER_HEADER = 24;
     private static final int TOGGLE_HEIGHT = 22;

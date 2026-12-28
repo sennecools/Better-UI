@@ -195,7 +195,7 @@ class ManageListingViewTest {
     @ValueSource(booleans = {true, false})
     void saysEverythingOfTheSketchInFull(boolean owner) {
         ViewCanvas canvas = draw(owner ? OWNER : LARGE, shop(64, 0), -1);
-        for (String text : List.of("My shop", "/", "Steak", "What buyers see", "x16", "20 coins", "1.25 coins each", "For sale", "0 sold",
+        for (String text : List.of("Manage Steak", "Steak", "What buyers see", "x16", "1.25 coins each", "For sale", "0 sold",
                 "500", "The deal", "Click a box to change it", "A buyer gets", "and pays", "16", "20", "coins",
                 "In your shop", "With you", "None left", "Amount", "1", "64", "All", "Type...", "Take out", "Add", "You have none")) {
             assertTrue(canvas.shows(text), "Missing: " + text + " in " + canvas.joined());
@@ -218,11 +218,11 @@ class ManageListingViewTest {
         ViewCanvas canvas = draw(LARGE, shop(64, 0), -1);
         assertEquals(3, largest(canvas, "16"));
         assertEquals(3, largest(canvas, "20"));
-        assertEquals(2, largest(canvas, "x16"));
+        assertEquals(3, largest(canvas, "x16"));
         assertEquals(2, largest(canvas, "Steak"));
         assertEquals(1, largest(canvas, "Amount"));
         assertEquals(80, canvas.stacks.stream().mapToInt(stack -> stack.area().width()).max().orElseThrow());
-        assertEquals(80, draw(OWNER, shop(64, 0), -1).stacks.stream().mapToInt(stack -> stack.area().width()).max().orElseThrow());
+        assertEquals(64, draw(OWNER, shop(64, 0), -1).stacks.stream().mapToInt(stack -> stack.area().width()).max().orElseThrow());
         assertFalse(canvas.quads().isEmpty(), "the glow behind the item");
     }
 
@@ -242,7 +242,7 @@ class ManageListingViewTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"660, 350", "660, 320", "660, 300"})
+    @CsvSource({"660, 350", "660, 320", "660, 306"})
     void theLetterLineKeepsItsPlaceBelowEveryReason(int width, int height) {
         Rect area = new Rect(37, 21, width, height);
         ManageLayout.Stock stock = ManageLayout.of(area, 0).stock();
@@ -299,7 +299,9 @@ class ManageListingViewTest {
         assertTrue(canvas.shows("1,234,567.89"), canvas.joined());
         assertTrue(canvas.shows("1024"), canvas.joined());
         assertTrue(canvas.shows("x1024"), canvas.joined());
-        assertTrue(canvas.shows("123456 sold"), canvas.joined());
+        assertEquals(width == 660, canvas.shows("123456 sold"), "whole or only in the tooltip");
+        assertTrue(canvas.texts.stream().allMatch(text -> text.scale() >= 1), canvas.texts.toString());
+        assertTrue(view.describe(4, slot -> ItemStack.EMPTY).contains("123456 sold"));
     }
 
     @Test
@@ -343,7 +345,7 @@ class ManageListingViewTest {
         ViewCanvas more = draw(LARGE, shop(30 * 64 + 1, 0), -1);
         assertTrue(more.shows("+5"), more.joined());
         assertTrue(more.text("+5").z() > 200);
-        assertTrue(draw(LARGE, shop(999_999, 0), -1).texts.stream().anyMatch(text -> text.value().matches("\\+15\\d*k?")));
+        assertTrue(draw(LARGE, shop(999_999, 0), -1).texts.stream().anyMatch(text -> text.value().equals("+")));
     }
 
     @Test
@@ -386,7 +388,7 @@ class ManageListingViewTest {
         assertEquals(UiPalette.MUTED, canvas.color("Only 5 in stock"));
         assertEquals(UiPalette.MUTED, canvas.color("You have only 3"));
         assertEquals(UiPalette.DISABLED, canvas.color("64"));
-        assertEquals(List.of(UiPalette.BACKDROP), canvas.texts.stream().filter(text -> text.value().equals("16") && text.scale() == 1)
+        assertEquals(List.of(UiPalette.CYAN), canvas.texts.stream().filter(text -> text.value().equals("16") && text.scale() == 1)
                 .map(ViewCanvas.Text::color).toList());
 
         press(LARGE, shop(5, 3), 1000);
@@ -501,7 +503,7 @@ class ManageListingViewTest {
         assertEquals(List.of("Take out 16 items", "Goes to your inbox"), view.describe(ManageListingView.TAKE, menu::stack));
         assertEquals(List.of("Add 16 items", "You have none"), view.describe(ManageListingView.ADD, menu::stack));
         assertEquals(List.of("Put on top for a day", "500 coins"), view.describe(FEATURE, menu::stack));
-        assertEquals(List.of("Steak", "16 items for 20 coins", "64 items = 4 purchases", "Buyers can buy 4 more times"),
+        assertEquals(List.of("Steak", "16 items for 20 coins", "64 items = 4 purchases", "Buyers can buy 4 more times", "0 sold"),
                 view.describe(4, menu::stack));
         assertEquals(List.of(), view.describe(BACK, menu::stack));
         assertEquals(List.of(), view.describe(40, menu::stack));

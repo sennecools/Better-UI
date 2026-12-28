@@ -2,7 +2,6 @@ package com.senne.betterui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -142,11 +141,11 @@ class OrdersViewTest {
     @Test
     void theFilterShowsItsState() {
         fill(1);
-        assertEquals(UiPalette.TEXT, show(LARGE).color("My orders only"));
+        assertTrue(show(LARGE).fills.stream().noneMatch(fill -> fill.color() == UiPalette.GREEN), "off is grey");
         assertEquals(List.of("My orders only", "Off"), view.describe(MINE, this::stack));
         menu.put(MINE, named(Items.SPYGLASS, "My orders only: on"));
         ViewCanvas canvas = show(LARGE);
-        assertEquals(UiPalette.CYAN, canvas.color("My orders only"));
+        assertTrue(canvas.fills.stream().anyMatch(fill -> fill.color() == UiPalette.GREEN), "on is green");
         assertTrue(canvas.shows("Your buy orders") && canvas.shows("Click an order to cancel it"), canvas.joined());
         assertEquals(List.of("My orders only", "On"), view.describe(MINE, this::stack));
     }
@@ -165,7 +164,7 @@ class OrdersViewTest {
 
     @ParameterizedTest
     @CsvSource({"660, 350, 8", "551, 271, 8", "364, 172, 6"})
-    void everyOrderComesBeforeTheNextPageOfTheServer(int width, int height, int perPage) {
+    void everyOrderComesBeforeTheServerTurnsItsPage(int width, int height, int perPage) {
         fill(45);
         menu.put(45, named(Items.ARROW, "Previous page"));
         menu.put(53, named(Items.ARROW, "Next page"));
@@ -175,27 +174,55 @@ class OrdersViewTest {
         assertEquals(Math.ceilDiv(45, perPage), pages);
         for (int page = 0; page < pages; page++) {
             MenuLayout layout = view.arrange(area, entries(), "", page);
-            assertNotNull(layout.pager());
+            assertEquals(PageFrame.of(area).pager(), layout.pager());
             assertEquals(page, layout.page());
             List<Integer> slots = layout.cells().stream().map(Cell::slot).toList();
-            assertEquals(page == 0, slots.contains(45));
-            assertEquals(page == pages - 1, slots.contains(53));
+            assertFalse(slots.contains(45) || slots.contains(53), "the menu has one pager for both");
             assertApart(area, Stream.concat(layout.cells().stream(), Stream.of(new Cell(-1, layout.pager().x(), layout.pager().y(),
                     layout.pager().width(), layout.pager().height()))).toList());
             seen.addAll(slots.stream().filter(slot -> slot < 45).toList());
         }
         assertEquals(IntStream.range(0, 45).boxed().toList(), seen);
         assertEquals(pages - 1, view.arrange(area, entries(), "", 99).page());
+        for (boolean next : new boolean[]{false, true}) {
+            int slot = next ? 53 : 45;
+            assertEquals(slot, view.serverPage(next));
+            assertEquals(slot, view.press(slot, 0, false));
+            assertEquals(-1, view.press(slot, 0, true));
+        }
     }
 
     @Test
-    void aPriceNeverLosesTheWordEach() {
+    void onlyAPageOfTheServerNeedsAPagerForFewOrders() {
+        fill(2);
+        assertNull(view.arrange(LARGE, entries(), "", 0).pager());
+        assertEquals(-1, view.serverPage(true));
+        menu.put(45, named(Items.ARROW, "Previous page"));
+        assertEquals(PageFrame.of(LARGE).pager(), view.arrange(LARGE, entries(), "", 0).pager());
+        assertEquals(45, view.serverPage(false));
+        assertEquals(-1, view.serverPage(true));
+    }
+
+    @Test
+    void theWayBackHasItsOwnPlace() {
+        fill(2);
+        for (Rect area : List.of(LARGE, SMALL)) {
+            Cell back = view.arrange(area, entries(), "", 0).cells().stream().filter(cell -> cell.slot() == BACK).findFirst().orElseThrow();
+            assertEquals(PageFrame.of(area).back(), rect(back));
+        }
+    }
+
+    @Test
+    void aPriceIsShownWholeWithTheWordEachOrOnlyInTheTooltip() {
         for (Rect area : List.of(LARGE, new Rect(0, 0, 551, 271), new Rect(0, 0, 364, 172), SMALL)) {
             for (String price : List.of("$4.50", "1,234,567,890.50 coins")) {
                 menu.clear();
                 order(0, Items.STONE, "Stone", price, 64, 64, "Zuri", false);
                 ViewCanvas canvas = show(area);
-                assertTrue(canvas.shows(price.replace(" coins", "")) && canvas.shows("each"), canvas.joined());
+                assertEquals(price.equals("$4.50"), canvas.shows(price) && canvas.shows("each"), canvas.joined());
+                assertFalse(canvas.joined().contains("1,234"), canvas.joined());
+                assertTrue(canvas.texts.stream().allMatch(text -> text.scale() >= 1), canvas.texts.toString());
+                assertTrue(view.describe(0, this::stack).contains("Pays " + price + " each"));
             }
         }
     }

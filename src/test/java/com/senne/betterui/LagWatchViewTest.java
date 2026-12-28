@@ -457,6 +457,8 @@ class LagWatchViewTest {
         ViewCanvas clean = page(LIVE + ",\"findings\":[]", 660, 350).canvas();
         assertTrue(clean.shows("No costly spots") && clean.shows("Scan again"), clean.joined());
         assertFalse(clean.shows("No scan yet"));
+        assertEquals(2, clean.text("No costly spots").scale(), "the good news takes the room");
+        assertEquals(2, none.text("No scan yet").scale());
     }
 
     @Test
@@ -674,7 +676,7 @@ class LagWatchViewTest {
     }
 
     private static long knobs(HubPage page, int color) {
-        return page.canvas().fills.stream().filter(fill -> fill.color() == color && fill.area().height() == 12 && fill.area().width() == 24).count();
+        return page.canvas().fills.stream().filter(fill -> fill.color() == color && fill.area().height() == 8 && fill.area().width() == 6).count();
     }
 
     private static int shade(int color) {

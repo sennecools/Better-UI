@@ -46,7 +46,7 @@ class AdminShopViewTest {
         Rect area = content(960, 540);
         MenuLayout layout = view.arrange(area, sketch(), "", 0);
         ViewCanvas canvas = draw(-1);
-        for (String text : List.of("Admin shop", "The server sells here. 5 listings", "Admins only", "See as buyer", "Add listing",
+        for (String text : List.of("Admin shop", "5 listings", "Admins only", "See as buyer", "Add listing",
                 "Iron Ingot", "x16", "160", "640 in stock", "Buys at 4 each", "Bread", "Unlimited", "Sold out: 6 left", "Sold out",
                 "2 in stock", "Back", "Click a listing to edit it")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
@@ -57,6 +57,9 @@ class AdminShopViewTest {
         assertEquals(UiPalette.RED, canvas.color("Sold out: 6 left"));
         assertEquals(List.of(ADD, 0, 1, 2, 3, 4), layout.cells().stream().map(Cell::slot).limit(6).toList());
         assertEquals(area.right(), box(layout, 4).right());
+        assertEquals(2, canvas.text("Admin shop").scale());
+        assertEquals(PageFrame.of(area).back(), box(layout, BACK));
+        assertEquals(List.of(area.right(), area.y()), List.of(box(layout, AS_BUYER).right(), box(layout, AS_BUYER).y()));
         assertNull(layout.pager());
     }
 
@@ -65,7 +68,7 @@ class AdminShopViewTest {
         view.arrange(content(960, 540), shop(listing(0, "Quartz", "Price: $1,920.50 for 64 items, about $30.01 each", 64, "1280", "$2.25 per item")),
                 "", 0);
         ViewCanvas canvas = draw(-1);
-        for (String text : List.of("$1,920.50", "1,280 in stock", "Buys at $2.25 each", "x64")) {
+        for (String text : List.of("$1,920.50", "1,280 in stock", "Buys $2.25 each", "x64")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
     }
@@ -96,8 +99,8 @@ class AdminShopViewTest {
             MenuLayout layout = view.arrange(area, entries, "", page);
             List<Integer> slots = layout.cells().stream().map(Cell::slot).toList();
             assertEquals(page == 0, slots.contains(ADD));
-            assertEquals(page == 0, slots.contains(PREVIOUS));
-            assertEquals(page == pages - 1, slots.contains(NEXT));
+            assertFalse(slots.contains(PREVIOUS) || slots.contains(NEXT), "The menu draws the arrows");
+            assertEquals(PageFrame.of(area).pager(), layout.pager());
             assertTrue(slots.contains(BACK) && slots.contains(AS_BUYER));
             List<Rect> places = new ArrayList<>(slots.stream().map(slot -> box(layout, slot)).toList());
             places.add(layout.pager());
@@ -109,6 +112,8 @@ class AdminShopViewTest {
         }
         assertEquals(IntStream.range(0, 45).boxed().toList(), reached);
         assertEquals(pages - 1, view.arrange(area, entries, "", 99).page());
+        assertEquals(NEXT, view.press(view.serverPage(true), 0, false));
+        assertEquals(PREVIOUS, view.press(view.serverPage(false), 0, false));
     }
 
     @ParameterizedTest
@@ -124,6 +129,7 @@ class AdminShopViewTest {
                     canvas.assertInside(area);
                     canvas.assertTextsApart();
                     assertTrue(canvas.texts.stream().noneMatch(text -> text.value().matches(".*\\d.*\\.\\.\\.")), canvas.joined());
+                    assertTrue(canvas.texts.stream().allMatch(text -> text.scale() >= 1), canvas.joined());
                 }
             }
         }
@@ -134,12 +140,12 @@ class AdminShopViewTest {
         Rect area = content(960, 540);
         List<MenuEntry> entries = full();
         view.arrange(area, entries, "", 0);
-        assertTrue(draw(-1).shows("The server sells here."), draw(-1).joined());
+        assertFalse(draw(-1).joined().contains("listings"), draw(-1).joined());
         entries.removeIf(entry -> entry.slot() == PREVIOUS);
         view.arrange(area, entries, "", 0);
-        assertTrue(draw(-1).shows("The server sells here. More than 45 listings"), draw(-1).joined());
+        assertTrue(draw(-1).shows("More than 45 listings"), draw(-1).joined());
         view.arrange(area, shop(bread(0)), "", 0);
-        assertTrue(draw(-1).shows("The server sells here. 1 listing"), draw(-1).joined());
+        assertTrue(draw(-1).shows("1 listing"), draw(-1).joined());
     }
 
     @Test
@@ -147,7 +153,7 @@ class AdminShopViewTest {
         assertTrue(AdminShopView.supports(shop()));
         MenuLayout layout = view.arrange(content(960, 540), shop(), "", 0);
         assertEquals(List.of(ADD, AS_BUYER, BACK), layout.cells().stream().map(Cell::slot).toList());
-        assertTrue(draw(-1).shows("The server sells here. No listings yet"));
+        assertTrue(draw(-1).shows("No listings yet"));
         assertEquals(ADD, view.press(ADD, 0, false));
     }
 

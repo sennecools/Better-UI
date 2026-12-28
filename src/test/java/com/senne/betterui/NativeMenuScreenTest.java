@@ -55,6 +55,7 @@ import net.minecraft.network.protocol.game.ServerboundRenameItemPacket;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.util.TimeSource;
 import net.minecraft.util.Unit;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.Entity;
@@ -260,7 +261,7 @@ class NativeMenuScreenTest {
     @ParameterizedTest(name = "hub {0} slot {1} button {2}")
     @CsvSource({
             "true, 22, 0", "true, 22, 1", "true, 24, 0", "true, 40, 0",
-            "false, 45, 0", "false, 48, 0", "false, 50, 0", "false, 52, 0", "false, 52, 1", "false, 53, 0"
+            "false, 45, 0", "false, 52, 0", "false, 52, 1"
     })
     void teleportMenuLinksSendPlainClicksOnly(boolean hub, int slot, int button) throws Exception {
         openTeleports(hub);
@@ -272,6 +273,26 @@ class NativeMenuScreenTest {
         HELD_KEYS.clear();
         click(slot, button);
         assertSent(slot, button, ClickType.PICKUP);
+    }
+
+    @ParameterizedTest(name = "{0} sends slot {1}, shift {2}")
+    @CsvSource({"previous, 48, false", "previous, 48, true", "next, 50, false", "next, 50, true"})
+    void destinationPagesTurnWithTheSharedArrowsByPlainClicksOnly(String name, int slot, boolean shift) throws Exception {
+        openTeleports(false);
+        for (int gone : List.of(48, 50, 53)) {
+            assertNull(cell(gone), "the arrows and the x of the window do this");
+        }
+        AbstractButton arrow = arrow(name);
+        assertTrue(arrow.visible && arrow.active);
+        screen.mouseClicked(arrow.getX() + 2, arrow.getY() + 2, 1);
+        screen.mouseClicked(arrow.getX() + 2, arrow.getY() + 2, 2);
+        assertEquals(List.of(), sent);
+
+        if (shift) {
+            HELD_KEYS.add(InputConstants.KEY_LSHIFT);
+        }
+        press(arrow);
+        assertSent(slot, 0, ClickType.PICKUP);
     }
 
     @ParameterizedTest(name = "hub {0}")
@@ -290,8 +311,10 @@ class NativeMenuScreenTest {
         HELD_KEYS.clear();
         click(RtpView.CONFIRM, 1);
         click(RtpView.CONFIRM, 2);
-        assertEquals(List.of(), sent);
+        click(RtpView.CONFIRM, 0);
+        assertEquals(List.of(), sent, "the rest of a double click never pays");
 
+        settle();
         click(RtpView.CONFIRM, 0);
         assertSent(destination, 0, ClickType.PICKUP);
         assertNull(cell(RtpView.CONFIRM), "one confirmation must not serve two teleports");
@@ -301,6 +324,7 @@ class NativeMenuScreenTest {
     void cancelledTeleportSendsNothing() throws Exception {
         openTeleports(true);
         click(20, 0);
+        settle();
         click(RtpView.CANCEL, 0);
         assertNull(cell(RtpView.CONFIRM));
         assertEquals(List.of(), sent);
@@ -326,8 +350,9 @@ class NativeMenuScreenTest {
         if (redrawn) {
             screen.containerTick();
         }
+        settle();
         clickMiddle(new HubLayout.Rect(confirm.x(), confirm.y(), confirm.width(), confirm.height()));
-        assertNull(cell(RtpView.CONFIRM));
+        assertEquals(redrawn, cell(RtpView.CONFIRM) != null, "the click asks again about the new price, if that was already shown");
         assertEquals(List.of(), sent);
     }
 
@@ -355,7 +380,8 @@ class NativeMenuScreenTest {
         tap(InputConstants.KEY_RETURN);
         assertEquals(List.of(), sent, "the teleport button itself never confirms");
 
-        moveTo(RtpView.CONFIRM, InputConstants.KEY_DOWN);
+        settle();
+        moveTo(RtpView.CONFIRM, InputConstants.KEY_LEFT);
         HELD_KEYS.add(InputConstants.KEY_LSHIFT);
         tap(InputConstants.KEY_RETURN);
         assertEquals(List.of(), sent);
@@ -432,11 +458,22 @@ class NativeMenuScreenTest {
         assertEquals(0, get("selected"));
 
         MenuView shown = (MenuView) get("custom");
+        MenuLayout layout = (MenuLayout) get("layout");
         Set<Integer> expected = new HashSet<>();
-        ((MenuLayout) get("layout")).cells().stream().map(MenuLayout.Cell::slot).filter(shown::focusable).forEach(expected::add);
-        assertEquals(more && ((MenuLayout) get("layout")).pages() == 1, expected.contains(53));
+        layout.cells().stream().map(MenuLayout.Cell::slot).filter(shown::focusable).forEach(expected::add);
+        assertTrue(layout.cells().stream().noneMatch(cell -> cell.slot() == 53), "the shared strip turns to the server's page");
         assertEquals(expected, reachedByArrows());
+
+        for (int page = 1; page < layout.pages(); page++) {
+            turnPage("page keys", true);
+        }
+        assertEquals(layout.pages() - 1, get("page"));
         assertEquals(List.of(), sent);
+        assertEquals(more, arrow("next").visible && arrow("next").active);
+        if (more) {
+            turnPage("tab", true);
+            assertSent(53, 0, ClickType.PICKUP);
+        }
     }
 
     @ParameterizedTest(name = "{0} answers {1}")
@@ -935,7 +972,7 @@ class NativeMenuScreenTest {
     void tooltipOfATeleportQuestionLeavesItsPriceAndButtonsClear(int width, int height) throws Exception {
         openTeleports(false, width, height);
         askForTeleport();
-        for (int id : List.of(RtpView.TELEPORT, RtpView.CONFIRM, RtpView.CANCEL)) {
+        for (int id : List.of(RtpView.CONFIRM, RtpView.CANCEL)) {
             HubLayout.Rect byMouse = assertQuestionClear(renderAtMouse(id), id);
             assertEquals(byMouse, assertQuestionClear(renderAtKeyboard(id), id), "both ways of pointing give the same place");
         }
@@ -944,15 +981,14 @@ class NativeMenuScreenTest {
 
     @ParameterizedTest(name = "{0}x{1}")
     @CsvSource({"320, 240", "427, 240", "480, 270"})
-    void longTooltipOfATeleportQuestionGoesBesideItsColumnInANarrowWindow(int width, int height) throws Exception {
+    void longTooltipOfATeleportQuestionLeavesItClearInANarrowWindow(int width, int height) throws Exception {
         openTeleports(false, width, height);
         put(1, "The Remarkably Deep and Long Forgotten Sunken Temple of the Western Ocean", "Structure from Minecraft",
                 "Price: $250.00", "Cooldown: 5m", "Click to teleport");
         screen.containerTick();
         askForTeleport();
         for (TipCanvas canvas : List.of(renderAtMouse(RtpView.CONFIRM), renderAtKeyboard(RtpView.CONFIRM))) {
-            HubLayout.Rect tip = assertQuestionClear(canvas, RtpView.CONFIRM);
-            assertTrue(tip.right() < cell(RtpView.CONFIRM).x(), () -> tip + " is not beside the column");
+            assertQuestionClear(canvas, RtpView.CONFIRM);
         }
     }
 
@@ -971,7 +1007,7 @@ class NativeMenuScreenTest {
             "false, 320, 120", "false, 320, 240", "false, 427, 240", "false, 480, 270", "false, 640, 360", "false, 960, 540",
             "true, 320, 120", "true, 320, 240", "true, 427, 240", "true, 480, 270", "true, 640, 360", "true, 960, 540"
     })
-    void itemTooltipOfTheRandomTeleportLeavesItsQuestionClear(boolean keyboard, int width, int height) throws Exception {
+    void theQuestionOfTheRandomTeleportReplacesItsButtonAndTooltip(boolean keyboard, int width, int height) throws Exception {
         openHubWithoutItsPicture(width, height);
         if (keyboard) {
             tap(InputConstants.KEY_DOWN);
@@ -991,15 +1027,18 @@ class NativeMenuScreenTest {
         } else {
             click(RtpHub.RANDOM, 0);
         }
-        assertEquals(random, cell(RtpHub.RANDOM));
-        assertEquals(keyboard ? RtpHub.RANDOM : -1, get("selected"));
-        TipCanvas asked = render(mouseX, mouseY);
-        assertPlacedClear(asked);
-        assertEquals(before.tip.lines(), asked.tip.lines());
-        assertTrue(asked.colors.contains(TextColor.fromRgb(0x123456)));
-        assertEquals(before.colors, asked.colors);
+        assertNull(cell(RtpHub.RANDOM));
+        assertEquals(-1, get("selected"));
+        if (keyboard) {
+            tap(InputConstants.KEY_RETURN);
+            moveTo(RtpView.CONFIRM, InputConstants.KEY_LEFT);
+        } else {
+            click(RtpView.CONFIRM, 0);
+        }
         assertEquals(List.of(), sent);
+        assertQuestionClear(render(mouseX, mouseY), RtpView.CONFIRM);
 
+        settle();
         click(RtpView.CONFIRM, 0);
         assertSent(RtpHub.RANDOM, 0, ClickType.PICKUP);
     }
@@ -1035,10 +1074,8 @@ class NativeMenuScreenTest {
         tap(InputConstants.KEY_RETURN);
         moveTo(RtpView.TELEPORT, InputConstants.KEY_RIGHT);
         tap(InputConstants.KEY_RETURN);
-        assertQuestionClear(render(0, 0), RtpView.TELEPORT);
-
-        moveTo(RtpView.CONFIRM, InputConstants.KEY_DOWN);
-        assertEquals("Confirm: pay $250.00. Teleport to Plains", SPOKEN.getLast());
+        moveTo(RtpView.CONFIRM, InputConstants.KEY_LEFT);
+        assertEquals("Pay $250.00. Teleport to Plains", SPOKEN.getLast());
         assertQuestionClear(render(0, 0), RtpView.CONFIRM);
 
         moveTo(RtpView.CANCEL, InputConstants.KEY_RIGHT);
@@ -1055,6 +1092,12 @@ class NativeMenuScreenTest {
         TipCanvas canvas = renderAtMouse(RtpView.TELEPORT);
         assertNull(canvas.placed);
         assertEquals(new Tip(described(RtpView.TELEPORT), button.x() + 3, button.y() + 4), canvas.tip);
+    }
+
+    /** Lets the time pass in which the answers of a teleport question ignore a press. */
+    private static void settle() {
+        TimeSource.NanoTimeSource clock = Util.timeSource;
+        Util.timeSource = () -> clock.getAsLong() + RtpView.SETTLE_MILLIS * 1_000_000L;
     }
 
     private void askForTeleport() throws Exception {
@@ -1089,10 +1132,10 @@ class NativeMenuScreenTest {
         assertNotNull(tip, "the screen must place this tooltip itself");
         assertEquals(tip, tip.intersect(new HubLayout.Rect(0, 0, screen.width, screen.height)), "the tooltip leaves the window");
         List<HubLayout.Rect> kept = new ArrayList<>(List.of(box(cell(RtpView.CONFIRM)), box(cell(RtpView.CANCEL))));
-        MenuLayout.Cell teleport = cell(RtpView.TELEPORT);
-        if (teleport != null) {
+        if (cell(45) != null) {
             int top = ((ModalShell) get("shell")).content().y();
-            kept.add(new HubLayout.Rect(teleport.x(), top, teleport.width(), teleport.y() - top));
+            HubLayout.Rect confirm = box(cell(RtpView.CONFIRM));
+            kept.add(new HubLayout.Rect(confirm.x(), top, box(cell(RtpView.CANCEL)).right() - confirm.x(), confirm.y() - top));
         }
         for (HubLayout.Rect area : kept) {
             HubLayout.Rect shared = tip.intersect(area);
@@ -3082,7 +3125,7 @@ class NativeMenuScreenTest {
         moveTo(20, InputConstants.KEY_LEFT);
         tap(InputConstants.KEY_RETURN);
         assertNotNull(cell(RtpView.CONFIRM));
-        assertEquals(20, get("selected"));
+        assertEquals(-1, get("selected"));
 
         setView("Back", "Page 1 of 2");
         screen.containerTick();

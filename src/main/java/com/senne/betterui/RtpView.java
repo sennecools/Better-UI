@@ -5,6 +5,7 @@ import com.senne.betterui.MenuPainter.Details;
 import java.util.List;
 import java.util.Set;
 import java.util.function.IntFunction;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -19,8 +20,7 @@ final class RtpView implements MenuView {
     static final int CONFIRM = FIRST_VIRTUAL;
     static final int CANCEL = FIRST_VIRTUAL + 1;
     static final int TELEPORT = FIRST_VIRTUAL + 2;
-    static final int LOCAL_PREVIOUS = FIRST_VIRTUAL + 3;
-    static final int LOCAL_NEXT = FIRST_VIRTUAL + 4;
+    static final int SETTLE_MILLIS = 500;
 
     private static final int NOTHING = -1;
     private static final int BACK = 45;
@@ -28,9 +28,8 @@ final class RtpView implements MenuView {
     private static final int PAGE = 49;
     private static final int NEXT = 50;
     private static final int MOD = 52;
-    private static final int CLOSE = 53;
     private static final Set<Integer> HUB_LINKS = Set.of(RtpHub.BIOMES, RtpHub.STRUCTURES, RtpHub.SEARCH);
-    private static final Set<Integer> PICKER_LINKS = Set.of(BACK, PREVIOUS, NEXT, MOD, CLOSE);
+    private static final Set<Integer> PICKER_LINKS = Set.of(BACK, MOD);
     private static final String FREE = "Free";
     private static final MenuLayout EMPTY = new MenuLayout(List.of(), 0, 1, null);
 
@@ -43,28 +42,31 @@ final class RtpView implements MenuView {
     }
 
     private final Supplier<String> dimension;
-    private final RtpHub hub = new RtpHub(Util::getMillis);
+    private final LongSupplier clock;
+    private final RtpHub hub;
     private final RtpPicker picker = new RtpPicker();
     private List<MenuEntry> entries = List.of();
     private String query = "";
     private Mode mode = Mode.NONE;
     private MenuLayout layout = EMPTY;
-    private int turnedTo = NOTHING;
     @Nullable
     private Crossing crossing;
     @Nullable
     private MenuEntry selected;
-    // The picker shows a first destination by itself, and the second press of a double click can land on its teleport button.
+    // The picker shows a first destination by itself, which is no choice of the player.
     private boolean chosen;
     @Nullable
     private MenuEntry armed;
+    private long askedAt;
 
     RtpView() {
-        this(RtpView::currentDimension);
+        this(RtpView::currentDimension, Util::getMillis);
     }
 
-    RtpView(Supplier<String> dimension) {
+    RtpView(Supplier<String> dimension, LongSupplier clock) {
         this.dimension = dimension;
+        this.clock = clock;
+        hub = new RtpHub(clock);
     }
 
     @Override
@@ -83,7 +85,6 @@ final class RtpView implements MenuView {
             selected = null;
             chosen = false;
             crossing = null;
-            turnedTo = NOTHING;
         }
         layout = switch (mode) {
             case HUB -> hub.arrange(area, visible, armed != null);
@@ -114,18 +115,15 @@ final class RtpView implements MenuView {
 
     @Override
     public int press(int slot, int button, boolean shift) {
-        if (shift || button != 0 && button != 1 || !hasCell(slot)) {
+        boolean turns = slot != NOTHING && (slot == serverPage(true) || slot == serverPage(false));
+        if (shift || button != 0 && button != 1 || !turns && !hasCell(slot)) {
             return NOTHING;
         }
-        if (slot == LOCAL_PREVIOUS || slot == LOCAL_NEXT) {
-            leavePage();
-            turnedTo = layout.page() + (slot == LOCAL_NEXT ? 1 : -1);
-            return NOTHING;
-        }
-        if ((mode == Mode.HUB ? HUB_LINKS : PICKER_LINKS).contains(slot)) {
-            leavePage();
+        if (turns || (mode == Mode.HUB ? HUB_LINKS : PICKER_LINKS).contains(slot)) {
+            armed = null;
+            crossing = null;
             chosen = false;
-            if (slot == PREVIOUS || slot == NEXT) {
+            if (turns) {
                 cross(slot == NEXT ? 0 : Integer.MAX_VALUE);
             }
             return slot;
@@ -134,19 +132,20 @@ final class RtpView implements MenuView {
     }
 
     @Override
+    public int serverPage(boolean next) {
+        int slot = next ? NEXT : PREVIOUS;
+        return mode == Mode.PICKER && entry(slot) != null ? slot : NOTHING;
+    }
+
+    @Override
     public void reset() {
         armed = null;
     }
 
+    /** Nothing else is about the question, so no arrow key leads away from it. */
     @Override
     public boolean focusable(int id) {
-        return switch (mode) {
-            // Nothing else is about the question, so no arrow key leads away from it.
-            case HUB -> armed == null || id == RtpHub.RANDOM || id == CONFIRM || id == CANCEL;
-            // Between the last card and the teleport button these would only be in the way; Escape leaves as well.
-            case PICKER -> id != PAGE && id != CLOSE;
-            case NONE -> true;
-        };
+        return armed == null || id == CONFIRM || id == CANCEL;
     }
 
     @Override
@@ -160,11 +159,20 @@ final class RtpView implements MenuView {
 
     private int pressTeleport(int slot) {
         MenuEntry confirmed = armed;
+        if (slot == CONFIRM || slot == CANCEL) {
+            // The answers stand where the teleport button was, so the rest of a double click must not press them.
+            long now = clock.getAsLong();
+            boolean early = now - askedAt < SETTLE_MILLIS;
+            askedAt = now;
+            if (early || slot == CONFIRM && !(mode == Mode.HUB ? hub.open() : picker.priced())) {
+                return NOTHING;
+            }
+        }
         armed = null;
         return switch (slot) {
             case CONFIRM -> confirmed == null ? NOTHING : confirmed.slot();
             case CANCEL -> NOTHING;
-            case TELEPORT -> selected == null ? NOTHING : teleport(selected, chosen);
+            case TELEPORT -> selected == null || !picker.priced() ? NOTHING : teleport(selected, chosen);
             default -> choose(entry(slot));
         };
     }
@@ -186,13 +194,8 @@ final class RtpView implements MenuView {
             return entry.slot();
         }
         armed = entry;
+        askedAt = clock.getAsLong();
         return NOTHING;
-    }
-
-    private void leavePage() {
-        armed = null;
-        crossing = null;
-        turnedTo = NOTHING;
     }
 
     // The server redraws the same container, so only its page label tells when the other page is there.
@@ -204,11 +207,6 @@ final class RtpView implements MenuView {
     }
 
     private int page(int asked) {
-        if (turnedTo != NOTHING) {
-            int target = turnedTo;
-            turnedTo = NOTHING;
-            return target;
-        }
         if (crossing == null) {
             return asked;
         }
@@ -223,6 +221,10 @@ final class RtpView implements MenuView {
             int kept = crossing.kept();
             crossing = new Crossing(crossing.from(), 0, crossing.landing());
             return kept;
+        }
+        // A player who turns a page here no longer waits for the other one.
+        if (asked != layout.page()) {
+            crossing = null;
         }
         return asked;
     }

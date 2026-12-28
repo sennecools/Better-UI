@@ -3,7 +3,6 @@ package com.senne.betterui;
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.MenuLayout.Cell;
 import com.senne.betterui.ShopArt.Icon;
-import com.senne.betterui.ShopArt.Look;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -25,15 +24,12 @@ final class EconomyView implements MenuView {
     private static final String BALANCE = "Balance: ";
     private static final String FORBIDDEN = "You don't have permission";
     private static final List<String> LOCKED = List.of(FORBIDDEN, "No permission");
-    private static final List<String> CLOSE_LABELS = List.of("✕ Close", "Close");
 
     private static final int GLYPH = 8;
     private static final int ITEM = 16;
-    private static final int GAP = 4;
     private static final int OVER_ITEMS = 200;
     private static final int TALL_FROM = 300;
     private static final int HEADINGS_FROM = 165;
-    private static final int WIDE_FROM = 500;
     // The widths of the three columns of the sketch.
     private static final int MARKET_SHARE = 230;
     private static final int SHOP_SHARE = 198;
@@ -43,12 +39,9 @@ final class EconomyView implements MenuView {
     private static final int ROOMY_PURSE = 50;
     private static final int CLOSED_SHADE = 0xA6;
 
-    private static final float[] NAME_SCALES = {2, 1.5F, 1};
-    private static final float[] BALANCE_SCALES = {3, 2, 1.5F, 1, 0.75F};
     private static final float MOST_GOODS = 2.5F;
     private static final float MOST_CHEST = 3;
 
-    private static final int GOLD_FILL = 0xFF2A2618;
     private static final int WALL = 0xFF1A130E;
     private static final int WALL_LINE = 0xFF120D09;
     private static final int WALL_BOARD = 8;
@@ -152,21 +145,21 @@ final class EconomyView implements MenuView {
     }
 
     /** How the lower part of a door is written: its height, the margins and where the text under the name starts. */
-    private record Lettering(int height, int pad, int arrow, float name, int text) {
-        private static final Lettering LARGE = new Lettering(42, 12, 2, 2, 15);
-        private static final Lettering MEDIUM = new Lettering(28, 7, 1, 1.5F, 11);
-        private static final Lettering SMALL = new Lettering(14, 4, 1, 1, 0);
+    private record Lettering(int height, int pad, int arrow, Ui.Type name, int text) {
+        private static final Lettering LARGE = new Lettering(42, Ui.WIDE, 2, Ui.Type.TITLE, 15);
+        private static final Lettering MEDIUM = new Lettering(28, Ui.NORMAL, 1, Ui.Type.HEADING, 11);
+        private static final Lettering SMALL = new Lettering(14, Ui.SMALL, 1, Ui.Type.BODY, 0);
 
         static Lettering in(int door) {
             return door >= 90 ? LARGE : door >= 60 ? MEDIUM : SMALL;
         }
 
         private int nameBottom() {
-            return text == 0 ? 3 : text + (arrow > 1 ? GAP : 2);
+            return text == 0 ? 3 : text + (arrow > 1 ? Ui.SMALL : Ui.TIGHT);
         }
 
         private int room(int width) {
-            return width - 2 * pad - Icon.RIGHT.width() * arrow - GAP;
+            return width - 2 * pad - Icon.RIGHT.width() * arrow - Ui.SMALL;
         }
     }
 
@@ -185,7 +178,6 @@ final class EconomyView implements MenuView {
     private Hub hub;
     private final Map<Place, Rect> boxes = new EnumMap<>(Place.class);
     private Rect purse = NOWHERE;
-    private Rect close = NOWHERE;
     private int headingsTop = NONE;
     private Lettering lettering = Lettering.SMALL;
 
@@ -210,26 +202,23 @@ final class EconomyView implements MenuView {
         List<Cell> cells = new ArrayList<>();
         boxes.forEach((place, box) -> cells.add(cell(place.slot, box)));
         cells.add(cell(PLAYER, purse));
-        cells.add(cell(CLOSE, close));
         return new MenuLayout(cells, 0, 1, null);
     }
 
+    // The cross of the window closes the menu, so the server's own button for it is not shown.
     private void place(Rect area) {
         boolean tall = area.height() >= TALL_FROM;
         boolean headed = area.height() >= HEADINGS_FROM;
-        int foot = tall ? 26 : FlatButton.HEIGHT;
-        close = new Rect(area.x(), area.bottom() - foot, Math.min(tall ? 80 : 60, area.width()), foot);
+        int gap = PageFrame.of(area).size().gap;
         purse = new Rect(area.x(), area.y(), area.width(), tall ? 62 : Math.max(20, area.height() * 18 / 100));
-        headingsTop = headed ? purse.bottom() + (tall ? 9 : 5) : NONE;
-        int top = headed ? headingsTop + GLYPH + (tall ? 8 : 3) : purse.bottom() + GAP;
-        int full = close.y() - (tall ? 10 : GAP) - top;
-        int half = (full - (tall ? 2 * GAP : GAP)) / 2;
+        headingsTop = headed ? purse.bottom() + gap : NONE;
+        int top = headed ? headingsTop + GLYPH + gap : purse.bottom() + gap;
+        int full = area.bottom() - top;
+        int half = (full - gap) / 2;
         int lower = top + full - half;
         lettering = Lettering.in(half);
 
-        boolean wide = area.width() >= WIDE_FROM;
-        int gap = wide ? 2 * GAP : GAP;
-        int groupGap = wide ? 17 : GAP + 2;
+        int groupGap = gap + Ui.SMALL;
         int room = area.width() - gap - groupGap;
         int market = room * MARKET_SHARE / ALL_SHARES;
         int shop = room * SHOP_SHARE / ALL_SHARES;
@@ -251,7 +240,7 @@ final class EconomyView implements MenuView {
 
     @Override
     public int press(int slot, int button, boolean shift) {
-        return !shift && hub != null && (slot == CLOSE || open(slot)) ? slot : NONE;
+        return !shift && hub != null && open(slot) ? slot : NONE;
     }
 
     private boolean open(int slot) {
@@ -332,16 +321,15 @@ final class EconomyView implements MenuView {
             }
             float nameScale = nameScale();
             boxes.forEach((place, box) -> door(place, box, nameScale));
-            ShopArt.button(g, font, close, null, CLOSE_LABELS, Look.QUIET, pointed == CLOSE);
         }
 
         private void purse() {
-            ShopArt.panel(g, purse, GOLD_FILL, UiPalette.GOLD);
+            Ui.card(g, purse, Ui.State.GOLD, false);
             int height = purse.height();
             boolean named = height >= NAMED_FROM;
             boolean roomy = height >= ROOMY_PURSE;
             int size = roomy ? height - 24 : height - 8;
-            int pad = roomy ? 12 : GAP;
+            int pad = roomy ? Ui.WIDE : Ui.SMALL;
             ShopArt.head(g, font, shown.player(), purse.x() + pad, purse.y() + (height - size) / 2, size);
 
             int left = purse.x() + pad + size + pad;
@@ -356,35 +344,30 @@ final class EconomyView implements MenuView {
             } else {
                 scale = balanceScale(room, most);
             }
-            if (scale == 0) {
-                scale = Math.min(BALANCE_SCALES[BALANCE_SCALES.length - 1], (float) room / Math.max(1, balanceWidth(1)));
-            }
-            int block = (named ? GLYPH + GAP : 0) + Math.round(GLYPH * scale);
+            int block = (named ? GLYPH + Ui.SMALL : 0) + Math.round(GLYPH * Math.max(1, scale));
             int y = purse.y() + (height - block) / 2;
             if (named) {
                 int free = pictured ? room - coins - pad : room;
-                ShopArt.text(g, font, font.plainSubstrByWidth(shown.player(), free), left, y, 1, UiPalette.MUTED);
-                y += GLYPH + GAP;
+                ShopArt.text(g, font, Ui.fit(font, shown.player(), free), left, y, 1, UiPalette.MUTED);
+                y += GLYPH + Ui.SMALL;
             }
-            balance(left, y, scale);
+            if (scale == 0) {
+                Ui.number(g, font, List.of(shown.balance(), shown.amount()), new Rect(left, y, room, GLYPH), Ui.Type.BODY, Ui.Align.LEFT,
+                        UiPalette.GOLD);
+            } else {
+                balance(left, y, scale);
+            }
         }
 
+        /** The unit is counted as large as the amount, so it always fits. */
         private float balanceScale(int room, int height) {
-            for (float scale : BALANCE_SCALES) {
-                if (GLYPH * scale <= height && balanceWidth(scale) <= room) {
-                    return scale;
-                }
-            }
-            return 0;
-        }
-
-        private int balanceWidth(float scale) {
-            return (int) Math.ceil(font.width(shown.amount()) * scale
-                    + (shown.unit().isEmpty() ? 0 : unitGap(scale) + font.width(shown.unit()) * unitScale(scale)));
+            Ui.Type type = height >= Ui.Type.HERO.height() ? Ui.Type.HERO : height >= Ui.Type.TITLE.height() ? Ui.Type.TITLE
+                    : height >= Ui.Type.HEADING.height() ? Ui.Type.HEADING : Ui.Type.BODY;
+            return type.in(font, (shown.amount() + " " + shown.unit()).strip(), room);
         }
 
         private static float unitGap(float scale) {
-            return GAP * Math.min(2, scale);
+            return Ui.SMALL * Math.min(2, scale);
         }
 
         private static float unitScale(float scale) {
@@ -426,30 +409,27 @@ final class EconomyView implements MenuView {
         }
 
         private void heading(List<String> texts, int left, int right) {
-            String text = ShopArt.fitting(font, texts, right - left);
+            String text = Ui.fitting(font, texts, right - left);
             ShopArt.text(g, font, text, left, headingsTop, 1, UiPalette.MUTED);
-            int line = left + (text.isEmpty() ? 0 : font.width(text) + 2 * GAP);
+            int line = left + (text.isEmpty() ? 0 : font.width(text) + Ui.NORMAL);
             if (line < right) {
-                g.fill(line, headingsTop + GAP, right, headingsTop + GAP + 1, UiPalette.BORDER);
+                g.fill(line, headingsTop + GLYPH / 2, right, headingsTop + GLYPH / 2 + 1, UiPalette.BORDER);
             }
         }
 
         /** The same for every door, so none looks more important because its name is short. */
         private float nameScale() {
-            for (float scale : NAME_SCALES) {
-                if (scale <= lettering.name() && boxes.entrySet().stream().allMatch(box ->
-                        font.width(box.getKey().names.getFirst()) * scale <= lettering.room(box.getValue().width()))) {
-                    return scale;
-                }
+            float scale = lettering.name().largest();
+            for (Map.Entry<Place, Rect> box : boxes.entrySet()) {
+                scale = Math.min(scale, lettering.name().in(font, box.getKey().names.getFirst(), lettering.room(box.getValue().width())));
             }
-            return 1;
+            return Math.max(1, scale);
         }
 
         private void door(Place place, Rect box, float nameScale) {
             Door door = shown.doors().get(place);
             boolean hovered = door.open() && pointed == place.slot;
-            int fill = hovered ? UiPalette.HOVER : UiPalette.RAISED;
-            ShopArt.panel(g, box, fill, hovered || door.open() && place == Place.MARKET ? UiPalette.CYAN : 0);
+            Ui.card(g, box, Ui.State.PLAIN, hovered);
             Rect picture = new Rect(box.x() + 1, box.y() + 1, box.width() - 2, box.height() - lettering.height() - 1);
             switch (place) {
                 case MARKET -> stall(picture, YELLOW, picture.height() * 14 / 100, goods);
@@ -460,7 +440,7 @@ final class EconomyView implements MenuView {
                 case GAMES -> games(picture);
             }
             if (!door.open()) {
-                g.fill(picture.x(), picture.y(), picture.right(), picture.bottom(), OVER_ITEMS, MenuPainter.alpha(fill, CLOSED_SHADE));
+                g.fill(picture.x(), picture.y(), picture.right(), picture.bottom(), OVER_ITEMS, MenuPainter.alpha(UiPalette.RAISED, CLOSED_SHADE));
             }
             caption(place, door, box, nameScale);
         }
@@ -468,11 +448,11 @@ final class EconomyView implements MenuView {
         private void caption(Place place, Door door, Rect box, float scale) {
             int left = box.x() + lettering.pad();
             int room = lettering.room(box.width());
-            String name = ShopArt.fitting(font, place.names, (int) (room / scale));
+            String name = Ui.fitting(font, place.names, (int) (room / scale));
             int y = box.bottom() - lettering.nameBottom() - Math.round(GLYPH * scale);
             ShopArt.text(g, font, name, left, y, scale, door.open() ? UiPalette.TEXT : UiPalette.DISABLED);
             if (lettering.text() > 0) {
-                ShopArt.text(g, font, ShopArt.fitting(font, door.texts(), room), left, box.bottom() - lettering.text(), 1,
+                ShopArt.text(g, font, Ui.fitting(font, door.texts(), room), left, box.bottom() - lettering.text(), 1,
                         door.open() ? UiPalette.MUTED : UiPalette.RED);
             }
             if (door.open()) {
@@ -525,7 +505,7 @@ final class EconomyView implements MenuView {
 
         private void inbox(Rect box) {
             glow(box, UiPalette.CYAN);
-            float scale = itemScale(Math.min(box.width(), box.height()) - GAP, MOST_CHEST);
+            float scale = itemScale(Math.min(box.width(), box.height()) - Ui.SMALL, MOST_CHEST);
             int size = Math.round(ITEM * scale);
             if (size > 0) {
                 Rect place = middle(box, size, size);
@@ -535,17 +515,17 @@ final class EconomyView implements MenuView {
 
         private void daily(Rect box) {
             glow(box, UiPalette.GOLD);
-            int height = box.height() - GAP;
+            int height = box.height() - Ui.SMALL;
             int gold = Math.min(height * 36 / 32, box.width() * 56 / 100);
             int fire = Math.min(height * 34 / 43, box.width() * 36 / 100);
-            Rect both = middle(box, gold + GAP + fire, height);
+            Rect both = middle(box, gold + Ui.SMALL + fire, height);
             CounterArt.chest(g, new Rect(both.x(), both.y(), gold, height), true);
             CounterArt.flame(g, new Rect(both.right() - fire, both.y(), fire, height));
         }
 
         private void coinflip(Rect box) {
             glow(box, UiPalette.GOLD);
-            int size = Math.min((box.height() - GAP) * 10 / 11, (box.width() - GAP) * 6 / 11);
+            int size = Math.min((box.height() - Ui.SMALL) * 10 / 11, (box.width() - Ui.SMALL) * 6 / 11);
             int step = size * 5 / 6;
             Rect both = middle(box, size + step, size + size / 10);
             FlipArt.coin(g, new Rect(both.x() + step, both.y(), size, size), false);
@@ -554,11 +534,11 @@ final class EconomyView implements MenuView {
 
         private void games(Rect box) {
             glow(box, UiPalette.GOLD);
-            int height = box.height() - GAP;
+            int height = box.height() - Ui.SMALL;
             int pixel = Math.max(1, Math.min(height * 5 / 6, box.width() * 2 / 5) / PIG_SIZE);
             int pig = PIG_SIZE * pixel;
             int coin = Math.min(height, box.width() * 2 / 5);
-            Rect both = middle(box, coin + GAP + pig, height);
+            Rect both = middle(box, coin + Ui.SMALL + pig, height);
             FlipArt.coin(g, new Rect(both.x(), both.y(), coin, height), true);
             Rect face = new Rect(both.right() - pig, both.y() + (height - pig) / 2, pig, pig);
             together(() -> {

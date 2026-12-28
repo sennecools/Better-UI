@@ -55,6 +55,7 @@ class MyShopViewTest {
         assertEquals(3, canvas.texts.stream().filter(text -> text.value().equals("Free")).count());
         assertEquals(1, layout.pages());
         assertNull(layout.pager());
+        assertTrue(layout.cells().contains(new Cell(MyShopView.BACK, LARGE.x(), LARGE.bottom() - 20, 72, 20)), "Back stands at the bottom left");
         assertEquals(List.of(0, 1, 2, 3, 4, 46, 6, 7, 8, 48), layout.cells().stream().map(Cell::slot).limit(10).toList());
         for (Icon icon : List.of(Icon.PEN, Icon.EYE, Icon.MAIL, Icon.SHOPS, Icon.PLUS, Icon.BACK)) {
             assertEquals(1, canvas.icons(icon).size(), icon.toString());
@@ -131,11 +132,11 @@ class MyShopViewTest {
             for (int page = 0; page < pages; page++) {
                 MenuLayout layout = view.arrange(area, entries, "", page);
                 assertEquals(page, layout.page());
-                assertEquals(pages > 1, layout.pager() != null);
+                boolean paged = pages > 1 || view.serverPage(true) != -1 || view.serverPage(false) != -1;
+                assertEquals(paged ? PageFrame.of(area).pager() : null, layout.pager());
                 List<Rect> boxes = new ArrayList<>(layout.cells().stream().map(MyShopViewTest::rect).toList());
                 assertTrue(boxes.stream().allMatch(box -> box.width() >= 16 && box.height() >= 16), boxes.toString());
                 if (layout.pager() != null) {
-                    assertTrue(layout.pager().width() >= 90 && layout.pager().height() >= FlatButton.HEIGHT);
                     boxes.add(layout.pager());
                 }
                 assertApart(area, boxes);
@@ -144,6 +145,7 @@ class MyShopViewTest {
                 canvas.assertInside(area);
                 canvas.assertTextsApart();
                 for (ViewCanvas.Text text : canvas.texts) {
+                    assertTrue(text.scale() >= 1, text.toString());
                     assertTrue(layout.pager() == null || text.area().intersect(layout.pager()).width() == 0
                             || text.area().intersect(layout.pager()).height() == 0, text + " under the pager");
                 }
@@ -152,6 +154,9 @@ class MyShopViewTest {
             TreeSet<Integer> expected = new TreeSet<>(board.actions());
             board.tiles().forEach(tile -> expected.add(tile.slot()));
             expected.add(MyShopView.BACK);
+            for (int slot : new int[]{ShopBoard.PREVIOUS, ShopBoard.NEXT}) {
+                assertEquals(expected.remove(slot) ? slot : -1, view.serverPage(slot == ShopBoard.NEXT));
+            }
             assertEquals(expected, reached);
         }
     }
@@ -174,19 +179,17 @@ class MyShopViewTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"364, 172", "325, 150"})
-    void compactCardsSayTheWholeNameAndWhatIsLeft(int width, int height) {
+    @CsvSource({"364, 172, ' left'", "325, 150, ''"})
+    void compactCardsSayTheWholeNameAndWhatIsLeft(int width, int height, String left) {
         Rect area = new Rect(13, 48, width, height);
         List<Rect> cards = view.arrange(area, sketch(), "", 0).cells().stream().limit(5).map(MyShopViewTest::rect).toList();
         ViewCanvas canvas = draw(-1);
-        List<List<String>> expected = List.of(List.of("Steak", "x16", "20", "4 buys left"), List.of("Golden Apple", "125", "9 buys left"),
-                List.of("Diamond", "x8", "300", "1 buy left"), List.of("Ender Pearl", "x16", "75", "Sold out"),
-                List.of("Blaze Powder", "x32", "40", "3 buys left"));
+        List<String> expected = List.of("x16 Steak 20 4 buys" + left, "Golden Apple 125 9 buys" + left, "x8 Diamond 300 1 buy" + left,
+                "x16 Ender Pearl 75 Sold out", "x32 Blaze Powder 40 3 buys" + left);
         for (int i = 0; i < cards.size(); i++) {
             Rect card = cards.get(i);
             List<ViewCanvas.Text> inside = canvas.texts.stream().filter(text -> text.area().equals(text.area().intersect(card))).toList();
-            assertEquals(new TreeSet<>(expected.get(i)), new TreeSet<>(inside.stream().map(ViewCanvas.Text::value).toList()));
-            assertTrue(inside.stream().allMatch(text -> text.scale() >= 0.75F), inside.toString());
+            assertEquals(expected.get(i), String.join(" ", inside.stream().map(ViewCanvas.Text::value).toList()));
         }
         canvas.assertTextsApart();
     }
@@ -212,14 +215,17 @@ class MyShopViewTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"1,234,567,890.50 coins", "$1,234,567,890.50", "999,999,999,999 gold bars"})
-    void aPriceIsMadeSmallerAndNeverCutOff(String price) {
+    void aPriceIsWholeOrLeftToTheTooltip(String price) {
         List<MenuEntry> entries = ShopBoardTest.shop(0, 9, true);
         entries.set(0, ShopBoardTest.entry(0, "Steak", "Price: " + price + " each\nStock: 123456789\nSold: 2"));
         for (Rect area : List.of(LARGE, SMALL)) {
             view.arrange(area, entries, "", 0);
             ViewCanvas canvas = draw(-1);
-            assertTrue(canvas.shows(ShopFacts.Money.of(price).amount()), canvas.joined());
-            assertTrue(canvas.texts.stream().anyMatch(text -> text.value().startsWith("123456789 ")), canvas.joined());
+            String amount = ShopFacts.Money.of(price).amount();
+            assertTrue(canvas.shows(amount) || area == SMALL, canvas.joined());
+            assertTrue(canvas.texts.stream().filter(text -> text.color() == UiPalette.GOLD)
+                    .allMatch(text -> text.value().equals(amount) || text.value().equals("1000")), canvas.joined());
+            assertEquals(List.of("Steak", price + " each", "123456789 purchases left"), describe(0));
             canvas.assertInside(area);
         }
     }

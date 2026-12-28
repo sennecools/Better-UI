@@ -25,8 +25,6 @@ final class BetterUiConfigScreen extends Screen {
     private static final String KEY = "options.betterui.";
     private static final int GLYPH = 8;
     private static final int LINE = 9;
-    private static final int SELECTED = 0xFF16303F;
-    private static final int SWITCHED_ON = 0xFF17302A;
     private static final Style MODERN_FONT = Style.EMPTY.withFont(ResourceLocation.fromNamespaceAndPath(BetterUi.MOD_ID, "modern"));
 
     @Nullable
@@ -77,13 +75,9 @@ final class BetterUiConfigScreen extends Screen {
     record Layout(ModalShell shell, boolean full, Rect styles, Rect note, Rect example, Rect list, Rect notices, Rect update, Rect done) {
         static final int HEADING = 16;
         static final int MIN_ROW = 12;
-        private static final int DONE_WIDTH = 100;
         private static final int MAX_ROW = 31;
         private static final int LISTED = ChatConfig.Feature.values().length - 1;
         private static final int ROWS = LISTED + 2;
-        private static final int TILE_GAP = 6;
-        private static final int GAP = 10;
-        private static final int SMALL_GAP = 4;
         private static final int LARGE_WIDTH = 600;
         private static final int LARGE_HEIGHT = 300;
         private static final int FULL_WIDTH = 500;
@@ -101,43 +95,41 @@ final class BetterUiConfigScreen extends Screen {
 
         private static Layout full(ModalShell shell, Rect area) {
             boolean large = area.width() >= LARGE_WIDTH && area.height() >= LARGE_HEIGHT;
-            int left = (area.width() - GAP) * (large ? 50 : 44) / 100;
+            int left = (area.width() - Ui.WIDE) * (large ? 50 : 44) / 100;
             int top = area.y() + HEADING;
             Rect styles = new Rect(area.x(), top, left, large ? 53 : 40);
-            Rect note = new Rect(area.x(), styles.bottom() + 5, left, large ? LINE : 2 * LINE);
-            int doneHeight = large ? 27 : 20;
-            Rect done = new Rect(area.x(), area.bottom() - doneHeight, 110, doneHeight);
-            int exampleTop = note.bottom() + 5;
-            Rect example = new Rect(area.x(), exampleTop, left, done.y() - (large ? 9 : 6) - exampleTop);
+            Rect note = new Rect(area.x(), styles.bottom() + Ui.SMALL, left, large ? LINE : 2 * LINE);
+            PageFrame frame = PageFrame.of(area);
+            int exampleTop = note.bottom() + Ui.SMALL;
+            Rect example = new Rect(area.x(), exampleTop, left, frame.body().bottom() - exampleTop);
 
-            int x = area.x() + left + GAP;
+            int x = area.x() + left + Ui.WIDE;
             int width = area.right() - x;
             int bottom = large ? example.bottom() : area.bottom();
-            int gap = large ? 7 : SMALL_GAP;
+            int gap = large ? Ui.NORMAL : Ui.SMALL;
             int room = bottom - top - 2 * gap;
             int row = Math.clamp((room - (large ? 60 : 40)) / (LISTED + 1), MIN_ROW, MAX_ROW);
             Rect list = new Rect(x, top, width, LISTED * row);
             Rect notices = new Rect(x, list.bottom() + gap, width, room - (LISTED + 1) * row);
-            return new Layout(shell, true, styles, note, example, list, notices, new Rect(x, notices.bottom() + gap, width, row), done);
+            return new Layout(shell, true, styles, note, example, list, notices, new Rect(x, notices.bottom() + gap, width, row), frame.back());
         }
 
         private static Layout compact(ModalShell shell, Rect area) {
             Rect styles = new Rect(area.x(), area.y(), area.width(), 34);
-            Rect note = new Rect(area.x(), styles.bottom() + SMALL_GAP, area.width(), LINE);
-            int top = note.bottom() + 3;
+            Rect note = new Rect(area.x(), styles.bottom() + Ui.SMALL, area.width(), LINE);
+            int top = note.bottom() + Ui.SMALL;
             int right = area.width() * 3 / 5;
-            Rect done = new Rect(area.x(), area.bottom() - FlatButton.HEIGHT, area.width() - right - TILE_GAP, FlatButton.HEIGHT);
-            Rect example = new Rect(area.x(), top, done.width(), done.y() - SMALL_GAP - top);
-            return rows(shell, styles, note, example, new Rect(area.right() - right, top, right, area.bottom() - top), done);
+            PageFrame frame = PageFrame.of(area);
+            Rect example = new Rect(area.x(), top, area.width() - right - Ui.NORMAL, frame.body().bottom() - top);
+            return rows(shell, styles, note, example, new Rect(area.right() - right, top, right, area.bottom() - top), frame.back());
         }
 
         private static Layout narrow(ModalShell shell, Rect area) {
             Rect styles = new Rect(area.x(), area.y(), area.width(), 20);
-            int width = Math.min(DONE_WIDTH, area.width());
-            Rect done = new Rect(area.x() + (area.width() - width) / 2, area.bottom() - FlatButton.HEIGHT, width, FlatButton.HEIGHT);
-            int top = styles.bottom() + SMALL_GAP;
+            PageFrame frame = PageFrame.of(area);
+            int top = styles.bottom() + Ui.SMALL;
             Rect none = new Rect(area.x(), top, 0, 0);
-            return rows(shell, styles, none, none, new Rect(area.x(), top, area.width(), done.y() - SMALL_GAP - top), done);
+            return rows(shell, styles, none, none, new Rect(area.x(), top, area.width(), frame.body().bottom() - top), frame.back());
         }
 
         private static Layout rows(ModalShell shell, Rect styles, Rect note, Rect example, Rect area, Rect done) {
@@ -149,8 +141,8 @@ final class BetterUiConfigScreen extends Screen {
 
         Rect style(UiStyle style) {
             int count = UiStyle.values().length;
-            int from = (styles.width() + TILE_GAP) * style.ordinal() / count;
-            int to = (styles.width() + TILE_GAP) * (style.ordinal() + 1) / count - TILE_GAP;
+            int from = (styles.width() + Ui.NORMAL) * style.ordinal() / count;
+            int to = (styles.width() + Ui.NORMAL) * (style.ordinal() + 1) / count - Ui.NORMAL;
             return new Rect(styles.x() + from, styles.y(), to - from, styles.height());
         }
 
@@ -203,7 +195,7 @@ final class BetterUiConfigScreen extends Screen {
             }
             rows.add(addRenderableWidget(new FeatureRow(feature)));
         }
-        addRenderableWidget(new DoneButton());
+        addRenderableWidget(new DoneButton(layout.done(), this::onClose));
         refresh();
     }
 
@@ -244,21 +236,18 @@ final class BetterUiConfigScreen extends Screen {
             Rect gear = shell.settingsArea(font::width);
             g.fill(gear.x(), gear.bottom() - 1, gear.right(), gear.bottom() + 1, UiPalette.CYAN);
         } else {
-            g.fill(0, 0, width, height, ModalShell.DIM);
-            drawPanel(g, new Rect(shell.x(), shell.y(), shell.width(), shell.height()));
-            text(g, title, layout.styles().x(), SettingButton.centered(shell.y(), ModalShell.NAV_HEIGHT),
-                    shell.content().width(), UiPalette.TEXT);
+            NoticeScreen.drawFrame(g, this, shell);
         }
 
         Rect list = layout.list();
         if (layout.full()) {
             ShopArt.text(g, font, "Style", layout.styles().x(), layout.styles().y() - Layout.HEADING, 1.5F, UiPalette.TEXT);
             ShopArt.text(g, font, "In chat", list.x(), list.y() - Layout.HEADING, 1.5F, UiPalette.TEXT);
-            ShopArt.panel(g, list, UiPalette.RAISED, 0);
-            ShopArt.panel(g, layout.update(), UiPalette.RAISED, 0);
+            Ui.card(g, list, Ui.State.PLAIN, false);
+            Ui.card(g, layout.update(), Ui.State.PLAIN, false);
             drawSaved(g, font);
         } else {
-            ShopArt.panel(g, new Rect(list.x(), list.y(), list.width(), layout.update().bottom() - list.y()), UiPalette.RAISED, 0);
+            Ui.card(g, new Rect(list.x(), list.y(), list.width(), layout.update().bottom() - list.y()), Ui.State.PLAIN, false);
         }
         int y = layout.note().y();
         for (FormattedCharSequence line : note.subList(0, Math.min(note.size(), layout.note().height() / LINE))) {
@@ -273,20 +262,12 @@ final class BetterUiConfigScreen extends Screen {
     private void drawSaved(GuiGraphics g, Font font) {
         String saved = "Changes are saved right away";
         Rect done = layout.done();
-        int x = done.right() + 12;
+        int x = done.right() + Ui.WIDE;
         int y = SettingButton.centered(done.y(), done.height());
         if (x + ShopArt.chipWidth(font, ShopArt.Icon.CHECK, saved) <= layout.styles().right()) {
             ShopArt.icon(g, ShopArt.Icon.CHECK, x, y + 1, 1, UiPalette.GREEN);
             ShopArt.text(g, font, saved, x + ShopArt.Icon.CHECK.width() + 3, y, 1, UiPalette.MUTED);
         }
-    }
-
-    private static void drawPanel(GuiGraphics g, Rect panel) {
-        int headerBottom = panel.y() + ModalShell.NAV_HEIGHT;
-        g.fill(panel.x(), panel.y(), panel.right(), panel.bottom(), ModalShell.SURFACE);
-        g.fill(panel.x(), panel.y(), panel.right(), headerBottom, UiPalette.PANEL_TOP);
-        g.fill(panel.x(), headerBottom - 1, panel.right(), headerBottom, ModalShell.BORDER);
-        g.renderOutline(panel.x(), panel.y(), panel.width(), panel.height(), ModalShell.BORDER);
     }
 
     @Override
@@ -373,14 +354,14 @@ final class BetterUiConfigScreen extends Screen {
             Scenery.draw(g, Scenery.Kind.OVERWORLD, new Rect(x + CHAT_LINE, y - 2, Math.min(2 * picture, right - x - CHAT_LINE), picture));
             y += picture + PICTURE_GAP;
         } else if (link) {
-            ShopArt.text(g, font, ShopArt.fitting(font, List.of("example.com/base.png", "base.png"), right - x), x, y, 1, UiPalette.CYAN);
+            ShopArt.text(g, font, Ui.fitting(font, List.of("example.com/base.png", "base.png"), right - x), x, y, 1, UiPalette.CYAN);
             y += CHAT_LINE;
         }
         say(g, font, x, y, right, Speaker.KAI, null, true, "Nice!");
         y += CHAT_LINE;
         if (reply) {
             connector(g, x + CHAT_LINE, y);
-            ShopArt.text(g, font, ShopArt.fitting(font, List.of("Kai: Who sells steak?", "Who sells steak?", "Steak?"), right - x - 33),
+            ShopArt.text(g, font, Ui.fitting(font, List.of("Kai: Who sells steak?", "Who sells steak?", "Steak?"), right - x - 33),
                     x + 33, y, 1, UiPalette.MUTED);
             y += QUOTE;
         }
@@ -408,7 +389,7 @@ final class BetterUiConfigScreen extends Screen {
             }
         }
         ShopArt.text(g, font, name, at, y, 1, badge != null && state.shows(ChatConfig.Feature.RANK_BADGES) ? 0xFFC8B6FF : UiPalette.TEXT);
-        String text = ShopArt.fitting(font, List.of(texts), right - at - after);
+        String text = Ui.fitting(font, List.of(texts), right - at - after);
         at += font.width(name);
         ShopArt.text(g, font, text, at, y, 1, UiPalette.TEXT);
         at += font.width(text) + 3;
@@ -499,8 +480,7 @@ final class BetterUiConfigScreen extends Screen {
         @Override
         protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
             boolean selected = selected();
-            ShopArt.panel(g, new Rect(getX(), getY(), getWidth(), getHeight()),
-                    selected ? SELECTED : isHovered() ? UiPalette.HOVER : UiPalette.RAISED, selected ? UiPalette.CYAN : 0);
+            Ui.card(g, layout.style(style), selected ? Ui.State.CHOSEN : Ui.State.PLAIN, isHovered());
             int y = centered(getY(), getHeight());
             if (getHeight() >= PREVIEW_FROM) {
                 boolean large = getHeight() > 50;
@@ -605,9 +585,6 @@ final class BetterUiConfigScreen extends Screen {
     }
 
     private final class FeatureRow extends PictureRow {
-        private static final int SWITCH_HEIGHT = 14;
-        private static final int KNOB = 6;
-
         private final ChatConfig.Feature feature;
 
         FeatureRow(ChatConfig.Feature feature) {
@@ -636,31 +613,17 @@ final class BetterUiConfigScreen extends Screen {
             return !active ? UiPalette.DISABLED : state.shows(feature) ? UiPalette.TEXT : UiPalette.MUTED;
         }
 
-        private int labelWidth() {
-            return Math.max(font().width(CommonComponents.OPTION_ON), font().width(CommonComponents.OPTION_OFF));
-        }
-
         @Override
         int end() {
-            return getRight() - (layout.full() ? 10 : 5) - labelWidth() - KNOB - 12;
+            return getRight() - (layout.full() ? Ui.NORMAL : Ui.SMALL) - Ui.SWITCH_WIDTH;
         }
 
         @Override
         protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
             drawRow(g);
-            boolean on = state.shows(feature);
-            int color = !active ? UiPalette.DISABLED : on ? UiPalette.GREEN : UiPalette.MUTED;
-            int height = Math.min(SWITCH_HEIGHT, getHeight() - 2);
-            int width = labelWidth() + KNOB + 12;
-            int x = end();
-            int y = getY() + (getHeight() - height + 1) / 2;
-            ShopArt.panel(g, new Rect(x, y, width, height), on ? SWITCHED_ON : UiPalette.BACKDROP, on ? UiPalette.GREEN : UiPalette.BORDER);
-            int knobX = on ? x + width - 4 - KNOB : x + 4;
-            int knobY = y + (height - KNOB) / 2;
-            g.fill(knobX, knobY, knobX + KNOB, knobY + KNOB, color);
-            Component label = CommonComponents.optionStatus(on);
-            int labelX = (on ? x + 4 : x + 8 + KNOB) + (labelWidth() - font().width(label)) / 2;
-            g.drawString(font(), label, labelX, centered(y, height) + (height < SWITCH_HEIGHT ? 1 : 0), color, false);
+            // Half a pixel goes to the line above the row.
+            int y = getY() + (getHeight() - Ui.SWITCH_HEIGHT + 1) / 2;
+            Ui.toggle(g, new Rect(end(), y, Ui.SWITCH_WIDTH, Ui.SWITCH_HEIGHT), state.shows(feature), active, isHovered());
         }
 
         @Override
@@ -739,7 +702,7 @@ final class BetterUiConfigScreen extends Screen {
         }
 
         private void drawCard(GuiGraphics g) {
-            ShopArt.panel(g, new Rect(getX(), getY(), getWidth(), getHeight()), isHovered() ? UiPalette.HOVER : UiPalette.RAISED, UiPalette.CYAN);
+            Ui.card(g, layout.notices(), Ui.State.PLAIN, isHovered());
             int middle = getY() + getHeight() / 2;
             int scale = getHeight() >= 54 ? 3 : 2;
             ShopArt.glow(g, getX() + 33, middle, getHeight() / 2 - 1, UiPalette.GOLD);
@@ -747,21 +710,25 @@ final class BetterUiConfigScreen extends Screen {
             int x = getX() + 64;
             int room = getRight() - 14 - ARROW - x;
             String name = getMessage().getString();
-            float size = Math.max(1, ShopArt.scaleFor(font(), name, room, 2, 1.5F, 1));
+            float size = Math.max(1, Ui.Type.TITLE.in(font(), name, room));
             int top = middle - Math.round(GLYPH * size + 4 + GLYPH) / 2;
             ShopArt.text(g, font(), name, x, top, size, UiPalette.TEXT);
             text(g, Component.translatable(KEY + "notices.description"), x, top + Math.round(GLYPH * size) + 4, room, UiPalette.MUTED);
         }
     }
 
-    private final class DoneButton extends SettingButton {
-        DoneButton() {
-            super(layout.done(), CommonComponents.GUI_DONE, CommonComponents.EMPTY);
+    /** The way back of a settings page, at the place of Back. */
+    static final class DoneButton extends SettingButton {
+        private final Runnable close;
+
+        DoneButton(Rect area, Runnable close) {
+            super(area, CommonComponents.GUI_DONE, CommonComponents.EMPTY);
+            this.close = close;
         }
 
         @Override
         public void onPress() {
-            onClose();
+            close.run();
         }
 
         @Override
@@ -771,8 +738,7 @@ final class BetterUiConfigScreen extends Screen {
 
         @Override
         protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-            ShopArt.button(g, font(), new Rect(getX(), getY(), getWidth(), getHeight()), null, List.of(getMessage().getString()),
-                    ShopArt.Look.QUIET, isHovered());
+            Ui.back(g, font(), new Rect(getX(), getY(), getWidth(), getHeight()), getMessage().getString(), isHovered());
         }
     }
 }

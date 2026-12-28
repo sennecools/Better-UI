@@ -62,13 +62,18 @@ class InboxViewTest {
 
         for (String text : List.of("Inbox", "8 waiting", "Claim all", "Bought", "From buy orders", "Back from your shop", "Diamond", "x16", "5 min ago",
                 "Redstone Lamp", "2 hours ago", "Name Tag", "Yesterday", "Oak Log", "x64", "20 min ago", "Blaze Rod", "x8", "3 hours ago", "Steak", "x32",
-                "1 hour ago", "Ender Pearl", "Golden Carrot", "2 days ago", "Marketplace", "Refresh")) {
+                "1 hour ago", "Ender Pearl", "Golden Carrot", "2 days ago", "Market", "Refresh")) {
             assertTrue(canvas.shows(text), () -> "Missing " + text + " in " + canvas.joined());
         }
         assertFalse(canvas.joined().contains("..."), canvas.joined());
         assertFalse(canvas.shows("x1"));
         assertEquals(8, canvas.texts.stream().filter(text -> text.value().equals("Claim")).count());
-        assertEquals(1.5F, canvas.text("Claim all").scale());
+        assertEquals(2, canvas.text("Inbox").scale());
+        PageFrame frame = PageFrame.of(LARGE);
+        assertEquals(frame.back(), rect(layout, InboxView.MARKET));
+        assertEquals(frame.after(frame.back(), 72), rect(layout, InboxView.REFRESH));
+        assertEquals(LARGE.right(), rect(layout, InboxView.CLAIM_ALL).right());
+        assertEquals(20, rect(layout, InboxView.CLAIM_ALL).height());
         assertEquals(1, layout.pages());
         assertNull(layout.pager());
         assertEquals(List.of(0, 5, 6, 1, 2, 3, 4, 7, 49, 46, 51), layout.cells().stream().map(Cell::slot).toList());
@@ -163,28 +168,41 @@ class InboxViewTest {
     }
 
     @Test
-    void noPageHereIsSkippedOnTheWayToAnotherServerPage() {
+    void theServersPagesAreTurnedWithTheStripAndNotWithOwnButtons() {
         List<MenuEntry> entries = paged(many(45, 3), true, true);
         int pages = view.arrange(LARGE, entries, "", 0).pages();
 
         assertTrue(pages > 1);
         for (int page = 0; page < pages; page++) {
-            List<Integer> slots = view.arrange(LARGE, entries, "", page).cells().stream().map(Cell::slot).toList();
-            assertEquals(page == 0, slots.contains(InboxView.PREVIOUS));
-            assertEquals(page == pages - 1, slots.contains(InboxView.NEXT));
-            assertEquals(page == pages - 1 ? 53 : -1, view.press(53, 0, false));
-            assertEquals(page == 0 ? 45 : -1, view.press(45, 0, false));
+            MenuLayout layout = view.arrange(LARGE, entries, "", page);
+            assertEquals(PageFrame.of(LARGE).pager(), layout.pager());
+            assertTrue(layout.cells().stream().noneMatch(cell -> cell.slot() == InboxView.PREVIOUS || cell.slot() == InboxView.NEXT));
         }
+        assertEquals(45, view.press(view.serverPage(false), 0, false));
+        assertEquals(53, view.press(view.serverPage(true), 0, false));
         assertEquals(pages - 1, view.arrange(LARGE, entries, "", 99).page());
-        assertEquals(List.of("More items"), describe(53));
-        assertEquals(List.of("Earlier items"), describe(45));
+
+        assertNotNull(view.arrange(LARGE, paged(sketch(), false, true), "", 0).pager());
+        assertEquals(-1, view.serverPage(false));
+        view.arrange(LARGE, working(paged(sketch(), false, true)), "", 0);
+        assertEquals(-1, view.press(53, 0, false));
+    }
+
+    @Test
+    void anAmountIsShownWholeOrOnlyInTheTooltip() {
+        view.arrange(new Rect(0, 0, 320, 130), hard(), "", 0);
+        ViewCanvas canvas = draw(-1);
+
+        assertFalse(canvas.joined().contains("x1234"), canvas.joined());
+        assertTrue(canvas.texts.stream().allMatch(text -> text.scale() >= 1));
+        assertEquals("123456789012 items", describe(0).get(1));
     }
 
     @Test
     void theNumberIsOnlyTheWholeInboxWithoutOtherServerPages() {
         assertEquals("45 waiting", Inbox.of(many(45, 3)).waiting().getFirst());
         assertEquals("More than 45 waiting", Inbox.of(paged(many(45, 3), false, true)).waiting().getFirst());
-        assertEquals("8 on this page", Inbox.of(paged(sketch(), true, false)).waiting().getFirst());
+        assertEquals(List.of(), Inbox.of(paged(sketch(), true, false)).waiting());
 
         view.arrange(LARGE, sketch(), "", 0);
         assertEquals(2, draw(-1).texts.stream().filter(text -> text.value().equals("3")).count());
@@ -300,7 +318,7 @@ class InboxViewTest {
         for (int page = 0; page < pages; page++) {
             MenuLayout layout = view.arrange(area, entries, "", page);
             assertEquals(page, layout.page());
-            assertEquals(pages > 1, layout.pager() != null);
+            assertEquals(pages > 1 || inbox.offers(InboxView.PREVIOUS) || inbox.offers(InboxView.NEXT), layout.pager() != null);
             List<Rect> boxes = new ArrayList<>(layout.cells().stream().map(InboxViewTest::rect).toList());
             assertTrue(boxes.stream().allMatch(box -> box.width() >= 16 && box.height() >= 16), boxes.toString());
             if (layout.pager() != null) {
@@ -330,6 +348,7 @@ class InboxViewTest {
         }
         assertEquals(inbox.parcels().stream().map(Parcel::slot).toList(), reached.stream().sorted().toList());
         TreeSet<Integer> expected = new TreeSet<>(inbox.controls());
+        expected.removeAll(List.of(InboxView.PREVIOUS, InboxView.NEXT));
         if (inbox.state() != State.ITEMS) {
             expected.add(InboxView.STATE);
         }
@@ -345,7 +364,7 @@ class InboxViewTest {
         inside.forEach(text -> assertEquals(text.area(), text.area().intersect(card), () -> text + " leaves " + card));
         List<String> values = inside.stream().map(ViewCanvas.Text::value).toList();
         assertTrue(values.contains("Claim"), () -> values + " in " + card);
-        assertTrue(parcel.quantity() == 1 || values.contains(parcel.count()), () -> values + " in " + card);
+        assertTrue(parcel.quantity() == 1 || parcel.quantity() > 9_999 || values.contains(parcel.count()), () -> values + " in " + card);
         assertEquals(1, canvas.stacks.stream().filter(stack -> stack.area().equals(stack.area().intersect(card))).count(), () -> "pictures in " + card);
     }
 
@@ -429,6 +448,10 @@ class InboxViewTest {
 
     private static boolean outlined(ViewCanvas canvas, Rect box) {
         return canvas.fills(new Rect(box.x() + 1, box.y(), box.width() - 2, 1), UiPalette.CYAN);
+    }
+
+    private static Rect rect(MenuLayout layout, int slot) {
+        return rect(layout.cells().stream().filter(cell -> cell.slot() == slot).findFirst().orElseThrow());
     }
 
     private static Rect rect(Cell cell) {

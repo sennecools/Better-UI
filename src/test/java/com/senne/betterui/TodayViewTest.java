@@ -46,7 +46,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import sun.misc.Unsafe;
 
 class TodayViewTest {
-    private static final int BUTTON = 17;
+    private static final int BUTTON = Ui.Button.SMALL.height;
     private static final String STATUS = """
             "level":12,"xp":120,"needed":480,"nextUnlock":"Level 15: Title, $50.00","claimed":true,"streak":4,"dailyXp":150,"dailyCap":600""";
     private static final String MINE = """

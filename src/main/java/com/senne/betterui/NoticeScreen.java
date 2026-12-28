@@ -14,12 +14,9 @@ import java.util.Map;
 import java.util.Set;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.AbstractButton;
 import net.minecraft.client.gui.components.events.GuiEventListener;
-import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
@@ -34,20 +31,13 @@ final class NoticeScreen extends Screen {
     private static final String KEY = "notices.betterui.";
     private static final String OFFLINE = "offline";
     private static final int GLYPH = 8;
-    private static final int LINE_HEIGHT = 10;
     private static final int SCROLL_STEP = 24;
-    private static final int PADDING = 8;
     private static final int SECTION_GAP = 4;
     private static final int ITEM = 16;
     private static final int OVER_ITEM_Z = 200;
     private static final int OFF_SHADE = 0x99;
     private static final int LARGE_PICTURE = 80;
     private static final int LARGE_HEADER = 40;
-
-    private static final int KNOB = 6;
-    private static final int KNOB_GAP = 3;
-    private static final int SWITCH_HEIGHT = 14;
-    private static final int ON_FILL = 0xFF17302A;
 
     private static final int NIGHT = 0xFF10203F;
     private static final int DUSK = 0xFF2F5F80;
@@ -79,7 +69,7 @@ final class NoticeScreen extends Screen {
     private Content content;
     private Layout layout;
     private QuietRow quietRow;
-    private DoneButton done;
+    private BetterUiConfigScreen.DoneButton done;
     private double scroll;
     private boolean draggingThumb;
     private double thumbGrab;
@@ -94,8 +84,7 @@ final class NoticeScreen extends Screen {
 
     private enum Shape {
         UP("...##...", "..####..", ".######.", "########", "...##...", "...##...", "...##..."),
-        BUBBLE("#########", "#.......#", "#.#.#.#.#", "#.......#", "#########", "..##.....", "..#......"),
-        SHIELD("#######", "#.....#", "#.....#", "#.....#", ".#...#.", "..#.#..", "...#...");
+        BUBBLE("#########", "#.......#", "#.#.#.#.#", "#.......#", "#########", "..##.....", "..#......");
 
         private final int width;
         private final int height;
@@ -116,10 +105,10 @@ final class NoticeScreen extends Screen {
 
     /** The measures of the page, from the sketch down to the smallest window. */
     enum Size {
-        FULL(3, 62, 346, 7, 26, 24, 110, 44, 100, 52, 40, 18),
-        MEDIUM(3, 40, 285, 6, 22, 18, 70, 26, 44, 26, 26, 15),
-        SMALL(2, 30, 0, 5, 22, 18, 70, 44, 44, 26, 26, 18),
-        NARROW(1, 28, 0, 4, 22, 18, 50, 36, 36, 26, 26, 18);
+        FULL(3, 62, 346, Ui.NORMAL, 26, 44, 100, 52, 40, 18),
+        MEDIUM(3, 38, 285, Ui.SMALL, 22, 26, 44, 26, 26, 15),
+        SMALL(2, 30, 0, Ui.SMALL, 22, 44, 44, 26, 26, 18),
+        NARROW(1, 28, 0, Ui.SMALL, 22, 36, 36, 26, 26, 18);
 
         private static final int MAX_EVENTS = 120;
         private static final int MAX_LEVELS = 64;
@@ -131,8 +120,6 @@ final class NoticeScreen extends Screen {
         private final int split;
         private final int gap;
         private final int row;
-        private final int done;
-        private final int doneWidth;
         private final int events;
         // The height of the picture when nothing stands below it.
         private final int eventsAlone;
@@ -140,15 +127,12 @@ final class NoticeScreen extends Screen {
         private final int shop;
         private final int other;
 
-        Size(int columns, int quiet, int split, int gap, int row, int done, int doneWidth, int events, int eventsAlone, int levels,
-                int shop, int other) {
+        Size(int columns, int quiet, int split, int gap, int row, int events, int eventsAlone, int levels, int shop, int other) {
             this.columns = columns;
             this.quiet = quiet;
             this.split = split;
             this.gap = gap;
             this.row = row;
-            this.done = done;
-            this.doneWidth = doneWidth;
             this.events = events;
             this.eventsAlone = eventsAlone;
             this.levels = levels;
@@ -248,7 +232,6 @@ final class NoticeScreen extends Screen {
     /** The band is the whole top of the page, and quiet the part of it that is a switch. */
     record Layout(Size size, Rect frame, Rect band, Rect quiet, HubLayout list, Rect done, Rect footer) {
         private static final int TRACK_WIDTH = 4;
-        private static final int FOOTER_GAP = 10;
 
         static Layout of(int screenWidth, int screenHeight) {
             ModalShell shell = ModalShell.of(screenWidth, screenHeight);
@@ -256,12 +239,13 @@ final class NoticeScreen extends Screen {
             Rect room = shell.content();
             Size size = Size.of(room);
             Rect band = new Rect(room.x(), room.y(), room.width(), size.quiet);
-            Rect done = new Rect(room.x(), room.bottom() - size.done, size.doneWidth, size.done);
+            PageFrame page = PageFrame.of(room);
+            Rect done = page.back();
             int top = band.bottom() + size.gap;
-            Rect viewport = new Rect(room.x(), top, room.width(), done.y() - size.gap - top);
+            Rect viewport = new Rect(room.x(), top, room.width(), page.body().bottom() - top);
             Rect track = new Rect(viewport.right() + (frame.right() - viewport.right() - TRACK_WIDTH) / 2, viewport.y(),
                     TRACK_WIDTH, viewport.height());
-            int footerX = done.right() + FOOTER_GAP;
+            int footerX = done.right() + Ui.WIDE;
             return new Layout(size, frame, band,
                     new Rect(band.x(), band.y(), size.split == 0 ? band.width() : size.split, band.height()),
                     new HubLayout(frame, viewport, track, room.width()), done,
@@ -331,8 +315,8 @@ final class NoticeScreen extends Screen {
         layout = Layout.of(width, height);
         // A wide page already says at the top what is always on.
         boolean said = !page.kinds().isEmpty() && layout.size().split > 0;
-        text = said ? List.of() : SettingButton.font().split(text(page.text()), layout.band().width() - 2 * PADDING);
-        content = Content.of(layout.size(), layout.list().viewport().width(), page.kinds(), text.size() * LINE_HEIGHT);
+        text = said ? List.of() : SettingButton.font().split(text(page.text()), layout.band().width() - 2 * Ui.NORMAL);
+        content = Content.of(layout.size(), layout.list().viewport().width(), page.kinds(), text.size() * Ui.LINE);
 
         quietRow = addRenderableWidget(new QuietRow());
         quietRow.active = !page.kinds().isEmpty();
@@ -351,7 +335,7 @@ final class NoticeScreen extends Screen {
         rows.sort(Comparator.comparing(row -> row.kind));
         // Not renderables, because the list draws its rows itself to clip them.
         rows.forEach(this::addWidget);
-        done = addRenderableWidget(new DoneButton());
+        done = addRenderableWidget(new BetterUiConfigScreen.DoneButton(layout.done(), this::onClose));
         scrollTo(scroll);
     }
 
@@ -396,24 +380,25 @@ final class NoticeScreen extends Screen {
             Rect gear = shell.settingsArea(SettingButton.font()::width);
             g.fill(gear.x(), gear.bottom() - 1, gear.right(), gear.bottom() + 1, UiPalette.CYAN);
         } else {
-            drawFrame(g);
+            drawFrame(g, this, ModalShell.of(width, height));
         }
-        ShopArt.panel(g, layout.band(), UiPalette.RAISED, 0);
+        Ui.card(g, layout.band(), Ui.State.PLAIN, false);
         if (layout.size().split > 0) {
             drawAlways(g);
         }
     }
 
     // Without the links of the top bar, because those all need a server.
-    private void drawFrame(GuiGraphics g) {
-        Rect frame = layout.frame();
-        g.fill(0, 0, width, height, ModalShell.DIM);
-        g.fillGradient(frame.x(), frame.y(), frame.right(), frame.bottom(), UiPalette.PANEL_TOP, UiPalette.PANEL_BOTTOM);
+    static void drawFrame(GuiGraphics g, Screen page, ModalShell frame) {
+        int right = frame.x() + frame.width();
+        g.fill(0, 0, page.width, page.height, ModalShell.DIM);
+        g.fillGradient(frame.x(), frame.y(), right, frame.y() + frame.height(), UiPalette.PANEL_TOP, UiPalette.PANEL_BOTTOM);
         g.renderOutline(frame.x(), frame.y(), frame.width(), frame.height(), UiPalette.BORDER);
         int line = frame.y() + ModalShell.NAV_HEIGHT;
-        g.fill(frame.x() + 1, line - 1, frame.right() - 1, line, UiPalette.BORDER);
-        SettingButton.drawText(g, title, layout.band().x(), SettingButton.centered(frame.y(), ModalShell.NAV_HEIGHT),
-                layout.band().width(), UiPalette.TEXT);
+        g.fill(frame.x() + 1, line - 1, right - 1, line, UiPalette.BORDER);
+        Rect content = frame.content();
+        SettingButton.drawText(g, page.getTitle(), content.x(), SettingButton.centered(frame.y(), ModalShell.NAV_HEIGHT), content.width(),
+                UiPalette.TEXT);
     }
 
     private void drawAlways(GuiGraphics g) {
@@ -423,12 +408,12 @@ final class NoticeScreen extends Screen {
         int line = layout.quiet().right();
         int inset = full ? 9 : 5;
         g.fill(line, band.y() + inset, line + 1, band.bottom() - inset, UiPalette.BORDER);
-        int left = line + (full ? 12 : PADDING);
+        int left = line + (full ? 12 : Ui.NORMAL);
         int top = band.y() + inset;
         int step = full ? 16 : 12;
-        shape(g, Shape.SHIELD, left + 4, top + 3, UiPalette.GREEN);
+        icon(g, Icon.SHIELD, left + 4, top + 3, UiPalette.GREEN);
         ShopArt.text(g, font, "Always on", left + 14, top, 1, UiPalette.GREEN);
-        int second = 14 + PADDING + Math.max(font.width(ALWAYS.get(0).text()), font.width(ALWAYS.get(1).text()));
+        int second = 14 + Ui.NORMAL + Math.max(font.width(ALWAYS.get(0).text()), font.width(ALWAYS.get(1).text()));
         for (int i = 0; i < ALWAYS.size(); i++) {
             Fact fact = ALWAYS.get(i);
             int x = left + i / 2 * second;
@@ -441,15 +426,15 @@ final class NoticeScreen extends Screen {
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         super.render(g, mouseX, mouseY, partialTick);
-        if (getFocused() == quietRow) {
-            SettingButton.outlineFocused(g, quietRow);
+        if (!(getFocused() instanceof NoticeRow)) {
+            SettingButton.outlineFocused(g, getFocused());
         }
         Rect view = layout.list().viewport();
         g.enableScissor(view.x(), view.y(), view.right(), view.bottom());
         if (rows.isEmpty()) {
-            ShopArt.panel(g, view, UiPalette.RAISED, 0);
+            Ui.card(g, view, Ui.State.PLAIN, false);
             int color = page.text().equals("no_answer") ? UiPalette.RED : UiPalette.TEXT;
-            drawLines(g, view.y() + (view.height() - text.size() * LINE_HEIGHT) / 2, color);
+            drawLines(g, view.y() + (view.height() - text.size() * Ui.LINE) / 2, color);
         } else {
             drawList(g, mouseX, mouseY, partialTick);
         }
@@ -466,7 +451,7 @@ final class NoticeScreen extends Screen {
                 Rect box = section.box();
                 Rect shown = new Rect(view.x() + box.x(), origin + box.y(), box.width(), box.height());
                 if (shown.intersect(view).height() > 0) {
-                    ShopArt.panel(g, shown, UiPalette.RAISED, 0);
+                    Ui.card(g, shown, Ui.State.PLAIN, false);
                     drawHeader(g, section.group(), new Rect(shown.x(), shown.y(), shown.width(), section.header()));
                 }
             }
@@ -485,7 +470,7 @@ final class NoticeScreen extends Screen {
         // The first word is the name, and the rest stands small beside or below it.
         String[] name = text("group." + group.name().toLowerCase(Locale.ROOT)).getString().split(" ", 2);
         String rest = name.length > 1 ? name[1] : "";
-        int left = area.x() + (area.height() >= LARGE_HEADER ? 11 : PADDING);
+        int left = area.x() + (area.height() >= LARGE_HEADER ? 11 : Ui.NORMAL);
         boolean large = area.height() >= LARGE_HEADER && group != NoticeKind.Group.OTHER;
         switch (group) {
             case EVENTS -> {
@@ -495,7 +480,7 @@ final class NoticeScreen extends Screen {
             }
             case LEVELS -> {
                 int size = large ? 2 * ITEM : ITEM;
-                int x = area.right() - size - (large ? 14 : PADDING);
+                int x = area.right() - size - (large ? 14 : Ui.NORMAL);
                 int y = area.y() + (large ? 8 : 5);
                 ShopArt.glow(g, x + size / 2, y + size / 2, large ? 22 : 12, UiPalette.GREEN);
                 ShopArt.item(g, SettingButton.font(), BOTTLE, x, y, size / (float) ITEM, 0, 0);
@@ -593,7 +578,7 @@ final class NoticeScreen extends Screen {
         Rect view = layout.list().viewport();
         for (FormattedCharSequence line : text) {
             g.drawString(font, line, view.x() + (view.width() - font.width(line)) / 2, y, color, false);
-            y += LINE_HEIGHT;
+            y += Ui.LINE;
         }
     }
 
@@ -631,25 +616,11 @@ final class NoticeScreen extends Screen {
                 draggingThumb || thumb.contains(mouseX, mouseY) ? UiPalette.CYAN : UiPalette.BORDER);
     }
 
-    /** Draws ON or OFF beside a knob on the matching side, and returns the left edge. */
-    private static int drawToggle(GuiGraphics g, int right, int middle, float scale, boolean on, boolean active) {
-        Font font = SettingButton.font();
-        Component label = CommonComponents.optionStatus(on);
-        int labelWidth = Math.max(font.width(CommonComponents.OPTION_ON), font.width(CommonComponents.OPTION_OFF));
-        int width = labelWidth + KNOB + 3 * KNOB_GAP;
-        int left = right - Math.round(width * scale);
-        int color = !active ? UiPalette.DISABLED : on ? UiPalette.GREEN : UiPalette.MUTED;
-        g.pose().pushPose();
-        g.pose().translate(left, middle - Math.round(SWITCH_HEIGHT * scale / 2), 0);
-        g.pose().scale(scale, scale, 1);
-        ShopArt.panel(g, new Rect(0, 0, width, SWITCH_HEIGHT), on && active ? ON_FILL : UiPalette.BACKDROP,
-                on && active ? UiPalette.GREEN : UiPalette.BORDER);
-        int knob = on ? width - KNOB_GAP - KNOB : KNOB_GAP;
-        g.fill(knob, (SWITCH_HEIGHT - KNOB) / 2, knob + KNOB, (SWITCH_HEIGHT + KNOB) / 2, color);
-        int labelX = on ? KNOB_GAP : 2 * KNOB_GAP + KNOB;
-        g.drawString(font, label, labelX + (labelWidth - font.width(label)) / 2, (SWITCH_HEIGHT - GLYPH) / 2, color, false);
-        g.pose().popPose();
-        return left;
+    /** Draws the switch with its right end here, and returns its left edge. */
+    private static int drawToggle(GuiGraphics g, int right, SwitchRow row, boolean on) {
+        Rect box = new Rect(right - Ui.SWITCH_WIDTH, row.getY() + (row.getHeight() - Ui.SWITCH_HEIGHT) / 2, Ui.SWITCH_WIDTH, Ui.SWITCH_HEIGHT);
+        Ui.toggle(g, box, on, row.active, row.isHovered());
+        return box.x();
     }
 
     private boolean scrolls() {
@@ -783,7 +754,7 @@ final class NoticeScreen extends Screen {
             Size size = layout.size();
             boolean full = size == Size.FULL;
             int bell = full ? 3 * ITEM : size == Size.MEDIUM ? 2 * ITEM : getWidth() >= 300 ? ITEM : 0;
-            int left = getX() + PADDING;
+            int left = getX() + Ui.NORMAL;
             if (bell > 0) {
                 int top = getY() + (getHeight() - bell) / 2;
                 if (active) {
@@ -792,25 +763,17 @@ final class NoticeScreen extends Screen {
                 ShopArt.item(g, font, BELL, left, top, bell / (float) ITEM, 0, 0);
                 left += bell + (full ? 10 : 6);
             }
-            int right = getRight() - (full ? 14 : PADDING);
-            int room = drawToggle(g, right, getY() + getHeight() / 2, full ? 1.5F : 1, sync.shown().quiet(), active) - 4 - left;
+            int right = getRight() - (full ? 14 : Ui.NORMAL);
+            int room = drawToggle(g, right, this, sync.shown().quiet()) - Ui.SMALL - left;
             String name = getMessage().getString();
-            float scale = size.split > 0 && font.width(name) * 1.5F <= room ? 1.5F : 1;
+            float scale = Math.max(1, (size.split > 0 ? Ui.Type.HEADING : Ui.Type.BODY).in(font, name, room));
             int nameHeight = Math.round(GLYPH * scale);
             int gap = full ? 8 : 3;
             int top = getY() + (getHeight() - nameHeight - gap - GLYPH) / 2;
-            ShopArt.text(g, font, cut(font, name, Math.round(room / scale)), left, top, scale, active ? UiPalette.TEXT : UiPalette.DISABLED);
-            ShopArt.text(g, font, cut(font, text("quiet.description").getString(), room), left, top + nameHeight + gap, 1,
+            ShopArt.text(g, font, Ui.fit(font, name, Math.round(room / scale)), left, top, scale, active ? UiPalette.TEXT : UiPalette.DISABLED);
+            ShopArt.text(g, font, Ui.fit(font, text("quiet.description").getString(), room), left, top + nameHeight + gap, 1,
                     active ? UiPalette.MUTED : UiPalette.DISABLED);
         }
-    }
-
-    private static String cut(Font font, String value, int room) {
-        if (font.width(value) <= room) {
-            return value;
-        }
-        String dots = CommonComponents.ELLIPSIS.getString();
-        return font.plainSubstrByWidth(value, Math.max(0, room - font.width(dots))) + dots;
     }
 
     /** A row of the list, which reacts to the mouse only where the list shows it. */
@@ -872,7 +835,7 @@ final class NoticeScreen extends Screen {
                 g.fill(getX() + 1, getY(), getRight() - 1, getBottom(), behind);
             }
             if (index > 0) {
-                g.fill(getX() + PADDING, getY(), getRight() - PADDING, getY() + 1, UiPalette.BORDER);
+                g.fill(getX() + Ui.NORMAL, getY(), getRight() - Ui.NORMAL, getY() + 1, UiPalette.BORDER);
             }
             int middle = getY() + getHeight() / 2;
             int icon = getX() + (full ? 19 : 11);
@@ -882,8 +845,8 @@ final class NoticeScreen extends Screen {
             }
             Font font = font();
             int left = getX() + (full ? 35 : 22);
-            int room = drawToggle(g, getRight() - (full ? PADDING : 5), middle, 1, on, true) - 2 - left;
-            ShopArt.text(g, font, cut(font, getMessage().getString(), room), left, centered(getY(), getHeight()), 1,
+            int room = drawToggle(g, getRight() - (full ? Ui.NORMAL : Ui.SMALL), this, on) - Ui.TIGHT - left;
+            ShopArt.text(g, font, Ui.fit(font, getMessage().getString(), room), left, centered(getY(), getHeight()), 1,
                     on ? UiPalette.TEXT : UiPalette.MUTED);
         }
 
@@ -914,11 +877,10 @@ final class NoticeScreen extends Screen {
                 ShopArt.text(g, font, description.getString(), area.x() + after, y, 1, UiPalette.MUTED);
                 return;
             }
-            List<FormattedCharSequence> lines = font.split(description, area.width());
-            int count = Math.min(2, lines.size());
-            int top = area.y() + (area.height() - count * (GLYPH + 1)) / 2;
-            for (int i = 0; i < count; i++) {
-                g.drawString(font, lines.get(i), area.x(), top + i * (GLYPH + 1), UiPalette.MUTED, true);
+            List<String> lines = Ui.wrap(font, description.getString(), area.width(), 2);
+            int top = area.y() + (area.height() - lines.size() * (GLYPH + 1)) / 2;
+            for (int i = 0; i < lines.size(); i++) {
+                ShopArt.text(g, font, lines.get(i), area.x(), top + i * (GLYPH + 1), 1, UiPalette.MUTED);
             }
         }
     }
@@ -930,31 +892,5 @@ final class NoticeScreen extends Screen {
 
     private static void icon(GuiGraphics g, Icon icon, int x, int y, int color) {
         ShopArt.icon(g, icon, x - icon.width() / 2, y - icon.height() / 2, 1, color);
-    }
-
-    private final class DoneButton extends AbstractButton {
-        DoneButton() {
-            super(layout.done().x(), layout.done().y(), layout.done().width(), layout.done().height(), CommonComponents.GUI_DONE);
-        }
-
-        @Override
-        public void onPress() {
-            onClose();
-        }
-
-        @Override
-        protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-            Font font = SettingButton.font();
-            boolean lit = isHoveredOrFocused();
-            ShopArt.panel(g, new Rect(getX(), getY(), getWidth(), getHeight()), lit ? UiPalette.HOVER : UiPalette.RAISED,
-                    lit ? UiPalette.CYAN : 0);
-            g.drawString(font, getMessage(), getX() + (getWidth() - font.width(getMessage())) / 2,
-                    SettingButton.centered(getY(), getHeight()), lit ? UiPalette.CYAN : UiPalette.TEXT, false);
-        }
-
-        @Override
-        protected void updateWidgetNarration(NarrationElementOutput output) {
-            defaultButtonNarrationText(output);
-        }
     }
 }

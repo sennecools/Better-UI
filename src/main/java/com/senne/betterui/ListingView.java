@@ -2,10 +2,17 @@ package com.senne.betterui;
 
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.MenuLayout.Cell;
+import com.senne.betterui.OfferArt.Band;
+import com.senne.betterui.OfferArt.Card;
+import com.senne.betterui.OfferArt.Page;
+import com.senne.betterui.OfferArt.Words;
 import com.senne.betterui.ShopArt.Icon;
 import com.senne.betterui.ShopArt.Look;
 import com.senne.betterui.ShopFacts.Level;
 import com.senne.betterui.ShopFacts.Money;
+import com.senne.betterui.Ui.Align;
+import com.senne.betterui.Ui.State;
+import com.senne.betterui.Ui.Type;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
@@ -14,12 +21,11 @@ import java.util.function.IntFunction;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.network.chat.FormattedText;
-import net.minecraft.network.chat.Style;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
@@ -42,33 +48,18 @@ final class ListingView implements MenuView {
     private static final int VISIT = 30;
     private static final int FAVORITE = 31;
 
-    private static final Rect NOWHERE = new Rect(0, 0, 0, 0);
-    private static final int TALL = 280;
-    private static final int MEDIUM = 190;
-    private static final int BESIDE_FROM = 340;
-    private static final int BESIDE_HEIGHT = 140;
-    private static final int STRIP = 24;
-    private static final int GAP = 4;
-    private static final int SPACE = 8;
-    private static final int LINE = 10;
-    private static final int TIGHT_LINE = 9;
-    private static final int GLYPH = 8;
-    private static final int ICON = 16;
-    private static final int COIN_SPACE = 11;
+    private static final Rect NOWHERE = OfferArt.NOWHERE;
+    private static final int TALL = OfferArt.TALL;
+    private static final int MEDIUM = OfferArt.MEDIUM;
+    private static final int TIGHT_LINE = OfferArt.TIGHT_LINE;
+    private static final int GLYPH = OfferArt.GLYPH;
+    private static final int ICON = OfferArt.ICON;
+    private static final int LINK = 88;
     private static final int PICTURES = 4;
     private static final int MIN_PIECES = 5;
     private static final int MAX_PIECES = 10;
-    private static final int MAX_LINES = 3;
-    private static final float DIM = 0.65F;
     private static final float[] PICTURE_SCALES = {3, 2.5F, 2, 1.5F, 1};
-    private static final float[] TEXT_SCALES = {3, 2, 1.5F, 1};
-    private static final float[] SMALL_SCALES = {0.75F, 0.5F};
-    // Above items at z 150 and what dims them at z 200, below tooltips at z 400.
-    private static final int OVERLAY_Z = 210;
-    private static final String ELLIPSIS = "...";
     private static final Pattern SHOP = Pattern.compile("(.*) \\((.*)\\)");
-    private static final List<Rect> HEART = runs(".##.##.", "#######", "#######", ".#####.", "..###..", "...#...");
-    private static final List<Rect> SHIELD = runs("#######", "#.....#", "#.....#", "#.....#", ".#...#.", "..#.#..", "...#...");
 
     /** One amount to buy or sell, 0 when the server names none. Servers up to 2.1.0 leave out "items" and most reasons. */
     record Option(int slot, String name, String verb, long amount, @Nullable Money total, String note, List<String> reasons) {
@@ -136,72 +127,6 @@ final class ListingView implements MenuView {
         }
     }
 
-    /** One amount as a card; a part without room or without a value has no size. */
-    private record Card(Option option, Rect box, Rect art, Rect number, Rect unit, Rect price, Rect button, Rect reason) {
-        static Card of(Option option, Rect box) {
-            int h = box.height();
-            boolean roomy = h >= 150;
-            int pad = h >= MEDIUM ? 8 : roomy ? 6 : h >= 100 ? 4 : 3;
-            int gap = h >= MEDIUM ? 6 : roomy ? 4 : h >= 100 ? 3 : 2;
-            int side = roomy ? Math.min(10, box.width() / 12) : 3;
-            int x = box.x() + side;
-            int width = box.width() - 2 * side;
-            int y = box.bottom() - pad;
-            Rect button = NOWHERE;
-            Rect unit = NOWHERE;
-            Rect price;
-            Rect reason = NOWHERE;
-            int digits;
-            if (option.available() || h >= 100) {
-                if (h >= 80) {
-                    button = new Rect(x, y - (h >= MEDIUM ? 22 : roomy ? 18 : 14), width, h >= MEDIUM ? 22 : roomy ? 18 : 14);
-                    y = button.y() - gap;
-                }
-                int plate = h >= MEDIUM ? 22 : roomy ? 18 : h >= 100 ? 14 : h >= 80 ? 12 : LINE;
-                price = new Rect(x, y - plate, width, plate);
-                y = price.y() - gap;
-                if (h >= 100) {
-                    unit = new Rect(x, y - GLYPH, width, GLYPH);
-                    y = unit.y() - (roomy ? 4 : 2);
-                }
-                digits = GLYPH * (roomy ? 3 : h >= 56 ? 2 : 1);
-                if (!option.available()) {
-                    boolean both = roomy && option.total() != null;
-                    reason = both ? button : new Rect(x, price.y(), width, button.bottom() - price.y());
-                    price = both ? price : NOWHERE;
-                    button = NOWHERE;
-                }
-            } else {
-                // In a low card the reason matters more than a total nobody can pay.
-                price = NOWHERE;
-                int lines = Math.min(MAX_LINES * TIGHT_LINE - 1, h - 2 * pad - GLYPH - gap);
-                reason = new Rect(x, y - lines, width, lines);
-                y = reason.y() - gap;
-                digits = GLYPH;
-            }
-            Rect number = new Rect(x, y - digits, width, digits);
-            Rect art = new Rect(box.x() + 3, box.y() + 3, box.width() - 6, number.y() - gap - box.y() - 3);
-            return new Card(option, box, art, number, unit, price, button, reason);
-        }
-    }
-
-    /** The band for a typed amount. Only its button can be clicked, so nothing here lies under the next question. */
-    private record Typed(Option option, Rect box, Rect icon, Rect words, Rect button) {
-        static Typed of(Option option, Rect box) {
-            int h = box.height();
-            boolean tall = h >= 48;
-            boolean medium = h >= 30;
-            int size = tall ? 2 * ICON : ICON;
-            int high = tall ? 28 : medium ? 22 : h - 4;
-            int wide = tall ? 112 : medium ? 98 : Math.clamp(box.width() * 2 / 5, 1, 88);
-            int inset = tall ? 12 : medium ? 7 : 2;
-            Rect button = new Rect(box.right() - inset - wide, box.y() + (h - high) / 2, wide, high);
-            Rect icon = new Rect(box.x() + (medium ? 10 : 3), box.y() + (h - size) / 2, size, size);
-            int left = icon.right() + (medium ? LINE : GAP);
-            return new Typed(option, box, icon, new Rect(left, box.y(), button.x() - SPACE - left, h), button);
-        }
-    }
-
     /** The panel with the item, its price, its stock and its shop, from top to bottom. */
     private record Side(Rect panel, Rect icon, Rect name, Rect price, Rect each, Rect bar, Rect stock, Rect divider, Rect barrel, Rect shop,
             Rect owner, Rect buttons) {
@@ -211,21 +136,21 @@ final class ListingView implements MenuView {
             int pad = tall ? 14 : medium ? 8 : 5;
             int x = panel.x() + pad;
             int width = panel.width() - 2 * pad;
-            int y = panel.bottom() - (tall ? LINE : medium ? 7 : GAP);
+            int y = panel.bottom() - (tall ? Ui.LINE : medium ? 7 : Ui.SMALL);
             Rect buttons = NOWHERE;
             if (links) {
-                int high = tall ? 22 : medium ? 18 : 14;
+                int high = medium ? Ui.Button.NORMAL.height : Ui.Button.SMALL.height;
                 buttons = new Rect(x, y - high, width, high);
                 y = buttons.y() - (tall ? 15 : medium ? 6 : 3);
             }
             int block = tall ? 24 : 18;
             int size = tall ? 24 : ICON;
             Rect barrel = new Rect(x, y - block + (block - size) / 2, size, size);
-            int words = barrel.right() + (tall ? SPACE : 5);
+            int words = barrel.right() + (tall ? Ui.NORMAL : Ui.SMALL);
             Rect shop = new Rect(words, y - block + (tall ? 2 : 0), x + width - words, GLYPH);
-            Rect owner = new Rect(words, shop.y() + (tall ? 12 : LINE), shop.width(), GLYPH);
+            Rect owner = new Rect(words, shop.y() + (tall ? 12 : Ui.LINE), shop.width(), GLYPH);
             Rect divider = new Rect(x, y - block - (tall ? 9 : medium ? 6 : 3), width, 1);
-            Rect stock = new Rect(x, divider.y() - (tall ? LINE : medium ? 6 : 3) - GLYPH, width, GLYPH);
+            Rect stock = new Rect(x, divider.y() - (tall ? Ui.LINE : medium ? 6 : 3) - GLYPH, width, GLYPH);
             int thick = tall ? 6 : medium ? 5 : 4;
             Rect bar = new Rect(x, stock.y() - (tall ? 6 : medium ? 4 : 2) - thick, width, thick);
             Rect each = new Rect(x, bar.y() - (tall ? 12 : medium ? 6 : 3) - GLYPH, width, GLYPH);
@@ -233,8 +158,8 @@ final class ListingView implements MenuView {
             Rect price = new Rect(x, each.y() - (tall ? 6 : medium ? 4 : 2) - plate, width, plate);
             int lines = tall ? ICON + 2 : medium ? 2 * TIGHT_LINE - 1 : GLYPH;
             Rect name = new Rect(x, price.y() - (tall ? 7 : medium ? 4 : 2) - lines, width, lines);
-            int top = panel.y() + (tall ? SPACE : medium ? 4 : 2);
-            int room = name.y() - (tall ? SPACE : 2) - top;
+            int top = panel.y() + (tall ? Ui.NORMAL : medium ? 4 : 2);
+            int room = name.y() - (tall ? Ui.NORMAL : 2) - top;
             int scale = Math.clamp(Math.min(room, width) / ICON, 1, 6);
             Rect icon = new Rect(panel.x() + (panel.width() - scale * ICON) / 2, top + Math.max(0, room - scale * ICON) / 2,
                     scale * ICON, scale * ICON);
@@ -243,7 +168,7 @@ final class ListingView implements MenuView {
     }
 
     /** A button for another menu. */
-    private record Link(int slot, Rect box, List<String> labels, boolean favorite) {
+    private record Link(int slot, Rect box, List<String> labels, @Nullable Icon icon) {
     }
 
     /** The words for the price and the shop, read once per change of the menu. */
@@ -296,15 +221,19 @@ final class ListingView implements MenuView {
     // Kept while the server refreshes the menu, also when the shop buys nothing for a moment.
     private boolean wantsToSell;
     private boolean selling;
+    // The amounts of the chosen side, and what else that side offers: a typed amount or the way to the owner's own menu.
+    private List<Option> amounts = List.of();
+    @Nullable
+    private Option other;
+    private Page page = Page.of(NOWHERE);
     private List<Card> cards = List.of();
     private List<Link> links = List.of();
     @Nullable
-    private Typed typed;
+    private Band typed;
     @Nullable
-    private Card manage;
+    private Rect manage;
     @Nullable
     private Side side;
-    private Rect strip = NOWHERE;
     private Rect heading = NOWHERE;
     private Rect buyTab = NOWHERE;
     private Rect sellTab = NOWHERE;
@@ -353,16 +282,15 @@ final class ListingView implements MenuView {
         if (facts != null) {
             place(area);
             // Without a selection the arrow keys start at the first cell, which should be an amount.
-            cards.forEach(card -> add(cells, card.option().slot(), card.box()));
-            if (manage != null) {
-                add(cells, manage.option().slot(), manage.box());
+            for (int i = 0; i < cards.size(); i++) {
+                add(cells, amounts.get(i).slot(), cards.get(i).box());
             }
-            if (typed != null) {
-                add(cells, typed.option().slot(), typed.button());
+            if (other != null) {
+                add(cells, other.slot(), manage != null ? manage : typed.button());
             }
             add(cells, BUY_TAB, buyTab);
             add(cells, SELL_TAB, sellTab);
-            add(cells, ITEM, side == null ? strip : side.icon());
+            add(cells, ITEM, side == null ? this.page.strip() : side.icon());
             links.forEach(link -> add(cells, link.slot(), link.box()));
         }
         return new MenuLayout(cells, 0, 1, null);
@@ -420,8 +348,15 @@ final class ListingView implements MenuView {
         return switch (id) {
             case BUY_TAB -> tab("Buy from this shop", !selling);
             case SELL_TAB -> tab("Sell to this shop", selling);
-            default -> List.of();
+            default -> options.stream().filter(option -> option.slot() == id).findFirst().map(ListingView::spoken).orElse(List.of());
         };
+    }
+
+    // The card leaves out a total without room, so the narrator always says it.
+    private static List<String> spoken(Option option) {
+        Money total = option.total();
+        return Stream.of(option.name(), total == null ? "" : "Total: " + (total.amount() + " " + total.unit()).strip(),
+                option.available() ? "" : option.reasons().getFirst()).filter(line -> !line.isEmpty()).toList();
     }
 
     @Override
@@ -462,79 +397,58 @@ final class ListingView implements MenuView {
     }
 
     private void place(Rect area) {
-        boolean large = area.height() >= 300;
-        int gap = large ? 12 : area.height() >= 200 ? SPACE : GAP;
-        int foot = large ? 18 : ICON;
-        Rect footer = new Rect(area.x(), area.bottom() - foot, area.width(), foot);
-        Rect main = new Rect(area.x(), area.y(), area.width(), footer.y() - gap - area.y());
-        Rect right;
-        if (area.width() >= BESIDE_FROM && area.height() >= BESIDE_HEIGHT) {
-            Rect panel = new Rect(main.x(), main.y(), Math.clamp(area.width() * 236 / 647, 118, 240), main.height());
-            side = Side.of(panel, actions.stream().anyMatch(ListingView::besideItem));
-            strip = NOWHERE;
-            int between = large ? 12 : gap;
-            right = new Rect(panel.right() + between, main.y(), main.right() - panel.right() - between, main.height());
-        } else {
-            side = null;
-            strip = new Rect(main.x(), main.y(), main.width(), STRIP);
-            right = new Rect(main.x(), strip.bottom() + GAP, main.width(), main.bottom() - strip.bottom() - GAP);
-        }
-        placeOptions(right);
-        placeLinks(footer, large);
+        page = Page.of(area);
+        side = page.beside() ? Side.of(page.panel(), actions.stream().anyMatch(ListingView::besideItem)) : null;
+        List<Option> shown = options.stream().filter(option -> option.selling() == selling).toList();
+        amounts = shown.stream().filter(option -> !option.typed()).toList();
+        other = shown.stream().filter(Option::typed).findFirst().orElse(null);
+        List<Rect> boxes = page.cards(amounts.size());
+        cards = IntStream.range(0, boxes.size())
+                .mapToObj(i -> Card.of(boxes.get(i), amounts.get(i).available(), amounts.get(i).total() != null)).toList();
+        Rect room = page.amounts();
+        manage = other != null && other.manages() ? new Rect(room.x(), room.y(), room.width(), page.band().bottom() - room.y()) : null;
+        typed = other == null || other.manages() ? null : Band.of(page.band(), true);
+        placeTitle(page.title(), page.title().height() >= Ui.Button.NORMAL.height ? 44 : 34, shown.isEmpty());
+        placeLinks();
     }
 
-    // No amount ever comes near the bottom, where the next question has its Confirm button.
-    private void placeOptions(Rect area) {
-        boolean tall = area.height() >= TALL;
-        boolean medium = area.height() >= MEDIUM;
-        int head = tall ? 30 : medium ? 24 : ICON;
-        int band = tall ? 53 : medium ? 36 : 18;
-        int gap = tall ? 9 : medium ? 7 : GAP;
-        Rect body = new Rect(area.x(), area.y() + head, area.width(), area.height() - head - gap - band);
-        List<Option> shown = options.stream().filter(option -> option.selling() == selling).toList();
-        List<Option> amounts = shown.stream().filter(option -> !option.typed()).toList();
-        cards = new ArrayList<>();
-        int between = tall ? 9 : medium ? 6 : GAP;
-        for (int i = 0; i < amounts.size(); i++) {
-            int left = i * (body.width() + between) / amounts.size();
-            int right = (i + 1) * (body.width() + between) / amounts.size() - between;
-            cards.add(Card.of(amounts.get(i), new Rect(body.x() + left, body.y(), right - left, body.height())));
-        }
-        Option last = shown.stream().filter(Option::typed).findFirst().orElse(null);
-        manage = last != null && last.manages()
-                ? Card.of(last, new Rect(body.x(), body.y(), body.width(), area.bottom() - body.y())) : null;
-        typed = last == null || last.manages() ? null : Typed.of(last, new Rect(area.x(), body.bottom() + gap, area.width(), band));
+    private void placeTitle(Rect title, int wide, boolean empty) {
         boolean both = options.stream().anyMatch(Option::selling) && !options.stream().allMatch(Option::selling);
-        int wide = both ? medium ? 44 : 34 : 0;
-        int high = medium ? 18 : 13;
-        sellTab = both ? new Rect(area.right() - wide, area.y(), wide, high) : NOWHERE;
-        buyTab = both ? new Rect(sellTab.x() - 2 - wide, area.y(), wide, high) : NOWHERE;
-        heading = shown.isEmpty() ? NOWHERE
-                : new Rect(area.x(), area.y(), area.width() - (both ? 2 * wide + 2 + SPACE : 0), medium ? 24 : 13);
+        sellTab = both ? new Rect(title.right() - wide, title.y(), wide, title.height()) : NOWHERE;
+        buyTab = both ? new Rect(sellTab.x() - Ui.TIGHT - wide, title.y(), wide, title.height()) : NOWHERE;
+        heading = empty ? NOWHERE
+                : new Rect(title.x(), title.y(), title.width() - (both ? 2 * wide + Ui.TIGHT + Ui.NORMAL : 0), title.height());
     }
 
     private static boolean besideItem(MenuEntry action) {
         return action.slot() == VISIT || action.slot() == FAVORITE;
     }
 
-    private void placeLinks(Rect footer, boolean large) {
+    private void placeLinks() {
         links = new ArrayList<>();
         promise = NOWHERE;
+        PageFrame frame = page.frame();
+        int gap = frame.size().gap;
+        if (side != null) {
+            share(actions.stream().filter(ListingView::besideItem).toList(), side.buttons(), Ui.SMALL);
+        }
+        int left = frame.area().x();
+        for (MenuEntry action : actions.stream().filter(entry -> entry.slot() == BACK).toList()) {
+            links.add(link(action, frame.back()));
+            left = frame.back().right() + gap;
+        }
+        Rect row = new Rect(left, frame.foot().y(), frame.area().right() - left, frame.foot().height());
+        List<MenuEntry> others = actions.stream().filter(action -> action.slot() != BACK && (side == null || !besideItem(action))).toList();
         if (side == null) {
-            share(actions, footer, GAP);
+            share(others, row, gap);
             return;
         }
-        share(actions.stream().filter(ListingView::besideItem).toList(), side.buttons(), side.panel().height() >= TALL ? 6 : GAP);
-        int left = footer.x();
-        for (MenuEntry action : actions) {
-            if (!besideItem(action)) {
-                Rect box = new Rect(left, footer.y(), large ? 90 : 76, footer.height());
-                links.add(link(action, box));
-                left = box.right() + GAP;
-            }
+        for (MenuEntry action : others) {
+            links.add(link(action, new Rect(left, row.y(), LINK, row.height())));
+            left += LINK + gap;
         }
         if (!cards.isEmpty()) {
-            promise = new Rect(left + SPACE, footer.y(), footer.right() - left - SPACE, footer.height());
+            promise = new Rect(left, row.y(), row.right() - left, row.height());
         }
     }
 
@@ -548,20 +462,18 @@ final class ListingView implements MenuView {
 
     private static Link link(MenuEntry action, Rect box) {
         String name = MenuPainter.clean(action.name());
-        List<String> labels = action.slot() == BACK ? List.of(name)
-                : action.slot() == VISIT ? List.of("Visit shop", "Visit")
+        boolean favorite = name.startsWith("Remove");
+        List<String> labels = action.slot() == VISIT ? List.of("Visit shop", "Visit")
+                : action.slot() == FAVORITE ? List.of(favorite ? "Unfavorite" : "Favorite")
                 : name.equals("Edit admin listing") ? List.of("Edit listing", "Edit") : MenuLabels.button(name, List.of());
-        return new Link(action.slot(), box, labels, action.slot() == FAVORITE);
+        Icon icon = action.slot() != FAVORITE ? null : favorite ? Icon.HEART : Icon.HEART_OPEN;
+        return new Link(action.slot(), box, labels, icon);
     }
 
     private static void add(List<Cell> cells, int slot, Rect box) {
-        if (shown(box)) {
+        if (OfferArt.shown(box)) {
             cells.add(new Cell(slot, box.x(), box.y(), box.width(), box.height()));
         }
-    }
-
-    private static boolean shown(Rect box) {
-        return box.width() > 0 && box.height() > 0;
     }
 
     private static String items(long amount) {
@@ -576,26 +488,10 @@ final class ListingView implements MenuView {
         return facts.stock() == 0 ? "Out of stock" : facts.level() == Level.OUT ? "Sold out, " + stock + " left" : stock + " in stock";
     }
 
-    private static List<Rect> runs(String... rows) {
-        List<Rect> runs = new ArrayList<>();
-        for (int y = 0; y < rows.length; y++) {
-            for (int x = 0; x < rows[y].length(); x++) {
-                int end = x;
-                while (end < rows[y].length() && rows[y].charAt(end) == '#') {
-                    end++;
-                }
-                if (end > x) {
-                    runs.add(new Rect(x, y, end - x, 1));
-                    x = end;
-                }
-            }
-        }
-        return List.copyOf(runs);
-    }
-
     private final class Painter {
         private final GuiGraphics g;
         private final Font font;
+        private final OfferArt art;
         private final ItemStack stack;
         private final int pointed;
         private final ShopFacts facts;
@@ -608,179 +504,142 @@ final class ListingView implements MenuView {
             this.pointed = pointed;
             this.facts = facts;
             this.offer = offer;
+            art = new OfferArt(g, font);
         }
 
         void draw() {
             if (side == null) {
-                strip();
+                strip(page.strip());
             } else {
                 panel(side);
             }
             heading();
-            int lit = lit();
-            for (Card card : cards) {
-                card(card, card.option().slot() == lit);
+            // At rest the first amount has the main button; the pointer moves it, so there is never more than one.
+            int main = amounts.stream().filter(option -> option.available() && (pointed < 0 || pointed == option.slot()))
+                    .mapToInt(Option::slot).findFirst().orElse(NONE);
+            for (int i = 0; i < cards.size(); i++) {
+                Card card = cards.get(i);
+                Option option = amounts.get(i);
+                art.card(card, words(option), option.slot() == main, option.slot() == pointed,
+                        () -> pictures(card.art(), card.box(), option.amount(), option.available()));
             }
-            if (manage != null) {
-                manage(manage);
+            if (manage != null && other != null) {
+                manage(manage, other);
             }
-            if (typed != null) {
-                typed(typed);
+            if (typed != null && other != null) {
+                art.band(typed, stack, other.available(), other.available() ? List.of(other.note()) : other.reasons(), pointed == other.slot());
             }
             for (Link link : links) {
-                link(link);
-            }
-            promise();
-        }
-
-        // At rest the first amount stands out like in a shop window; the pointer moves that light, so there is never more than one.
-        private int lit() {
-            for (Card card : cards) {
-                if (card.option().available() && (pointed < 0 || pointed == card.option().slot())) {
-                    return card.option().slot();
+                if (link.slot() == BACK) {
+                    Ui.back(g, font, link.box(), pointed == BACK);
+                } else {
+                    Ui.button(g, font, link.box(), link.icon(), link.labels(), Look.QUIET, pointed == link.slot());
                 }
             }
-            return NONE;
+            art.promise(selling ? List.of("You confirm before you sell", "You confirm first")
+                    : List.of("You confirm before you pay", "You confirm first"), promise);
+        }
+
+        private static Words words(Option option) {
+            long amount = option.amount();
+            boolean all = option.slot() == SELL_ALL;
+            String unit = amount == 1 ? "item" : "items";
+            return new Words(amount > 0 ? Long.toString(amount) : all ? "All" : option.name(),
+                    amount <= 0 ? List.of() : all ? List.of(unit + " at most", "at most") : List.of(unit), option.total(),
+                    amount > 0 ? List.of(option.verb() + " " + amount, option.verb()) : List.of(option.verb()), option.reasons());
         }
 
         private void panel(Side at) {
             Rect big = at.icon();
             boolean out = !selling && facts.level() == Level.OUT;
             ShopArt.panel(g, at.panel(), UiPalette.RAISED, 0);
-            glow(big, at.panel(), big.width() * 4 / 5, out ? UiPalette.RED : UiPalette.CYAN);
-            ShopArt.item(g, font, stack, big.x(), big.y(), big.width() / (float) ICON, out ? DIM : 0, UiPalette.RAISED);
+            art.glow(big, at.panel(), big.width() * 4 / 5, out ? UiPalette.RED : UiPalette.CYAN);
+            ShopArt.item(g, font, stack, big.x(), big.y(), big.width() / (float) ICON, out ? OfferArt.DIM : 0, UiPalette.RAISED);
             if (!selling && facts.terms().bundleSize() > 1) {
-                String times = "x" + facts.terms().bundleSize();
-                int right = at.panel().right() - GAP;
-                float scale = whole(times, right - big.x(), big.width() >= 5 * ICON ? 3 : big.width() >= 3 * ICON ? 2 : 1);
-                int left = Math.min(big.right() - big.width() / 5, right - Math.round(font.width(times) * scale));
-                above(() -> ShopArt.text(g, font, times, left, big.bottom() - Math.round(GLYPH * scale), scale, UiPalette.TEXT));
+                art.times(facts.terms().bundleSize(), big, at.panel().right() - Ui.SMALL);
             }
-            name(at.name());
+            art.name(facts.name(), at.name());
 
             Money price = selling ? offer.buyback() : offer.price();
             if (price != null) {
-                float scale = at.price().height() >= 24 ? 2 : 1;
-                int wide = Math.clamp(moneyWidth(price, scale) + 2 * LINE, Math.min(at.price().width(), 46 * Math.round(scale)), at.price().width());
-                Rect plate = new Rect(at.price().x() + (at.price().width() - wide) / 2, at.price().y(), wide, at.price().height());
-                ShopArt.panel(g, plate, UiPalette.BACKDROP, UiPalette.GOLD);
-                money(plate, price, scale, UiPalette.GOLD);
+                int wide = Math.min(art.moneyWidth(price, at.price()), at.price().width());
+                art.money(new Rect(at.price().x() + (at.price().width() - wide) / 2, at.price().y(), wide, at.price().height()), price,
+                        UiPalette.GOLD, UiPalette.GOLD);
                 List<String> each = selling ? List.of("for each item you sell", "per item you sell", "per item")
                         : List.of(offer.each(), facts.terms().perItem());
-                centered(ShopArt.fitting(font, each, at.each().width()), at.each(), UiPalette.MUTED);
+                line(Ui.fitting(font, each, at.each().width()), at.each(), Align.CENTER, UiPalette.MUTED);
             }
             int color = ShopArt.color(facts.level());
             if (!facts.terms().stock().isEmpty()) {
                 long left = facts.purchases() < 0 ? MAX_PIECES : facts.purchases();
                 ShopArt.pieces(g, at.bar(), (int) Math.min(left, MAX_PIECES), Math.clamp(left, MIN_PIECES, MAX_PIECES), color);
-                centered(clipped(ListingView.stock(facts), at.stock().width()), at.stock(), color);
+                line(Ui.fitting(font, List.of(stock(facts), facts.terms().stock()), at.stock().width()), at.stock(), Align.CENTER, color);
             }
             if (!offer.shop().isEmpty()) {
                 g.fill(at.divider().x(), at.divider().y(), at.divider().right(), at.divider().bottom(), UiPalette.BORDER);
                 ShopArt.item(g, font, barrel, at.barrel().x(), at.barrel().y(), at.barrel().width() / (float) ICON, 0, 0);
-                text(clipped(offer.shop(), at.shop().width()), at.shop().x(), at.shop().y(), UiPalette.TEXT);
-                text(clipped(offer.owner(), at.owner().width()), at.owner().x(), at.owner().y(), UiPalette.MUTED);
+                line(offer.shop(), at.shop(), Align.LEFT, UiPalette.TEXT);
+                line(offer.owner(), at.owner(), Align.LEFT, UiPalette.MUTED);
             }
         }
 
-        private void name(Rect box) {
-            float scale = box.height() >= 2 * GLYPH ? ShopArt.scaleFor(font, facts.name(), box.width(), 2, 1.5F) : 0;
-            if (scale > 0) {
-                scaled(facts.name(), box, scale, UiPalette.TEXT);
-            } else {
-                paragraph(wrap(facts.name(), box.width(), lines(box)), box, UiPalette.TEXT);
-            }
-        }
-
-        private void strip() {
+        private void strip(Rect strip) {
             ShopArt.panel(g, strip, UiPalette.RAISED, 0);
             boolean out = facts.level() == Level.OUT;
-            ShopArt.item(g, font, stack, strip.x() + GAP, strip.y() + GAP, 1, out ? DIM : 0, UiPalette.RAISED);
-            int left = strip.x() + ICON + 2 * GAP;
-            int room = strip.right() - GAP - left;
-            int y = strip.y() + (STRIP - LINE - GLYPH) / 2;
-            String stock = ShopArt.fitting(font, List.of(ListingView.stock(facts), out ? "Sold out" : facts.terms().stock()), room / 2);
-            text(clipped(facts.name(), room - font.width(stock) - SPACE), left, y, UiPalette.TEXT);
-            text(stock, left + room - font.width(stock), y, ShopArt.color(facts.level()));
+            ShopArt.item(g, font, stack, strip.x() + Ui.SMALL, strip.y() + Ui.SMALL, 1, out ? OfferArt.DIM : 0, UiPalette.RAISED);
+            int left = strip.x() + ICON + 2 * Ui.SMALL;
+            int room = strip.right() - Ui.SMALL - left;
+            Rect top = new Rect(left, strip.y() + 3, room, GLYPH);
+            String stock = Ui.fitting(font, List.of(stock(facts), out ? "Sold out" : facts.terms().stock()), room / 2);
+            line(facts.name(), new Rect(left, top.y(), room - font.width(stock) - Ui.NORMAL, GLYPH), Align.LEFT, UiPalette.TEXT);
+            line(stock, top, Align.RIGHT, ShopArt.color(facts.level()));
 
             Money price = selling ? offer.buyback() : null;
             String shown = price == null ? facts.terms().price() : (price.amount() + " " + price.unit()).strip();
             String amount = price == null ? items(facts.terms().bundleSize()) + " for " : "You get ";
             String each = price != null ? " per item" : facts.terms().perItem().isEmpty() ? "" : ", " + offer.each();
-            if (font.width(amount) + font.width(shown) <= room) {
-                text(amount, left, y + LINE, UiPalette.MUTED);
-                left += font.width(amount);
-                room -= font.width(amount);
+            Rect terms = new Rect(left, top.y() + Ui.LINE, room, GLYPH);
+            if (font.width(amount + shown) <= room) {
+                line(amount, terms, Align.LEFT, UiPalette.MUTED);
+                terms = new Rect(left + font.width(amount), terms.y(), room - font.width(amount), GLYPH);
             }
-            float scale = whole(shown, room, 1);
-            ShopArt.text(g, font, shown, left, y + LINE, scale, UiPalette.GOLD);
-            if (font.width(shown) + font.width(each) <= room) {
-                text(each, left + font.width(shown), y + LINE, UiPalette.MUTED);
+            if (Ui.number(g, font, List.of(shown), terms, Type.BODY, Align.LEFT, UiPalette.GOLD) && font.width(shown + each) <= terms.width()) {
+                line(each, new Rect(terms.x() + font.width(shown), terms.y(), font.width(each), GLYPH), Align.LEFT, UiPalette.MUTED);
             }
         }
 
         private void heading() {
-            if (shown(heading)) {
+            if (OfferArt.shown(heading)) {
                 List<String> titles = manage != null ? List.of("This is your listing", "Your listing")
                         : selling ? List.of("Sell to this shop", "Sell") : List.of("How many do you want?", "How many?");
-                float largest = heading.height() >= 2 * GLYPH ? 2 : 1;
-                float scale = ShopArt.scaleFor(font, titles.getFirst(), heading.width(), largest, Math.min(largest, 1.5F), 1);
-                String title = scale > 0 ? titles.getFirst() : ShopArt.fitting(font, titles, heading.width());
-                ShopArt.text(g, font, title, heading.x(), heading.y() + (int) (heading.height() - GLYPH * Math.max(1, scale)) / 2,
-                        Math.max(1, scale), UiPalette.TEXT);
+                String fitting = Ui.fitting(font, titles, heading.width());
+                Ui.text(g, font, fitting.isEmpty() ? titles.getLast() : fitting, heading, Type.TITLE, Align.LEFT, UiPalette.TEXT);
             }
             tab(buyTab, BUY_TAB, "Buy", !selling);
             tab(sellTab, SELL_TAB, "Sell", selling);
         }
 
         private void tab(Rect box, int id, String label, boolean chosen) {
-            if (shown(box)) {
-                ShopArt.button(g, font, box, null, List.of(label), chosen ? Look.OUTLINED : Look.QUIET, pointed == id);
-            }
-        }
-
-        private void card(Card card, boolean lit) {
-            Option option = card.option();
-            boolean open = option.available();
-            int fill = lit ? UiPalette.HOVER : UiPalette.RAISED;
-            ShopArt.panel(g, card.box(), fill, lit ? UiPalette.CYAN : 0);
-            pictures(card.art(), card.box(), option.amount(), open, fill);
-            String number = option.amount() > 0 ? Long.toString(option.amount()) : option.slot() == SELL_ALL ? "All" : option.name();
-            float largest = Math.max(1, card.number().height() / (float) GLYPH);
-            scaled(number, card.number(), whole(number, card.number().width(), largest), open ? UiPalette.TEXT : UiPalette.MUTED);
-            if (shown(card.unit()) && option.amount() > 0) {
-                String unit = option.amount() == 1 ? "item" : "items";
-                List<String> units = option.slot() == SELL_ALL ? List.of(unit + " at most", "at most") : List.of(unit);
-                centered(ShopArt.fitting(font, units, card.unit().width()), card.unit(), UiPalette.MUTED);
-            }
-            if (shown(card.price()) && option.total() != null) {
-                ShopArt.panel(g, card.price(), UiPalette.BACKDROP, 0);
-                money(card.price(), option.total(), card.price().height() >= 18 ? 2 : 1, open ? UiPalette.GOLD : UiPalette.MUTED);
-            }
-            if (shown(card.button())) {
-                List<String> labels = option.amount() > 0 ? List.of(option.verb() + " " + option.amount(), option.verb()) : List.of(option.verb());
-                ShopArt.button(g, font, card.button(), null, labels, lit ? Look.PRIMARY : Look.QUIET, false);
-            }
-            if (!open) {
-                paragraph(reason(option, card.reason().width(), lines(card.reason())), card.reason(), UiPalette.RED);
+            if (OfferArt.shown(box)) {
+                Ui.button(g, font, box, null, List.of(label), chosen ? Look.OUTLINED : Look.QUIET, pointed == id);
             }
         }
 
         /** What the player gets: every purchase as its own stack, or full stacks when items are sold one by one. */
-        private void pictures(Rect room, Rect card, long amount, boolean open, int behind) {
+        private void pictures(Rect room, Rect card, long amount, boolean open) {
             long bundle = facts.terms().bundleSize();
             boolean bundles = !selling && bundle > 1 && amount > 0 && amount % bundle == 0;
             long size = bundles ? bundle : Math.clamp(amount, 1, Math.max(1, stack.getMaxStackSize()));
             long stacks = Math.max(1, Math.ceilDiv(amount, size));
             // Fewer stacks than the player gets are only an illustration, so then the number below counts alone.
             for (int count = (int) Math.min(stacks, PICTURES); count > 0; count--) {
-                if (pictures(room, card, count, open, behind, count < stacks ? 0 : size, amount - size * (count - 1))) {
+                if (pictures(room, card, count, open, count < stacks ? 0 : size, amount - size * (count - 1))) {
                     return;
                 }
             }
         }
 
-        private boolean pictures(Rect room, Rect card, int count, boolean open, int behind, long size, long rest) {
+        private boolean pictures(Rect room, Rect card, int count, boolean open, long size, long rest) {
             for (float scale : PICTURE_SCALES) {
                 int icon = Math.round(ICON * scale);
                 int across = Math.round(1.7F * scale);
@@ -795,12 +654,12 @@ final class ListingView implements MenuView {
                     int left = room.x() + (room.width() - width) / 2;
                     int top = room.y() + (room.height() - height) / 2;
                     if (open) {
-                        glow(new Rect(left, top, width, height), card, Math.max(icon, width / 2), UiPalette.CYAN);
+                        art.glow(new Rect(left, top, width, height), card, Math.max(icon, width / 2), UiPalette.CYAN);
                     }
                     for (int i = 0; i < count; i++) {
                         int x = left + i % columns * (icon + across);
                         int y = top + i / columns * (icon + down);
-                        ShopArt.item(g, font, stack, x, y, scale, open ? 0 : DIM, behind);
+                        ShopArt.item(g, font, stack, x, y, scale, open ? 0 : OfferArt.DIM, UiPalette.RAISED);
                         count(i < count - 1 ? size : Math.min(size, rest), x + icon, y + icon, icon, scale, open);
                     }
                     return true;
@@ -811,218 +670,32 @@ final class ListingView implements MenuView {
 
         private void count(long held, int right, int bottom, int room, float picture, boolean open) {
             String value = Long.toString(held);
-            float scale = ShopArt.scaleFor(font, value, room, picture >= 3 ? 1.5F : 1, 1, 0.75F, 0.5F);
+            float scale = ShopArt.scaleFor(font, value, room, picture >= 3 ? 1.5F : 1, 1);
             if (held > 1 && scale > 0) {
-                above(() -> ShopArt.text(g, font, value, right + 1 - Math.round(font.width(value) * scale),
+                art.above(() -> ShopArt.text(g, font, value, right + 1 - Math.round(font.width(value) * scale),
                         bottom - Math.round(GLYPH * scale), scale, open ? UiPalette.TEXT : UiPalette.MUTED));
             }
         }
 
-        private void manage(Card card) {
-            boolean hovered = pointed == card.option().slot();
-            Rect box = card.box();
-            ShopArt.panel(g, box, hovered ? UiPalette.HOVER : UiPalette.RAISED, hovered ? UiPalette.CYAN : 0);
-            int high = box.height() >= 150 ? 28 : ICON;
-            int wide = Math.min(box.width() - 2 * SPACE, 190);
-            Rect button = new Rect(box.x() + (box.width() - wide) / 2, box.bottom() - high - Math.min(20, box.height() / 8), wide, high);
-            int scale = Math.min(5, (button.y() - box.y() - 2 * GAP) / ICON);
+        private void manage(Rect box, Option option) {
+            boolean hovered = pointed == option.slot();
+            Ui.card(g, box, State.PLAIN, hovered);
+            Ui.Button size = box.height() >= 150 ? Ui.Button.LARGE : Ui.Button.NORMAL;
+            int wide = Math.min(box.width() - 2 * Ui.NORMAL, 280);
+            Rect button = new Rect(box.x() + (box.width() - wide) / 2, box.bottom() - size.height - Math.min(20, box.height() / 8),
+                    wide, size.height);
+            int scale = Math.min(5, (button.y() - box.y() - 2 * Ui.SMALL) / ICON);
             if (scale > 0) {
-                int size = scale * ICON;
-                Rect icon = new Rect(box.x() + (box.width() - size) / 2, box.y() + (button.y() - box.y() - size) / 2, size, size);
-                glow(icon, box, size, UiPalette.CYAN);
+                int picture = scale * ICON;
+                Rect icon = new Rect(box.x() + (box.width() - picture) / 2, box.y() + (button.y() - box.y() - picture) / 2, picture, picture);
+                art.glow(icon, box, picture, UiPalette.CYAN);
                 ShopArt.item(g, font, barrel, icon.x(), icon.y(), scale, 0, 0);
             }
-            ShopArt.button(g, font, button, Icon.PEN, List.of(card.option().name(), "Manage"), Look.PRIMARY, hovered);
+            Ui.button(g, font, button, Icon.PEN, List.of(option.name(), "Manage"), Look.PRIMARY, hovered);
         }
 
-        private void typed(Typed band) {
-            Option option = band.option();
-            boolean open = option.available();
-            ShopArt.panel(g, band.box(), UiPalette.RAISED, 0);
-            ShopArt.item(g, font, stack, band.icon().x(), band.icon().y(), band.icon().width() / (float) ICON, open ? 0 : DIM, UiPalette.RAISED);
-            Rect words = band.words();
-            String note = open ? ShopArt.fitting(font, List.of(option.note()), words.width())
-                    : String.join(" ", reason(option, words.width(), 1));
-            int color = open ? UiPalette.MUTED : UiPalette.RED;
-            String title = ShopArt.fitting(font, List.of("Another amount", "Other amount", "Other"), words.width());
-            if (words.height() >= 30 && !note.isEmpty()) {
-                int step = words.height() >= 48 ? 14 : 11;
-                int y = words.y() + (words.height() - step - GLYPH) / 2;
-                text(title, words.x(), y, open ? UiPalette.TEXT : UiPalette.MUTED);
-                text(note, words.x(), y + step, color);
-            } else {
-                int y = words.y() + (words.height() - GLYPH) / 2;
-                boolean both = font.width(title) + SPACE + font.width(note) <= words.width();
-                if (both || open) {
-                    text(title, words.x(), y, open ? UiPalette.TEXT : UiPalette.MUTED);
-                }
-                if (both || !open) {
-                    text(note, both ? words.x() + font.width(title) + SPACE : words.x(), y, color);
-                }
-            }
-            ShopArt.button(g, font, band.button(), Icon.PEN, List.of("Type amount", "Type"), open ? Look.QUIET : Look.OFF,
-                    open && pointed == option.slot());
-        }
-
-        private void link(Link link) {
-            Rect box = link.box();
-            boolean hovered = pointed == link.slot();
-            ShopArt.panel(g, box, side != null && (link.favorite() || link.slot() == VISIT) ? UiPalette.HOVER : UiPalette.RAISED,
-                    hovered ? UiPalette.CYAN : 0);
-            Icon icon = link.slot() == BACK ? Icon.BACK : null;
-            int space = icon != null ? icon.width() + 5 : link.favorite() ? 12 : 0;
-            String label = ShopArt.fitting(font, link.labels(), box.width() - 2 * GAP - space);
-            if (label.isEmpty()) {
-                // The words say more than a picture, but a heart alone is still clearer than half a word.
-                label = ShopArt.fitting(font, link.labels(), box.width() - GAP);
-                space = !label.isEmpty() ? 0 : link.favorite() ? 7 : 0;
-            }
-            int left = box.x() + (box.width() - space - font.width(label)) / 2;
-            if (space > 0 && icon != null) {
-                ShopArt.icon(g, icon, left, box.y() + (box.height() - icon.height()) / 2, 1, hovered ? UiPalette.CYAN : UiPalette.MUTED);
-            } else if (space > 0) {
-                bits(HEART, left, box.y() + (box.height() - 6) / 2, UiPalette.GOLD);
-            }
-            text(label, left + space, box.y() + (box.height() - GLYPH + 1) / 2, UiPalette.TEXT);
-        }
-
-        private void promise() {
-            if (!shown(promise)) {
-                return;
-            }
-            List<String> words = selling ? List.of("You confirm before you sell", "You confirm first")
-                    : List.of("You confirm before you pay", "You confirm first");
-            String shown = ShopArt.fitting(font, words, promise.width() - COIN_SPACE);
-            if (!shown.isEmpty()) {
-                int left = promise.right() - font.width(shown);
-                int y = promise.y() + (promise.height() - GLYPH) / 2;
-                bits(SHIELD, left - COIN_SPACE, y, UiPalette.MUTED);
-                text(shown, left, y, UiPalette.MUTED);
-            }
-        }
-
-        // One draw call for the whole picture, like the icons of ShopArt.
-        @SuppressWarnings("deprecation")
-        private void bits(List<Rect> runs, int x, int y, int color) {
-            g.drawManaged(() -> {
-                for (Rect run : runs) {
-                    g.fill(x + run.x(), y + run.y(), x + run.right(), y + run.bottom(), color);
-                }
-            });
-        }
-
-        private void glow(Rect item, Rect inside, int wanted, int color) {
-            int x = item.x() + item.width() / 2;
-            int y = item.y() + item.height() / 2;
-            int edge = Math.min(Math.min(x - inside.x(), inside.right() - x), Math.min(y - inside.y(), inside.bottom() - y)) - 1;
-            if (edge > 0) {
-                ShopArt.glow(g, x, y, Math.min(wanted, edge), color);
-            }
-        }
-
-        private int moneyWidth(Money money, float scale) {
-            return COIN_SPACE * Math.max(1, (int) scale) + Math.round(font.width(money.amount()) * scale);
-        }
-
-        /** The amount is made smaller and then loses its coin, but it is never cut off. Words such as "Free" have no coin. */
-        private void money(Rect box, Money money, float largest, int color) {
-            int room = box.width() - 2 * GAP;
-            String value = money.amount();
-            if (value.chars().anyMatch(Character::isDigit)) {
-                for (float scale : TEXT_SCALES) {
-                    int width = moneyWidth(money, scale);
-                    if (scale <= largest && width <= room) {
-                        int coin = Math.max(1, (int) scale);
-                        int left = box.x() + (box.width() - width) / 2;
-                        ShopArt.icon(g, Icon.COIN, left, box.y() + (box.height() - GLYPH * coin) / 2, coin, color);
-                        ShopArt.text(g, font, value, left + COIN_SPACE * coin, box.y() + middle(box.height(), scale), scale, color);
-                        return;
-                    }
-                }
-            }
-            scaled(value, box, whole(value, room, 1), color);
-        }
-
-        private void above(Runnable drawing) {
-            g.pose().pushPose();
-            g.pose().translate(0, 0, OVERLAY_Z);
-            drawing.run();
-            g.pose().popPose();
-        }
-
-        private void text(String value, int left, int top, int color) {
-            if (!value.isEmpty()) {
-                ShopArt.text(g, font, value, left, top, 1, color);
-            }
-        }
-
-        private void centered(String value, Rect box, int color) {
-            text(value, box.x() + (box.width() - font.width(value)) / 2, box.y(), color);
-        }
-
-        private void scaled(String value, Rect box, float scale, int color) {
-            ShopArt.text(g, font, value, box.x() + (int) (box.width() - font.width(value) * scale) / 2, box.y() + middle(box.height(), scale),
-                    scale, color);
-        }
-
-        private int middle(int height, float scale) {
-            return Math.max(0, (int) (height - GLYPH * scale + 1) / 2);
-        }
-
-        private int lines(Rect box) {
-            return Math.max(1, (box.height() + 1) / TIGHT_LINE);
-        }
-
-        private void paragraph(List<String> lines, Rect box, int color) {
-            int y = box.y() + Math.max(0, box.height() - lines.size() * TIGHT_LINE + 1) / 2;
-            for (String line : lines) {
-                centered(line, new Rect(box.x(), y, box.width(), GLYPH), color);
-                y += TIGHT_LINE;
-            }
-        }
-
-        // The first reason that fits without a cut word or number.
-        private List<String> reason(Option option, int room, int maxLines) {
-            for (String reason : option.reasons()) {
-                List<String> lines = split(reason, room);
-                if (lines.size() <= maxLines && Stream.of(reason.split(" ")).allMatch(word -> font.width(word) <= room)) {
-                    return lines;
-                }
-            }
-            return option.reasons().isEmpty() ? List.of() : wrap(option.reasons().getLast(), room, maxLines);
-        }
-
-        // For a number, which is made smaller but never cut off.
-        private float whole(String value, int room, float largest) {
-            for (float scale : TEXT_SCALES) {
-                if (scale <= largest && font.width(value) * scale <= room) {
-                    return scale;
-                }
-            }
-            float small = ShopArt.scaleFor(font, value, room, SMALL_SCALES);
-            return small > 0 ? small : Math.max(1, room) / (float) Math.max(1, font.width(value));
-        }
-
-        private String clipped(String value, int room) {
-            if (font.width(value) <= room) {
-                return value;
-            }
-            int head = room - font.width(ELLIPSIS);
-            return head < 0 ? "" : font.plainSubstrByWidth(value, head).stripTrailing() + ELLIPSIS;
-        }
-
-        private List<String> split(String value, int room) {
-            return font.getSplitter().splitLines(value, Math.max(1, room), Style.EMPTY).stream().map(FormattedText::getString).toList();
-        }
-
-        private List<String> wrap(String value, int room, int maxLines) {
-            List<String> lines = split(value, room);
-            if (lines.size() <= maxLines) {
-                return lines;
-            }
-            List<String> shown = new ArrayList<>(lines.subList(0, maxLines - 1));
-            shown.add(clipped(String.join(" ", lines.subList(maxLines - 1, lines.size())), room));
-            return shown;
+        private void line(String value, Rect box, Align align, int color) {
+            Ui.text(g, font, value, box, Type.BODY, align, color);
         }
     }
 }

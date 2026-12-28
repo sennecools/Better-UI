@@ -1136,13 +1136,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             g.pose().popPose();
         } else if (pointed != null && itemText && !stack(target).isEmpty()) {
             ItemStack stack = stack(target);
-            List<Component> lines = tooltip(target, stack);
-            HubLayout.Rect question = asksAbout(target) ? teleportQuestion() : null;
-            if (question == null) {
-                g.renderTooltip(font, lines, stack.getTooltipImage(), stack, tooltipX, tooltipY);
-            } else {
-                renderClearOf(question, g, font, lines, pointed);
-            }
+            g.renderTooltip(font, tooltip(target, stack), stack.getTooltipImage(), stack, tooltipX, tooltipY);
         } else if (!description.isEmpty()) {
             renderDescription(g, font, description, pointed, tooltipX, tooltipY);
         } else if (searchItem() instanceof SearchItem item && overSearch(mouseX, mouseY)) {
@@ -1180,11 +1174,6 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         }
         g.renderTooltip(font, wide, (screenWidth, screenHeight, middle, bottom, tipWidth, tipHeight) ->
                 new Vector2i(tipLeft(middle, tipWidth, screenWidth), Math.max(TIP_FRAME, bottom - tipHeight)), center, question.y() - TIP_OFFSET);
-    }
-
-    // The hub keeps its random teleport under the pointer while it asks; in a picker the same slot is a destination.
-    private boolean asksAbout(int slot) {
-        return custom == rtpView && slot == RtpHub.RANDOM && cell(RtpView.TELEPORT) == null;
     }
 
     /** Around both buttons of an open teleport confirmation. */

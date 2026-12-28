@@ -176,6 +176,7 @@ class BetterUiConfigScreenTest {
                 assertTrue(part == other || overlap.width() == 0 || overlap.height() == 0, part + " covers " + other);
             }
         }
+        assertEquals(PageFrame.of(layout.shell().content()).back(), layout.done());
         assertEquals(width > 320, layout.example().height() >= 80);
     }
 
@@ -193,6 +194,7 @@ class BetterUiConfigScreenTest {
         for (String name : names) {
             assertTrue(canvas.texts.containsKey(name), name + " is missing in " + canvas.texts.keySet());
         }
+        assertFalse(canvas.texts.containsKey("ON") || canvas.texts.containsKey("OFF"), "Only the narrator says it");
         ModalShell shell = ModalShell.of(width, height);
         Rect page = new Rect(shell.x(), shell.y(), shell.width(), shell.height());
         canvas.texts.forEach((text, area) -> {

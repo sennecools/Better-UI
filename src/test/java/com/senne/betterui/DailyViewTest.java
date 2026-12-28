@@ -63,7 +63,7 @@ class DailyViewTest {
         assertShows(canvas, "12", "days in a row", "You can miss one day and keep your streak", "Day 13 is ready", "Collect 350 coins",
                 "Day 8", "Day 9", "Day 10", "Day 11", "Day 12", "Day 13", "Day 14", "Today", "Big reward", "100", "150", "200", "250",
                 "300", "350", "1,900", "Back");
-        assertEquals(7, canvas.text("12").scale());
+        assertEquals(4, canvas.text("12").scale());
         assertEquals(2, canvas.text("days in a row").scale());
         assertEquals(1.5F, canvas.text("350").scale());
         assertEquals(2, canvas.text("1,900").scale());
@@ -225,22 +225,25 @@ class DailyViewTest {
         arrange(LARGE, menu(COVERED, 30, 9, "ready"));
         assertEquals(8, firstDay());
         List<Integer> seen = new ArrayList<>();
-        while (has(DailyView.LATER)) {
-            turn(DailyView.LATER);
+        while (layout.page() < layout.pages() - 1) {
+            turn(1);
             seen.add(firstDay());
         }
         assertEquals(List.of(15, 22, 24), seen);
         seen.clear();
-        while (has(DailyView.EARLIER)) {
-            turn(DailyView.EARLIER);
+        while (layout.page() > 0) {
+            turn(-1);
             seen.add(firstDay());
         }
         assertEquals(List.of(22, 15, 8, 1), seen);
+        turn(1);
+        arrange(LARGE, entries);
+        assertEquals(8, firstDay(), "The page stays when the window changes");
         view.reset();
         arrange(LARGE, menu(COVERED, 30, 30, "claimed"));
         assertEquals(24, firstDay());
         arrange(LARGE, menu(COVERED, 7, 3, "ready"));
-        assertFalse(has(DailyView.EARLIER) || has(DailyView.LATER));
+        assertNull(layout.pager());
     }
 
     @ParameterizedTest
@@ -269,7 +272,6 @@ class DailyViewTest {
         assertEquals(List.of("Day 12", "300 coins", "Collected"), describe(23));
         assertEquals(List.of("Day 13, today", "350 coins", "Ready to collect"), describe(24));
         assertEquals(List.of("Day 14", "1,900 coins", "Big reward", "Later"), describe(25));
-        assertEquals(List.of("Earlier days", "Day 1 to 7"), describe(DailyView.EARLIER));
         assertEquals(List.of(), describe(0));
 
         arrange(LARGE, menu(COVERED, 14, 13, "claimed"));
@@ -277,16 +279,6 @@ class DailyViewTest {
         arrange(LARGE, menu(COVERED, 14, 13, "capped"));
         assertEquals(List.of("Day 13 is ready", "Collect day 13", "Balance limit: this may pay no coins", "It still uses up today's reward"),
                 describe(4));
-    }
-
-    @Test
-    void theArrowsNameTheDaysTheyLeadTo() {
-        arrange(LARGE, menu(COVERED, 30, 39, "ready"));
-        assertEquals(List.of("Earlier days", "Day 31 to 37"), describe(DailyView.EARLIER));
-        assertEquals(List.of("Later days", "Day 45 to 51"), describe(DailyView.LATER));
-        turn(DailyView.LATER);
-        turn(DailyView.LATER);
-        assertEquals(List.of("Later days", "Day 54 to 60"), describe(DailyView.LATER));
     }
 
     @Test
@@ -360,7 +352,7 @@ class DailyViewTest {
         assertEquals(-1, view.press(4, 0, false));
         assertEquals(20, view.press(20, 0, false), "Another button is not a second click");
         assertEquals(0, view.press(0, 0, false));
-        turn(DailyView.EARLIER);
+        turn(-1);
         assertEquals(1, firstDay());
         now = now.plusMillis(1);
         assertEquals(4, view.press(4, 0, false));
@@ -400,22 +392,21 @@ class DailyViewTest {
 
     private void assertEveryDay(Rect area, Font font, int cycle, String what) {
         TreeSet<Integer> reached = new TreeSet<>();
-        while (has(DailyView.EARLIER)) {
-            turn(DailyView.EARLIER);
+        while (layout.page() > 0) {
+            turn(-1);
         }
         while (true) {
             ViewCanvas canvas = draw(font, -1);
             canvas.assertInside(area);
-            // The large number stands on its own shadow.
-            canvas.texts.removeIf(text -> text.color() == UiPalette.BORDER);
             canvas.assertTextsApart();
             assertCells(area, what);
             assertTrue(canvas.shows("Back"), what);
             layout.cells().stream().map(Cell::slot).filter(slot -> slot > 8 && slot < 54).forEach(reached::add);
-            if (!has(DailyView.LATER)) {
+            if (layout.page() == layout.pages() - 1) {
                 break;
             }
-            turn(DailyView.LATER);
+            assertEquals(PageFrame.of(area).pager(), layout.pager(), what);
+            turn(1);
         }
         assertEquals(cycle, reached.size(), what);
     }
@@ -450,18 +441,14 @@ class DailyViewTest {
     private MenuLayout arrange(Rect area, List<MenuEntry> entries) {
         this.area = area;
         this.entries = entries;
-        layout = view.arrange(area, entries, "", 0);
+        layout = view.arrange(area, entries, "", layout == null ? 0 : layout.page());
         return layout;
     }
 
-    // The host arranges the view again after every press.
-    private void turn(int arrow) {
-        assertEquals(-1, view.press(arrow, 0, false));
-        arrange(area, entries);
-    }
-
-    private boolean has(int id) {
-        return layout.cells().stream().anyMatch(cell -> cell.slot() == id);
+    // The host resets a view before it shows another page.
+    private void turn(int step) {
+        view.reset();
+        layout = view.arrange(area, entries, "", layout.page() + step);
     }
 
     private Cell cell(int id) {

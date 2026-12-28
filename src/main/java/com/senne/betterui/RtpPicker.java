@@ -7,7 +7,6 @@ import com.senne.betterui.ShopArt.Look;
 import com.senne.betterui.ShopFacts.Money;
 import java.math.BigDecimal;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,8 +18,6 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.network.chat.FormattedText;
-import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
@@ -34,35 +31,25 @@ final class RtpPicker {
     private static final int PAGE = 49;
     private static final int NEXT = 50;
     private static final int MOD = 52;
-    private static final int CLOSE = 53;
 
-    private static final int WIDE = 500;
-    private static final int WIDE_GAP = 10;
-    private static final int NARROW_GAP = 6;
     private static final int LEFT_SHARE = 400;
     private static final int SHARE_SUM = 650;
     private static final int TALL = 300;
     private static final int ROOMY = 200;
-    private static final int NOTE_FROM = 160;
+    private static final int NOTE_FROM = 150;
 
-    private static final int GAP = 4;
     private static final int GLYPH = 8;
-    private static final int LINE = 10;
     private static final int ICON = 16;
     private static final int FIND_WIDTH = 18;
-    private static final int FILTER_WIDTH = 150;
-    private static final int FILTER_HEIGHT = 15;
-    private static final int MOD_WIDTH = 94;
+    private static final int MOD_WIDTH = 150;
     private static final int MOST_COLUMNS = 4;
     private static final int LEAST_CARD_WIDTH = 62;
     private static final int CARD_HEIGHT = 54;
     private static final int LOW_CARD_HEIGHT = 38;
     private static final int LARGE_CARD = 80;
     private static final int TWO_LINES_FROM = 52;
-    private static final int NAME_HEIGHT = 2 * LINE - 2;
-    private static final int STACKED_BELOW = 120;
-    private static final int CANCEL_WIDTH = 44;
-    private static final int NARROW_CANCEL = 18;
+    private static final int NAME_HEIGHT = 2 * Ui.LINE - 2;
+    private static final int STACKED_BELOW = 160;
     private static final int LEAST_SCENE = 16;
     // The sky and the shares of the flat scenes on Home and Events.
     private static final int SKY = 0xFF142F3F;
@@ -70,13 +57,10 @@ final class RtpPicker {
     private static final int FLOOR_SHARE = 5;
     private static final int LOW_FLOOR_SHARE = 8;
 
-    private static final float SMALL = 0.75F;
     private static final float[] CARD_SCALES = {2.5F, 2, 1.5F, 1};
     private static final float[] PREVIEW_SCALES = {5, 4, 3, 2.5F, 2, 1.5F, 1};
     private static final float SHADE = 0.65F;
-    private static final int CHOSEN_FILL = 0xFF16303F;
     private static final int TITLE = -1;
-    private static final String ELLIPSIS = "...";
     private static final String FREE = "Free";
     private static final String EVERY = "Every ";
     private static final Pattern SOURCE = Pattern.compile("(?:Structure|Biome) from (.+)");
@@ -125,31 +109,21 @@ final class RtpPicker {
     }
 
     /** From the bottom up, so a low panel loses its picture before its price and its buttons never move. */
-    private record Preview(Rect scene, Rect name, Rect note, Rect facts, Rect rest, Rect button, Rect last) {
+    private record Preview(Rect scene, Rect name, Rect note, Rect facts, Rect rest, Rect button) {
         static Preview of(Rect panel, boolean balance) {
             boolean tall = panel.height() >= TALL;
             boolean roomy = panel.height() >= ROOMY;
-            int gap = tall ? 8 : roomy ? 5 : 3;
-            int side = panel.width() >= 200 ? 20 : panel.width() >= 130 ? 8 : 4;
-            Rect inner = new Rect(panel.x() + side, panel.y(), panel.width() - 2 * side, panel.height() - (tall ? 10 : roomy ? 6 : 4))
-                    .intersect(panel);
-            Rect last = low(inner, tall ? 20 : roomy ? 18 : 16);
-            Rect button = low(above(inner, last, gap), tall ? 36 : roomy ? 28 : 20);
+            int gap = tall ? Ui.NORMAL : roomy ? Ui.SMALL : Ui.TIGHT;
+            int side = panel.width() >= 200 ? Ui.WIDE : panel.width() >= 130 ? Ui.NORMAL : Ui.SMALL;
+            Rect inner = new Rect(panel.x() + side, panel.y(), panel.width() - 2 * side,
+                    panel.height() - (tall ? Ui.WIDE : roomy ? Ui.NORMAL : Ui.SMALL)).intersect(panel);
+            Rect button = low(inner, (tall ? Ui.Button.LARGE : Ui.Button.NORMAL).height);
             Rect rest = balance ? low(above(inner, button, gap), GLYPH) : new Rect(button.x(), button.y(), button.width(), 0);
-            int factHeight = inner.width() < STACKED_BELOW ? 26 : tall ? 36 : roomy ? 22 : 16;
+            int factHeight = inner.width() < STACKED_BELOW ? 26 : tall ? 32 : roomy ? 20 : 16;
             Rect facts = low(above(inner, rest, gap), factHeight);
             Rect note = low(above(inner, facts, gap), panel.height() >= NOTE_FROM ? GLYPH : 0);
-            Rect name = low(above(inner, note, 3), NAME_HEIGHT);
-            return new Preview(above(panel, name, gap), name, note, facts, rest, button, last);
-        }
-
-        Rect cancel() {
-            int width = last.width() >= 110 ? Math.max(CANCEL_WIDTH, (last.width() - GAP) / 3) : NARROW_CANCEL;
-            return new Rect(last.right() - width, last.y(), width, last.height()).intersect(last);
-        }
-
-        Rect confirm() {
-            return new Rect(last.x(), last.y(), cancel().x() - GAP - last.x(), last.height());
+            Rect name = low(above(inner, note, Ui.TIGHT), NAME_HEIGHT);
+            return new Preview(above(panel, name, gap), name, note, facts, rest, button);
         }
     }
 
@@ -201,55 +175,20 @@ final class RtpPicker {
         }
     }
 
-    /** The server's own count, only when the page number, the total and the entries agree. */
-    private record Place(long before, long total) {
-        private static final Pattern PAGE_NAME = Pattern.compile("Page (\\d{1,9}) of (\\d{1,9})");
-        private static final Pattern TOTAL = Pattern.compile("(\\d{1,3}(?:,\\d{3}){1,3}|\\d{1,9}) destinations?");
-
-        @Nullable
-        static Place of(@Nullable MenuEntry entry, int here) {
-            if (entry == null) {
-                return null;
-            }
-            Matcher page = PAGE_NAME.matcher(MenuPainter.clean(entry.name()));
-            Matcher total = entry.lore().lines().map(MenuPainter::clean).map(TOTAL::matcher).filter(Matcher::matches)
-                    .findFirst().orElse(null);
-            if (!page.matches() || total == null) {
-                return null;
-            }
-            long current = Long.parseLong(page.group(1));
-            long pages = Long.parseLong(page.group(2));
-            long all = Long.parseLong(total.group(1).replace(",", ""));
-            long before = (current - 1) * LIST_SLOTS;
-            boolean agrees = current >= 1 && (current == pages ? before + here == all
-                    : current < pages && here == LIST_SLOTS && before + here < all);
-            return agrees ? new Place(before, all) : null;
-        }
-    }
-
-    /** The lines of a name, all at one size. */
-    private record Name(List<String> lines, float scale) {
-        int pitch() {
-            return scale < 1 ? GLYPH : LINE;
-        }
-
-        int height() {
-            return (lines.size() - 1) * pitch() + Math.round(GLYPH * scale);
-        }
-    }
-
     private final Map<Integer, MenuEntry> slots = new HashMap<>();
     private final Map<Integer, Rect> buttons = new LinkedHashMap<>();
-    private final Map<Integer, Name> names = new HashMap<>();
+    private final Map<Integer, List<String>> names = new HashMap<>();
     private List<Card> cards = List.of();
-    private List<String> range = List.of();
+    private String title = "";
     private Rect panel = NOWHERE;
+    private Rect heading = NOWHERE;
     private Rect field = NOWHERE;
     private Rect find = NOWHERE;
     private Rect list = NOWHERE;
-    private Rect counter = NOWHERE;
+    private Rect help = NOWHERE;
     private Preview preview = Preview.of(NOWHERE, false);
     private boolean confirming;
+    private boolean priced = true;
     /** The only entry is a message of the server, such as "Nothing to show". */
     private boolean notice;
     @Nullable
@@ -264,23 +203,29 @@ final class RtpPicker {
         buttons.clear();
         names.clear();
         entries.forEach(entry -> slots.put(entry.slot(), entry));
-        int gap = area.width() >= WIDE ? WIDE_GAP : NARROW_GAP;
-        Rect left = new Rect(area.x(), area.y(), Math.max(0, area.width() - gap) * LEFT_SHARE / SHARE_SUM, area.height());
-        int panelX = Math.min(area.right(), left.right() + gap);
-        panel = new Rect(panelX, area.y(), area.right() - panelX, area.height());
-        placeLeft(left);
+        PageFrame frame = PageFrame.of(area);
+        Rect body = frame.body().intersect(area);
+        int gap = frame.size().gap;
+        Rect left = new Rect(body.x(), body.y(), Math.max(0, body.width() - gap) * LEFT_SHARE / SHARE_SUM, body.height());
+        int panelX = Math.min(body.right(), left.right() + gap);
+        panel = new Rect(panelX, body.y(), body.right() - panelX, body.height());
+        placeLeft(left, frame);
+        place(BACK, frame.back().intersect(area));
+        Rect pager = frame.pager();
+        int helpX = frame.back().right() + gap;
+        help = new Rect(helpX, frame.foot().y(), pager.x() - gap - helpX, frame.foot().height()).intersect(area);
 
         List<MenuEntry> all = entries.stream().filter(entry -> entry.slot() < LIST_SLOTS).toList();
         List<MenuEntry> found = matching(all, query);
+        title = title(all);
         notice = all.size() == 1 && !teleports(all.getFirst());
-        int columns = Math.clamp((list.width() + GAP) / (LEAST_CARD_WIDTH + GAP), 1, MOST_COLUMNS);
-        int rows = list.height() >= 3 * CARD_HEIGHT + 2 * GAP ? 3 : list.height() >= 2 * LOW_CARD_HEIGHT + GAP ? 2 : 1;
+        int columns = Math.clamp((list.width() + Ui.SMALL) / (LEAST_CARD_WIDTH + Ui.SMALL), 1, MOST_COLUMNS);
+        int rows = list.height() >= 3 * CARD_HEIGHT + 2 * Ui.SMALL ? 3 : list.height() >= 2 * LOW_CARD_HEIGHT + Ui.SMALL ? 2 : 1;
         int perPage = columns * rows;
         int pages = Math.max(1, Math.ceilDiv(found.size(), perPage));
         int current = Math.clamp(page, 0, pages - 1);
         int from = current * perPage;
         cards = cards(found.subList(from, Math.min(found.size(), from + perPage)), columns, rows);
-        range = range(from, found.size(), all.size(), !query.isBlank());
 
         MenuEntry chosen = selected != null && found.contains(selected) && teleports(selected) ? selected
                 : cards.stream().filter(Card::open).map(Card::entry).findFirst().orElse(null);
@@ -289,27 +234,32 @@ final class RtpPicker {
         confirming = armed && chosen != null && chosen.equals(selected);
         preview = Preview.of(panel, held != null);
 
-        placeArrow(PREVIOUS, RtpView.LOCAL_PREVIOUS, current > 0);
-        placeArrow(NEXT, RtpView.LOCAL_NEXT, current < pages - 1);
-        if (choice != null) {
+        if (confirming) {
+            PageFrame.Answers answers = PageFrame.split(preview.button());
+            // The first arrow key stops at Cancel.
+            buttons.put(RtpView.CANCEL, answers.no());
+            buttons.put(RtpView.CONFIRM, answers.yes());
+        } else if (choice != null) {
             buttons.put(RtpView.TELEPORT, preview.button());
-            if (confirming) {
-                buttons.put(RtpView.CONFIRM, preview.confirm());
-                buttons.put(RtpView.CANCEL, preview.cancel());
-            }
         }
-        buttons.values().removeIf(box -> box.width() == 0 || box.height() == 0);
+        buttons.values().removeIf(box -> box.width() <= 0 || box.height() <= 0);
         // The first cell under the pointer wins and the arrow keys start at the first card, so the cards lead.
         List<MenuLayout.Cell> cells = new ArrayList<>();
         cards.forEach(card -> cells.add(cell(card.entry().slot(), card.box())));
         buttons.forEach((slot, box) -> cells.add(cell(slot, box)));
-        return new MenuLayout(cells, current, pages, null);
+        boolean turns = pages > 1 || slots.containsKey(PREVIOUS) || slots.containsKey(NEXT);
+        return new MenuLayout(cells, current, pages, turns ? pager : null);
     }
 
     /** The one that Teleport is about: the given one while it is still offered, else the first that can be chosen on this page. */
     @Nullable
     MenuEntry selected() {
         return choice == null ? null : choice.entry();
+    }
+
+    /** False when the price did not fit in the last frame; nothing is paid that the player can't see. */
+    boolean priced() {
+        return priced;
     }
 
     @Nullable
@@ -325,30 +275,20 @@ final class RtpPicker {
         Painter painter = new Painter(g, font, stacks, pointed);
         painter.left();
         painter.preview(dimension);
+        painter.help();
     }
 
     /** What the narrator says; empty keeps the usual label of the item. */
     List<String> describe(int id) {
         return switch (id) {
-            case RtpView.LOCAL_PREVIOUS -> paging("Previous page");
-            case RtpView.LOCAL_NEXT -> paging("Next page");
             case RtpView.TELEPORT -> choice == null ? List.of() : describeTeleport(choice);
             case RtpView.CONFIRM -> choice == null ? List.of() : List.of(confirmLabels(choice).getFirst(), "Teleport to " + choice.name());
             case RtpView.CANCEL -> List.of("Cancel");
-            case PAGE -> range.isEmpty() || !slots.containsKey(PAGE) ? List.of()
-                    : Stream.concat(paging("Destinations").stream(), slots.get(PAGE).lore().lines().map(MenuPainter::clean)).toList();
             default -> cards.stream().filter(card -> card.entry().slot() == id).findFirst().map(this::describeCard).orElse(List.of());
         };
     }
 
-    private List<String> paging(String label) {
-        return range.isEmpty() ? List.of(label) : List.of(label, range.getFirst());
-    }
-
     private List<String> describeTeleport(Choice about) {
-        if (confirming) {
-            return List.of("Confirm below", confirmLabels(about).getFirst());
-        }
         List<String> lines = new ArrayList<>();
         lines.add("Teleport to " + about.name());
         lines.addAll(terms(about.details()));
@@ -396,52 +336,33 @@ final class RtpPicker {
     private static List<String> confirmLabels(Choice about) {
         String price = about.details().price();
         if (price.isEmpty()) {
-            return List.of("Confirm: price unknown", "Confirm");
+            return List.of("Confirm: price unknown", "Confirm", "Yes");
         }
-        return about.free() ? List.of("Confirm: free teleport", "Confirm: free", "Confirm")
-                : List.of("Confirm: pay " + price, "Pay " + price, "Pay " + Money.of(price).amount(), "Confirm");
+        return about.free() ? List.of("Confirm: free", "Confirm", "Yes")
+                : List.of("Pay " + price, "Pay " + Money.of(price).amount(), "Confirm", "Yes");
     }
 
-    private void placeLeft(Rect left) {
-        boolean tall = left.height() >= TALL;
-        boolean roomy = left.height() >= ROOMY;
-        int gap = tall ? 6 : roomy ? GAP : 3;
-        Rect toolbar = band(left, left.y(), left.y() + (tall ? 20 : roomy ? 18 : 16));
-        boolean ownRow = tall && slots.containsKey(MOD);
-        int modWidth = ownRow || !slots.containsKey(MOD) ? 0 : Math.min(MOD_WIDTH, toolbar.width() * 2 / 5);
-        field = new Rect(toolbar.x(), toolbar.y(), toolbar.width() - (modWidth == 0 ? 0 : modWidth + GAP), toolbar.height());
+    /** A tall page has a title with the filter beside it; a lower one has the filter beside the search. */
+    private void placeLeft(Rect left, PageFrame frame) {
+        int gap = frame.size().gap;
+        int row = frame.size().foot;
+        Rect top = band(left, left.y(), left.y() + row);
+        int modWidth = slots.containsKey(MOD) ? Math.min(MOD_WIDTH, top.width() * 2 / 5) : 0;
+        place(MOD, new Rect(top.right() - modWidth, top.y(), modWidth, top.height()));
+        Rect rest = new Rect(top.x(), top.y(), top.width() - (modWidth == 0 ? 0 : modWidth + gap), top.height());
+        boolean titled = left.height() >= TALL;
+        heading = titled ? rest : NOWHERE;
+        field = titled ? band(left, top.bottom() + gap, top.bottom() + gap + row) : rest;
         find = new Rect(field.x(), field.y(), Math.min(FIND_WIDTH, field.width()), field.height());
         searchFrame = new Rect(find.right(), field.y(), field.right() - find.right(), field.height());
-
-        Rect filter = band(left, toolbar.bottom() + GAP + 1, toolbar.bottom() + GAP + 1 + (ownRow ? FILTER_HEIGHT : 0));
-        place(MOD, ownRow ? new Rect(filter.x(), filter.y(), Math.min(FILTER_WIDTH, filter.width()), filter.height())
-                : new Rect(toolbar.right() - modWidth, toolbar.y(), modWidth, toolbar.height()));
-        Rect body = band(left, (ownRow ? filter : toolbar).bottom() + gap, left.bottom());
-        Rect foot = low(body, roomy ? 18 : 16);
-        list = above(body, foot, tall ? LINE : gap);
-        placeFoot(foot);
+        list = band(left, field.bottom() + gap, left.bottom());
     }
 
-    // The arrows keep their space when they are absent, so the others stay under the pointer while paging.
-    private void placeFoot(Rect foot) {
-        int[] widths = foot.width() >= 340 ? new int[]{64, 56, 56, 56} : foot.width() >= 270 ? new int[]{56, 36, 36, 44}
-                : foot.width() >= 190 ? new int[]{44, 22, 22, 22} : new int[]{32, 18, 18, 18};
-        int room = Math.max(0, foot.width() - widths.length * GAP);
-        int sum = Arrays.stream(widths).sum();
-        if (sum > room) {
-            for (int i = 0; i < widths.length; i++) {
-                widths[i] = room * widths[i] / sum;
-            }
-        }
-        place(BACK, new Rect(foot.x(), foot.y(), widths[0], foot.height()));
-        Rect previous = new Rect(foot.x() + widths[0] + GAP, foot.y(), widths[1], foot.height());
-        Rect close = new Rect(foot.right() - widths[3], foot.y(), widths[3], foot.height());
-        Rect next = new Rect(close.x() - GAP - widths[2], foot.y(), widths[2], foot.height());
-        place(CLOSE, close);
-        buttons.put(PREVIOUS, previous);
-        buttons.put(NEXT, next);
-        counter = new Rect(previous.right() + GAP, foot.y(), next.x() - GAP - previous.right() - GAP, foot.height());
-        place(PAGE, counter);
+    /** The search of the server mixes both kinds. */
+    private static String title(List<MenuEntry> all) {
+        boolean structures = all.stream().anyMatch(entry -> entry.lore().contains("Structure from "));
+        boolean biomes = all.stream().anyMatch(entry -> entry.lore().contains("Biome from "));
+        return structures == biomes ? "Destinations" : structures ? "Structures" : "Biomes";
     }
 
     private void place(int slot, Rect box) {
@@ -450,55 +371,18 @@ final class RtpPicker {
         }
     }
 
-    /** One arrow walks through the entries that are here, and only at their end it is the arrow of the server. */
-    private void placeArrow(int slot, int local, boolean here) {
-        Rect box = buttons.remove(slot);
-        if (here) {
-            buttons.put(local, box);
-        } else {
-            place(slot, box);
-        }
-    }
-
     private List<Card> cards(List<MenuEntry> shown, int columns, int rows) {
         if (shown.size() == 1 && notice) {
             return list.width() == 0 || list.height() == 0 ? List.of() : List.of(new Card(shown.getFirst(), list, false));
         }
-        int width = (list.width() + GAP) / columns - GAP;
-        int height = (list.height() + GAP) / rows - GAP;
+        int width = (list.width() + Ui.SMALL) / columns - Ui.SMALL;
+        int height = (list.height() + Ui.SMALL) / rows - Ui.SMALL;
         List<Card> placed = new ArrayList<>();
         for (int i = 0; i < shown.size() && width > 0 && height > 0; i++) {
-            Rect box = new Rect(list.x() + i % columns * (width + GAP), list.y() + i / columns * (height + GAP), width, height);
+            Rect box = new Rect(list.x() + i % columns * (width + Ui.SMALL), list.y() + i / columns * (height + Ui.SMALL), width, height);
             placed.add(new Card(shown.get(i), box, teleports(shown.get(i))));
         }
         return List.copyOf(placed);
-    }
-
-    /** From long to short, and nothing about the whole list that the server did not say. */
-    private List<String> range(int from, int found, int here, boolean filtered) {
-        if (cards.isEmpty() || notice) {
-            return List.of();
-        }
-        if (filtered) {
-            String span = span(from);
-            return List.of(span + " of " + found + " on this page", span + " of " + found, span + "/" + found, span);
-        }
-        Place place = Place.of(slots.get(PAGE), here);
-        if (place == null && !slots.containsKey(PREVIOUS) && !slots.containsKey(NEXT)) {
-            place = new Place(0, here);
-        }
-        if (place == null) {
-            String page = slots.containsKey(PAGE) ? MenuPainter.clean(slots.get(PAGE).name()) : "";
-            return page.isEmpty() ? List.of() : List.of(page);
-        }
-        String span = span(place.before() + from);
-        String total = String.format(Locale.ROOT, "%,d", place.total());
-        return List.of(span + " of " + total, span + "/" + total, span);
-    }
-
-    private String span(long before) {
-        String first = String.format(Locale.ROOT, "%,d", before + 1);
-        return cards.size() == 1 ? first : first + "-" + String.format(Locale.ROOT, "%,d", before + cards.size());
     }
 
     @Nullable
@@ -554,9 +438,11 @@ final class RtpPicker {
         }
 
         void left() {
-            panel(field, UiPalette.BACKDROP, UiPalette.BORDER);
+            line(title, heading, Ui.Type.TITLE, Ui.Align.LEFT, UiPalette.TEXT);
+            panel(field, Ui.State.FIELD);
             if (find.width() >= 2 * GLYPH && find.height() >= 2 * GLYPH) {
-                centered(Icon.FIND, find, UiPalette.MUTED);
+                ShopArt.icon(g, Icon.FIND, find.x() + (find.width() - Icon.FIND.width()) / 2, find.y() + (find.height() - Icon.FIND.height()) / 2,
+                        1, UiPalette.MUTED);
             }
             for (Card card : cards) {
                 card(card);
@@ -566,32 +452,30 @@ final class RtpPicker {
                 message(list, !here ? "Nothing to show" : slots.containsKey(SEARCH) ? "Not on this page, Enter searches all"
                         : "Nothing matches your search");
             }
-            control(BACK, Icon.BACK, List.of("Back"));
-            control(PREVIOUS, Icon.LEFT, List.of("Prev"));
-            control(RtpView.LOCAL_PREVIOUS, Icon.LEFT, List.of("Prev"));
-            control(NEXT, Icon.RIGHT, List.of("Next"));
-            control(RtpView.LOCAL_NEXT, Icon.RIGHT, List.of("Next"));
-            control(CLOSE, null, List.of("Close", "✕"));
+            button(BACK, Icon.BACK, List.of("Back"), Look.QUIET);
             mod();
-            String shown = ShopArt.fitting(font, range, counter.width());
-            line(shown, counter, UiPalette.MUTED);
         }
 
-        /** A panel without a size would still draw its edges. */
-        private void panel(Rect box, int fill, int outline) {
-            if (box.width() > 0 && box.height() > 0) {
-                ShopArt.panel(g, box, fill, outline);
+        void help() {
+            if (choice != null) {
+                List<String> hints = !priced ? List.of("Make the window larger to see the price", "Window too small")
+                        : choice.free() || confirming ? List.of("Don't move during warmup", "Don't move")
+                        : List.of("You confirm before you pay", "Asks to confirm", "Asks first");
+                line(Ui.fitting(font, hints, help.width()), help, Ui.Align.LEFT, UiPalette.MUTED);
             }
         }
 
-        private void control(int id, @Nullable Icon icon, List<String> labels) {
-            button(id, icon, labels, Look.QUIET);
+        /** A panel without a size would still draw its edges. */
+        private void panel(Rect box, Ui.State state) {
+            if (box.width() > 0 && box.height() > 0) {
+                Ui.card(g, box, state, false);
+            }
         }
 
         private void button(int id, @Nullable Icon icon, List<String> labels, Look look) {
             Rect box = buttons.get(id);
             if (box != null) {
-                ShopArt.button(g, font, box, icon, labels, look, pointed == id);
+                Ui.button(g, font, box, icon, labels, look, pointed == id);
             }
         }
 
@@ -599,11 +483,10 @@ final class RtpPicker {
             if (!buttons.containsKey(MOD)) {
                 return;
             }
-            Rect box = buttons.get(MOD);
             String name = MenuPainter.clean(slots.get(MOD).name());
             String value = name.startsWith("Mod: ") ? name.substring("Mod: ".length()) : name;
             Look look = value.equals("All") ? Look.QUIET : Look.OUTLINED;
-            button(MOD, null, List.of(name, value, fit(value, box.width() - 2 * GAP)), look);
+            button(MOD, null, List.of(name, value, Ui.fit(font, value, buttons.get(MOD).width() - 2 * Ui.SMALL)), look);
         }
 
         private void card(Card card) {
@@ -611,29 +494,27 @@ final class RtpPicker {
             int slot = card.entry().slot();
             boolean current = card.entry().equals(selected());
             boolean hovered = card.open() && pointed == slot;
-            int fill = current ? CHOSEN_FILL : hovered ? UiPalette.HOVER : UiPalette.RAISED;
-            ShopArt.panel(g, box, fill, current ? UiPalette.CYAN : hovered ? UiPalette.BORDER : 0);
+            Ui.card(g, box, current ? Ui.State.CHOSEN : Ui.State.PLAIN, hovered);
 
             boolean large = box.height() >= LARGE_CARD;
             boolean twoLines = box.height() >= TWO_LINES_FROM;
-            int textHeight = twoLines ? NAME_HEIGHT : GLYPH + LINE - GAP;
-            int below = large ? GAP : 2;
-            int margin = large ? GLYPH : twoLines ? 3 : 2;
-            Rect text = low(band(box, box.y(), box.bottom() - below), textHeight);
+            int margin = large ? Ui.NORMAL : Ui.TIGHT;
+            Rect text = low(band(box, box.y(), box.bottom() - (large ? Ui.SMALL : Ui.TIGHT)), twoLines ? NAME_HEIGHT : GLYPH);
             Rect picture = band(box, box.y() + margin, text.y() - margin);
-            float scale = largest(CARD_SCALES, box.width() - 2 * GAP, picture.height());
+            float scale = largest(CARD_SCALES, box.width() - 2 * Ui.SMALL, picture.height());
             int size = Math.round(ICON * scale);
             if (scale > 0) {
+                int behind = current ? UiPalette.CHOSEN_FILL : hovered ? UiPalette.HOVER : UiPalette.RAISED;
                 ShopArt.item(g, font, stacks.apply(slot), box.x() + (box.width() - size) / 2, picture.y() + (picture.height() - size) / 2,
-                        scale, card.open() || notice ? 0 : SHADE, fill);
+                        scale, card.open() || notice ? 0 : SHADE, behind);
             }
-            Name name = names.computeIfAbsent(slot,
-                    id -> name(MenuPainter.clean(card.entry().name()), box.width() - 2 * GAP, twoLines ? 2 : 1, 2));
-            name(name, text, current ? UiPalette.CYAN : card.open() ? UiPalette.TEXT : notice ? UiPalette.MUTED : UiPalette.DISABLED);
+            List<String> name = names.computeIfAbsent(slot,
+                    id -> Ui.wrap(font, MenuPainter.clean(card.entry().name()), box.width() - 2 * Ui.SMALL, twoLines ? 2 : 1));
+            lines(name, text, current ? UiPalette.CYAN : card.open() ? UiPalette.TEXT : notice ? UiPalette.MUTED : UiPalette.DISABLED);
         }
 
         void preview(String dimension) {
-            panel(panel, UiPalette.RAISED, 0);
+            panel(panel, Ui.State.PLAIN);
             Rect scene = preview.scene();
             if (scene.width() >= LEAST_SCENE && scene.height() >= LEAST_SCENE) {
                 ResourceLocation id = ResourceLocation.tryParse(dimension);
@@ -644,28 +525,19 @@ final class RtpPicker {
                         "No destination to choose here");
                 return;
             }
-            title(choice.name(), preview.name());
+            name(choice.name(), preview.name());
             int noteRoom = preview.note().width();
-            line(font.width(choice.note()) <= noteRoom ? choice.note() : fit(choice.source(), noteRoom), preview.note(), UiPalette.MUTED);
-            facts(preview.facts());
+            line(font.width(choice.note()) <= noteRoom ? choice.note() : Ui.fit(font, choice.source(), noteRoom), preview.note(),
+                    Ui.Align.CENTER, UiPalette.MUTED);
+            priced = facts(preview.facts());
             if (choice.balance() != null) {
-                line(ShopArt.fitting(font, choice.balance().labels(), preview.rest().width()), preview.rest(),
+                line(Ui.fitting(font, choice.balance().labels(), preview.rest().width()), preview.rest(), Ui.Align.CENTER,
                         choice.balance().enough() ? UiPalette.MUTED : UiPalette.RED);
             }
-            if (!confirming) {
-                button(RtpView.TELEPORT, null, List.of("Teleport"), Look.PRIMARY);
-            } else if (panel.height() >= TALL) {
-                button(RtpView.TELEPORT, null, List.of("Confirm below", "Confirm"), Look.OFF);
-            }
-            // Where that button is left out its cell stays, so a second click in the same spot never confirms.
-            if (confirming) {
-                button(RtpView.CONFIRM, null, confirmLabels(choice), Look.PRIMARY);
-                button(RtpView.CANCEL, null, List.of("Cancel", "✕"), Look.QUIET);
-            } else {
-                List<String> hints = choice.free() ? List.of("Don't move during warmup", "Don't move")
-                        : List.of("You confirm before you pay", "Asks to confirm", "Asks first");
-                line(ShopArt.fitting(font, hints, preview.last().width()), preview.last(), UiPalette.MUTED);
-            }
+            Look main = priced ? Look.PRIMARY : Look.OFF;
+            button(RtpView.TELEPORT, null, List.of("Teleport"), main);
+            button(RtpView.CONFIRM, null, confirmLabels(choice), main);
+            button(RtpView.CANCEL, null, List.of("Cancel", "No"), Look.QUIET);
         }
 
         /** One even sky and a flat floor, with the chosen block standing on it; the floor takes only what the block leaves. */
@@ -699,114 +571,70 @@ final class RtpPicker {
             return 0;
         }
 
-        private void title(String value, Rect box) {
-            float scale = ShopArt.scaleFor(font, value, box.width(), 2, 1.5F);
-            Name title = scale > 0 ? new Name(List.of(value), scale)
-                    : names.computeIfAbsent(TITLE, id -> name(value, box.width(), 2, 2));
-            name(title, box, UiPalette.TEXT);
+        private void name(String value, Rect box) {
+            if (Ui.Type.TITLE.in(font, value, box.width()) > 1) {
+                line(value, box, Ui.Type.TITLE, Ui.Align.CENTER, UiPalette.TEXT);
+            } else {
+                lines(names.computeIfAbsent(TITLE, id -> Ui.wrap(font, value, box.width(), 2)), box, UiPalette.TEXT);
+            }
         }
 
-        private void facts(Rect box) {
+        /** Whether the whole price could be shown. */
+        private boolean facts(Rect box) {
             String price = choice.details().price();
             boolean unknown = price.isEmpty();
             boolean paid = !unknown && !choice.free();
-            String amount = unknown ? "Price unknown" : Money.of(price).amount();
-            boolean stacked = box.width() < STACKED_BELOW;
             Rect first = box;
             if (!choice.cooldown().isEmpty()) {
-                int width = (box.width() - GAP) / 2;
-                int height = (box.height() - 2) / 2;
+                int width = (box.width() - Ui.SMALL) / 2;
+                int height = (box.height() - Ui.TIGHT) / 2;
+                boolean stacked = box.width() < STACKED_BELOW;
                 first = stacked ? band(box, box.y(), box.y() + height) : new Rect(box.x(), box.y(), width, box.height());
-                Rect second = stacked ? low(box, height) : new Rect(box.right() - width, box.y(), width, box.height());
-                fact(second, Icon.CLOCK, UiPalette.MUTED, choice.cooldown(), UiPalette.TEXT, 1);
-            }
-            fact(first, paid ? Icon.COIN : null, UiPalette.GOLD, amount, paid ? UiPalette.GOLD : unknown ? UiPalette.MUTED : UiPalette.TEXT,
-                    unknown ? 1 : first.height() >= 30 ? 2 : first.height() >= 20 ? 1.5F : 1);
-        }
-
-        private void fact(Rect box, @Nullable Icon icon, int iconColor, String value, int color, float largest) {
-            if (box.height() < GLYPH + 2 || box.width() < 2 * ICON) {
-                return;
-            }
-            ShopArt.panel(g, box, UiPalette.BACKDROP, 0);
-            int extra = icon == null ? 0 : icon.width() + GAP;
-            int room = box.width() - 2 * GAP - extra;
-            float scale = scale(value, room, largest);
-            int width = extra + Math.round(font.width(value) * scale);
-            int x = box.x() + (box.width() - width) / 2;
-            if (icon != null) {
-                ShopArt.icon(g, icon, x, box.y() + (box.height() - icon.height()) / 2, 1, iconColor);
-            }
-            ShopArt.text(g, font, value, x + extra, box.y() + Math.round((box.height() - (GLYPH - 1) * scale) / 2), scale, color);
-        }
-
-        /** A number is made smaller and never cut, if need be to exactly its room. */
-        private float scale(String value, int room, float largest) {
-            for (float scale : new float[]{2, 1.5F, 1, SMALL}) {
-                if (scale <= largest && font.width(value) * scale <= room) {
-                    return scale;
+                Rect inner = fact(stacked ? low(box, height) : new Rect(box.right() - width, box.y(), width, box.height()));
+                String pause = Ui.fitting(font, List.of(choice.cooldown()), inner.width() - Icon.CLOCK.width() - Ui.SMALL);
+                if (!pause.isEmpty() && inner.height() >= GLYPH) {
+                    int x = inner.x() + (inner.width() - ShopArt.chipWidth(font, Icon.CLOCK, pause)) / 2;
+                    ShopArt.chip(g, font, Icon.CLOCK, pause, x, inner.y() + (inner.height() - GLYPH + 1) / 2, UiPalette.MUTED);
                 }
             }
-            return (float) Math.max(1, room) / font.width(value);
+            Rect inner = fact(first);
+            Ui.Type type = first.height() >= 20 ? Ui.Type.TITLE : Ui.Type.BODY;
+            if (inner.height() < GLYPH) {
+                return false;
+            }
+            return paid ? Ui.amount(g, font, List.of(Money.of(price).amount()), inner, type, Ui.Align.CENTER, UiPalette.GOLD)
+                    : Ui.number(g, font, unknown ? List.of("Price unknown", "Unknown") : List.of(price), inner, unknown ? Ui.Type.BODY : type,
+                            Ui.Align.CENTER, unknown ? UiPalette.MUTED : UiPalette.TEXT);
+        }
+
+        private Rect fact(Rect box) {
+            if (box.width() > 2 * Ui.SMALL && box.height() >= GLYPH + Ui.TIGHT) {
+                ShopArt.panel(g, box, UiPalette.BACKDROP, 0);
+            }
+            return new Rect(box.x() + Ui.SMALL, box.y(), box.width() - 2 * Ui.SMALL, box.height());
         }
 
         private void message(Rect box, String value) {
-            Name message = new Name(split(value, box.width() - 2 * GAP), 1);
-            if (message.height() <= box.height()) {
-                name(message, box, UiPalette.MUTED);
+            lines(Ui.wrap(font, value, box.width() - 2 * Ui.SMALL, Integer.MAX_VALUE), box, UiPalette.MUTED);
+        }
+
+        private void lines(List<String> lines, Rect box, int color) {
+            int height = (lines.size() - 1) * Ui.LINE + GLYPH;
+            int y = box.y() + (box.height() - height) / 2;
+            for (String line : height > box.height() ? List.<String>of() : lines) {
+                line(line, new Rect(box.x(), y, box.width(), GLYPH), Ui.Align.CENTER, color);
+                y += Ui.LINE;
             }
         }
 
-        private void name(Name name, Rect box, int color) {
-            if (name.height() > box.height()) {
-                return;
-            }
-            int y = box.y() + (box.height() - name.height()) / 2;
-            for (String line : name.lines()) {
-                int width = Math.round(font.width(line) * name.scale());
-                if (width <= box.width()) {
-                    ShopArt.text(g, font, line, box.x() + (box.width() - width) / 2, y, name.scale(), color);
-                }
-                y += name.pitch();
-            }
+        private void line(String value, Rect box, Ui.Align align, int color) {
+            line(value, box, Ui.Type.BODY, align, color);
         }
 
-        private void line(String value, Rect box, int color) {
+        private void line(String value, Rect box, Ui.Type type, Ui.Align align, int color) {
             if (!value.isEmpty() && box.height() >= GLYPH) {
-                int x = box.x() + (box.width() - font.width(value)) / 2;
-                ShopArt.text(g, font, value, x, box.y() + (box.height() - GLYPH + 1) / 2, 1, color);
+                Ui.text(g, font, value, box, type, align, color);
             }
-        }
-
-        private void centered(Icon icon, Rect box, int color) {
-            ShopArt.icon(g, icon, box.x() + (box.width() - icon.width()) / 2, box.y() + (box.height() - icon.height()) / 2, 1, color);
-        }
-
-        // A smaller name comes before a broken word or one that is cut.
-        private Name name(String value, int room, int most, int mostSmall) {
-            List<String> lines = split(value, room);
-            if (lines.size() <= most && Stream.of(value.split(" ")).allMatch(word -> font.width(word) <= room)) {
-                return new Name(lines, 1);
-            }
-            int wider = (int) (room / SMALL);
-            List<String> small = split(value, wider);
-            if (small.size() > mostSmall) {
-                String rest = String.join(" ", small.subList(mostSmall - 1, small.size()));
-                small = Stream.concat(small.subList(0, mostSmall - 1).stream(), Stream.of(fit(rest, wider))).toList();
-            }
-            return new Name(small, SMALL);
-        }
-
-        private List<String> split(String value, int room) {
-            return font.getSplitter().splitLines(value, Math.max(1, room), Style.EMPTY).stream().map(FormattedText::getString).toList();
-        }
-
-        private String fit(String value, int room) {
-            if (font.width(value) <= room) {
-                return value;
-            }
-            int start = room - font.width(ELLIPSIS);
-            return start < 0 ? "" : font.plainSubstrByWidth(value, start).stripTrailing() + ELLIPSIS;
         }
     }
 }

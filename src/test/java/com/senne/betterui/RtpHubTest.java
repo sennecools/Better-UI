@@ -110,28 +110,27 @@ class RtpHubTest {
 
     @ParameterizedTest
     @CsvSource({"660, 350", "524, 238", "460, 220", "364, 172", "300, 208", "300, 160"})
-    void confirmingKeepsTheButtonInPlaceAndStandsApartFromIt(int width, int height) {
+    void theAnswersStandInThePlaceOfTheButton(int width, int height) {
         Rect area = new Rect(17, 23, width, height);
         List<MenuEntry> menu = menu(READY, PAID, BIOMES, STRUCTURES);
         MenuLayout before = hub.arrange(area, menu, false);
         assertNull(cell(before, RtpView.CONFIRM));
         MenuLayout armed = hub.arrange(area, menu, true);
-        for (MenuLayout.Cell cell : before.cells()) {
-            assertEquals(cell, cell(armed, cell.slot()), "nothing moves while confirming");
+        assertNull(cell(armed, RtpHub.RANDOM));
+        for (MenuLayout.Cell cell : before.cells().stream().filter(cell -> cell.slot() != RtpHub.RANDOM).toList()) {
+            assertEquals(cell, cell(armed, cell.slot()), "nothing else moves while confirming");
         }
-        Rect button = box(armed, RtpHub.RANDOM);
+        Rect button = box(before, RtpHub.RANDOM);
         Rect confirm = box(armed, RtpView.CONFIRM);
-        Rect cancel = box(armed, RtpView.CANCEL);
-        assertTrue(confirm.x() >= button.right() + 4 || confirm.y() >= button.bottom() + 4, button + " touches " + confirm);
-        assertTrue(empty(confirm.intersect(cancel)) && empty(button.intersect(cancel)));
+        assertEquals(PageFrame.split(button).yes(), confirm);
+        assertEquals(PageFrame.split(button).no(), box(armed, RtpView.CANCEL));
 
         ViewCanvas canvas = draw(NOTHING);
-        assertTrue(canvas.shows("Confirm: pay 250 coins") || canvas.shows("Pay 250 coins"), canvas.joined());
+        assertTrue(canvas.shows("Pay 250 coins"), canvas.joined());
         assertTrue(canvas.shows("Cancel"), canvas.joined());
         assertEquals(1, canvas.fills.stream().filter(fill -> fill.color() == UiPalette.CYAN && fill.area().height() == confirm.height()
                 && fill.area().width() == confirm.width() - 2).count(), "confirm is the one bright button");
-        assertFalse(canvas.fills.stream().anyMatch(fill -> fill.color() == UiPalette.CYAN && fill.area().height() == button.height()
-                && fill.area().x() == button.x() + 1));
+        assertTrue(canvas.icons(Icon.COIN).size() == 3, "the price stays while confirming");
         canvas.assertInside(area);
         canvas.assertTextsApart();
     }
@@ -204,7 +203,6 @@ class RtpHubTest {
         assertEquals(1, canvas.texts.stream().filter(text -> text.value().contains("Ready in")).count());
         assertEquals(UiPalette.DISABLED, canvas.color("Ready in 1m 5s"));
         assertTrue(canvas.shows("250 coins") && canvas.shows("Again after 5 min"), "the terms stay readable");
-        assertFalse(canvas.shows("You confirm before you pay"), "there is nothing to confirm yet");
     }
 
     @ParameterizedTest
@@ -229,7 +227,7 @@ class RtpHubTest {
     void aSmallCardShortensThePriceBeforeTheMinutes() {
         hub.arrange(new Rect(17, 23, 364, 172), menu(READY, FREE, BIOMES, STRUCTURES), false);
         ViewCanvas canvas = draw(NOTHING);
-        for (String text : List.of("Again after 2 min", "10", "3 min", "from 15", "5 min")) {
+        for (String text : List.of("Again after 2 min", "10 coins", "3 min", "from 15", "5 min")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
         assertEquals(2, canvas.icons(Icon.RIGHT).size());
@@ -264,7 +262,9 @@ class RtpHubTest {
         assertTrue(draw(NOTHING).shows("Price unknown"));
         assertTrue(hub.describe(RtpHub.RANDOM).contains("Price unknown"));
         hub.arrange(LARGE, menu(READY, "Click to teleport", BIOMES, STRUCTURES), true);
-        assertTrue(draw(NOTHING).shows("Confirm: price unknown"));
+        ViewCanvas asked = draw(NOTHING);
+        assertTrue(asked.shows("Price unknown") && asked.shows("Confirm"), asked.joined());
+        assertEquals("Confirm: price unknown", hub.describe(RtpView.CONFIRM).getFirst());
     }
 
     @ParameterizedTest
@@ -350,13 +350,27 @@ class RtpHubTest {
         assertEquals(List.of("Biomes", "Pick the biome you land in", "Price: 10 coins", "Cooldown: 3 min"), hub.describe(RtpHub.BIOMES));
         assertEquals(List.of("Structures", "Teleport near a structure", "Price: from 15 coins", "Cooldown: 5 min"), hub.describe(RtpHub.STRUCTURES));
         assertEquals(List.of("Search", "Find a biome or structure by name"), hub.describe(RtpHub.SEARCH));
-        assertEquals(List.of("Confirm: pay 250 coins", "Random teleport"), hub.describe(RtpView.CONFIRM));
+        assertEquals(List.of("Pay 250 coins", "Random teleport"), hub.describe(RtpView.CONFIRM));
         assertEquals(List.of("Cancel", "Nothing is paid"), hub.describe(RtpView.CANCEL));
         assertEquals(List.of(), hub.describe(49));
 
         hub.arrange(LARGE, menu(WAITING, "Price: free\nCooldown: none\nClick to teleport", "Pick", "Near"), false);
         assertEquals(List.of("Random teleport", "Ready in 1m 5s", "Price: Free", "No cooldown"), hub.describe(RtpHub.RANDOM));
         assertEquals(List.of("Biomes", "Pick"), hub.describe(RtpHub.BIOMES));
+    }
+
+    @Test
+    void aPriceThatDoesNotFitTurnsTheTeleportOff() {
+        String dear = PAID.replace("250 coins", "$123,456,789,012,345,678.90");
+        hub.arrange(new Rect(17, 23, 300, 160), menu(READY, dear, BIOMES, STRUCTURES), false);
+        ViewCanvas canvas = draw(RtpHub.RANDOM);
+        assertFalse(canvas.joined().contains("123,456"), canvas.joined());
+        assertEquals(UiPalette.DISABLED, canvas.color("Random teleport"));
+        assertFalse(hub.open());
+        assertTrue(hub.describe(RtpHub.RANDOM).contains("Price: $123,456,789,012,345,678.90"));
+        hub.arrange(LARGE, menu(READY, PAID, BIOMES, STRUCTURES), false);
+        draw(NOTHING);
+        assertTrue(hub.open());
     }
 
     @Test
@@ -376,10 +390,6 @@ class RtpHubTest {
         ViewCanvas canvas = new ViewCanvas();
         hub.draw(canvas, ViewCanvas.FONT, pointed, OVERWORLD);
         return canvas;
-    }
-
-    private static boolean empty(Rect box) {
-        return box.width() == 0 || box.height() == 0;
     }
 
     private static Rect box(MenuLayout layout, int slot) {

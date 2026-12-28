@@ -15,8 +15,8 @@ record ManageLayout(int page, int pages, Rect title, @Nullable Buyer buyer, @Nul
 
     private static final Rect NONE = new Rect(0, 0, 0, 0);
     private static final int GAP = 4;
-    private static final int COLUMN_GAP = 10;
-    private static final int TITLE = 10;
+    private static final int COLUMN_GAP = Ui.NORMAL;
+    private static final int LOW_TITLE = 10;
 
     private static final int MIN_BUYER = 124;
     private static final int MAX_BUYER = 176;
@@ -28,15 +28,9 @@ record ManageLayout(int page, int pages, Rect title, @Nullable Buyer buyer, @Nul
     private static final int SMALL_STOCK_HEIGHT = 118;
     private static final int EASY_SMALL_STOCK = 128;
 
-    private static final int TOP = 16;
-    private static final int FOOT = 18;
     private static final int ONE_PAGE_WIDTH = MIN_BUYER + COLUMN_GAP + SMALL_STOCK_WIDTH;
-    private static final int ONE_PAGE_HEIGHT = TOP + MIN_DEAL + 6 + SMALL_STOCK_HEIGHT + GAP + FOOT;
-
-    private static final int PAGED_TOP = 12;
-    private static final int PAGER = 90;
-    private static final int MIN_BACK = 46;
-    private static final int BACK = 90;
+    private static final int UNDER_TITLE = MIN_DEAL + SMALL_STOCK_HEIGHT + 3 * GAP + Ui.Button.NORMAL.height;
+    private static final int ONE_PAGE_HEIGHT = LOW_TITLE + 2 + UNDER_TITLE;
     private static final int REMOVE = 110;
 
     /** What buyers see: a column beside the deal, or a strip above it without a divider. The count overlaps the item. */
@@ -145,7 +139,7 @@ record ManageLayout(int page, int pages, Rect title, @Nullable Buyer buyer, @Nul
         private static Feature of(Rect box) {
             if (box.height() < 40) {
                 int text = box.y() + (box.height() - GLYPH) / 2;
-                Rect price = new Rect(box.right() - 4 - 76, box.y() + 1, 76, box.height() - 2);
+                Rect price = new Rect(box.right() - 4 - 76, box.y() + Ui.TIGHT, 76, box.height() - 2 * Ui.TIGHT);
                 return new Feature(box, new Rect(box.x() + 5, box.y() + (box.height() - 9) / 2, 9, 9),
                         new Rect(box.x() + 18, text, price.x() - 4 - box.x() - 18, GLYPH), price);
             }
@@ -223,13 +217,13 @@ record ManageLayout(int page, int pages, Rect title, @Nullable Buyer buyer, @Nul
                 amounts.add(new Rect(centreX + i % 2 * (chip + CHIP_GAP), label.bottom() + 2 + i / 2 * (CHIP + CHIP_GAP), chip, CHIP));
             }
             amounts.add(new Rect(centreX, amounts.getLast().bottom() + CHIP_GAP, CENTRE, CHIP));
-            int action = large ? 18 : 16;
+            int action = large ? Ui.Button.NORMAL.height : Ui.Button.SMALL.height;
             Rect take = new Rect(centreX, amounts.getLast().bottom() + (large ? 5 : 4), CENTRE, action);
             Rect add = new Rect(centreX, take.bottom() + 2, CENTRE, action);
 
             Rect pieces = new Rect(shopX, shopGrid.bottom() + (large ? 7 : 2), wide, large ? 5 : 4);
             Rect left = new Rect(shopX, pieces.bottom() + (large ? 4 : 3), wide, GLYPH);
-            Rect takeReason = new Rect(shopX, left.bottom() + (large ? 3 : 2), wide, TWO_LINES);
+            Rect takeReason = new Rect(shopX, left.bottom() + 2, wide, TWO_LINES);
             Rect addReason = new Rect(ownX, ownGrid.bottom() + (large ? 7 : 3), wide, TWO_LINES);
             int letterY = takeReason.bottom() + (large ? Math.clamp(spare - 4, 4, 20) : 2 + Math.clamp(spare / 4, 0, 4));
             int letterRight = letterY >= add.bottom() + 2 ? ownX - 8 : shopX + wide;
@@ -298,35 +292,36 @@ record ManageLayout(int page, int pages, Rect title, @Nullable Buyer buyer, @Nul
         return area.width() >= ONE_PAGE_WIDTH && area.height() >= ONE_PAGE_HEIGHT ? whole(area) : paged(area, Math.clamp(page, 0, 1));
     }
 
+    // A low window first loses the room around the parts, then the height of the title.
     private static ManageLayout whole(Rect area) {
-        int footGap = Math.clamp(GAP + (area.height() - ONE_PAGE_HEIGHT) / 10, 4, 10);
-        int rowGap = Math.clamp(footGap, 6, 8);
-        int top = area.y() + TOP;
-        int foot = area.bottom() - FOOT;
-        int height = foot - footGap - top;
+        PageFrame frame = PageFrame.of(area);
+        int full = Ui.Button.NORMAL.height;
+        int gap = area.height() >= full + UNDER_TITLE + 3 * GAP ? frame.size().gap : GAP;
+        Rect title = new Rect(area.x(), area.y(), area.width(), Math.clamp(area.height() - UNDER_TITLE, LOW_TITLE, full));
+        int top = title.bottom() + gap;
+        int bottom = frame.foot().y() - gap;
+        int height = bottom - top;
         int buyerWidth = Math.clamp(MIN_BUYER + (area.width() - 524) * (MAX_BUYER - MIN_BUYER) / 136, MIN_BUYER, MAX_BUYER);
         Rect buyer = new Rect(area.x(), top, buyerWidth, height);
         int x = buyer.right() + COLUMN_GAP;
         int width = area.right() - x;
-        boolean large = width >= LARGE_STOCK_WIDTH && height - rowGap >= MIN_DEAL + LARGE_STOCK_HEIGHT;
-        int deal = Math.clamp(height - rowGap - (large ? LARGE_STOCK_HEIGHT : EASY_SMALL_STOCK), MIN_DEAL, MAX_DEAL);
-        int stock = top + deal + rowGap;
-        return new ManageLayout(0, 1, new Rect(area.x(), area.y(), area.width(), TITLE), Buyer.column(buyer),
-                Deal.of(new Rect(x, top, width, deal)), Feature.of(Buyer.featureBox(buyer)),
-                Stock.of(new Rect(x, stock, width, foot - footGap - stock)),
-                new Rect(area.x(), foot, BACK, FOOT), new Rect(area.right() - REMOVE, foot, REMOVE, FOOT), null);
+        boolean large = width >= LARGE_STOCK_WIDTH && height - gap >= MIN_DEAL + LARGE_STOCK_HEIGHT;
+        int deal = Math.clamp(height - gap - (large ? LARGE_STOCK_HEIGHT : EASY_SMALL_STOCK), MIN_DEAL, MAX_DEAL);
+        int stock = top + deal + gap;
+        return new ManageLayout(0, 1, title, Buyer.column(buyer), Deal.of(new Rect(x, top, width, deal)), Feature.of(Buyer.featureBox(buyer)),
+                Stock.of(new Rect(x, stock, width, bottom - stock)), frame.back(), frame.after(frame.back(), REMOVE), null);
     }
 
     private static ManageLayout paged(Rect area, int page) {
-        int foot = area.bottom() - FlatButton.HEIGHT;
-        Rect content = new Rect(area.x(), area.y() + PAGED_TOP, area.width(), foot - GAP - area.y() - PAGED_TOP);
-        int buttons = area.width() - PAGER - 2 * GAP;
-        int backWidth = Math.clamp(buttons - REMOVE, MIN_BACK, BACK);
-        int removeWidth = Math.min(REMOVE, buttons - backWidth);
-        Rect back = new Rect(area.x(), foot, backWidth, FlatButton.HEIGHT);
-        Rect remove = new Rect(area.right() - removeWidth, foot, removeWidth, FlatButton.HEIGHT);
-        Rect pager = new Rect(back.right() + GAP, foot, remove.x() - back.right() - 2 * GAP, FlatButton.HEIGHT);
-        Rect title = new Rect(area.x(), area.y(), area.width(), TITLE);
+        PageFrame frame = PageFrame.of(area);
+        boolean large = frame.size() == PageFrame.Size.LARGE;
+        int between = frame.size().gap;
+        Rect title = large ? frame.title() : new Rect(area.x(), area.y(), area.width(), LOW_TITLE);
+        int top = title.bottom() + (large ? between : Ui.TIGHT);
+        Rect content = new Rect(area.x(), top, area.width(), frame.body().bottom() - top);
+        Rect back = frame.back();
+        Rect pager = frame.pager();
+        Rect remove = frame.after(back, Math.min(REMOVE, pager.x() - back.right() - 2 * between));
         if (page == 1) {
             return new ManageLayout(1, 2, title, null, null, null, Stock.of(content), back, remove, pager);
         }

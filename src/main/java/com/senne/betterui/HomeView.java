@@ -58,7 +58,7 @@ final class HomeView {
     private static final int ROW = 10;
     private static final int GLYPH = 8;
     private static final int ITEM = 16;
-    private static final int BUTTON = 20;
+    private static final int BUTTON = Ui.Button.NORMAL.height;
     private static final int SPACE = 6;
     private static final int OVER_ITEM_Z = 200;
     private static final String UNAVAILABLE = "Not available on this server";
@@ -180,7 +180,7 @@ final class HomeView {
             int pad = large ? LARGE_PAD : PAD;
             int x = area.x() + pad;
             int inner = area.width() - 2 * pad;
-            int buttonHeight = large ? 22 : 18;
+            int buttonHeight = (large ? Ui.Button.NORMAL : Ui.Button.SMALL).height;
             Rect button = new Rect(x, area.bottom() - pad - buttonHeight, Math.min(inner, HERO_BUTTON_WIDTH), buttonHeight);
             int ringHeight = 2 * (wide ? RING : SMALL_RING) + LINE;
             int ringWidth = Math.max(CAPTION_WIDTH, 2 * (wide ? RING : SMALL_RING));
@@ -1168,7 +1168,7 @@ final class HomeView {
     }
 
     private static void press(BetterUiScreen s, Rect area, ShopArt.Look look, Action action, List<String> tip) {
-        ShopArt.button(s.graphics(), s.font(), area, null, List.of(action.label()), look, action.enabled() && s.pointed(area));
+        Ui.button(s.graphics(), s.font(), area, null, List.of(action.label()), look, action.enabled() && s.pointed(area));
         // Without an action the reason can still be read and heard.
         s.hit(area, action.label(), tip, action.enabled() ? action.run() : null);
     }
