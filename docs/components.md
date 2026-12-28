@@ -1,0 +1,53 @@
+# Components
+
+Every page is built from the same parts. The parts are in `Ui`, the places in `PageFrame`, the colours in `UiPalette`.
+A page has no sizes, colours or buttons of its own for anything in this list. Change a part once and every page follows.
+
+## Sizes
+
+| Text | Scale | For |
+|---|---|---|
+| `Type.BODY` | 1 | labels, help, lists |
+| `Type.HEADING` | 1.5 | the name of a card or a part of the page |
+| `Type.TITLE` | 2 | the title of a page, an important number |
+| `Type.HERO` | 3 | the title of a question or a result, the one number a page is about |
+
+Text is never smaller than 1. A text that does not fit goes one size down, then to a shorter wording, then gets dots.
+
+| Button | Height | Padding | Text | For |
+|---|---|---|---|---|
+| `Button.SMALL` | 16 | 6 | 1 | in a card, a row of choices |
+| `Button.NORMAL` | 20 | 8 | 1 | the bottom row, beside a title |
+| `Button.LARGE` | 32 | 12 | 2 | the one main button and its counterpart |
+
+A small window uses every button one step smaller. The width follows from the text, the height never does.
+
+| Distance | Pixels | Between |
+|---|---|---|
+| `TIGHT` | 2 | lines and parts of one thing |
+| `SMALL` | 4 | an icon and its text, buttons in one group |
+| `NORMAL` | 8 | cards, the padding of a card |
+| `WIDE` | 12 | groups |
+
+## Parts
+
+| Part | Use |
+|---|---|
+| `Ui.button` | with a `Look`: `PRIMARY` once per page, `QUIET` for the rest, `DANGER` when something is lost, `OFF` when it can't be used |
+| `Ui.back` | the way back |
+| `Ui.card` | a panel with a `State`: plain, chosen, done, gold, changed, stopped or a field to fill in |
+| `Ui.text` | one line of a `Type`, left, centred or right |
+| `Ui.toggle` | on or off |
+| `ShopArt.cube` | the head of a player who is a side of a scene; `ShopArt.head` is for lists |
+
+## Places
+
+| Place | What |
+|---|---|
+| Bottom left | the way back, then refresh and other small buttons |
+| Bottom right | the page number with its arrows, or the main button of a form |
+| Top left | the title of a page below a tab |
+| Top right of the page | a filter, or the one action for the whole page |
+| Middle at the bottom | the two answers of a question, the main one first, with one line above them |
+
+There is no Close button, the cross at the top right does that.

@@ -1,10 +1,6 @@
 package com.senne.betterui;
 
 import com.senne.betterui.HubLayout.Rect;
-import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
-
-import java.util.List;
 
 /**
  * The places that are the same on every page: the way back at the bottom left, the pages at the bottom right, the main
@@ -12,24 +8,19 @@ import java.util.List;
  */
 record PageFrame(Rect area, Size size) {
     enum Size {
-        LARGE(20, 70, 8, 28, 36, 20),
-        MEDIUM(18, 60, 6, 22, 28, 16),
-        SMALL(FlatButton.HEIGHT, 44, 4, 18, FlatButton.HEIGHT, 10);
+        LARGE(Ui.Button.NORMAL, Ui.Button.LARGE, 72, Ui.NORMAL),
+        SMALL(Ui.Button.SMALL, Ui.Button.NORMAL, 48, Ui.SMALL);
 
         final int foot;
+        final int main;
         final int back;
         final int gap;
-        final int main;
-        final int answer;
-        final int title;
 
-        Size(int foot, int back, int gap, int main, int answer, int title) {
-            this.foot = foot;
+        Size(Ui.Button foot, Ui.Button main, int back, int gap) {
+            this.foot = foot.height;
+            this.main = main.height;
             this.back = back;
             this.gap = gap;
-            this.main = main;
-            this.answer = answer;
-            this.title = title;
         }
     }
 
@@ -37,17 +28,13 @@ record PageFrame(Rect area, Size size) {
     }
 
     static final int PAGER = 90;
-    static final int SWITCH_WIDTH = 22;
-    static final int SWITCH_HEIGHT = 12;
-    private static final int LARGE_HEIGHT = 230;
-    private static final int LARGE_WIDTH = 400;
-    private static final int MEDIUM_HEIGHT = 160;
-    private static final int MEDIUM_WIDTH = 300;
+    private static final int LARGE_HEIGHT = 200;
+    private static final int LARGE_WIDTH = 360;
+    private static final int NARROW = 240;
     private static final int NOTE = 8;
 
     static PageFrame of(Rect area) {
-        return new PageFrame(area, area.height() >= LARGE_HEIGHT && area.width() >= LARGE_WIDTH ? Size.LARGE
-                : area.height() >= MEDIUM_HEIGHT && area.width() >= MEDIUM_WIDTH ? Size.MEDIUM : Size.SMALL);
+        return new PageFrame(area, area.height() >= LARGE_HEIGHT && area.width() >= LARGE_WIDTH ? Size.LARGE : Size.SMALL);
     }
 
     /** The row at the bottom, as wide as the page. */
@@ -60,9 +47,9 @@ record PageFrame(Rect area, Size size) {
         return new Rect(area.x(), area.y(), area.width(), foot().y() - size.gap - area.y());
     }
 
-    /** The title of a page, at the top left. */
+    /** The row of the title at the top left, as high as the buttons beside it. */
     Rect title() {
-        return new Rect(area.x(), area.y(), area.width(), size.title);
+        return new Rect(area.x(), area.y(), area.width(), size.foot);
     }
 
     /** Always the first thing at the bottom left; other small buttons follow it with {@link #after}. */
@@ -83,7 +70,7 @@ record PageFrame(Rect area, Size size) {
         return new Rect(foot.right() - width, foot.y() + (foot.height() - FlatButton.HEIGHT) / 2, width, FlatButton.HEIGHT);
     }
 
-    /** The one main button of a form: at the bottom right, on the line of the way back but higher. */
+    /** The one main button of a form: at the bottom right, ending on the line of the way back. */
     Rect main(int width) {
         int fitting = Math.min(width, area.width());
         return new Rect(area.right() - fitting, area.bottom() - size.main, fitting, size.main);
@@ -91,23 +78,11 @@ record PageFrame(Rect area, Size size) {
 
     /** The two answers of a question, in the middle at the bottom, with one line above them. */
     Answers answers() {
-        int width = size == Size.SMALL ? area.width() : area.width() * 63 / 100;
+        int width = area.width() < NARROW ? area.width() : area.width() * 63 / 100;
         int left = area.x() + (area.width() - width) / 2;
         int yes = (width - size.gap) * 65 / 100;
-        Rect first = new Rect(left, area.bottom() - size.answer, yes, size.answer);
-        Rect second = new Rect(first.right() + size.gap, first.y(), width - yes - size.gap, size.answer);
+        Rect first = new Rect(left, area.bottom() - size.main, yes, size.main);
+        Rect second = new Rect(first.right() + size.gap, first.y(), width - yes - size.gap, size.main);
         return new Answers(first, second, new Rect(area.x(), first.y() - size.gap - NOTE, area.width(), NOTE));
-    }
-
-    static void drawBack(GuiGraphics g, Font font, Rect box, boolean hovered) {
-        ShopArt.button(g, font, box, ShopArt.Icon.BACK, List.of("Back"), ShopArt.Look.QUIET, hovered);
-    }
-
-    /** The one switch of the mod: green with the knob at the right is on, grey with the knob at the left is off. */
-    static void drawSwitch(GuiGraphics g, Rect box, boolean on, boolean active, boolean hovered) {
-        int color = !active ? UiPalette.DISABLED : on ? UiPalette.GREEN : UiPalette.MUTED;
-        ShopArt.panel(g, box, on && active ? 0xFF1A302A : UiPalette.BACKDROP, hovered && active ? UiPalette.CYAN : on && active ? UiPalette.GREEN : UiPalette.BORDER);
-        int knob = box.height() - 4;
-        ShopArt.panel(g, new Rect(on ? box.right() - 2 - knob : box.x() + 2, box.y() + 2, knob, knob), color, 0);
     }
 }

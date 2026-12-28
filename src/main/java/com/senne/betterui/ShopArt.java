@@ -495,7 +495,12 @@ final class ShopArt {
 
     /** The labels go from long to short: the first one that fits is drawn, if need be smaller or without the icon. */
     static void button(GuiGraphics g, Font font, Rect r, @Nullable Icon icon, List<String> labels, Look look, boolean hovered) {
-        Caption caption = caption(font, r, icon, labels);
+        button(g, font, r, icon, labels, look, hovered, BUTTON_SCALES[0]);
+    }
+
+    /** As above, with a text that never gets larger than the given scale. */
+    static void button(GuiGraphics g, Font font, Rect r, @Nullable Icon icon, List<String> labels, Look look, boolean hovered, float largest) {
+        Caption caption = caption(font, r, icon, labels, largest);
         int left = caption == null ? 0 : r.x() + (r.width() - caption.width(font)) / 2;
         together(g, () -> {
             plate(g, r, look.fill, look.outline);
@@ -607,22 +612,22 @@ final class ShopArt {
     }
 
     @Nullable
-    private static Caption caption(Font font, Rect r, @Nullable Icon icon, List<String> labels) {
+    private static Caption caption(Font font, Rect r, @Nullable Icon icon, List<String> labels, float largest) {
         for (String label : labels) {
-            Caption full = caption(font, r, icon, label);
-            Caption shown = full == null && icon != null ? caption(font, r, null, label) : full;
+            Caption full = caption(font, r, icon, label, largest);
+            Caption shown = full == null && icon != null ? caption(font, r, null, label, largest) : full;
             if (shown != null) {
                 return shown;
             }
         }
-        return caption(font, r, icon, "");
+        return caption(font, r, icon, "", largest);
     }
 
     @Nullable
-    private static Caption caption(Font font, Rect r, @Nullable Icon icon, String label) {
+    private static Caption caption(Font font, Rect r, @Nullable Icon icon, String label, float largest) {
         for (float scale : BUTTON_SCALES) {
             Caption caption = new Caption(icon, label, scale);
-            if (scale <= Math.max(1, r.height() / BUTTON_LINE) && caption.height() <= r.height()
+            if (scale <= largest && scale <= Math.max(1, r.height() / BUTTON_LINE) && caption.height() <= r.height()
                     && caption.width(font) <= r.width() - 2 * BUTTON_PAD) {
                 return caption;
             }

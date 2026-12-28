@@ -17,6 +17,11 @@ final class UiPalette {
     static final int GREEN = 0xFF5BD48A;
     static final int RED = 0xFFFF5C5C;
     static final int ORANGE = 0xFFF28C4B;
+    /** Fills of a card in a state; the border has the bright colour of the same name. */
+    static final int CHOSEN_FILL = 0xFF16303F;
+    static final int DONE_FILL = 0xFF17302A;
+    static final int GOLD_FILL = 0xFF2A2618;
+    static final int CHANGED_FILL = 0xFF3A261A;
 
     private UiPalette() {
     }
