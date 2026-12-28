@@ -162,6 +162,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private final MenuView acceptFlipView = new CoinAcceptView();
     private final MenuView flipView = new CoinGameView();
     private final MenuView levelView = new LevelView();
+    private final MenuView adminShopsView = new AdminShopsView();
+    private final MenuView adminShopView = new AdminShopView();
+    private final AdminListingView adminListingView = new AdminListingView();
     // Chosen again on every rebuild, because the items decide it as well as the title.
     @Nullable
     private MenuView custom;
@@ -345,6 +348,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             case "Buy orders" -> OrdersView.supports(ordered()) ? ordersView : null;
             case CREATE_ORDER_TITLE -> OrderCreateView.supports(ordered()) ? createOrderView : null;
             case FILL_ORDER_TITLE -> OrderFillView.supports(ordered()) ? fillOrderView : null;
+            case "Admin shops" -> AdminShopsView.supports(ordered()) ? adminShopsView : null;
+            case "Admin shop" -> AdminShopView.supports(ordered()) ? adminShopView : null;
+            case NEW_ADMIN_TITLE, EDIT_ADMIN_TITLE -> adminListingView.supports(roleTitle, ordered()) ? adminListingView : null;
             default -> DECISIONS.contains(roleTitle) && decisionView.supports(roleTitle, ordered()) ? decisionView : null;
         };
     }
@@ -650,7 +656,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
 
     /** Whether the shown view is a form that starts with an item of the player. */
     private boolean picksItem() {
-        return custom == sellView || custom == createOrderView;
+        return custom == sellView || custom == createOrderView || custom == adminListingView;
     }
 
     private boolean needsItem() {

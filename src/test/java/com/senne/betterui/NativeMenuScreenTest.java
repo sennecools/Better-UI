@@ -1241,7 +1241,11 @@ class NativeMenuScreenTest {
             "Sell to buy order, 22, Buy orders, 0, PICKUP", "Economy Menu, 14, Inbox, 0, PICKUP",
             "Economy Menu, 14, Coinflip Lobby, 1, PICKUP", "Coinflip Lobby, 0, Accept Coinflip?, 11, PICKUP",
             "Coinflip Lobby, 49, New Coinflip, 22, PICKUP", "New Coinflip, 22, Coinflip Lobby, 1, PICKUP",
-            "Accept Coinflip?, 15, Coinflip Lobby, 1, PICKUP", "Coinflip, 22, Coinflip Lobby, 1, PICKUP"
+            "Accept Coinflip?, 15, Coinflip Lobby, 1, PICKUP", "Coinflip, 22, Coinflip Lobby, 1, PICKUP",
+            "Admin shop, 0, Edit admin listing, 40, PICKUP", "Admin shop, 0, Edit admin listing, 21, PICKUP",
+            "Admin shop, 47, New admin listing, 31, PICKUP", "Edit admin listing, 40, Admin shop, 0, PICKUP",
+            "Edit admin listing, 36, Admin shop, 0, PICKUP", "Categories, 3, Edit admin listing, 40, PICKUP",
+            "Edit admin listing, 44, Remove listing?, 11, QUICK_MOVE", "Remove listing?, 15, Edit admin listing, 44, PICKUP"
     })
     void secondClickNeverActsOnAFormOrTheInbox(String from, int slot, String to, int next, ClickType type) throws Exception {
         HubLayout.Rect tile = new HubLayout.Rect(300, 200, 60, 20);
@@ -1578,7 +1582,8 @@ class NativeMenuScreenTest {
             }
             case "Marketplace" -> openShop(name, width, height);
             case "New buy order", "Sell to buy order", "Inbox", "Categories", "Shops", "Coinflip Lobby", "New Coinflip",
-                    "Accept Coinflip?", "Coinflip", "Level" -> openFilled(name, width, height);
+                    "Accept Coinflip?", "Coinflip", "Level", "Admin shops", "Admin shop", "New admin listing", "Edit admin listing" ->
+                    openFilled(name, width, height);
             case "Economy Menu" -> open(name, 3, Map.of(14, "Daily Reward", 22, "Close"), width, height);
             case "Daily Rewards" -> {
                 open(name, 3, Map.of(), width, height);
@@ -2132,7 +2137,7 @@ class NativeMenuScreenTest {
     @ParameterizedTest(name = "{0}")
     @ValueSource(strings = {"Remove listing?", "Feature listing?", "Buy a slot?", "Cancel buy order?", "Daily Rewards",
             "Sell to buy order", "Inbox", "Categories", "Shops", "Coinflip Lobby", "New Coinflip", "Accept Coinflip?", "Coinflip",
-            "Level"})
+            "Level", "Admin shops", "Admin shop"})
     void newViewsLeaveTheInventoryAndInheritedClicksAlone(String title) throws Exception {
         at(1000);
         openByName(title, 960, 540);
@@ -2322,7 +2327,9 @@ class NativeMenuScreenTest {
     @CsvSource({
             "Economy Menu, economyView", "Inbox, inboxView", "Categories, categoriesView", "Shops, shopsView",
             "Buy orders, ordersView", "New buy order, createOrderView", "Sell to buy order, fillOrderView",
-            "Coinflip Lobby, lobbyView", "New Coinflip, createFlipView", "Accept Coinflip?, acceptFlipView", "Level, levelView"
+            "Coinflip Lobby, lobbyView", "New Coinflip, createFlipView", "Accept Coinflip?, acceptFlipView", "Level, levelView",
+            "Admin shops, adminShopsView", "Admin shop, adminShopView", "New admin listing, adminListingView",
+            "Edit admin listing, adminListingView"
     })
     void menuOfTheServerGetsItsOwnView(String title, String view) throws Exception {
         for (int[] size : SIZES) {
@@ -2337,7 +2344,7 @@ class NativeMenuScreenTest {
     @CsvSource({
             "Economy Menu, 3", "Inbox, 6", "Categories, 3", "Shops, 6", "Buy orders, 6", "New buy order, 4", "Sell to buy order, 3",
             "Economy Menu, 6", "Inbox, 5", "Shops, 5", "New buy order, 3", "Coinflip Lobby, 6", "New Coinflip, 3", "Coinflip, 6",
-            "Level, 6"
+            "Level, 6", "Admin shops, 6", "Admin shop, 6", "Edit admin listing, 4"
     })
     void unknownItemsUnderAMenuTitleKeepTheOrdinaryLayoutAndItsClicks(String title, int rows) throws Exception {
         open(title, rows, Map.of(10, "Unknown item"));
@@ -2348,7 +2355,8 @@ class NativeMenuScreenTest {
 
     @ParameterizedTest(name = "{0}")
     @CsvSource({"Categories, 22", "Shops, 49", "Buy orders, 49", "New buy order, 27", "Sell to buy order, 22",
-            "Coinflip Lobby, 45", "New Coinflip, 18", "Accept Coinflip?, 15", "Coinflip, 22"})
+            "Coinflip Lobby, 45", "New Coinflip, 18", "Accept Coinflip?, 15", "Coinflip, 22",
+            "Admin shops, 49", "Admin shop, 49", "New admin listing, 36", "Edit admin listing, 36"})
     void escapeInAMenuOfTheServerGoesBackOnce(String title, int back) throws Exception {
         openFilled(title, 960, 540);
         screen.keyPressed(InputConstants.KEY_ESCAPE, 0, 0);
@@ -2362,7 +2370,10 @@ class NativeMenuScreenTest {
             "New buy order, 480, 270, false, true", "New buy order, 480, 270, true, false",
             "New buy order, 427, 240, false, true", "New buy order, 427, 240, true, false",
             "New buy order, 667, 393, false, true", "New buy order, 667, 393, true, true",
-            "New buy order, 960, 540, false, true", "New buy order, 960, 540, true, true"
+            "New buy order, 960, 540, false, true", "New buy order, 960, 540, true, true",
+            "New admin listing, 480, 270, false, true", "New admin listing, 480, 270, true, false",
+            "New admin listing, 667, 393, false, true", "New admin listing, 667, 393, true, true",
+            "Edit admin listing, 427, 240, true, false", "Edit admin listing, 960, 540, true, true"
     })
     void formMakesRoomForTheInventoryAndForItsSteps(String title, int width, int height, boolean chosen, boolean inventory)
             throws Exception {
@@ -2382,7 +2393,8 @@ class NativeMenuScreenTest {
     }
 
     @ParameterizedTest(name = "{0} button {1} shift {2}")
-    @CsvSource({"New buy order, 0, false, PICKUP", "New buy order, 1, false, PICKUP", "New buy order, 0, true, QUICK_MOVE"})
+    @CsvSource({"New buy order, 0, false, PICKUP", "New buy order, 1, false, PICKUP", "New buy order, 0, true, QUICK_MOVE",
+            "New admin listing, 0, false, PICKUP", "New admin listing, 1, false, PICKUP", "New admin listing, 0, true, QUICK_MOVE"})
     void itemOfAFormIsPickedFromTheInventory(String title, int button, boolean shift, ClickType type) throws Exception {
         for (int[] size : SIZES) {
             sent.clear();
@@ -2400,7 +2412,7 @@ class NativeMenuScreenTest {
     }
 
     @ParameterizedTest(name = "{0}")
-    @ValueSource(strings = {"New buy order"})
+    @ValueSource(strings = {"New buy order", "New admin listing"})
     void pickThatOpensTheStepsOfAFormIgnoresItsSecondHalf(String title) throws Exception {
         at(1000);
         openForm(title, false, 480, 270);
@@ -2415,10 +2427,30 @@ class NativeMenuScreenTest {
         assertEquals(List.of(), sent);
     }
 
-    @Test
-    void arrowKeysReachTheInventoryOfAForm() throws Exception {
-        openForm("New buy order", true, 667, 393);
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"New buy order", "New admin listing", "Edit admin listing"})
+    void arrowKeysReachTheInventoryOfAForm(String title) throws Exception {
+        openForm(title, true, 667, 393);
         assertTrue(reachedByArrows().containsAll(dock().stream().map(MenuLayout.Cell::slot).toList()));
+    }
+
+    @ParameterizedTest(name = "slot {0} button {1}")
+    @CsvSource({"21, 0", "21, 1", "23, 0", "23, 1", "25, 0", "25, 1"})
+    void bothClicksOnTheLimitsOfAnAdminListingReachTheServer(int slot, int button) throws Exception {
+        openForm("Edit admin listing", true, 960, 540);
+        showOnly(slot, new HubLayout.Rect(300, 200, 60, 20));
+        click(slot, button);
+        assertSent(slot, button, ClickType.PICKUP);
+    }
+
+    @Test
+    void oneViewServesBothAdminListingFormsAndFollowsTheirTitle() throws Exception {
+        openForm("New admin listing", true, 960, 540);
+        assertSame(get("adminListingView"), get("custom"));
+        assertFalse(((Map<?, ?>) get("entries")).containsKey(44));
+        openForm("Edit admin listing", true, 960, 540);
+        assertSame(get("adminListingView"), get("custom"));
+        assertTrue(((Map<?, ?>) get("entries")).containsKey(44));
     }
 
     // The items the server sends under each title.
@@ -2500,6 +2532,18 @@ class NativeMenuScreenTest {
                 put(20, "Daily Challenges", "Click to open");
                 put(22, "Level perks", "+10 claim chunks", "+2 force-load chunks", "+1 homes");
                 put(24, "Wardrobe", "Click to open");
+            }
+            case "Admin shops" -> {
+                put(0, "Server Shop", "Listings: 12", "Click to manage");
+                put(49, "Back");
+                put(51, "Create admin shop");
+            }
+            case "Admin shop" -> {
+                put(0, "Oak Log", "Price: 20 coins for 16 items, 1.25 coins each", "Per purchase: 16 items", "Stock: Unlimited",
+                        "Buys at: 1 coin per item", "Click to edit");
+                put(47, "Add listing");
+                put(49, "Back");
+                put(51, "View as customer");
             }
             default -> fillForm(title, true);
         }
@@ -2741,6 +2785,24 @@ class NativeMenuScreenTest {
                     put(31, "Choose an item and price");
                 }
             }
+            case "New admin listing", "Edit admin listing" -> {
+                put(19, chosen ? "Price per purchase: 20 coins" : "Price per purchase: not set", "What a buyer pays each time",
+                        "Click to type a price");
+                put(21, "Stock: 640", "Left: set a limit", "Right: unlimited");
+                put(22, "Items per purchase: 16", "What a buyer gets each time", "Click to type a number");
+                put(23, "Buyback price: 1 coin per item", "Left: set a price", "Right: turn off");
+                put(25, "Buyback budget: 2000 coins", "Left: set a budget", "Right: unlimited");
+                put(31, "Category: Building", "Click to change");
+                put(36, "Back");
+                if (chosen) {
+                    put(40, "Save listing", "Buyers pay 20 coins and get 16 items.");
+                } else {
+                    put(40, "Save listing", "Choose an item in your inventory", "Set a price per purchase");
+                }
+                if (title.equals("Edit admin listing")) {
+                    put(44, "Remove listing");
+                }
+            }
             default -> throw new IllegalArgumentException(title);
         }
     }
@@ -2748,7 +2810,8 @@ class NativeMenuScreenTest {
     private void openFilled(String title, int width, int height) throws Exception {
         int rows = switch (title) {
             case "New buy order" -> 4;
-            case "Inbox", "Shops", "Buy orders", "Coinflip Lobby" -> 6;
+            case "New admin listing", "Edit admin listing" -> 5;
+            case "Inbox", "Shops", "Buy orders", "Coinflip Lobby", "Admin shops", "Admin shop" -> 6;
             default -> 3;
         };
         open(title, rows, Map.of(), width, height);
