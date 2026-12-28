@@ -2471,6 +2471,30 @@ class NativeMenuScreenTest {
         assertEquals(content.right(), dock().get(8).x() + 18);
     }
 
+    @ParameterizedTest(name = "{0} on {1}x{2}, item chosen {3}")
+    @CsvSource({
+            "Sell an item, 667, 393, true, true", "New buy order, 667, 393, true, true", "Sell an item, 667, 393, false, false",
+            "New buy order, 667, 393, false, false", "Sell an item, 480, 270, true, false", "New buy order, 480, 270, true, false"
+    })
+    void pickedItemIsPicturedBelowTheInventoryWithoutACell(String title, int width, int height, boolean chosen, boolean pictured)
+            throws Exception {
+        if (title.equals("Sell an item")) {
+            openSell(chosen, width, height);
+        } else {
+            openForm(title, chosen, width, height);
+        }
+        TipCanvas canvas = new TipCanvas(width, height);
+        Method draw = NativeMenuScreen.class.getDeclaredMethod("renderPicked", GuiGraphics.class);
+        draw.setAccessible(true);
+        draw.invoke(screen, canvas);
+        assertEquals(pictured ? List.of("Oak Log") : List.of(), canvas.texts);
+        if (pictured) {
+            MenuLayout.Cell last = dock().getLast();
+            screen.mouseClicked(last.x() - 60, last.y() + 60, 0);
+            assertEquals(List.of(), sent);
+        }
+    }
+
     @ParameterizedTest(name = "{0}x{1}")
     @CsvSource({"427, 240", "480, 270"})
     void inventoryStaysBelowASmallSellView(int width, int height) throws Exception {

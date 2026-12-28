@@ -185,6 +185,39 @@ class EconomyViewTest {
     }
 
     @Test
+    void aServerWithGamesShowsThemInsteadOfCoinflip() {
+        List<MenuEntry> entries = games("Play against other players");
+        assertTrue(EconomyView.supports(entries));
+        arrange(LARGE, entries);
+        ViewCanvas canvas = draw(16);
+        assertShows(canvas, "Games", "Play against other players");
+        assertFalse(canvas.shows("Coinflip"));
+        assertTrue(canvas.fills.stream().anyMatch(fill -> fill.color() == 0xFFF0A5A2 && inside(fill.area(), box(16))), "A pig");
+        assertEquals(List.of(10, 11, 12, 14, 16, 4, 22), layout.cells().stream().map(Cell::slot).toList());
+        assertEquals(16, view.press(16, 0, false));
+        assertEquals(List.of("Games", "Play against other players"), view.describe(16, slot -> ItemStack.EMPTY));
+
+        arrange(LARGE, games(FORBIDDEN));
+        assertShows(draw(16), "Games", FORBIDDEN);
+        assertEquals(-1, view.press(16, 0, false));
+
+        assertFalse(EconomyView.supports(with(entries, entry(15, "Coinflip", "Wager against other players"))));
+    }
+
+    @Test
+    void gamesFitAtEverySizeInBothFonts() {
+        for (Rect area : AREAS) {
+            for (Font font : List.of(ViewCanvas.FONT, NARROW)) {
+                arrange(area, games("Play against other players"));
+                ViewCanvas canvas = draw(font, -1);
+                canvas.assertInside(area);
+                canvas.assertTextsApart();
+                assertShows(canvas, "Games");
+            }
+        }
+    }
+
+    @Test
     void unknownItemsKeepTheOrdinaryCards() {
         List<MenuEntry> known = menu(COINS);
         assertTrue(EconomyView.supports(known));
@@ -192,7 +225,7 @@ class EconomyViewTest {
             assertFalse(EconomyView.supports(known.stream().filter(other -> other != entry).toList()), "Without " + entry.name());
         }
         assertFalse(EconomyView.supports(with(known, entry(13, "Trade", "Trade with a player"))), "A new link must stay reachable");
-        assertFalse(EconomyView.supports(replaced(known, entry(16, "Games", "Play a game"))));
+        assertFalse(EconomyView.supports(replaced(known, entry(16, "Lottery", "Buy a ticket"))));
         assertFalse(EconomyView.supports(replaced(known, entry(22, "Back", ""))));
         assertFalse(EconomyView.supports(replaced(known, entry(4, "Steve", ""))));
         assertFalse(EconomyView.supports(replaced(known, entry(4, "Steve", "Balance: "))));
@@ -241,6 +274,10 @@ class EconomyViewTest {
             entries.replaceAll(entry -> entry.slot() == slot ? entry(slot, entry.name(), FORBIDDEN) : entry);
         }
         return entries;
+    }
+
+    private static List<MenuEntry> games(String lore) {
+        return replaced(menu(COINS), entry(16, "Games", lore));
     }
 
     private static List<MenuEntry> replaced(List<MenuEntry> entries, MenuEntry replacement) {

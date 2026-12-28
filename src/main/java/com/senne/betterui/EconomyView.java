@@ -21,6 +21,7 @@ final class EconomyView implements MenuView {
     private static final int NONE = -1;
     private static final int PLAYER = 4;
     private static final int CLOSE = 22;
+    private static final int LINKS = 5;
     private static final String BALANCE = "Balance: ";
     private static final String FORBIDDEN = "You don't have permission";
     private static final List<String> LOCKED = List.of(FORBIDDEN, "No permission");
@@ -72,10 +73,18 @@ final class EconomyView implements MenuView {
             new Dab(0, 4, 2, 0xFF8A4F14), new Dab(2, 4, 8, 0xFFC97F22), new Dab(10, 4, 2, 0xFF8A4F14),
             new Dab(2, 5, 8, 0xFF8A4F14));
 
+    private static final int PIG_SIZE = 8;
+    private static final int PIG_SKIN = 0xFFF0A5A2;
+    private static final List<Dab> PIG = List.of(
+            new Dab(0, 0, 8, 0xFFF7BBB8), new Dab(0, 7, 8, 0xFFD98B88),
+            new Dab(0, 3, 1, 0xFF1B1B1B), new Dab(1, 3, 1, 0xFFFFFFFF), new Dab(6, 3, 1, 0xFFFFFFFF), new Dab(7, 3, 1, 0xFF1B1B1B),
+            new Dab(2, 4, 4, 0xFFE58F8C), new Dab(2, 5, 1, 0xFF8E3F42), new Dab(3, 5, 2, 0xFFE58F8C), new Dab(5, 5, 1, 0xFF8E3F42),
+            new Dab(2, 6, 4, 0xFFC97572));
+
     private record Dab(int x, int y, int width, int color) {
     }
 
-    /** Known is the text of the server that has a plainer one here; any other text is shown as it was sent. */
+    /** A server has either Coinflip or Games. Known is its text with a plainer one here; any other text is shown as it was sent. */
     private enum Place {
         MARKET(10, "Market", "Browse player and server shops", List.of("Market"), List.of("Player and server shops", "All shops")),
         SHOP(11, "My Shop", "Manage your listings", List.of("My shop"), List.of("Manage your listings", "Your listings")),
@@ -83,7 +92,9 @@ final class EconomyView implements MenuView {
         DAILY(14, "Daily Reward", "Claim and view your streak", List.of("Daily reward", "Daily"),
                 List.of("Claim and see your streak", "Claim your reward", "Your streak")),
         COINFLIP(16, "Coinflip", "Wager against other players", List.of("Coinflip"),
-                List.of("Bet against other players", "Bet against players"));
+                List.of("Bet against other players", "Bet against players")),
+        GAMES(16, "Games", "Play against other players", List.of("Games"),
+                List.of("Play against other players", "Play against players"));
 
         private final int slot;
         private final String sent;
@@ -116,7 +127,7 @@ final class EconomyView implements MenuView {
             entries.forEach(entry -> bySlot.put(entry.slot(), entry));
             MenuEntry player = bySlot.get(PLAYER);
             MenuEntry close = bySlot.get(CLOSE);
-            if (bySlot.size() != Place.values().length + 2 || player == null || close == null || !close.name().equals("Close")
+            if (bySlot.size() != LINKS + 2 || player == null || close == null || !close.name().equals("Close")
                     || !player.lore().startsWith(BALANCE) || player.lore().contains("\n")) {
                 return null;
             }
@@ -127,10 +138,12 @@ final class EconomyView implements MenuView {
             Map<Place, Door> doors = new EnumMap<>(Place.class);
             for (Place place : Place.values()) {
                 MenuEntry entry = bySlot.get(place.slot);
-                if (entry == null || !entry.name().equals(place.sent)) {
-                    return null;
+                if (entry != null && entry.name().equals(place.sent)) {
+                    doors.put(place, Door.of(place, entry.lore()));
                 }
-                doors.put(place, Door.of(place, entry.lore()));
+            }
+            if (doors.size() != LINKS) {
+                return null;
             }
             DailyCalendar.Money money = DailyCalendar.Money.of(balance);
             return new Hub(player.name(), balance, money == null ? balance : money.before() + money.number(),
@@ -227,7 +240,7 @@ final class EconomyView implements MenuView {
         boxes.put(Place.SHOP, new Rect(second, top, shop, half));
         boxes.put(Place.INBOX, new Rect(second, lower, shop, half));
         boxes.put(Place.DAILY, new Rect(third, top, earn, half));
-        boxes.put(Place.COINFLIP, new Rect(third, lower, earn, half));
+        boxes.put(hub.doors().containsKey(Place.GAMES) ? Place.GAMES : Place.COINFLIP, new Rect(third, lower, earn, half));
     }
 
     @Override
@@ -247,8 +260,8 @@ final class EconomyView implements MenuView {
     }
 
     @Nullable
-    private static Place at(int slot) {
-        for (Place place : Place.values()) {
+    private Place at(int slot) {
+        for (Place place : hub.doors().keySet()) {
             if (place.slot == slot) {
                 return place;
             }
@@ -444,6 +457,7 @@ final class EconomyView implements MenuView {
                 case INBOX -> inbox(picture);
                 case DAILY -> daily(picture);
                 case COINFLIP -> coinflip(picture);
+                case GAMES -> games(picture);
             }
             if (!door.open()) {
                 g.fill(picture.x(), picture.y(), picture.right(), picture.bottom(), OVER_ITEMS, MenuPainter.alpha(fill, CLOSED_SHADE));
@@ -463,7 +477,7 @@ final class EconomyView implements MenuView {
             }
             if (door.open()) {
                 int arrow = lettering.arrow();
-                int color = place == Place.DAILY || place == Place.COINFLIP ? UiPalette.GOLD : UiPalette.CYAN;
+                int color = place == Place.MARKET || place == Place.SHOP || place == Place.INBOX ? UiPalette.CYAN : UiPalette.GOLD;
                 ShopArt.icon(g, Icon.RIGHT, box.right() - lettering.pad() - Icon.RIGHT.width() * arrow,
                         box.bottom() - (lettering.height() + Icon.RIGHT.height() * arrow) / 2, arrow, color);
             }
@@ -536,6 +550,25 @@ final class EconomyView implements MenuView {
             Rect both = middle(box, size + step, size + size / 10);
             FlipArt.coin(g, new Rect(both.x() + step, both.y(), size, size), false);
             FlipArt.coin(g, new Rect(both.x(), both.bottom() - size, size, size), true);
+        }
+
+        private void games(Rect box) {
+            glow(box, UiPalette.GOLD);
+            int height = box.height() - GAP;
+            int pixel = Math.max(1, Math.min(height * 5 / 6, box.width() * 2 / 5) / PIG_SIZE);
+            int pig = PIG_SIZE * pixel;
+            int coin = Math.min(height, box.width() * 2 / 5);
+            Rect both = middle(box, coin + GAP + pig, height);
+            FlipArt.coin(g, new Rect(both.x(), both.y(), coin, height), true);
+            Rect face = new Rect(both.right() - pig, both.y() + (height - pig) / 2, pig, pig);
+            together(() -> {
+                g.fill(face.x(), face.y(), face.right(), face.bottom(), PIG_SKIN);
+                for (Dab dab : PIG) {
+                    int x = face.x() + dab.x() * pixel;
+                    int y = face.y() + dab.y() * pixel;
+                    g.fill(x, y, x + dab.width() * pixel, y + pixel, dab.color());
+                }
+            });
         }
 
         private void glow(Rect box, int color) {

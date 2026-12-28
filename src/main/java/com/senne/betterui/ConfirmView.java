@@ -48,6 +48,7 @@ final class ConfirmView implements MenuView {
     private static final int FULL_WIDTH = 647;
     private static final int SIDE = 170;
     private static final int COUNT_ROOM = 48;
+    private static final int PAY_LIFT = 6;
     private static final int GLOW = 58;
     private static final float[] SCALES = {4, 3, 2, 1.5F, 1};
 
@@ -214,7 +215,8 @@ final class ConfirmView implements MenuView {
     }
 
     // Everything that does not depend on the font.
-    private record Scene(Rect title, Panel left, Panel right, Rect centre, Rect item, int giveY, int payY, int payHeight, Rect notes) {
+    private record Scene(Rect title, Panel left, Panel right, Rect centre, Rect item, int giveY, int payLabelY, int payTop, int payHeight,
+                         Rect notes) {
     }
 
     private final ItemStack barrel = new ItemStack(Items.BARREL);
@@ -369,7 +371,9 @@ final class ConfirmView implements MenuView {
         int giveY = top + spare / 4;
         int block = size + Math.max(size, COUNT_ROOM);
         Rect item = new Rect(centre.x() + (centre.width() - block) / 2, giveY + LINE, block, size);
-        return new Scene(heading, left, right, centre, item, giveY, item.bottom() + purchases + GAP + spare / 2, payHeight, noteArea);
+        int between = GAP + spare / 2;
+        int payY = item.bottom() + purchases + between;
+        return new Scene(heading, left, right, centre, item, giveY, payY - Math.min(PAY_LIFT, between / 2), payY + LINE, payHeight, noteArea);
     }
 
     private static float largest(int room) {
@@ -497,7 +501,7 @@ final class ConfirmView implements MenuView {
             Rect item = shown.item();
             int middle = centre.x() + centre.width() / 2;
             int itemY = item.y() + item.height() / 2;
-            int payTop = shown.payY() + LINE;
+            int payTop = shown.payTop();
             int payY = payTop + shown.payHeight() / 2;
             glow(middle, itemY, UiPalette.CYAN);
             glow(middle, payY, deal.payable() ? UiPalette.GOLD : UiPalette.RED);
@@ -512,7 +516,7 @@ final class ConfirmView implements MenuView {
             lane(centre.x() + GAP, item.x() - GAP, itemY, UiPalette.CYAN, false);
             lane(item.right() + GAP, centre.right() - GAP, itemY, UiPalette.CYAN, false);
 
-            centered(deal.buying() ? "You pay" : "You receive", middle, shown.payY(), centre.width(), UiPalette.MUTED);
+            centered(deal.buying() ? "You pay" : "You receive", middle, shown.payLabelY(), centre.width(), UiPalette.MUTED);
             int half = total(middle, payTop, centre.width(), shown.payHeight());
             lane(centre.x() + GAP, middle - half - GAP, payY, UiPalette.GOLD, true);
             lane(middle + half + GAP, centre.right() - GAP, payY, UiPalette.GOLD, true);

@@ -42,6 +42,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private static final int DOCK_WIDTH = ROW_SLOTS * SLOT;
     private static final int DOCK_HEIGHT = 4 * SLOT + HOTBAR_GAP;
     private static final int SIDE_DOCK_FROM = 420;
+    private static final int PICKED_SCALE = 4;
+    // For the name below the picked item, and as much again around both.
+    private static final int PICKED_SPACE = 16;
     private static final int PENDING_TIMEOUT_TICKS = 40;
     private static final int BACK_SLOT = 45;
     private static final int HEADING_SLOT = 49;
@@ -1044,6 +1047,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             renderCells(g, font, pointed, mouseX, mouseY);
         }
         renderDock(g, pointed);
+        renderPicked(g);
         renderNotice(g);
         boolean byKeyboard = selected >= 0 && pointed != null;
         if (byKeyboard) {
@@ -1292,6 +1296,26 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             g.renderItem(stack, cell.x() + 1, cell.y() + 1);
             g.renderItemDecorations(font, stack, cell.x() + 1, cell.y() + 1);
         }
+    }
+
+    // Only a picture in the space that the inventory leaves free: no cell, so nothing to click or point at.
+    private void renderPicked(GuiGraphics g) {
+        if (custom != sellView && custom != createOrderView || dock.isEmpty() || !docksLeft() || needsItem()) {
+            return;
+        }
+        int top = dock.getLast().y() + SLOT;
+        int room = shell.content().bottom() - top;
+        int size = 16 * PICKED_SCALE;
+        if (room < size + 2 * PICKED_SPACE) {
+            return;
+        }
+        Font font = UiFonts.select(this.font);
+        ItemStack picked = stack(FORM_ITEM_SLOT);
+        String name = fit(picked.getHoverName().getString(), DOCK_WIDTH);
+        int middle = dock.getFirst().x() + DOCK_WIDTH / 2;
+        int y = top + (room - size - PICKED_SPACE) / 2;
+        ShopArt.item(g, font, picked, middle - size / 2, y, PICKED_SCALE, 0, 0);
+        g.drawString(font, name, middle - font.width(name) / 2, y + size + GAP, UiPalette.TEXT, false);
     }
 
     private void renderNotice(GuiGraphics g) {

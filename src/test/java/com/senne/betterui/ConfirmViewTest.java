@@ -122,6 +122,17 @@ class ConfirmViewTest {
     }
 
     @Test
+    void theAmountHasRoomBelowItsLabel() {
+        for (Rect area : PICTURES) {
+            ViewCanvas canvas = draw(area, BUY);
+            Rect label = canvas.text("You pay").area();
+            Rect amount = canvas.texts.stream().filter(text -> text.value().equals("40")).findFirst().orElseThrow().area();
+            assertTrue(amount.y() - label.bottom() >= (area == LARGE || area == MEDIUM ? 8 : 4), label + " is too close to " + amount);
+            assertTrue(label.y() > canvas.text("2 purchases").area().bottom());
+        }
+    }
+
+    @Test
     void saleToABuyerIsThePictureOfTheSketch() {
         for (Rect area : List.of(LARGE, MEDIUM)) {
             ViewCanvas canvas = draw(area, ORDER_TERMS);
