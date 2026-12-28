@@ -22,6 +22,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.event.CommandEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -53,6 +54,9 @@ class UiCommandTest {
             {"events":{"title":"Mining"},"leveling":{"level":3,"streak":2},"economy":{"balance":"$5"},
              "limits":{"groups":[]},"rtp":{},"lagwatch":{"tps":20}}""";
 
+    private static final String CHALLENGES =
+            "{\"leveling\":{\"challenges\":[{\"title\":\"Craft 8 chests\",\"progress\":1,\"target\":8}]}}";
+
     // No other mod is installed here, so only the notice of Better-UI itself is left.
     private static final String FRESH_SNAPSHOT = "{\"notices\":{\"quiet\":false,\"kinds\":{\"ui.updates\":true}}}";
 
@@ -70,7 +74,7 @@ class UiCommandTest {
         TestServer server = allocate(TestServer.class);
         server.commands = commands;
         connection = allocate(TestConnection.class);
-        connection.channels = Set.of(Network.OpenUiPayload.TYPE, Network.SnapshotPayload.TYPE);
+        connection.channels = Set.of(Network.OpenUiPayload.TYPE, Network.SnapshotPayload.TYPE, Network.ServerVersionPayload.TYPE);
         connection.sent = new ArrayList<>();
         player = allocate(TestPlayer.class);
         player.chat = new ArrayList<>();
@@ -108,6 +112,7 @@ class UiCommandTest {
 
     @Test
     void tellsPlayersWithAModThatCannotUpdateItselfThatItIsOutOfDate() {
+        connection.channels = Set.of(Network.OpenUiPayload.TYPE, Network.SnapshotPayload.TYPE);
         long now = 1_800_000_000_000L;
         ModReminder.remind(player, now);
         assertEquals(1, player.chat.size());
@@ -129,6 +134,7 @@ class UiCommandTest {
 
     @Test
     void sendsTheServerVersionOnlyToClientsThatKnowIt() {
+        connection.channels = Set.of(Network.OpenUiPayload.TYPE, Network.SnapshotPayload.TYPE);
         Network.sendVersion(player, "3.3.0");
         assertTrue(connection.sent.isEmpty());
 
@@ -162,6 +168,117 @@ class UiCommandTest {
         assertEquals(1, run("ui"));
 
         assertEquals(new Network.SnapshotPayload(FRESH_SNAPSHOT.replace("true", "false")), connection.sent.getLast());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"today", "dailies"})
+    void dailyCommandsOpenTodayWithTheSnapshotThatHasTheChallenges(String name) {
+        command(name);
+
+        assertTrue(opensToday(name, CHALLENGES));
+
+        assertEquals(List.of(new Network.OpenUiPayload("today"), new Network.SnapshotPayload(CHALLENGES)), connection.sent);
+        assertTrue(player.chat.isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"leveling\":{\"level\":3}}", "{\"leveling\":{\"challenges\":[]}}",
+            "{\"leveling\":{\"challenges\":[{}, {\"title\":\" \"}]}}"})
+    void dailyCommandsKeepTheServerMenuWithoutChallenges(String json) {
+        command("dailies");
+
+        assertFalse(opensToday("dailies", json));
+        assertNothingSent();
+    }
+
+    @Test
+    void dailyCommandsKeepTheServerMenuWhenTheSnapshotIsTooLarge() {
+        command("dailies");
+        JsonObject snapshot = JsonParser.parseString(CHALLENGES).getAsJsonObject();
+        snapshot.addProperty("filler", "x".repeat(262_144));
+
+        assertFalse(opensToday("dailies", snapshot.toString()));
+        assertNothingSent();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"none", "open_ui", "snapshot", "legacy", "no_open", "no_snapshot"})
+    void dailyCommandsKeepTheServerMenuUnlessTodayIsSupported(String available) {
+        command("dailies");
+        connection.channels = switch (available) {
+            case "legacy" -> Set.of(Network.OpenUiPayload.TYPE, Network.SnapshotPayload.TYPE);
+            case "no_open" -> Set.of(Network.ServerVersionPayload.TYPE, Network.SnapshotPayload.TYPE);
+            case "no_snapshot" -> Set.of(Network.ServerVersionPayload.TYPE, Network.OpenUiPayload.TYPE);
+            case "open_ui" -> Set.of(Network.OpenUiPayload.TYPE);
+            case "snapshot" -> Set.of(Network.SnapshotPayload.TYPE);
+            default -> Set.of();
+        };
+
+        assertFalse(opensToday("dailies", CHALLENGES));
+        assertNothingSent();
+    }
+
+    @Test
+    void aFakePlayerKeepsTheServerCommand() {
+        command("today");
+        player.fake = true;
+        assertFalse(opensToday("today", CHALLENGES));
+        assertNothingSent();
+    }
+
+    @Test
+    void menuButtonsOfTheUiReachTheServerMenuAndOnlyThose() {
+        command("dailies");
+
+        UiCommand.withServerMenus(() -> assertFalse(opensToday("dailies", CHALLENGES)));
+        assertNothingSent();
+        assertThrows(IllegalStateException.class, () -> UiCommand.withServerMenus(() -> {
+            throw new IllegalStateException();
+        }));
+
+        assertTrue(opensToday("dailies", CHALLENGES));
+    }
+
+    @Test
+    void todayKeepsTheCommandPermission() {
+        dispatcher.register(literal("dailies").requires(source -> source.hasPermission(2)).executes(context -> 1));
+        assertFalse(opensToday("dailies", CHALLENGES));
+        assertNothingSent();
+
+        player.permission = 2;
+        assertTrue(opensToday("dailies", CHALLENGES));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"daily", "level", "ui today", "today extra", "today reset", "dailies ", "todays"})
+    void leavesOtherCommandsAlone(String input) {
+        command("daily");
+        command("level");
+        command("dailies");
+        command("today");
+        command("today", "reset");
+
+        assertFalse(opensToday(input, CHALLENGES));
+        assertNothingSent();
+    }
+
+    @Test
+    void leavesDailyCommandsWithoutAPlayerAlone() {
+        command("dailies");
+
+        assertFalse(UiCommand.opensToday(dispatcher.parse("dailies", source(null, 4)),
+                ignored -> JsonParser.parseString(CHALLENGES).getAsJsonObject()));
+    }
+
+    @Test
+    void aCommandThatDoesNotOpenTodayStillRuns() {
+        command("dailies");
+        CommandEvent event = new CommandEvent(dispatcher.parse("dailies", source(player, 0)));
+
+        UiCommand.onCommand(event);
+
+        assertFalse(event.isCanceled());
+        assertNothingSent();
     }
 
     @ParameterizedTest
@@ -543,6 +660,11 @@ class UiCommandTest {
         return dispatcher.execute(command, source(player, 0));
     }
 
+    private boolean opensToday(String command, String snapshot) {
+        return UiCommand.opensToday(dispatcher.parse(command, player.createCommandSourceStack()),
+                ignored -> JsonParser.parseString(snapshot).getAsJsonObject());
+    }
+
     private void command(String name, String... children) {
         var root = literal(name);
         if (children.length == 0) {
@@ -619,9 +741,15 @@ class UiCommandTest {
     private static final class TestPlayer extends ServerPlayer {
         private List<Component> chat;
         private int permission;
+        private boolean fake;
 
         private TestPlayer() {
             super(null, null, null, null);
+        }
+
+        @Override
+        public boolean isFakePlayer() {
+            return fake;
         }
 
         @Override

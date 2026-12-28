@@ -1,5 +1,6 @@
 package com.senne.betterui;
 
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
@@ -13,6 +14,8 @@ public final class BetterUi {
     public BetterUi(IEventBus modBus) {
         modBus.addListener(Network::register);
         NeoForge.EVENT_BUS.addListener(BetterUi::registerCommands);
+        // Last, so a mod that blocks the command also blocks the page.
+        NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, UiCommand::onCommand);
         NeoForge.EVENT_BUS.addListener(ServerSettings::onServerStarting);
         NeoForge.EVENT_BUS.addListener(ServerSettings::onLoggedIn);
         NeoForge.EVENT_BUS.addListener(ModReminder::onPlayerTick);

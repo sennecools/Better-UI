@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.ParseResults;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.context.CommandContextBuilder;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.SharedSuggestionProvider;
@@ -14,6 +15,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.neoforge.event.CommandEvent;
 
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
@@ -22,6 +24,8 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.function.Function;
 
 import static net.minecraft.commands.Commands.argument;
 import static net.minecraft.commands.Commands.literal;
@@ -30,6 +34,9 @@ final class UiCommand {
     private static final int OVERVIEW_LIMITS = 3;
     private static final int TAB_LIMITS = 8;
     private static final int TOP_SIZE = 3;
+    private static final Set<String> TODAY_COMMANDS = Set.of(Actions.Menu.TODAY.command(), Actions.Menu.DAILIES.command());
+    // Today's own menu buttons run these commands too, and must not lead back to Today. Server thread only.
+    private static boolean serverMenus;
 
     private UiCommand() {
     }
@@ -46,6 +53,35 @@ final class UiCommand {
                                 Arrays.stream(Tab.values()).map(Tab::id), builder))
                         .executes(context -> open(context.getSource().getPlayerOrException(),
                                 Tab.parse(StringArgumentType.getString(context, "tab"))))));
+    }
+
+    /** Shows Today instead of the menu of /today or /dailies when the player's client and the data allow it. */
+    static void onCommand(CommandEvent event) {
+        if (opensToday(event.getParseResults(), Bridge::snapshot)) {
+            event.setCanceled(true);
+        }
+    }
+
+    static boolean opensToday(ParseResults<CommandSourceStack> parsed, Function<ServerPlayer, JsonObject> snapshots) {
+        ServerPlayer player = parsed.getContext().getSource().getPlayer();
+        return !serverMenus && player != null && isTodayCommand(parsed) && Network.openToday(player, snapshots);
+    }
+
+    /** Runs an action of the UI, whose commands open the server menu that the player asked for. */
+    static void withServerMenus(Runnable action) {
+        serverMenus = true;
+        try {
+            action.run();
+        } finally {
+            serverMenus = false;
+        }
+    }
+
+    // The parser leaves out commands that the player may not use, so those keep their own error.
+    private static boolean isTodayCommand(ParseResults<CommandSourceStack> parsed) {
+        CommandContextBuilder<CommandSourceStack> context = parsed.getContext();
+        return !parsed.getReader().canRead() && context.getCommand() != null && context.getNodes().size() == 1
+                && TODAY_COMMANDS.contains(context.getNodes().getFirst().getNode().getName());
     }
 
     private static int open(ServerPlayer player, Tab tab) {

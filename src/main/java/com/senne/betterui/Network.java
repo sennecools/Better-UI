@@ -1,10 +1,12 @@
 package com.senne.betterui;
 
+import com.google.gson.JsonObject;
 import com.mojang.logging.LogUtils;
 import io.netty.buffer.ByteBuf;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.function.Function;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.Connection;
@@ -19,6 +21,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 public final class Network {
@@ -66,12 +69,36 @@ public final class Network {
 
     /** Opens the UI for the player; false when their client cannot show it. Server thread only. */
     public static boolean open(ServerPlayer player, Tab tab) {
-        if (!player.connection.hasChannel(OpenUiPayload.TYPE) || !player.connection.hasChannel(SnapshotPayload.TYPE)) {
+        if (!canOpen(player)) {
             return false;
         }
         PacketDistributor.sendToPlayer(player, new OpenUiPayload(tab.id()));
         sendSnapshot(player);
         return true;
+    }
+
+    /** Opens Today only when the client can show it and there are challenges to show. Server thread only. */
+    static boolean openToday(ServerPlayer player, Function<ServerPlayer, JsonObject> snapshots) {
+        // The original open_ui channel predates Today. Clients with server_version all have the tab.
+        if (player.isFakePlayer() || !canOpen(player) || !player.connection.hasChannel(ServerVersionPayload.TYPE)) {
+            return false;
+        }
+        JsonObject snapshot = snapshots.apply(player);
+        if (HubData.objects(HubData.section(snapshot, "leveling"), "challenges").stream()
+                .noneMatch(challenge -> !HubData.string(challenge, "title").isEmpty())) {
+            return false;
+        }
+        SnapshotPayload payload = payload(snapshot);
+        if (payload == null) {
+            return false;
+        }
+        PacketDistributor.sendToPlayer(player, new OpenUiPayload(Tab.TODAY.id()));
+        PacketDistributor.sendToPlayer(player, payload);
+        return true;
+    }
+
+    private static boolean canOpen(ServerPlayer player) {
+        return player.connection.hasChannel(OpenUiPayload.TYPE) && player.connection.hasChannel(SnapshotPayload.TYPE);
     }
 
     /** Tells the player's client where the bot of this server is; older clients do not know this message. */
@@ -108,7 +135,7 @@ public final class Network {
     private static void onAction(UiActionPayload payload, IPayloadContext context) {
         ServerPlayer player = (ServerPlayer) context.player();
         if (admit(player)) {
-            Actions.run(player, payload.action(), payload.arg());
+            UiCommand.withServerMenus(() -> Actions.run(player, payload.action(), payload.arg()));
             sendSnapshot(player);
         }
     }
@@ -122,12 +149,21 @@ public final class Network {
         if (!player.connection.hasChannel(SnapshotPayload.TYPE)) {
             return;
         }
-        String json = Bridge.snapshot(player).toString();
+        SnapshotPayload payload = payload(Bridge.snapshot(player));
+        if (payload != null) {
+            PacketDistributor.sendToPlayer(player, payload);
+        }
+    }
+
+    /** Null when the snapshot is too large to send. */
+    @Nullable
+    private static SnapshotPayload payload(JsonObject snapshot) {
+        String json = snapshot.toString();
         if (json.length() > MAX_JSON_LENGTH) {
             LOGGER.error("Not sending a UI snapshot of {} characters, the limit is {}", json.length(), MAX_JSON_LENGTH);
-            return;
+            return null;
         }
-        PacketDistributor.sendToPlayer(player, new SnapshotPayload(json));
+        return new SnapshotPayload(json);
     }
 
     private static <T extends CustomPacketPayload> CustomPacketPayload.Type<T> type(String path) {
