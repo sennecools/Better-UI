@@ -36,7 +36,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class ShopViewTest {
     private static final Rect LARGE = new Rect(150, 95, 660, 350);
-    private static final Font FONT = new Font(id -> new Glyphs(), false);
+    private static final Font FONT = ViewCanvas.font(new Glyphs());
     private static final int SEARCH = 39;
     private static final Map<Integer, String> CONTROLS = Map.ofEntries(
             Map.entry(36, "Browse shops"), Map.entry(37, "Categories"), Map.entry(38, "Sort: Newest"), Map.entry(SEARCH, "Search"),

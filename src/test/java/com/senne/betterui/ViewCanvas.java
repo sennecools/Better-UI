@@ -30,7 +30,7 @@ import org.joml.Vector3f;
 /** Records what a view draws, after the pose, without a window. Needs {@link NativeMenuScreenTest#startClient}. */
 final class ViewCanvas extends GuiGraphics {
     /** Every character is 6 wide, the last pixel is its spacing. */
-    static final Font FONT = new Font(id -> new Glyphs(), false);
+    static final Font FONT = font(new Glyphs());
 
     private static final int GLYPH_WIDTH = 6;
     private static final int GLYPH_HEIGHT = 8;
@@ -65,6 +65,11 @@ final class ViewCanvas extends GuiGraphics {
         Rect area() {
             return span(corners.stream().map(corner -> new Vector3f(corner.x(), corner.y(), corner.z())).toList());
         }
+    }
+
+    /** Font asks for its glyphs per character, and a new FontSet each time made up nearly all the time of the tests. */
+    static Font font(FontSet glyphs) {
+        return new Font(id -> glyphs, false);
     }
 
     ViewCanvas() {

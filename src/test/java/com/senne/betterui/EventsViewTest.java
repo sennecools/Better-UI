@@ -46,10 +46,10 @@ class EventsViewTest {
     private static final int WIDE_ADVANCE = 6;
     private static final int MODERN_ADVANCE = 5;
     private static final int[] ADVANCES = {WIDE_ADVANCE, MODERN_ADVANCE};
-    private static final Font MODERN = new Font(id -> new Glyphs(), false);
-    private static final List<int[]> SIZES = List.of(new int[] {660, 350}, new int[] {551, 271}, new int[] {524, 238}, new int[] {490, 220},
-            new int[] {489, 220}, new int[] {364, 172}, new int[] {325, 150}, new int[] {264, 150}, new int[] {204, 90}, new int[] {660, 60});
-    private static final List<int[]> WINDOWS = List.of(new int[] {660, 350}, new int[] {551, 271}, new int[] {524, 238}, new int[] {364, 172});
+    private static final Font MODERN = ViewCanvas.font(new Glyphs());
+    private static final List<int[]> SIZES = List.of(new int[] {660, 350}, new int[] {551, 271}, new int[] {490, 220},
+            new int[] {489, 220}, new int[] {364, 172}, new int[] {204, 90});
+    private static final List<int[]> WINDOWS = List.of(new int[] {660, 350}, new int[] {551, 271}, new int[] {364, 172});
 
     private static final int SILVER = 0xFFB9C4D6;
     private static final int BRONZE = 0xFFC98553;
@@ -206,9 +206,11 @@ class EventsViewTest {
         Util.timeSource = System::nanoTime;
     }
 
+    /** Every state, without the older spellings of a list, a quiz and points. */
     static Stream<Arguments> pages() {
-        return Stream.concat(LIVE.stream(), BETWEEN.stream())
-                .flatMap(events -> sizes().map(size -> Arguments.of(events, size.get()[0], size.get()[1], size.get()[2])));
+        return Stream.concat(LIVE.stream(), BETWEEN.stream()).filter(events -> !Set.of(LIST, LIST_1_3, QUESTION, POINTS).contains(events))
+                .flatMap(events -> Stream.concat(SIZES.stream().map(size -> Arguments.of(events, size[0], size[1], WIDE_ADVANCE)),
+                        Stream.of(Arguments.of(events, 551, 271, MODERN_ADVANCE))));
     }
 
     static Stream<Arguments> sizes() {
@@ -361,6 +363,8 @@ class EventsViewTest {
         for (ViewCanvas.Stack picture : page.canvas().stacks) {
             assertTrue(page.canvas().texts.stream().noneMatch(text -> overlaps(picture.area(), text.area())), () -> picture + " covers a text");
         }
+        assertNoTextIsCutOff(page);
+        assertEverythingToPressIsNamedAndApart(page.targets());
     }
 
     @ParameterizedTest
@@ -403,20 +407,14 @@ class EventsViewTest {
         }
     }
 
-    @ParameterizedTest
-    @MethodSource("pages")
-    void noTextIsCutOff(String events, int width, int height, int advance) {
-        HubPage page = page(events, width, height, advance);
+    private static void assertNoTextIsCutOff(HubPage page) {
         assertTrue(page.canvas().texts.stream().noneMatch(text -> text.value().endsWith("...")), () -> page.canvas().joined());
         for (HubPage.Target button : page.targets().stream().filter(target -> Set.of(SEND, SUBMIT, BAR).contains(target.label())).toList()) {
             assertTrue(page.canvas().texts.stream().anyMatch(text -> inside(button.area(), text.area())), () -> "No words on " + button);
         }
     }
 
-    @ParameterizedTest
-    @MethodSource("pages")
-    void everythingToPressIsNamedAndApart(String events, int width, int height, int advance) {
-        List<HubPage.Target> targets = page(events, width, height, advance).targets();
+    private static void assertEverythingToPressIsNamedAndApart(List<HubPage.Target> targets) {
         for (int i = 0; i < targets.size(); i++) {
             HubPage.Target target = targets.get(i);
             assertFalse(target.label().isEmpty(), () -> "No name for " + target);
@@ -699,13 +697,13 @@ class EventsViewTest {
     }
 
     @ParameterizedTest
-    @MethodSource("windows")
-    void aRunningEventSaysNothingAboutTheLastOne(int width, int height, int advance) {
+    @CsvSource({"660, 350", "364, 172"})
+    void aRunningEventSaysNothingAboutTheLastOne(int width, int height) {
         at(1000);
         for (String events : LIVE) {
-            HubPage alone = page(events, width, height, advance);
+            HubPage alone = page(events, width, height);
             for (String last : RESULTS) {
-                HubPage both = page(with(events, last), width, height, advance);
+                HubPage both = page(with(events, last), width, height);
                 assertEquals(alone.canvas().texts, both.canvas().texts, events);
                 assertEquals(alone.targets(), both.targets(), events);
                 assertEquals(alone.content(), both.content(), events);

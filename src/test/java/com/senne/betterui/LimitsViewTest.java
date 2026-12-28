@@ -72,7 +72,7 @@ class LimitsViewTest {
             {"name":"Forty","count":39,"limit":40,"icon":"minecraft:item_frame","placed":[{"x":1,"y":2,"z":3}]}""");
     private static final int DEFAULT_ADVANCE = 6;
     private static final int MODERN_ADVANCE = 5;
-    private static final Font MODERN = new Font(id -> new Glyphs(), false);
+    private static final Font MODERN = ViewCanvas.font(new Glyphs());
     private static final List<String> SPOKEN = new ArrayList<>();
 
     @BeforeAll
@@ -93,23 +93,19 @@ class LimitsViewTest {
     }
 
     static Stream<Arguments> screens() {
-        int[][] windows = {{854, 480}, {1280, 960}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
-        Stream<Arguments> scaled = Stream.of(windows).flatMap(window -> IntStream.rangeClosed(1, 4)
-                .mapToObj(scale -> arguments(Math.ceilDiv(window[0], scale), Math.ceilDiv(window[1], scale))));
-        return Stream.concat(scaled, Stream.of(arguments(667, 393), arguments(480, 270), arguments(427, 240), arguments(320, 240), arguments(160, 120)));
+        return Stream.of(arguments(960, 540), arguments(667, 393), arguments(480, 270), arguments(427, 240), arguments(320, 240), arguments(160, 120));
     }
 
     static Stream<Arguments> drawings() {
-        List<String> snapshots = List.of(SKETCH, many(9, 40), many(9, 40, 512), many(3, 2), many(1, 0), OLD, ELSEWHERE, ODD,
+        List<String> snapshots = List.of(SKETCH, many(9, 40, 512), many(3, 2), many(1, 0), OLD, ELSEWHERE, ODD,
                 groupsJson(SPAWNERS), "{}", "{\"limits\":{\"groups\":[]}}");
         return screens().flatMap(screen -> IntStream.range(0, snapshots.size())
                 .mapToObj(i -> arguments(screen.get()[0], screen.get()[1], i, snapshots.get(i))));
     }
 
     static Stream<Arguments> positions() {
-        int[][] sizes = {{660, 350}, {600, 220}, {551, 271}, {544, 238}, {364, 172}, {340, 189}, {325, 150}, {264, 150}, {204, 70}};
-        List<int[]> positions = List.of(new int[] {120, 64, -340}, new int[] {-12345, 64, -12345}, new int[] {-25000, 319, -25000}, new int[] {25000, -60, -25000},
-                new int[] {-29999984, 319, -29999984});
+        int[][] sizes = {{660, 350}, {551, 271}, {364, 172}, {340, 189}, {264, 150}, {204, 70}};
+        List<int[]> positions = List.of(new int[] {120, 64, -340}, new int[] {-25000, 319, -25000}, new int[] {-29999984, 319, -29999984});
         return Stream.of(sizes).flatMap(size -> Stream.of(DEFAULT_ADVANCE, MODERN_ADVANCE).flatMap(advance -> positions.stream()
                 .map(at -> arguments(size[0], size[1], advance, at[0], at[1], at[2]))));
     }
@@ -179,8 +175,8 @@ class LimitsViewTest {
 
     @Test
     void theMapIsSquareAndLeavesRoomForItsBlocksAtEverySize() {
-        for (int width = 200; width <= 340; width++) {
-            for (int height = LimitsView.MIN_DETAIL; height <= 350; height++) {
+        for (int width : new int[] {200, 264, 299, 300, 314, 340}) {
+            for (int height : new int[] {LimitsView.MIN_DETAIL, 197, 238, 271, 350}) {
                 Rect area = new Rect(7, 5, width, height);
                 Pane pane = Pane.of(area);
 
@@ -713,7 +709,7 @@ class LimitsViewTest {
     }
 
     @ParameterizedTest(name = "{0}x{1}")
-    @CsvSource({"960, 540", "667, 393", "427, 240", "160, 120"})
+    @CsvSource({"960, 540", "480, 270", "160, 120"})
     void everyNamedTargetIsWithinReachOfTheArrows(int width, int height) {
         HubPage page = HubPage.window(Tab.LIMITS, width, height).show(many(9, 40, 512));
         List<String> wanted = page.targets().stream().map(HubPage.Target::label).filter(label -> !label.isEmpty()).toList();

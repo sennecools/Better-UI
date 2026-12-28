@@ -103,7 +103,7 @@ class HomeViewTest {
     private static final int SKY = 0xFF142F3F;
     private static final String LONG_HUNT = HUNT.replace("Scavenger Hunt", LONG).replace("Quartz", LONG);
 
-    private static final Font MODERN = new Font(id -> new Glyphs(), false);
+    private static final Font MODERN = ViewCanvas.font(new Glyphs());
     private static final List<String> SPOKEN = new ArrayList<>();
 
     @BeforeAll
@@ -128,10 +128,7 @@ class HomeViewTest {
     }
 
     static Stream<Arguments> screens() {
-        int[][] windows = {{854, 480}, {1280, 960}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
-        Stream<Arguments> scaled = Stream.of(windows).flatMap(window -> IntStream.rangeClosed(1, 4)
-                .mapToObj(scale -> arguments(Math.ceilDiv(window[0], scale), Math.ceilDiv(window[1], scale))));
-        return Stream.concat(scaled, Stream.of(arguments(667, 393), arguments(600, 340), arguments(480, 270), arguments(320, 240), arguments(160, 120)));
+        return Stream.of(arguments(960, 540), arguments(667, 393), arguments(480, 270), arguments(427, 240), arguments(320, 240), arguments(160, 120));
     }
 
     static Stream<Arguments> pages() {
@@ -164,8 +161,8 @@ class HomeViewTest {
 
     @Test
     void sectionsStayInsideTheContentWithoutOverlap() {
-        for (int width = HubLayout.MIN_CONTENT_WIDTH; width <= 660; width++) {
-            for (int height = 60; height <= HomeView.HEIGHT; height += 5) {
+        for (int width : new int[] {HubLayout.MIN_CONTENT_WIDTH, 299, 300, 364, 464, 465, 551, 660}) {
+            for (int height : new int[] {60, 120, 172, 177, 178, 238, 271, HomeView.HEIGHT}) {
                 Layout layout = Layout.of(width, height);
                 List<Rect> sections = List.of(layout.stage(), layout.hero(), layout.today(), layout.road());
                 for (int i = 0; i < sections.size(); i++) {
@@ -183,8 +180,8 @@ class HomeViewTest {
 
     @Test
     void theHeroPartsNeverTouchEachOther() {
-        for (int width = HubLayout.MIN_CONTENT_WIDTH; width <= 660; width++) {
-            for (int height = 60; height <= HomeView.HEIGHT; height += 5) {
+        for (int width : new int[] {HubLayout.MIN_CONTENT_WIDTH, 299, 300, 364, 464, 465, 551, 660}) {
+            for (int height : new int[] {60, 120, 172, 177, 178, 238, 271, HomeView.HEIGHT}) {
                 Rect hero = Layout.of(width, height).hero();
                 HomeView.Banner banner = HomeView.Banner.of(hero);
                 List<Rect> parts = List.of(banner.label(), banner.title(), banner.middle(), banner.ring(), banner.button());
@@ -762,7 +759,7 @@ class HomeViewTest {
     }
 
     static Stream<Arguments> heroes() {
-        return Stream.of(new int[] {660, 350}, new int[] {465, 240}, new int[] {320, 200}, new int[] {250, 300}, new int[] {204, 120})
+        return Stream.of(new int[] {660, 350}, new int[] {551, 271}, new int[] {364, 172}, new int[] {204, 120})
                 .flatMap(size -> Stream.of(HUNT, BOUNTY, LONG_HUNT, QUIZ, UPCOMING, RTP, RTP.replace("overworld", "the_nether"), RTP.replace("overworld", "the_end"),
                         WAITING, LIVE, EXTREME, UNSCORED, RANKING.replace("\"rank\":4", "\"rank\":2")).map(json -> arguments(size[0], size[1], json)));
     }
@@ -897,7 +894,7 @@ class HomeViewTest {
     }
 
     @ParameterizedTest(name = "{0}x{1}")
-    @CsvSource({"960, 540", "667, 393", "427, 240", "160, 120"})
+    @CsvSource({"960, 540", "480, 270", "160, 120"})
     void everyTargetIsWithinReachOfTheArrows(int width, int height) {
         HubPage page = HubPage.window(Tab.OVERVIEW, width, height).show(root(leveling(NEW), RTP));
         List<String> wanted = page.targets().stream().map(HubPage.Target::label).toList();

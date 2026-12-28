@@ -34,7 +34,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class ListingViewTest {
     private static final Rect LARGE = new Rect(150, 95, 660, 330);
-    private static final Font FONT = new Font(id -> new Glyphs(), false);
+    private static final Font FONT = ViewCanvas.font(new Glyphs());
     private static final String SHOP = "\nShop: Ally's Wares (Ally)\nSold: 120";
     private static final String BUNDLE = "Price: 20 coins for 16 items, 1.25 coins each\nPer purchase: 16 items\nStock: 40" + SHOP;
 

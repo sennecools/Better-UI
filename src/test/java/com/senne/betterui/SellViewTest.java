@@ -35,7 +35,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 class SellViewTest {
     // The 680 by 400 menu of the owner's screenshots, below the heading and beside the inventory.
     private static final Rect OWNER = new Rect(150, 95, 488, 330);
-    private static final Font FONT = new Font(id -> new Glyphs(), false);
+    private static final Font FONT = ViewCanvas.font(new Glyphs());
     private static final String OFFER = "Buyers pay 20 coins and get 16 items.";
     private static final List<Integer> SLOTS = List.of(4, 10, 11, 13, 15, 16, 20, 22, 24, 28, 29, 31, 33, 34, 35, 40, 45, 49);
 

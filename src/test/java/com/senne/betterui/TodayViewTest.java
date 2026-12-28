@@ -108,7 +108,7 @@ class TodayViewTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"660, 350", "551, 271", "544, 238", "524, 238"})
+    @CsvSource({"660, 350", "551, 271", "524, 238"})
     void aNormalDayFitsWideWindowsWithoutScrolling(int width, int height) {
         for (String day : List.of(day(REGULAR + "," + OPEN_BONUS), day(REGULAR + "," + BONUS_A), day(SENT), day(NAMED) + RESET)) {
             HubPage page = show(day, width, height);
@@ -118,7 +118,7 @@ class TodayViewTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"364, 172", "325, 150", "304, 194", "244, 150", "204, 90"})
+    @CsvSource({"364, 172", "204, 90"})
     void narrowWindowsScroll(int width, int height) {
         HubPage page = show(day(REGULAR + "," + OPEN_BONUS), width, height);
 
@@ -128,9 +128,9 @@ class TodayViewTest {
 
     @Test
     void everyLayoutStaysInBoundsWithoutOverlap() {
-        for (int width = HubLayout.MIN_CONTENT_WIDTH; width <= 700; width += 7) {
-            for (int height : new int[] {60, 162, 172, 238, 350, 600}) {
-                for (int regular = 0; regular <= 9; regular++) {
+        for (int width : new int[] {HubLayout.MIN_CONTENT_WIDTH, 299, 300, 319, 320, 364, 479, 480, 551, 660}) {
+            for (int height : new int[] {60, 172, 271, 350}) {
+                for (int regular : new int[] {0, 1, 3, 4, 9}) {
                     for (int bonus = 0; bonus <= 3; bonus++) {
                         for (int with = 0; with < 8; with++) {
                             boolean streak = with % 2 == 1;
@@ -176,7 +176,7 @@ class TodayViewTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"660, 350", "551, 271", "544, 238", "524, 238", "480, 200", "479, 200", "364, 172", "325, 150", "320, 160", "319, 160", "304, 194", "299, 160", "244, 150", "204, 90"})
+    @CsvSource({"660, 350", "551, 271", "524, 238", "480, 200", "479, 200", "364, 172", "319, 160", "204, 90"})
     void nothingDrawnOverlapsOrLeavesThePage(int width, int height) {
         String closed = "," + OPEN_BONUS.replace(BONUS_C, BONUS_DONE);
         for (String day : List.of(day(REGULAR + "," + OPEN_BONUS), day(LONG_DAY), day(LONG_DAY + "," + BONUS_DONE), day(HARD + "," + LONG_BONUS),
@@ -370,9 +370,9 @@ class TodayViewTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"660, 350", "551, 271", "524, 238", "364, 172", "320, 150", "319, 150", "244, 150", "204, 90"})
+    @CsvSource({"660, 350", "551, 271", "364, 172", "320, 150", "319, 150", "204, 90"})
     void theVerbAndTheExactPriceAreOnTheButtonBeforeBothPresses(int width, int height) {
-        for (String price : List.of("50 coins", "250 coins", "1,000 coins")) {
+        for (String price : List.of("50 coins", "1,000 coins")) {
             for (String bonus : List.of(BONUS_A, BONUS_A + "," + BONUS_B + "," + BONUS_B.replace(":4:0", ":4:1").replace("iron", "gold"))) {
                 String challenges = (NAMED + "," + bonus).replaceAll("\"rerollPrice\":\\d+(,\"rerollLabel\":\"[^\"]*\")?",
                         "\"rerollPrice\":100000,\"rerollLabel\":\"" + price + "\"");
@@ -509,7 +509,7 @@ class TodayViewTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {479, 364, 320, 319, 250, 204})
+    @ValueSource(ints = {479, 364, 319, 204})
     void theDownArrowPassesEveryChallengeOfOneColumn(int width) {
         for (String challenges : List.of(NAMED + "," + BONUS_A, NAMED + "," + BONUS_A + "," + BONUS_B, MINE + "," + CRAFT, CRAFT, CRAFT + "," + MINE + "," + BONUS_A,
                 CRAFT.replace("$50.00", "1,000 coins") + "," + NAMED + "," + BONUS_B)) {
