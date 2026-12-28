@@ -40,6 +40,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import sun.misc.Unsafe;
 
@@ -48,6 +49,8 @@ class BetterUiScreenTest {
     private static final int RIGHT = InputConstants.MOUSE_BUTTON_RIGHT;
     private static final int REACH = 4;
     private static final Rect WHOLE_PAGE = new Rect(0, 0, 660, 350);
+    private static final String CHALLENGES = """
+            {"leveling":{"level":3,"challenges":[{"id":"craft","title":"Craft 8 chests","icon":"minecraft:chest","progress":2,"target":8,"xp":50}]}}""";
     private static final List<String> SPOKEN = new ArrayList<>();
     private static int sounds;
     // The keys that the fake keyboard of the client reports as down.
@@ -515,6 +518,56 @@ class BetterUiScreenTest {
         page.keyReleased(InputConstants.KEY_RETURN, 0, 0);
         assertEquals(List.of("menu:shop", "menu:shop"), page.actions());
         assertEquals(List.of(label), SPOKEN);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Actions.Menu.class, names = {"TODAY", "DAILIES"})
+    void progressWithChallengesHasOneLinkToTheTodayTab(Actions.Menu offered) {
+        HubPage page = HubPage.of(Tab.PROGRESS, 660, 350).show(CHALLENGES).offer(offered);
+        assertFalse(page.canvas().shows("Dailies"));
+        assertEquals(1, page.targets().stream().filter(target -> target.label().equals("Today")).count());
+        page.click("Today");
+        assertEquals(Tab.TODAY, page.tab());
+
+        page.select(Tab.PROGRESS);
+        page.draw();
+        page.press(InputConstants.KEY_DOWN);
+        page.press(InputConstants.KEY_RETURN);
+        assertEquals(Tab.TODAY, page.tab());
+        assertEquals(List.of("Today"), SPOKEN);
+        assertEquals(List.of(), page.actions());
+    }
+
+    @Test
+    void progressKeepsTheOtherLevelingMenusBesideTheTodayTab() {
+        HubPage page = HubPage.of(Tab.PROGRESS, 660, 350).show(CHALLENGES);
+        page.click(Actions.Menu.LEVEL.label());
+        page.click(Actions.Menu.WARDROBE.label());
+        assertEquals(List.of("menu:level", "menu:wardrobe"), page.actions());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{'leveling':{'level':3}}", "{'leveling':{'challenges':'none'}}", "{'leveling':{'challenges':[]}}",
+            "{'leveling':{'challenges':[null,'x',{},{'title':' '}]}}"})
+    void progressWithoutChallengesKeepsBothServerMenus(String json) {
+        HubPage page = HubPage.of(Tab.PROGRESS, 660, 350).show(json.replace('\'', '"'));
+        page.click("Today");
+        page.click("Dailies");
+        assertEquals(List.of("menu:today", "menu:dailies"), page.actions());
+        assertEquals(Tab.PROGRESS, page.tab());
+
+        page.offer(Actions.Menu.DAILIES);
+        assertTrue(page.target("Today").isEmpty());
+        assertTrue(page.target("Dailies").isPresent());
+    }
+
+    @Test
+    void progressLinksNoChallengesWhenTheServerOffersNeitherMenu() {
+        HubPage page = HubPage.of(Tab.PROGRESS, 660, 350).show(CHALLENGES).offer();
+        for (String label : List.of("Today", "Dailies")) {
+            assertTrue(page.canvas().shows(label));
+            assertTrue(page.target(label).isEmpty());
+        }
     }
 
     @Test

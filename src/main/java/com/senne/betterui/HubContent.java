@@ -44,8 +44,10 @@ final class HubContent {
             xpBar(s, leveling, PAD, 22, inner);
             y = 34 + GAP;
         }
-        y = menus(s, "Leveling menus", LEVELING_MENUS, y, width);
-        y = menus(s, "Economy menus", ECONOMY_MENUS, y, width);
+        ClientPacketListener connection = Minecraft.getInstance().getConnection();
+        RootCommandNode<?> commands = connection == null ? new RootCommandNode<>() : connection.getCommands().getRoot();
+        y = buttons(s, heading(s, "Leveling menus", y, width), width, levelingLinks(s, leveling, commands));
+        y = buttons(s, heading(s, "Economy menus", y, width), width, ECONOMY_MENUS.stream().map(menu -> open(commands, menu)).toList());
 
         int w = columnWidth(width, 2);
         boolean stacked = w < 140;
@@ -57,12 +59,19 @@ final class HubContent {
         return y + height;
     }
 
-    private static int menus(BetterUiScreen s, String title, List<Actions.Menu> menus, int y, int width) {
-        ClientPacketListener connection = Minecraft.getInstance().getConnection();
-        RootCommandNode<?> commands = connection == null ? new RootCommandNode<>() : connection.getCommands().getRoot();
-        return buttons(s, heading(s, title, y, width), width, menus.stream()
-            .map(menu -> new Action(menu.label(), canOpen(commands, menu), () -> Network.action("menu", menu.id())))
-            .toList());
+    // The Today tab shows the challenges of both server menus, so it replaces them once the server sends any.
+    private static List<Action> levelingLinks(BetterUiScreen s, @Nullable JsonObject leveling, RootCommandNode<?> commands) {
+        boolean listed = HubData.objects(leveling, "challenges").stream().anyMatch(challenge -> !HubData.string(challenge, "title").isEmpty());
+        if (!listed || !canOpen(commands, Actions.Menu.TODAY) && !canOpen(commands, Actions.Menu.DAILIES)) {
+            return LEVELING_MENUS.stream().map(menu -> open(commands, menu)).toList();
+        }
+        return LEVELING_MENUS.stream().filter(menu -> menu != Actions.Menu.DAILIES)
+            .map(menu -> menu == Actions.Menu.TODAY ? new Action(menu.label(), true, () -> s.select(Tab.TODAY)) : open(commands, menu))
+            .toList();
+    }
+
+    private static Action open(RootCommandNode<?> commands, Actions.Menu menu) {
+        return new Action(menu.label(), canOpen(commands, menu), () -> Network.action("menu", menu.id()));
     }
 
     // The server only sends commands this player may use, so a missing node means no mod or no permission.
