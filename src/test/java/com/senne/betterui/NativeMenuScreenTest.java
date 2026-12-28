@@ -1915,6 +1915,110 @@ class NativeMenuScreenTest {
         assertTrue(sent.stream().noneMatch(forward -> forward.type() == ClickType.PICKUP), () -> "sent " + sent);
     }
 
+    @ParameterizedTest(name = "{0}x{1}")
+    @CsvSource({"480, 270, 364, 92", "667, 393, 379, 271", "960, 540, 488, 350"})
+    void tradeAlwaysShowsTheInventoryAndHasNoToolbar(int width, int height, int roomWidth, int roomHeight) throws Exception {
+        openTrade("Trade", width, height);
+        HubLayout.Rect content = ((ModalShell) get("shell")).content();
+        assertSame(get("tradeView"), get("custom"));
+        assertEquals(true, call("inventoryShown"));
+        assertEquals(0, call("toolbarHeight"));
+        assertFalse(((FlatButton) get("inventoryButton")).visible);
+        assertEquals(new HubLayout.Rect(content.x(), content.y(), roomWidth, roomHeight), call("customArea"));
+        assertCellsInsideModal();
+        assertCellsApart();
+        assertDockApart(true);
+    }
+
+    @ParameterizedTest(name = "{0}x{1}")
+    @CsvSource({"480, 270", "667, 393", "960, 540"})
+    void tradeConfirmationHasNoInventoryAndNoToolbar(int width, int height) throws Exception {
+        openTrade("Confirm trade", width, height);
+        assertSame(get("tradeView"), get("custom"));
+        assertEquals(0, call("toolbarHeight"));
+        assertFalse(((FlatButton) get("inventoryButton")).visible);
+        assertEquals(((ModalShell) get("shell")).content(), call("customArea"));
+        assertCellsInsideModal();
+        assertCellsApart();
+        assertDockApart(false);
+    }
+
+    @ParameterizedTest(name = "button {0}")
+    @ValueSource(ints = {0, 1})
+    void tradeOffersAnItemFromTheInventoryWithItsOwnButton(int button) throws Exception {
+        openTrade("Trade", 480, 270);
+        click(54, button);
+        assertSent(54, button, ClickType.PICKUP);
+        assertDockApart(true);
+    }
+
+    @Test
+    void arrowKeysReachTheInventoryOfATrade() throws Exception {
+        openTrade("Trade", 480, 270);
+        for (int step = 0; step < 20 && (int) get("selected") < 54; step++) {
+            tap(InputConstants.KEY_DOWN);
+        }
+        assertTrue((int) get("selected") >= 54);
+    }
+
+    @Test
+    void inventoryClosedWhileATradeLoadsIsShownOnceItsItemsArrive() throws Exception {
+        open("Trade", 6, Map.of());
+        put(49, "How to trade", "Click an item in your inventory");
+        screen.containerTick();
+        assertNull(get("custom"));
+        press((FlatButton) get("inventoryButton"));
+        fillTrade("Trade");
+        screen.containerTick();
+        assertDockApart(true);
+    }
+
+    @ParameterizedTest(name = "{0}: {1}, {2}")
+    @CsvSource({"Trade, You: not ready, Cancel", "Trade, Alex: not ready, Cancel trade", "Confirm trade, You: your turn, Cancel"})
+    void otherContentsUnderATradeTitleKeepTheOrdinaryCards(String title, String first, String last) throws Exception {
+        open(title, 6, Map.of(0, first, 50, last));
+        screen.containerTick();
+        assertNull(get("custom"));
+        assertEquals(title, call("heading"));
+        click(50, 0);
+        assertSent(50, 0, ClickType.PICKUP);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Trade", "Confirm trade"})
+    void playerShopNamedAfterATradeStaysAShop(String title) throws Exception {
+        openShop(title, 960, 540);
+        assertSame(get("shopView"), get("custom"));
+    }
+
+    private void openTrade(String title, int width, int height) throws Exception {
+        open(title, 6, Map.of(), width, height);
+        fillTrade(title);
+        carry(9);
+        screen.containerTick();
+    }
+
+    private void fillTrade(String title) {
+        boolean editing = title.equals("Trade");
+        put(0, editing ? "You: not ready" : "You: your turn");
+        put(1, editing ? "You add $250.00" : "You give $250.00", "Balance: $500.00");
+        put(7, editing ? "Alex adds $0.00" : "You get $0.00");
+        put(8, editing ? "Alex: not ready" : "Alex: not confirmed");
+        put(9, "Oak Log", editing ? "Click to take it back" : "");
+        put(15, "Diamond");
+        for (int slot : new int[]{12, 14, 21, 23, 30, 32}) {
+            put(slot, editing ? "Not ready" : "Not confirmed");
+        }
+        if (editing) {
+            put(48, "Ready");
+            put(49, "How to trade");
+        } else {
+            put(45, "Back to the offers");
+            put(49, "Shift-click", "Shift-click to trade", "You give:", "1x Oak Log", "You get:", "1x Diamond");
+        }
+        put(50, "Cancel trade");
+    }
+
     private static final String[] MARKED_TERMS = {"Price: 20 coins for 16 items, 1.25 coins each", "Per purchase: 16 items", "Stock: 64",
             "Buying: 32 items (2 purchases)", "Total: 40 coins", "Balance: 500 coins"};
 

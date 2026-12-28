@@ -45,6 +45,8 @@ public enum MenuKind {
                 "Buy a slot?", "Cancel buy order?"}) {
             view(SHOP, title, ".........", "..K.C.K..", ".........");
         }
+        view(SHOP, "Trade", "SC.....CS", "CCCSSSCCC", "CCCSSSCCC", "CCCSSSCCC", ".........", "...KKK...");
+        view(SHOP, "Confirm trade", "SC.....CS", "CCCSSSCCC", "CCCSSSCCC", "CCCSSSCCC", ".........", "K...KK...");
 
         view(ECONOMY, "Economy Menu", "....S....", ".CCCCC.C.", "....K....");
         view(ECONOMY, "Inbox", CARDS, CARDS, CARDS, CARDS, CARDS, "KS..K.K.K");

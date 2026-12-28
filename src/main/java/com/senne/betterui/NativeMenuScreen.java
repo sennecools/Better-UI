@@ -71,6 +71,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private static final String WARDROBE_TITLE = "Wardrobe";
     private static final String WIDEST_PAGE = "88 / 88";
     private static final int PAGER_BUTTON = 20;
+    private static final String TRADE_TITLE = "Trade";
+    private static final Set<String> TRADE_TITLES = Set.of(TRADE_TITLE, "Confirm trade");
     private static final String CLASSIC = "Classic view";
     private static final String CONFIG = "Better UI settings";
     private static final int POPUP_PADDING = 4;
@@ -141,6 +143,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private boolean activateHeld;
     private boolean escapeHeld;
     private final DressRoom dressRoom = new DressRoom();
+    private final MenuView tradeView = new TradeView();
     private final MenuView shopView = new ShopView();
     private final MenuView rtpView = new RtpView();
     private final ListingView listingView = new ListingView();
@@ -292,6 +295,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     }
 
     private int toolbarHeight() {
+        if (custom == tradeView) {
+            return 0;
+        }
         return inventoryOffered() || !heading().isBlank() ? MenuLayout.TOOLBAR : 0;
     }
 
@@ -310,6 +316,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
 
     @Nullable
     private MenuView customView() {
+        if (kind == MenuKind.SHOP && TRADE_TITLES.contains(roleTitle) && TradeView.supports(ordered())) {
+            return tradeView;
+        }
         return switch (kind) {
             case SHOP -> shopCustomView();
             case RTP -> rtpView;
@@ -639,6 +648,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     }
 
     private boolean inventoryOffered() {
+        if (custom == tradeView) {
+            return roleTitle.equals(TRADE_TITLE);
+        }
         if (custom != null) {
             return picksItem();
         }
@@ -646,7 +658,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     }
 
     private boolean inventoryShown() {
-        return inventoryOffered() && (inventoryChoice == null ? inventoryShownByDefault() : inventoryChoice);
+        return inventoryOffered() && (custom == tradeView || inventoryChoice == null ? inventoryShownByDefault() : inventoryChoice);
     }
 
     // Below a small window the inventory leaves no room for the steps of a form, so it makes way once an item is chosen.
@@ -719,7 +731,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private void placeToolbar() {
         HubLayout.Rect content = shell.content();
         int right = content.right();
-        inventoryButton.visible = inventoryOffered();
+        inventoryButton.visible = inventoryOffered() && custom != tradeView;
         inventoryButton.current = inventoryShown();
         if (inventoryButton.visible) {
             inventoryButton.setPosition(right - inventoryButton.getWidth(), content.y());

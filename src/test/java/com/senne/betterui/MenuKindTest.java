@@ -46,6 +46,8 @@ class MenuKindTest {
             "Feature listing?   | 3 | SHOP     | 13                      | -              | 11 15",
             "Buy a slot?        | 3 | SHOP     | 13                      | -              | 11 15",
             "Cancel buy order?  | 3 | SHOP     | 13                      | -              | 11 15",
+            "Trade              | 6 | SHOP     | 1 7 9-11 15-20 24-29 33-35 | 0 8 12-14 21-23 30-32 | 48-50",
+            "Confirm trade      | 6 | SHOP     | 1 7 9-11 15-20 24-29 33-35 | 0 8 12-14 21-23 30-32 | 45 49 50",
             "Economy Menu       | 3 | ECONOMY  | 10-14 16                | 4              | 22",
             "Inbox              | 6 | ECONOMY  | 0-44                    | 46             | 45 49 51 53",
             "Coinflip Lobby     | 6 | ECONOMY  | 0-44                    | -              | 45 48-50 53",
@@ -84,7 +86,7 @@ class MenuKindTest {
             "-, 3", "'', 3", "' ', 6", "Chest, 3", "Large Chest, 6", "Barrel, 3", "Ender Chest, 3",
             "Shulker Box, 3", "Senne's Shop, 6", "My shop chest, 6", "Old Marketplace, 6", "Levels, 3",
             "marketplace, 6", "MY SHOP, 6", "' Inbox', 6", "'Inbox ', 6", "Search, 3", "Search destinations, 3",
-            "Shop name, 3", "Stake amount, 3", "Better UI, 6"
+            "Shop name, 3", "Stake amount, 3", "Better UI, 6", "trade, 6", "'Trade ', 6", "Your coins, 3"
     })
     void leavesOtherContainersGeneric(String title, int rows) {
         assertSame(MenuKind.GENERIC, MenuKind.detect(title, rows));

@@ -18,7 +18,8 @@ record SettlementButton(String title, int rows, int slot, String action, String 
             confirm("Cancel buy order?", "cancel buy order"),
             confirm("Remove listing?", "remove listing"),
             new SettlementButton("Sell an item", 6, 49, "list for sale", "List for sale"),
-            new SettlementButton("New buy order", 4, 31, "place buy order", "Place buy order"));
+            new SettlementButton("New buy order", 4, 31, "place buy order", "Place buy order"),
+            new SettlementButton("Confirm trade", 6, 49, "trade", "Confirm"));
 
     private static SettlementButton confirm(String title, String action) {
         return new SettlementButton(title, 3, 11, action, "Confirm");

@@ -39,7 +39,8 @@ class SettlementButtonTest {
             "Remove listing?, 3, 11, Shift-click to remove listing, Confirm",
             "Sell an item, 6, 49, Shift-click to list for sale, List for sale",
             "New buy order, 4, 31, Shift-click to place buy order: 16 items for 80 coins, Place buy order",
-            "Confirm purchase, 3, 11, Shift-click to buy 32 items for 40 coins, Confirm"
+            "Confirm purchase, 3, 11, Shift-click to buy 32 items for 40 coins, Confirm",
+            "Confirm trade, 6, 49, Shift-click to trade, Confirm"
     })
     void markedButtonReadsLikeAnOrdinaryOne(String title, int rows, int slot, String instruction, String label) {
         ItemStack marked = button("Shift-click", instruction, "Balance: 500 coins", "Tax: 2 coins");
@@ -86,7 +87,15 @@ class SettlementButtonTest {
             "New buy order, 4, 27, Shift-click, Shift-click to place buy order",
             "Edit admin listing, 5, 40, Shift-click, Shift-click to list for sale",
             "Accept Coinflip?, 3, 11, Shift-click, Shift-click to buy",
-            "Marketplace, 6, 49, Shift-click, Shift-click to list for sale"
+            "Marketplace, 6, 49, Shift-click, Shift-click to list for sale",
+            // The blocked and waiting states of a trade, and its other buttons.
+            "Confirm trade, 6, 49, Read it first, ''",
+            "Confirm trade, 6, 49, Waiting for Jade, ''",
+            "Confirm trade, 6, 49, Shift-click, Shift-click to buy",
+            "Confirm trade, 6, 48, Shift-click, Shift-click to trade",
+            "Confirm trade, 6, 50, Shift-click, Shift-click to trade",
+            "Confirm trade, 3, 11, Shift-click, Shift-click to trade",
+            "Trade, 6, 49, Shift-click, Shift-click to trade"
     })
     void everyOtherItemIsLeftAlone(String title, int rows, int slot, String name, String instruction) {
         ItemStack stack = instruction.isEmpty() ? button(name) : button(name, instruction);

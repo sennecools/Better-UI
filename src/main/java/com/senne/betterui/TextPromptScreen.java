@@ -53,7 +53,8 @@ final class TextPromptScreen extends Screen {
             Map.entry("Put in stock", count("In stock")),
             Map.entry("Buyback price", new Ask(Answer.MONEY, "For one item", "the shop pays")),
             Map.entry("Buyback budget", new Ask(Answer.MONEY, "To buy back", "the shop spends up to")),
-            Map.entry("Stake amount", new Ask(Answer.MONEY, "", "")));
+            Map.entry("Stake amount", new Ask(Answer.MONEY, "", "")),
+            Map.entry("Your coins", new Ask(Answer.MONEY, "", "")));
     private static final Pattern PURCHASES_TITLE = Pattern.compile("How many times (\\d+) items\\?");
     private static final Pattern PRICE_TITLE = Pattern.compile("Price for (\\d+) items?");
     private static final Pattern SIZE_TITLE = Pattern.compile("Items for .*\\d.*");

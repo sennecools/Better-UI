@@ -132,7 +132,7 @@ class ForeignWidgetsTest {
             "Buy how many?", "How many times 16 items?", "How many times 2304 items?",
             "Items per purchase", "Items for 20 coins", "Items for $1,250.50", "Items for 1 coin",
             "Price per purchase", "Price per item", "Price for 1 item", "Price for 16 items",
-            "Put in stock", "Stock", "Quantity", "Unit price", "New unit price"
+            "Put in stock", "Stock", "Quantity", "Unit price", "New unit price", "Your coins"
     })
     void shopPromptsAreRecognizedWithoutAMenuBehindThem(String title) {
         assertTrue(TextPromptScreen.isPromptTitle(title));
@@ -141,7 +141,7 @@ class ForeignWidgetsTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "", "Name your pet", "Items for sale", "Price for a pet", "Price for 16 items each",
-            "How many times?", "My How many times 16 items?", "Repair & Name"
+            "How many times?", "My How many times 16 items?", "Repair & Name", "Your coins:"
     })
     void otherAnvilTitlesAreNotShopPrompts(String title) {
         assertFalse(TextPromptScreen.isPromptTitle(title));

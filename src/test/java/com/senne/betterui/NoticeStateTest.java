@@ -55,6 +55,17 @@ class NoticeStateTest {
         assertEquals(List.of(NoticeKind.EVENT_BAR, NoticeKind.SHOP_SALES, NoticeKind.UI_UPDATES), List.copyOf(state.kinds().keySet()));
     }
 
+    @Test
+    void readsTheChoiceForTradeRequests() {
+        assertSame(NoticeKind.TRADE_REQUEST, NoticeKind.find("trade.request"));
+        assertSame(NoticeKind.Group.SHOP, NoticeKind.TRADE_REQUEST.group());
+
+        NoticeState state = parse("{'notices':{'quiet':false,'kinds':{'trade.request':false,'coinflip.invite':true}}}");
+
+        assertFalse(state.on(NoticeKind.TRADE_REQUEST));
+        assertTrue(state.on(NoticeKind.COINFLIP_INVITE));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"{}", "{'notices':null}", "{'notices':[]}", "{'notices':'off'}", "{'notices':{}}",
         "{'notices':{'kinds':null}}", "{'notices':{'kinds':[false]}}", "{'notices':{'quiet':3,'kinds':{}}}",

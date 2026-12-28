@@ -273,6 +273,7 @@ final class NoticeScreen extends Screen {
         items.put(NoticeKind.SHOP_SALES, new ItemStack(Items.GOLD_INGOT));
         items.put(NoticeKind.SHOP_ORDERS, new ItemStack(Items.WRITABLE_BOOK));
         items.put(NoticeKind.INBOX_ITEMS, new ItemStack(Items.ENDER_CHEST));
+        items.put(NoticeKind.TRADE_REQUEST, new ItemStack(Items.EMERALD));
         items.put(NoticeKind.LIMITS_USAGE, new ItemStack(Items.HOPPER));
         return items;
     }
