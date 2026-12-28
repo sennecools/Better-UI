@@ -4,6 +4,8 @@ import com.mojang.blaze3d.font.GlyphInfo;
 import com.mojang.blaze3d.font.SheetGlyphInfo;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.Window;
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.senne.betterui.NativeMenuScreen.Forward;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -39,6 +41,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.client.sounds.SoundManager;
+import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextColor;
@@ -1235,7 +1238,10 @@ class NativeMenuScreenTest {
             "Buy orders, 51, New buy order, 31, QUICK_MOVE", "Categories, 3, New buy order, 31, QUICK_MOVE",
             "New buy order, 24, Categories, 3, PICKUP", "New buy order, 27, Buy orders, 0, PICKUP",
             "Buy orders, 0, Sell to buy order, 13, PICKUP", "Sell to buy order, 13, Confirm purchase, 11, QUICK_MOVE",
-            "Sell to buy order, 22, Buy orders, 0, PICKUP", "Economy Menu, 14, Inbox, 0, PICKUP"
+            "Sell to buy order, 22, Buy orders, 0, PICKUP", "Economy Menu, 14, Inbox, 0, PICKUP",
+            "Economy Menu, 14, Coinflip Lobby, 1, PICKUP", "Coinflip Lobby, 0, Accept Coinflip?, 11, PICKUP",
+            "Coinflip Lobby, 49, New Coinflip, 22, PICKUP", "New Coinflip, 22, Coinflip Lobby, 1, PICKUP",
+            "Accept Coinflip?, 15, Coinflip Lobby, 1, PICKUP", "Coinflip, 22, Coinflip Lobby, 1, PICKUP"
     })
     void secondClickNeverActsOnAFormOrTheInbox(String from, int slot, String to, int next, ClickType type) throws Exception {
         HubLayout.Rect tile = new HubLayout.Rect(300, 200, 60, 20);
@@ -1571,7 +1577,8 @@ class NativeMenuScreenTest {
                 screen.containerTick();
             }
             case "Marketplace" -> openShop(name, width, height);
-            case "New buy order", "Sell to buy order", "Inbox", "Categories", "Shops" -> openFilled(name, width, height);
+            case "New buy order", "Sell to buy order", "Inbox", "Categories", "Shops", "Coinflip Lobby", "New Coinflip",
+                    "Accept Coinflip?", "Coinflip", "Level" -> openFilled(name, width, height);
             case "Economy Menu" -> open(name, 3, Map.of(14, "Daily Reward", 22, "Close"), width, height);
             case "Daily Rewards" -> {
                 open(name, 3, Map.of(), width, height);
@@ -2124,7 +2131,8 @@ class NativeMenuScreenTest {
 
     @ParameterizedTest(name = "{0}")
     @ValueSource(strings = {"Remove listing?", "Feature listing?", "Buy a slot?", "Cancel buy order?", "Daily Rewards",
-            "Sell to buy order", "Inbox", "Categories", "Shops"})
+            "Sell to buy order", "Inbox", "Categories", "Shops", "Coinflip Lobby", "New Coinflip", "Accept Coinflip?", "Coinflip",
+            "Level"})
     void newViewsLeaveTheInventoryAndInheritedClicksAlone(String title) throws Exception {
         at(1000);
         openByName(title, 960, 540);
@@ -2313,7 +2321,8 @@ class NativeMenuScreenTest {
     @ParameterizedTest(name = "{0}")
     @CsvSource({
             "Economy Menu, economyView", "Inbox, inboxView", "Categories, categoriesView", "Shops, shopsView",
-            "Buy orders, ordersView", "New buy order, createOrderView", "Sell to buy order, fillOrderView"
+            "Buy orders, ordersView", "New buy order, createOrderView", "Sell to buy order, fillOrderView",
+            "Coinflip Lobby, lobbyView", "New Coinflip, createFlipView", "Accept Coinflip?, acceptFlipView", "Level, levelView"
     })
     void menuOfTheServerGetsItsOwnView(String title, String view) throws Exception {
         for (int[] size : SIZES) {
@@ -2327,7 +2336,8 @@ class NativeMenuScreenTest {
     @ParameterizedTest(name = "{0}, {1} rows")
     @CsvSource({
             "Economy Menu, 3", "Inbox, 6", "Categories, 3", "Shops, 6", "Buy orders, 6", "New buy order, 4", "Sell to buy order, 3",
-            "Economy Menu, 6", "Inbox, 5", "Shops, 5", "New buy order, 3"
+            "Economy Menu, 6", "Inbox, 5", "Shops, 5", "New buy order, 3", "Coinflip Lobby, 6", "New Coinflip, 3", "Coinflip, 6",
+            "Level, 6"
     })
     void unknownItemsUnderAMenuTitleKeepTheOrdinaryLayoutAndItsClicks(String title, int rows) throws Exception {
         open(title, rows, Map.of(10, "Unknown item"));
@@ -2337,8 +2347,9 @@ class NativeMenuScreenTest {
     }
 
     @ParameterizedTest(name = "{0}")
-    @CsvSource({"Categories, 22", "Shops, 49", "Buy orders, 49", "New buy order, 27", "Sell to buy order, 22"})
-    void escapeInAShopMenuGoesBackOnce(String title, int back) throws Exception {
+    @CsvSource({"Categories, 22", "Shops, 49", "Buy orders, 49", "New buy order, 27", "Sell to buy order, 22",
+            "Coinflip Lobby, 45", "New Coinflip, 18", "Accept Coinflip?, 15", "Coinflip, 22"})
+    void escapeInAMenuOfTheServerGoesBackOnce(String title, int back) throws Exception {
         openFilled(title, 960, 540);
         screen.keyPressed(InputConstants.KEY_ESCAPE, 0, 0);
         screen.keyPressed(InputConstants.KEY_ESCAPE, 0, 0);
@@ -2457,7 +2468,254 @@ class NativeMenuScreenTest {
                 put(14, "Sell custom amount");
                 put(22, "Back");
             }
+            case "Coinflip Lobby" -> {
+                put(0, "Alex", "Stake: 100 coins", "Creator picked: Heads", "Expires in 90s", "Click to accept");
+                put(1, "Your challenge", "Stake: 50 coins", "Creator picked: Tails", "Expires in 60s", "Click to cancel and refund");
+                put(45, "Back");
+                put(49, "Create challenge", "Stake 10 coins to 5000 coins");
+                put(53, "Refresh");
+            }
+            case "New Coinflip" -> {
+                put(4, "Your balance", "5000 coins");
+                put(10, "Side: Heads", "Click to switch");
+                put(12, "10 coins");
+                put(13, "50 coins");
+                put(14, "250 coins");
+                put(15, "1000 coins");
+                put(16, "Custom amount", "Min: 10 coins", "Max: 5000 coins");
+                put(18, "Back");
+                put(22, "Create challenge", "Stake: 10 coins", "Side: Heads", "Winner receives: 20 coins", "Expires after 120s");
+            }
+            case "Accept Coinflip?" -> {
+                put(11, "Accept", FLIP_TERMS);
+                put(13, "Alex", FLIP_TERMS);
+                put(15, "Back");
+            }
+            case "Coinflip" -> fillFlip(true);
+            case "Level" -> {
+                put(4, "[1] Alex", "Level 12", "Total XP: 3400");
+                put(11, "Progress", "|||||||||........... 45%", "450 / 1000 XP to level 13", "Next star in 8 levels");
+                put(13, "XP today", "Total: 120 / 1000", "Mining: 80 / 400", "Combat: 40 / 400");
+                put(15, "Next milestone: level 15", "Coins: 500 coins", "+5 claim chunks");
+                put(20, "Daily Challenges", "Click to open");
+                put(22, "Level perks", "+10 claim chunks", "+2 force-load chunks", "+1 homes");
+                put(24, "Wardrobe", "Click to open");
+            }
             default -> fillForm(title, true);
+        }
+    }
+
+    private static final String[] FLIP_TERMS = {"Stake: 100 coins", "Your side: Tails", "Winner receives: 200 coins"};
+
+    private void fillFlip(boolean revealed) {
+        put(11, "Alex", "Heads");
+        put(13, revealed ? "Tails" : "Heads", "Stake: 100 coins");
+        put(15, "Sam", "Tails");
+        put(6, revealed ? "Winner" : null);
+        put(24, revealed ? "Winner" : null);
+        put(22, revealed ? "Back to lobby" : null);
+    }
+
+    // Without the view the menu keeps its ordinary cards, and both must keep the result secret.
+    private void openFlip(boolean view, boolean revealed) throws Exception {
+        open("Coinflip", 3, Map.of());
+        fillFlip(revealed);
+        if (!view) {
+            put(11, null);
+        }
+        set(LocalPlayer.class, minecraft.player, "connection", allocate(OldServerConnection.class));
+        screen.containerTick();
+        if (!view) {
+            set(NativeMenuScreen.class, screen, "custom", null);
+        }
+        ACTIONS.clear();
+    }
+
+    private List<String> barTexts() {
+        TipCanvas canvas = new TipCanvas(screen.width, screen.height);
+        screen.renderBg(canvas, 0, -1, -1);
+        return canvas.texts;
+    }
+
+    private void clickCoins() throws ReflectiveOperationException {
+        clickMiddle(((ModalShell) get("shell")).nav(UiFonts.select(minecraft.font)::width).coins());
+    }
+
+    @ParameterizedTest(name = "own view {0}")
+    @ValueSource(booleans = {true, false})
+    void coinsStayHiddenUntilTheFlipIsRevealed(boolean view) throws Exception {
+        Object header = field(ClientUi.class, "header").get(null);
+        set(ClientUi.class, null, "header", new HeaderStats("5,100 coins", "Lv. 12", ""));
+        try {
+            openFlip(view, false);
+            assertFalse(barTexts().contains("5,100 coins"), "a new balance gives the result away");
+            assertTrue(barTexts().contains("Lv. 12"));
+            clickCoins();
+            var nav = ((ModalShell) get("shell")).nav(UiFonts.select(minecraft.font)::width);
+            clickMiddle(nav.tabs().getFirst());
+            clickMiddle(nav.tabs().get(3));
+            clickMiddle(nav.level());
+            clickMiddle(nav.settings());
+            assertEquals(List.of(), get("popup"));
+            assertEquals(List.of(), ACTIONS);
+
+            fillFlip(true);
+            screen.containerTick();
+            assertTrue(barTexts().contains("5,100 coins"));
+            clickCoins();
+            assertEquals(List.of("/economy"), ACTIONS);
+        } finally {
+            set(ClientUi.class, null, "header", header);
+        }
+    }
+
+    @Test
+    void coinsAreHiddenBeforeTheFirstItemsOfAFlipArriveAndShownInOtherMenus() throws Exception {
+        open("Coinflip", 3, Map.of());
+        assertEquals(true, get("hidesCoins"));
+        for (String title : List.of("Coinflip Lobby", "New Coinflip", "Accept Coinflip?", "Economy Menu", "Shops")) {
+            openFilled(title, 960, 540);
+            assertEquals(false, get("hidesCoins"), title);
+        }
+    }
+
+    @ParameterizedTest(name = "slot {0} changes first")
+    @ValueSource(ints = {11, 13})
+    void coinsStayHiddenWhileAnAcceptedFlipSettles(int first) throws Exception {
+        Object header = field(ClientUi.class, "header").get(null);
+        set(ClientUi.class, null, "header", new HeaderStats("5,100 coins", "Lv. 12", ""));
+        try {
+            openFilled("Accept Coinflip?", 960, 540);
+            set(LocalPlayer.class, minecraft.player, "connection", allocate(OldServerConnection.class));
+            assertTrue(barTexts().contains("5,100 coins"));
+            showOnly(11, new HubLayout.Rect(300, 200, 60, 20));
+            click(11, 0);
+            assertSent(11, 0, ClickType.PICKUP);
+            assertCoinsHidden();
+
+            carry(9);
+            screen.containerTick();
+            assertCoinsHidden();
+            for (int slot : new int[]{first, 24 - first}) {
+                put(slot, slot == 13 ? "Flipping..." : null);
+                screen.containerTick();
+                assertCoinsHidden();
+            }
+            put(15, null);
+            screen.containerTick();
+            assertCoinsHidden();
+
+            fillMenu("Accept Coinflip?");
+            screen.containerTick();
+            assertTrue(barTexts().contains("5,100 coins"), "the question is back");
+            clickCoins();
+            assertEquals("/economy", ACTIONS.getLast());
+        } finally {
+            set(ClientUi.class, null, "header", header);
+        }
+    }
+
+    private void assertCoinsHidden() throws ReflectiveOperationException {
+        assertFalse(barTexts().contains("5,100 coins"), "a new balance gives the result away");
+        ACTIONS.clear();
+        clickCoins();
+        assertEquals(List.of(), ACTIONS);
+    }
+
+    @Test
+    void newBalanceIsAskedOnceWhenTheFlipIsRevealed() throws Exception {
+        open("Coinflip", 3, Map.of());
+        fillFlip(false);
+        set(LocalPlayer.class, minecraft.player, "connection", allocate(RecordingConnection.class));
+        screen.init(minecraft, 960, 540);
+        for (int tick = 0; tick < 250; tick++) {
+            screen.containerTick();
+        }
+        assertEquals(0, sentPackets, "the server already settled the flip");
+
+        fillFlip(true);
+        screen.containerTick();
+        assertEquals(1, sentPackets);
+        for (int tick = 1; tick < 100; tick++) {
+            screen.containerTick();
+        }
+        assertEquals(1, sentPackets);
+        screen.containerTick();
+        assertEquals(2, sentPackets);
+    }
+
+    @Test
+    void escapeDuringAFlipDoesNotShowTheBalanceOnHome() throws Exception {
+        open("Coinflip", 3, Map.of());
+        fillFlip(false);
+        set(LocalPlayer.class, minecraft.player, "connection", allocate(RecordingConnection.class));
+        screen.containerTick();
+        screen.keyPressed(InputConstants.KEY_ESCAPE, 0, 0);
+        assertNull(minecraft.screen);
+        assertEquals(0, sentPackets);
+        assertEquals(List.of(), sent);
+        assertClosed(1);
+    }
+
+    @ParameterizedTest(name = "own view {0} by keyboard {1}")
+    @CsvSource({"true, false", "true, true", "false, false", "false, true"})
+    void challengesOfTheLevelMenuOpenTodayWhereItExists(boolean view, boolean keyboard) throws Exception {
+        openLevel(view);
+        set(LocalPlayer.class, minecraft.player, "connection", allocate(RecordingConnection.class));
+        pressChallenges(keyboard);
+        assertInstanceOf(BetterUiScreen.class, minecraft.screen);
+        assertEquals(List.of(), sent);
+        assertEquals(2, sentPackets, "the page request and the closed container");
+    }
+
+    @ParameterizedTest(name = "own view {0} by keyboard {1}")
+    @CsvSource({"true, false", "true, true", "false, false", "false, true"})
+    void challengesOfTheLevelMenuOpenTheTodayMenuOfAServerWithoutOurHub(boolean view, boolean keyboard) throws Exception {
+        openLevel(view);
+        set(LocalPlayer.class, minecraft.player, "connection", allocate(OldServerConnection.class));
+        ACTIONS.clear();
+        pressChallenges(keyboard);
+        assertEquals(List.of("/today"), ACTIONS);
+        assertEquals(List.of(), sent);
+    }
+
+    @ParameterizedTest(name = "own view {0}")
+    @ValueSource(booleans = {true, false})
+    void challengesOfTheLevelMenuKeepTheirOwnMenuWithoutToday(boolean view) throws Exception {
+        openLevel(view);
+        pressChallenges(false);
+        assertSent(20, 0, ClickType.PICKUP);
+    }
+
+    @Test
+    void otherItemsOfTheLevelMenuAreSentAsBefore() throws Exception {
+        openLevel(false);
+        set(LocalPlayer.class, minecraft.player, "connection", allocate(RecordingConnection.class));
+        showOnly(24, new HubLayout.Rect(300, 200, 60, 20));
+        click(24, 0);
+        assertSent(24, 0, ClickType.PICKUP);
+        openLevel(false);
+        sent.clear();
+        put(20, "Something else");
+        screen.containerTick();
+        showOnly(20, new HubLayout.Rect(300, 200, 60, 20));
+        click(20, 0);
+        assertSent(20, 0, ClickType.PICKUP);
+    }
+
+    private void openLevel(boolean view) throws Exception {
+        openFilled("Level", 960, 540);
+        if (!view) {
+            showOnly(20, new HubLayout.Rect(300, 200, 60, 20));
+        }
+    }
+
+    private void pressChallenges(boolean keyboard) throws Exception {
+        if (keyboard) {
+            set(NativeMenuScreen.class, screen, "selected", 20);
+            screen.keyPressed(InputConstants.KEY_RETURN, 0, 0);
+        } else {
+            click(20, 0);
         }
     }
 
@@ -2490,7 +2748,7 @@ class NativeMenuScreenTest {
     private void openFilled(String title, int width, int height) throws Exception {
         int rows = switch (title) {
             case "New buy order" -> 4;
-            case "Inbox", "Shops", "Buy orders" -> 6;
+            case "Inbox", "Shops", "Buy orders", "Coinflip Lobby" -> 6;
             default -> 3;
         };
         open(title, rows, Map.of(), width, height);
@@ -3882,6 +4140,7 @@ class NativeMenuScreenTest {
         private final int screenWidth;
         private final int screenHeight;
         private final Set<TextColor> colors = new HashSet<>();
+        private final List<String> texts = new ArrayList<>();
         private Tip tip;
         // With its frame, only for a tooltip that the screen places itself.
         private HubLayout.Rect placed;
@@ -3907,6 +4166,7 @@ class NativeMenuScreenTest {
 
         @Override
         public int drawString(Font font, String text, float x, float y, int color, boolean shadow) {
+            texts.add(text);
             return 0;
         }
 
@@ -4028,7 +4288,7 @@ class NativeMenuScreenTest {
         }
     }
 
-    private static final class RecordingConnection extends ClientPacketListener {
+    private static class RecordingConnection extends ClientPacketListener {
         private RecordingConnection() {
             super(null, null, null);
         }
@@ -4049,6 +4309,28 @@ class NativeMenuScreenTest {
             if (packet instanceof ServerboundRenameItemPacket rename) {
                 ACTIONS.add(rename.getName());
             }
+        }
+    }
+
+    /** A server without Better-UI that has the menus of the other mods. */
+    private static final class OldServerConnection extends RecordingConnection {
+        @Override
+        public boolean hasChannel(ResourceLocation payloadId) {
+            return false;
+        }
+
+        @Override
+        public CommandDispatcher<SharedSuggestionProvider> getCommands() {
+            CommandDispatcher<SharedSuggestionProvider> commands = new CommandDispatcher<>();
+            for (String name : List.of("economy", "today")) {
+                commands.register(LiteralArgumentBuilder.<SharedSuggestionProvider>literal(name).executes(context -> 1));
+            }
+            return commands;
+        }
+
+        @Override
+        public void sendCommand(String command) {
+            ACTIONS.add("/" + command);
         }
     }
 

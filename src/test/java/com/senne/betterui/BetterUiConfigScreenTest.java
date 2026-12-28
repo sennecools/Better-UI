@@ -1,19 +1,100 @@
 package com.senne.betterui;
 
+import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.brigadier.CommandDispatcher;
+import com.senne.betterui.HubLayout.Rect;
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Field;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import net.minecraft.client.InputType;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.screens.PauseScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.locale.Language;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FormattedText;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
+import org.joml.Vector3f;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import sun.misc.Unsafe;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BetterUiConfigScreenTest {
     private static final ChatConfig.Values MIXED = new ChatConfig.Values(
             true, false, "https://example.com/emotes", UiStyle.MODERN, false, true, false, true);
 
+    private static Minecraft minecraft;
+    private static Language originalLanguage;
+    private static ChatConfig.Values originalConfig;
+
+    @TempDir
+    Path directory;
     private final List<ChatConfig.Values> saved = new ArrayList<>();
+
+    @BeforeAll
+    static void startClient() throws Exception {
+        NativeMenuScreenTest.startClient();
+        minecraft = Minecraft.getInstance();
+        originalLanguage = Language.getInstance();
+        originalConfig = ChatConfig.current();
+        Language.inject(new English(originalLanguage));
+    }
+
+    @AfterAll
+    static void stopClient() throws Exception {
+        Language.inject(originalLanguage);
+        NativeMenuScreenTest.stopClient();
+    }
+
+    @BeforeEach
+    void enterWorld() throws Exception {
+        // A page without a world draws the panorama, which needs a real window.
+        minecraft.level = allocate(ClientLevel.class);
+        minecraft.setLastInputType(InputType.MOUSE);
+        use(ChatConfig.DEFAULTS);
+    }
+
+    @AfterEach
+    void leaveWorld() {
+        ChatConfig.set(directory.resolve("restore.json"), originalConfig);
+        minecraft.player = null;
+        minecraft.level = null;
+        minecraft.screen = null;
+    }
 
     @Test
     void openingTheScreenDoesNotSave() {
@@ -77,25 +158,177 @@ class BetterUiConfigScreenTest {
     }
 
     @ParameterizedTest(name = "{0}x{1}")
-    @CsvSource({"320, 240, 15", "427, 240, 15", "480, 270, 18", "640, 360, 28", "960, 540, 28", "1920, 1080, 28"})
-    void theNotificationsComeFirstAndEveryRowFits(int width, int height, int rowHeight) {
+    @CsvSource({"320, 240", "480, 270", "667, 393", "960, 540"})
+    void everyPartFitsWithoutCoveringAnother(int width, int height) {
         BetterUiConfigScreen.Layout layout = BetterUiConfigScreen.Layout.of(width, height);
-        List<HubLayout.Rect> rows = new ArrayList<>(List.of(layout.notices()));
+        List<Rect> parts = new ArrayList<>(List.of(layout.note(), layout.example(), layout.notices(), layout.done()));
+        for (UiStyle style : UiStyle.values()) {
+            parts.add(layout.style(style));
+        }
         for (ChatConfig.Feature feature : ChatConfig.Feature.values()) {
-            rows.add(layout.feature(feature));
+            parts.add(layout.feature(feature));
+            assertTrue(layout.feature(feature).height() >= BetterUiConfigScreen.Layout.MIN_ROW);
         }
+        for (Rect part : parts) {
+            assertEquals(part, part.intersect(layout.shell().content()), "outside the page");
+            for (Rect other : parts) {
+                Rect overlap = part.intersect(other);
+                assertTrue(part == other || overlap.width() == 0 || overlap.height() == 0, part + " covers " + other);
+            }
+        }
+        assertEquals(width > 320, layout.example().height() >= 80);
+    }
 
-        int top = layout.rows().y();
-        for (HubLayout.Rect row : rows) {
-            assertEquals(new HubLayout.Rect(layout.rows().x(), top, layout.rows().width(), rowHeight), row);
-            top = row.bottom();
+    @ParameterizedTest(name = "{0}x{1} {2}")
+    @CsvSource({"480, 270, MINECRAFT_PLUS", "667, 393, MINECRAFT_PLUS", "960, 540, MINECRAFT_PLUS", "480, 270, VANILLA", "960, 540, VANILLA"})
+    void everyNameIsDrawnWhole(int width, int height, UiStyle style) {
+        use(ChatConfig.DEFAULTS.withStyle(style));
+        BetterUiConfigScreen screen = open(width, height);
+        Canvas canvas = draw(screen);
+
+        List<String> names = new ArrayList<>(List.of("Modern", "Minecraft+", "Vanilla", "Notifications", "Example", "Done"));
+        for (ChatConfig.Feature feature : ChatConfig.Feature.values()) {
+            names.add(name(feature));
         }
-        assertEquals(layout.rows().bottom(), top);
-        assertTrue(layout.styles().bottom() < layout.rows().y());
-        assertTrue(layout.rows().bottom() < layout.done().y());
-        assertTrue(layout.done().bottom() < layout.panel().bottom());
-        HubLayout.Rect screen = new HubLayout.Rect(0, 0, width, height);
-        assertEquals(layout.panel(), layout.panel().intersect(screen));
+        for (String name : names) {
+            assertTrue(canvas.texts.containsKey(name), name + " is missing in " + canvas.texts.keySet());
+        }
+        ModalShell shell = ModalShell.of(width, height);
+        Rect page = new Rect(shell.x(), shell.y(), shell.width(), shell.height());
+        canvas.texts.forEach((text, area) -> {
+            assertFalse(text.endsWith("..."), text);
+            assertEquals(area, area.intersect(page), text);
+        });
+    }
+
+    @Test
+    void aClickOnARowSavesOnlyThatChoice() {
+        for (ChatConfig.Feature feature : ChatConfig.Feature.values()) {
+            use(ChatConfig.DEFAULTS);
+            BetterUiConfigScreen screen = open(960, 540);
+            click(screen, BetterUiConfigScreen.Layout.of(960, 540).feature(feature));
+            assertEquals(List.of(ChatConfig.DEFAULTS.toggled(feature)), saved, feature.name());
+        }
+    }
+
+    @Test
+    void theVanillaStyleOnlyLeavesTheUpdateCheck() {
+        BetterUiConfigScreen screen = open(480, 270);
+        BetterUiConfigScreen.Layout layout = BetterUiConfigScreen.Layout.of(480, 270);
+        click(screen, layout.style(UiStyle.VANILLA));
+        assertEquals(List.of(ChatConfig.DEFAULTS.withStyle(UiStyle.VANILLA)), saved);
+
+        screen.mouseClicked(layout.feature(ChatConfig.Feature.CHAT_HEADS).x() + 20, layout.feature(ChatConfig.Feature.CHAT_HEADS).y() + 5, 0);
+        assertEquals(1, saved.size(), "a choice that does nothing now cannot change");
+        click(screen, layout.feature(ChatConfig.Feature.UPDATE_CHECK));
+        assertEquals(ChatConfig.DEFAULTS.withStyle(UiStyle.VANILLA).toggled(ChatConfig.Feature.UPDATE_CHECK), saved.getLast());
+    }
+
+    @Test
+    void theExampleFollowsTheChoices() {
+        BetterUiConfigScreen screen = open(960, 540);
+        Canvas before = draw(screen);
+        assertTrue(before.texts.containsKey("Kai: Who sells steak?"));
+        assertFalse(before.texts.containsKey(":smile:"));
+
+        BetterUiConfigScreen.Layout layout = BetterUiConfigScreen.Layout.of(960, 540);
+        for (ChatConfig.Feature feature : List.of(ChatConfig.Feature.REPLY_BANNERS, ChatConfig.Feature.DISCORD_EMOTES,
+                ChatConfig.Feature.INLINE_IMAGES, ChatConfig.Feature.CHAT_HEADS)) {
+            click(screen, layout.feature(feature));
+        }
+        Canvas after = draw(screen);
+        assertFalse(after.texts.containsKey("Kai: Who sells steak?"));
+        assertTrue(after.texts.containsKey(":smile:"));
+        assertTrue(after.texts.containsKey("example.com/base.png"));
+        assertTrue(after.faces < before.faces);
+
+        click(screen, layout.style(UiStyle.VANILLA));
+        assertTrue(draw(screen).texts.containsKey("<Kai> "));
+    }
+
+    @Test
+    void theBarIsOnlyThereOnAServer() throws Exception {
+        BetterUiConfigScreen screen = open(960, 540);
+        Canvas offline = draw(screen);
+        assertTrue(offline.texts.containsKey("Better-UI Settings"));
+        assertFalse(offline.texts.containsKey("Home"));
+
+        join();
+        assertTrue(draw(screen).texts.containsKey("Home"));
+        assertTrue(screen.isPauseScreen());
+        Rect close = ModalShell.of(960, 540).closeArea(minecraft.font::width);
+        assertTrue(screen.mouseClicked(close.x() + 3, close.y() + 5, 0));
+        assertNull(minecraft.screen);
+        assertFalse(screen.isPauseScreen());
+    }
+
+    @Test
+    void theKeyboardReachesEveryChoiceAndDoneGoesBack() {
+        Screen parent = new PauseScreen(true);
+        BetterUiConfigScreen screen = new BetterUiConfigScreen(parent, this::save);
+        minecraft.screen = screen;
+        screen.init(minecraft, 480, 270);
+        minecraft.setLastInputType(InputType.KEYBOARD_TAB);
+
+        Set<GuiEventListener> reached = new HashSet<>();
+        for (int i = 0; i < screen.children().size(); i++) {
+            screen.keyPressed(InputConstants.KEY_TAB, 0, 0);
+            reached.add(screen.getFocused());
+        }
+        assertEquals(Set.copyOf(screen.children()), reached);
+        assertEquals(List.of(), saved);
+
+        click(screen, BetterUiConfigScreen.Layout.of(480, 270).done());
+        assertSame(parent, minecraft.screen);
+    }
+
+    private BetterUiConfigScreen open(int width, int height) {
+        BetterUiConfigScreen screen = new BetterUiConfigScreen(null, this::save);
+        minecraft.screen = screen;
+        screen.init(minecraft, width, height);
+        return screen;
+    }
+
+    private void save(ChatConfig.Values values) {
+        saved.add(values);
+        ChatConfig.set(directory.resolve("betterui-client.json"), values);
+    }
+
+    private void use(ChatConfig.Values values) {
+        save(values);
+        saved.clear();
+    }
+
+    private static void click(Screen screen, Rect area) {
+        assertTrue(screen.mouseClicked(area.x() + 20, area.y() + 5, 0));
+    }
+
+    private static Canvas draw(Screen screen) {
+        Canvas canvas = new Canvas();
+        screen.render(canvas, 0, 0, 0);
+        return canvas;
+    }
+
+    private static String name(ChatConfig.Feature feature) {
+        return Component.translatable("options.betterui." + feature.name().toLowerCase(Locale.ROOT)).getString();
+    }
+
+    private static void join() throws ReflectiveOperationException {
+        LocalPlayer player = allocate(LocalPlayer.class);
+        set(LocalPlayer.class, player, "connection", allocate(Connection.class));
+        minecraft.player = player;
+    }
+
+    private static <T> T allocate(Class<T> type) throws ReflectiveOperationException {
+        Field unsafe = Unsafe.class.getDeclaredField("theUnsafe");
+        unsafe.setAccessible(true);
+        return type.cast(((Unsafe) unsafe.get(null)).allocateInstance(type));
+    }
+
+    private static void set(Class<?> owner, Object target, String name, Object value) throws ReflectiveOperationException {
+        Field field = owner.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 
     private BetterUiConfigScreen.State state(ChatConfig.Values initial) {
@@ -118,5 +351,154 @@ class BetterUiConfigScreenTest {
                 feature != ChatConfig.Feature.REPLY_BANNERS,
                 "",
                 feature != ChatConfig.Feature.UPDATE_CHECK);
+    }
+
+    private static final class Connection extends ClientPacketListener {
+        private Connection() {
+            super(null, null, null);
+        }
+
+        @Override
+        public boolean hasChannel(ResourceLocation payloadId) {
+            return true;
+        }
+
+        @Override
+        public CommandDispatcher<SharedSuggestionProvider> getCommands() {
+            return new CommandDispatcher<>();
+        }
+    }
+
+    /** The texts of this mod over those of the game. */
+    private static final class English extends Language {
+        private final Language game;
+        private final Map<String, String> own = new HashMap<>();
+
+        private English(Language game) throws IOException {
+            this.game = game;
+            try (InputStream file = BetterUiConfigScreen.class.getResourceAsStream("/assets/betterui/lang/en_us.json")) {
+                Language.loadFromJson(file, own::put);
+            }
+        }
+
+        @Override
+        public String getOrDefault(String key, String fallback) {
+            String text = own.get(key);
+            return text == null ? game.getOrDefault(key, fallback) : text;
+        }
+
+        @Override
+        public boolean has(String key) {
+            return own.containsKey(key) || game.has(key);
+        }
+
+        @Override
+        public boolean isDefaultRightToLeft() {
+            return false;
+        }
+
+        @Override
+        public FormattedCharSequence getVisualOrder(FormattedText text) {
+            return game.getVisualOrder(text);
+        }
+    }
+
+    /** Records where every text ends up, and counts the textures of faces. */
+    private static final class Canvas extends GuiGraphics {
+        private final Map<String, Rect> texts = new LinkedHashMap<>();
+        private int faces;
+
+        private Canvas() {
+            super(minecraft, new NoBuffers());
+        }
+
+        @Override
+        public void fill(RenderType type, int left, int top, int right, int bottom, int z, int color) {
+        }
+
+        @Override
+        public int drawString(Font font, @Nullable String text, float x, float y, int color, boolean shadow) {
+            return write(text, font.width(text), x, y);
+        }
+
+        @Override
+        public int drawString(Font font, FormattedCharSequence text, float x, float y, int color, boolean shadow) {
+            StringBuilder plain = new StringBuilder();
+            text.accept((index, style, codePoint) -> {
+                plain.appendCodePoint(codePoint);
+                return true;
+            });
+            return write(plain.toString(), font.width(text), x, y);
+        }
+
+        private int write(String text, int width, float x, float y) {
+            Vector3f from = pose().last().pose().transformPosition(x, y, 0, new Vector3f());
+            Vector3f to = pose().last().pose().transformPosition(x + width, y + 8, 0, new Vector3f());
+            if (!text.isEmpty()) {
+                texts.put(text, new Rect((int) from.x, (int) from.y, (int) (to.x - from.x), (int) (to.y - from.y)));
+            }
+            return 0;
+        }
+
+        @Override
+        public void renderItem(ItemStack stack, int x, int y) {
+        }
+
+        @Override
+        public void renderItemDecorations(Font font, ItemStack stack, int x, int y, @Nullable String text) {
+        }
+
+        @Override
+        public void blit(ResourceLocation texture, int x, int y, int width, int height, float u, float v, int uWidth, int vHeight,
+                int textureWidth, int textureHeight) {
+            faces++;
+        }
+
+        @Override
+        public void flush() {
+        }
+    }
+
+    private static final class NoBuffers extends MultiBufferSource.BufferSource {
+        private NoBuffers() {
+            super(null, new LinkedHashMap<>());
+        }
+
+        @Override
+        public VertexConsumer getBuffer(RenderType type) {
+            return new NoVertices();
+        }
+    }
+
+    private static final class NoVertices implements VertexConsumer {
+        @Override
+        public VertexConsumer addVertex(float x, float y, float z) {
+            return this;
+        }
+
+        @Override
+        public VertexConsumer setColor(int red, int green, int blue, int alpha) {
+            return this;
+        }
+
+        @Override
+        public VertexConsumer setUv(float u, float v) {
+            return this;
+        }
+
+        @Override
+        public VertexConsumer setUv1(int u, int v) {
+            return this;
+        }
+
+        @Override
+        public VertexConsumer setUv2(int u, int v) {
+            return this;
+        }
+
+        @Override
+        public VertexConsumer setNormal(float x, float y, float z) {
+            return this;
+        }
     }
 }

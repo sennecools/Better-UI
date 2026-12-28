@@ -163,26 +163,36 @@ record ModalShell(int x, int y, int width, int height) {
     }
 
     void draw(GuiGraphics g, Font original, String active, int mouseX, int mouseY) {
+        draw(g, original, active, mouseX, mouseY, true);
+    }
+
+    /** Without the coins while the balance would give away a result that is still to come. */
+    void draw(GuiGraphics g, Font original, String active, int mouseX, int mouseY, boolean coins) {
         Font font = UiFonts.select(original);
         g.fill(0, 0, g.guiWidth(), g.guiHeight(), DIM);
         drawPanel(g);
 
         Nav nav = nav(font::width);
         HeaderStats stats = ClientUi.header();
-        Target hovered = targetAt(nav, stats, mouseX, mouseY);
+        Target hovered = coins ? targetAt(nav, stats, mouseX, mouseY) : null;
         for (int i = 0; i < TARGETS.size(); i++) {
             Target target = TARGETS.get(i);
             drawTab(g, font, target, nav.tabs().get(i), nav.scale(), target.isActive(active), target == hovered, stats.tps());
         }
         int middle = y + NAV_HEIGHT / 2;
         g.fill(nav.separatorX(), middle - HOVER_INSET, nav.separatorX() + 1, middle + HOVER_INSET, UiPalette.BORDER);
-        if (showsPill(nav.coins(), stats.coins())) {
+        if (coins && showsPill(nav.coins(), stats.coins())) {
             drawPill(g, font, stats.coins(), nav.coins(), nav.scale(), UiPalette.GOLD, hovered == COINS && available(COINS));
         }
         if (showsPill(nav.level(), stats.level())) {
             drawPill(g, font, stats.level(), nav.level(), nav.scale(), UiPalette.TEXT, hovered == LEVEL && available(LEVEL));
         }
-        drawButton(g, font, SETTINGS, nav.settings(), nav.scale(), mouseX, mouseY);
+        if (coins) {
+            drawButton(g, font, SETTINGS, nav.settings(), nav.scale(), mouseX, mouseY);
+        } else {
+            // Opening another page would show the settled balance before the coin lands.
+            g.fill(x + 1, y + 1, nav.close().x(), y + NAV_HEIGHT - 1, DIM);
+        }
         drawButton(g, font, CLOSE, nav.close(), nav.scale(), mouseX, mouseY);
     }
 
@@ -264,6 +274,11 @@ record ModalShell(int x, int y, int width, int height) {
     }
 
     boolean click(double x, double y, Runnable close, Runnable settings) {
+        return click(x, y, close, settings, true);
+    }
+
+    /** While the result is pending the only active control in the bar is Close. */
+    boolean click(double x, double y, Runnable close, Runnable settings, boolean coins) {
         Minecraft minecraft = Minecraft.getInstance();
         Nav nav = nav(UiFonts.select(minecraft.font)::width);
         if (nav.close().contains(x, y)) {
@@ -271,6 +286,9 @@ record ModalShell(int x, int y, int width, int height) {
             close.run();
             ClientUi.forgetCursor();
             return true;
+        }
+        if (!coins) {
+            return false;
         }
         if (nav.settings().contains(x, y)) {
             playClick(minecraft);

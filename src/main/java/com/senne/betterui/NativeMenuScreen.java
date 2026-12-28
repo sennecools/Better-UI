@@ -20,6 +20,7 @@ import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.AnvilScreen;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
@@ -53,6 +54,16 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private static final String CREATE_ORDER_TITLE = "New buy order";
     private static final String FILL_ORDER_TITLE = "Sell to buy order";
     private static final String INBOX_TITLE = "Inbox";
+    private static final String LOBBY_TITLE = "Coinflip Lobby";
+    private static final String CREATE_FLIP_TITLE = "New Coinflip";
+    private static final String ACCEPT_FLIP_TITLE = "Accept Coinflip?";
+    private static final String FLIP_TITLE = "Coinflip";
+    private static final int ACCEPT_SLOT = 11;
+    private static final int ACCEPT_TERMS_SLOT = 13;
+    private static final String LEVEL_TITLE = "Level";
+    private static final int CHALLENGES_SLOT = 20;
+    private static final String NEW_ADMIN_TITLE = "New admin listing";
+    private static final String EDIT_ADMIN_TITLE = "Edit admin listing";
     // Every form keeps its item here, or asks for one.
     private static final int FORM_ITEM_SLOT = 4;
     private static final String FORM_NEEDS_ITEM = "Click one in your inventory";
@@ -80,7 +91,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private static final Set<String> CONFIRMATIONS = Set.of(CONFIRM_BUY_TITLE, CONFIRM_SELL_TITLE);
     // A double-click may neither open nor answer these by accident.
     private static final Set<String> SETTLING = Stream.of(DECISIONS, CONFIRMATIONS, Set.of(ManageListingView.TITLE, MyShopView.TITLE,
-            SELL_TITLE, ListingView.TITLE, DAILY_TITLE, CREATE_ORDER_TITLE, FILL_ORDER_TITLE, INBOX_TITLE))
+            SELL_TITLE, ListingView.TITLE, DAILY_TITLE, CREATE_ORDER_TITLE, FILL_ORDER_TITLE, INBOX_TITLE,
+            LOBBY_TITLE, CREATE_FLIP_TITLE, ACCEPT_FLIP_TITLE, NEW_ADMIN_TITLE, EDIT_ADMIN_TITLE))
             .flatMap(Set::stream).collect(Collectors.toUnmodifiableSet());
     private static final Set<Integer> TYPED_STOCK_SLOTS = Set.of(14, 23);
     // These open straight from the navigation, so their Back item leads somewhere the player never was.
@@ -116,6 +128,10 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private boolean verified;
     private Boolean inventoryChoice;
     private boolean asksForInventory;
+    // The server settles a coinflip before it shows the result, so a new balance here or on Home would give it away.
+    private boolean hidesCoins;
+    // Until the server answers, the question can still be on screen while the coins already moved.
+    private boolean acceptSent;
     // Servers redraw one container into another view, so the title alone does not identify what is shown.
     @Nullable
     private String view;
@@ -141,6 +157,11 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private final MenuView ordersView = new OrdersView();
     private final MenuView createOrderView = new OrderCreateView();
     private final MenuView fillOrderView = new OrderFillView();
+    private final MenuView lobbyView = new CoinLobbyView();
+    private final MenuView createFlipView = new CoinCreateView();
+    private final MenuView acceptFlipView = new CoinAcceptView();
+    private final MenuView flipView = new CoinGameView();
+    private final MenuView levelView = new LevelView();
     // Chosen again on every rebuild, because the items decide it as well as the title.
     @Nullable
     private MenuView custom;
@@ -245,7 +266,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         HubLayout.Rect settings = shell.settingsArea(font::width);
         settingsButton = addWidget(new FlatButton(settings.x(), settings.y(), settings.width(), "", "Settings", this::openSettings));
         rebuild();
-        ClientUi.requestHeader();
+        if (!hidesCoins) {
+            ClientUi.requestHeader();
+        }
     }
 
     private int buttonWidth(String label) {
@@ -289,7 +312,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             case RTP -> rtpView;
             case DAILY -> DailyView.supports(ordered()) ? dailyView : null;
             case ECONOMY -> economyCustomView();
-            case LEVELING, LIMITS, GENERIC -> null;
+            case LEVELING -> roleTitle.equals(LEVEL_TITLE) && LevelView.supports(ordered()) ? levelView : null;
+            case LIMITS, GENERIC -> null;
         };
     }
 
@@ -298,6 +322,10 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         return switch (roleTitle) {
             case "Economy Menu" -> EconomyView.supports(ordered()) ? economyView : null;
             case INBOX_TITLE -> InboxView.supports(ordered()) ? inboxView : null;
+            case LOBBY_TITLE -> CoinLobbyView.supports(ordered()) ? lobbyView : null;
+            case CREATE_FLIP_TITLE -> CoinCreateView.supports(ordered()) ? createFlipView : null;
+            case ACCEPT_FLIP_TITLE -> CoinAcceptView.supports(ordered()) ? acceptFlipView : null;
+            case FLIP_TITLE -> CoinGameView.supports(ordered()) ? flipView : null;
             default -> null;
         };
     }
@@ -348,7 +376,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     protected void containerTick() {
         if (++headerTicks >= HEADER_REFRESH_TICKS) {
             headerTicks = 0;
-            ClientUi.requestHeader();
+            if (!hidesCoins) {
+                ClientUi.requestHeader();
+            }
         }
         if (pendingSlot >= 0 && ++pendingTicks > PENDING_TIMEOUT_TICKS) {
             pendingSlot = -1;
@@ -415,6 +445,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             }
         }
         custom = customView();
+        acceptSent &= asksToAccept();
+        hideCoins(flipIsOpen());
         if (custom == manageView && answered != null) {
             page = answered.page();
             manageView.restoreTypedAmount();
@@ -434,6 +466,34 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             search.setValue("");
         } else {
             arrange();
+        }
+    }
+
+    private boolean flipIsOpen() {
+        return kind == MenuKind.ECONOMY && (roleTitle.equals(FLIP_TITLE) && !CoinGameView.revealed(ordered())
+                || roleTitle.equals(ACCEPT_FLIP_TITLE) && (acceptSent || !asksToAccept()));
+    }
+
+    // The slots can change one by one, so anything but the whole question counts as settling.
+    private boolean asksToAccept() {
+        MenuEntry accept = entries.get(ACCEPT_SLOT);
+        MenuEntry terms = entries.get(ACCEPT_TERMS_SLOT);
+        return terms != null && (terms.name().equals("That challenge is no longer open")
+                || accept != null && accept.name().equals("Accept") && !terms.name().equals("Flipping..."));
+    }
+
+    private void hideCoins(boolean hide) {
+        boolean revealed = hidesCoins && !hide;
+        hidesCoins = hide;
+        if (settingsButton != null) {
+            settingsButton.active = !hide;
+        }
+        if (hide) {
+            popup = List.of();
+        }
+        if (revealed) {
+            headerTicks = 0;
+            ClientUi.requestHeader();
         }
     }
 
@@ -846,6 +906,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         if (forward == null) {
             return false;
         }
+        if (opensToday(slot)) {
+            return true;
+        }
         if (kind != MenuKind.GENERIC && !stack.isEmpty()) {
             pendingSlot = slot;
             pendingStack = stack.copy();
@@ -856,6 +919,10 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         selected = -1;
         lastSent = slot;
         sentPress = mousePress;
+        if (kind == MenuKind.ECONOMY && roleTitle.equals(ACCEPT_FLIP_TITLE) && slot == ACCEPT_SLOT) {
+            acceptSent = true;
+            hideCoins(true);
+        }
         minecraft.gameMode.handleInventoryMouseClick(
                 forward.containerId(), forward.slot(), forward.button(), forward.type(), minecraft.player);
         MenuEntry entry = entries.get(slot);
@@ -863,6 +930,24 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             showPage(0);
         }
         refresh();
+        return true;
+    }
+
+    // Today shows the same challenges, so the menu with only those is for servers without it.
+    private boolean opensToday(int slot) {
+        if (kind != MenuKind.LEVELING || !roleTitle.equals(LEVEL_TITLE) || slot != CHALLENGES_SLOT
+                || !label(slot).equals("Daily Challenges")) {
+            return false;
+        }
+        if (Network.request(Tab.TODAY)) {
+            openHub(Tab.TODAY);
+            return true;
+        }
+        ClientPacketListener connection = minecraft.getConnection();
+        if (connection == null || !HubContent.canOpen(connection.getCommands().getRoot(), Actions.Menu.TODAY)) {
+            return false;
+        }
+        ClientUi.openMenu(Actions.Menu.TODAY.command());
         return true;
     }
 
@@ -1138,9 +1223,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     @Override
     protected void renderBg(GuiGraphics g, float partialTick, int mouseX, int mouseY) {
         Font font = UiFonts.select(this.font);
-        shell.draw(g, font, activeTab(kind, roleTitle), mouseX, mouseY);
+        shell.draw(g, font, activeTab(kind, roleTitle), mouseX, mouseY, !hidesCoins);
 
-        if (settingsButton.isFocused()) {
+        if (!hidesCoins && settingsButton.isFocused()) {
             outline(g, shell.settingsArea(font::width));
         }
         if (toolbarHeight() > 0) {
@@ -1205,7 +1290,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             clickPopup(x, y, button);
             return true;
         }
-        if (button == InputConstants.MOUSE_BUTTON_LEFT && shell.click(x, y, this::onClose, this::openSettings)) {
+        if (button == InputConstants.MOUSE_BUTTON_LEFT && shell.click(x, y, this::onClose, this::openSettings, !hidesCoins)) {
             return true;
         }
         if (button == InputConstants.MOUSE_BUTTON_RIGHT && searchItem() == MARKET_SEARCH && overSearch(x, y)) {
@@ -1415,13 +1500,17 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         int back = backSlot(roleTitle, ordered());
         if (back >= 0 && minecraft.player.containerMenu == menu) {
             activate(back, 0, false);
-        } else if (Network.request(Tab.OVERVIEW)) {
-            ClientUi.open(Tab.OVERVIEW);
-            if (mousePress != null && minecraft.screen instanceof BetterUiScreen home) {
-                home.openedBy(mousePress);
-            }
+        } else if (!hidesCoins && Network.request(Tab.OVERVIEW)) {
+            openHub(Tab.OVERVIEW);
         } else {
             onClose();
+        }
+    }
+
+    private void openHub(Tab tab) {
+        ClientUi.open(tab);
+        if (mousePress != null && minecraft.screen instanceof BetterUiScreen hub) {
+            hub.openedBy(mousePress);
         }
     }
 

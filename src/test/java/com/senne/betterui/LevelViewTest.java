@@ -1,0 +1,217 @@
+package com.senne.betterui;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.senne.betterui.HubLayout.Rect;
+import com.senne.betterui.MenuLayout.Cell;
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+class LevelViewTest {
+    private static final Rect LARGE = content(960, 540);
+    private static final int PINK = 0xFFFF55FF;
+    private static final String TODAY = "Total: 120 / 650\nLogin: 20 / 20\nActive time: 50 / 120\nQuest: 20 / 160\n"
+            + "Daily challenge: 35 / 300\nDaily bonus: 0 / 100\nMining: 18 / 60\nCombat: 12 / 60\nCobblemon: 0 / 100";
+    private static final String GIFTS = "Coins: 650 coins\nCosmetic: Unbroken";
+    private static final String EVERY_GIFT = "Coins: 100,000 coins\nCosmetic: Mythic\nCosmetic: Mythic Badge\nCosmetic: Mythic Effect\n"
+            + "+2 claim chunks\n+1 force-load chunks\n+1 homes";
+
+    private LevelView view;
+    private MenuLayout layout;
+
+    @BeforeAll
+    static void startClient() throws Exception {
+        NativeMenuScreenTest.startClient();
+    }
+
+    @AfterAll
+    static void stopClient() throws Exception {
+        NativeMenuScreenTest.stopClient();
+    }
+
+    @BeforeEach
+    void create() {
+        view = new LevelView();
+    }
+
+    @Test
+    void showsWhatTheServerSent() {
+        arrange(LARGE, menu());
+        ViewCanvas canvas = draw(-1);
+        assertShows(canvas, "Steve", "63", "59,925 XP in total", "414 XP to level 64", "1,831 of 2,245 XP", "Next reward in 2 levels",
+                "Next star in 7 levels", "120 of 650 XP today", "On top of the 650", "20/20", "50/120", "35/300", "0/100",
+                "You get at level 65", "650", "coins", "Unbroken", "+12", "+3", "+2");
+        assertEquals(PINK, canvas.color("63"), "The star of the server gives the color");
+        assertEquals(UiPalette.GOLD, canvas.color("65"));
+        assertTrue(view.ownHeading());
+    }
+
+    @Test
+    void onlyTheTwoButtonsAnswerAndWithTheirOwnSlot() {
+        arrange(LARGE, menu());
+        assertEquals(List.of(20, 24, 4, 11, 13, 15, 22), layout.cells().stream().map(Cell::slot).toList());
+        for (int slot : new int[]{20, 24}) {
+            assertEquals(slot, view.press(slot, 0, false));
+            assertEquals(slot, view.press(slot, 1, false));
+            assertEquals(-1, view.press(slot, 0, true));
+        }
+        for (int slot : new int[]{4, 11, 13, 15, 22, 0, 1000}) {
+            assertEquals(-1, view.press(slot, 0, false));
+        }
+    }
+
+    @Test
+    void aButtonThatWasNotSentIsNotThere() {
+        arrange(LARGE, without(menu(), 20));
+        assertEquals(-1, view.press(20, 0, false));
+        assertEquals(24, view.press(24, 0, false));
+        assertEquals(1, draw(-1).texts.stream().filter(text -> text.value().equals("Challenges")).count(), "Only the XP source is left");
+        arrange(LARGE, without(without(menu(), 20), 24));
+        assertEquals(-1, view.press(24, 0, false));
+        assertFalse(draw(-1).shows("Wardrobe"));
+    }
+
+    @Test
+    void theHighestLevelPromisesNothingMore() {
+        List<MenuEntry> entries = replaced(menu(), entry(4, "[❂100] Steve", "Level 100\nTotal XP: 200000"));
+        entries = replaced(entries, entry(11, "Progress", "Maximum level reached\nMaximum star reached"));
+        entries = replaced(entries, entry(15, "All milestones reached", ""));
+        arrange(LARGE, entries);
+        ViewCanvas canvas = draw(-1);
+        assertShows(canvas, "100", "93", "Maximum level reached", "Maximum star reached", "All milestones reached");
+        assertFalse(canvas.shows("101"));
+        assertFalse(canvas.joined().contains("Next"));
+    }
+
+    @Test
+    void missingXpAndPerksAreNotMadeUp() {
+        arrange(LARGE, without(without(menu(), 13), 22));
+        ViewCanvas canvas = draw(-1);
+        assertShows(canvas, "XP today is not available");
+        assertFalse(canvas.joined().contains("Extra from"));
+        assertEquals(List.of(20, 24, 4, 11, 15), layout.cells().stream().map(Cell::slot).toList());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "63 | 64,65,70 | 63,64,65,66,67,68,69,70",
+            "61 | 62,65,70 | 61,62,63,64,65,66,67,70",
+            "69 | 70,70,70 | 63,64,65,66,67,68,69,70",
+            "1 | 2,5,10 | 1,2,3,4,5,6,7,10",
+            "2 | 3 | 1,2,3"})
+    void theStairsAlwaysHoldYourLevelAndEveryGoal(int level, String goals, String steps) {
+        assertEquals(numbers(steps), LevelView.steps(level, numbers(goals), 8));
+    }
+
+    @Test
+    void theNarratorSkipsTheBarOfSigns() {
+        arrange(LARGE, menu());
+        assertEquals(List.of("Progress", "1831 / 2245 XP to level 64", "Next star in 7 levels"), view.describe(11, slot -> ItemStack.EMPTY));
+        assertEquals(List.of("Steve", "Level 63", "Total XP: 59925"), view.describe(4, slot -> ItemStack.EMPTY));
+        assertEquals(List.of(), view.describe(20, slot -> ItemStack.EMPTY));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"960, 540", "667, 393", "480, 270"})
+    void everythingFits(int width, int height) {
+        Rect area = content(width, height);
+        for (String gifts : List.of(GIFTS, EVERY_GIFT, "")) {
+            arrange(area, replaced(menu(), entry(15, "Next milestone: level 65", gifts)));
+            ViewCanvas canvas = draw(20);
+            canvas.assertInside(area);
+            canvas.assertTextsApart();
+            assertShows(canvas, "63", "65", "70", "35/300", "+12", "+3", "+2");
+            List<Cell> cells = layout.cells();
+            for (int i = 0; i < cells.size(); i++) {
+                for (Cell other : cells.subList(i + 1, cells.size())) {
+                    Rect overlap = rect(cells.get(i)).intersect(rect(other));
+                    assertTrue(overlap.width() == 0 || overlap.height() == 0, cells.get(i) + " covers " + other);
+                }
+            }
+        }
+    }
+
+    @Test
+    void unknownItemsKeepTheOrdinaryCards() {
+        assertTrue(LevelView.supports(menu()));
+        assertFalse(LevelView.supports(List.of()));
+        for (int slot : new int[]{4, 11, 15}) {
+            assertFalse(LevelView.supports(without(menu(), slot)));
+        }
+        List<MenuEntry> more = new ArrayList<>(menu());
+        more.add(entry(26, "Prestige", "Click to open"));
+        assertFalse(LevelView.supports(more), "A new button must stay reachable");
+        assertFalse(LevelView.supports(replaced(menu(), entry(20, "Quests", "Click to open"))));
+        assertFalse(LevelView.supports(replaced(menu(), entry(15, "Next milestone: level 65", "A free horse"))));
+        assertFalse(LevelView.supports(replaced(menu(), entry(11, "Progress", "Soon"))));
+        assertTrue(arrange(LARGE, List.of()).cells().isEmpty());
+        assertEquals(-1, view.press(20, 0, false));
+    }
+
+    private static List<MenuEntry> menu() {
+        return List.of(
+                entry(4, "[✬63] Steve", "Level 63\nTotal XP: 59925"),
+                entry(11, "Progress", "||||||||||||||||.... 81%\n1831 / 2245 XP to level 64\nNext star in 7 levels"),
+                entry(13, "XP today", TODAY),
+                entry(15, "Next milestone: level 65", GIFTS),
+                entry(20, "Daily Challenges", "Click to open"),
+                entry(22, "Level perks", "+12 claim chunks\n+3 force-load chunks\n+2 homes"),
+                entry(24, "Wardrobe", "Click to open"));
+    }
+
+    private static MenuEntry entry(int slot, String name, String lore) {
+        return new MenuEntry(slot, name, lore, MenuKind.LEVELING.role("Level", 3, slot));
+    }
+
+    private static List<MenuEntry> replaced(List<MenuEntry> entries, MenuEntry replacement) {
+        return entries.stream().map(entry -> entry.slot() == replacement.slot() ? replacement : entry).toList();
+    }
+
+    private static List<MenuEntry> without(List<MenuEntry> entries, int slot) {
+        return entries.stream().filter(entry -> entry.slot() != slot).toList();
+    }
+
+    private static List<Integer> numbers(String values) {
+        return List.of(values.split(",")).stream().map(Integer::valueOf).toList();
+    }
+
+    private MenuLayout arrange(Rect area, List<MenuEntry> entries) {
+        layout = view.arrange(area, entries, "", 0);
+        return layout;
+    }
+
+    private ViewCanvas draw(int pointed) {
+        ItemStack head = new ItemStack(Items.PLAYER_HEAD);
+        head.set(DataComponents.CUSTOM_NAME, Component.empty()
+                .append(Component.literal("[✬63] ").withColor(0xFF55FF)).append(Component.literal("Steve").withColor(0xFFFFFF)));
+        ViewCanvas canvas = new ViewCanvas();
+        view.draw(canvas, ViewCanvas.FONT, slot -> slot == 4 ? head : ItemStack.EMPTY, pointed);
+        return canvas;
+    }
+
+    private static void assertShows(ViewCanvas canvas, String... texts) {
+        for (String text : texts) {
+            assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
+        }
+    }
+
+    private static Rect rect(Cell cell) {
+        return new Rect(cell.x(), cell.y(), cell.width(), cell.height());
+    }
+
+    private static Rect content(int width, int height) {
+        return ModalShell.of(width, height).content();
+    }
+}

@@ -2,8 +2,12 @@ package com.senne.betterui;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.mojang.blaze3d.font.GlyphInfo;
+import com.mojang.blaze3d.font.SheetGlyphInfo;
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.brigadier.CommandDispatcher;
 import com.senne.betterui.HubLayout.Rect;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.lang.reflect.Field;
@@ -15,6 +19,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import net.minecraft.client.InputType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
@@ -23,17 +28,25 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.font.FontSet;
+import net.minecraft.client.gui.font.glyphs.BakedGlyph;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.locale.Language;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FormattedText;
+import net.minecraft.network.chat.Style;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -53,16 +66,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class NoticeScreenTest {
     private static final Screen PARENT = null;
     private static final NoticeState ALL_ON = everyKind(true);
-    // The height of the list with every kind and a note of two lines.
-    private static final int FULL_HEIGHT = 556;
     private static final List<String> SENT = new ArrayList<>();
     private static Minecraft minecraft;
+    private static Language originalLanguage;
     private static boolean serverHasBetterUi;
 
     @BeforeAll
     static void startClient() throws Exception {
         NativeMenuScreenTest.startClient();
         minecraft = Minecraft.getInstance();
+        set(Minecraft.class, minecraft, "font", ViewCanvas.font(new GameGlyphs()));
+        originalLanguage = Language.getInstance();
+        Language.inject(new ModTexts(originalLanguage, texts()));
     }
 
     @BeforeEach
@@ -87,74 +102,67 @@ class NoticeScreenTest {
 
     @AfterAll
     static void stopClient() throws Exception {
+        Language.inject(originalLanguage);
         NativeMenuScreenTest.stopClient();
     }
 
     @ParameterizedTest(name = "{0}x{1}")
-    @CsvSource({"320, 240, 304, 124", "427, 240, 340, 124", "640, 360, 340, 244", "960, 540, 340, 424", "1920, 1080, 340, 556"})
-    void everyPartFitsAndTheListTakesTheRest(int width, int height, int panelWidth, int listHeight) {
-        NoticeScreen.Layout layout = NoticeScreen.Layout.of(width, height, FULL_HEIGHT);
-        Rect panel = layout.panel();
+    @CsvSource({"480, 270, 2, true", "667, 393, 3, false", "960, 540, 3, false"})
+    void everyRowAndTextFits(int width, int height, int columns, boolean scrolls) throws Exception {
+        NoticeScreen screen = opened(width, height);
+        NoticeScreen.Layout layout = layout(screen);
         Rect view = layout.list().viewport();
-        Rect track = layout.list().track();
-
-        assertEquals(panelWidth, panel.width());
-        assertEquals(listHeight, view.height());
-        assertEquals(panel, panel.intersect(new Rect(8, 8, width - 16, height - 16)));
-        for (Rect part : List.of(layout.quiet(), view, track, layout.done())) {
-            assertEquals(part, part.intersect(panel), "outside the panel");
+        for (Rect part : List.of(layout.band(), layout.quiet(), view, layout.list().track(), layout.done(), layout.footer())) {
+            assertEquals(part, part.intersect(layout.frame()), "outside the panel");
         }
-        assertTrue(panel.y() + BetterUiConfigScreen.Layout.HEADER_HEIGHT < layout.quiet().y());
-        assertTrue(layout.quiet().bottom() < view.y());
-        assertTrue(view.bottom() < layout.done().y());
-        assertTrue(layout.done().bottom() < panel.bottom());
-        assertTrue(view.right() < track.x(), "the scrollbar covers the switches");
-        assertEquals(listHeight < FULL_HEIGHT, layout.list().maxScroll(FULL_HEIGHT) > 0);
-    }
-
-    @Test
-    void aShortPageHasASmallPanelThatDoesNotScroll() {
-        NoticeScreen.Layout layout = NoticeScreen.Layout.of(960, 540, 50);
-
-        assertEquals(50, layout.list().viewport().height());
-        assertEquals(new Rect(310, 195, 340, 150), layout.panel());
-        assertEquals(0, layout.list().maxScroll(50));
-    }
-
-    @Test
-    void headingsAndRowsFollowEachOtherWithoutOverlap() {
-        NoticeScreen.Content content = NoticeScreen.Content.of(EnumSet.allOf(NoticeKind.class), 20);
-
-        assertEquals(FULL_HEIGHT, content.height());
-        assertEquals(List.of(NoticeKind.values()), List.copyOf(content.rows().keySet()));
-        assertEquals(List.of(NoticeKind.Group.values()), List.copyOf(content.headings().keySet()));
-        int end = 0;
-        for (NoticeKind kind : NoticeKind.values()) {
-            assertTrue(content.top(kind) >= end, kind + " overlaps the row above it");
-            assertTrue(content.rows().get(kind) >= content.top(kind));
-            end = content.rows().get(kind) + SettingButton.DESCRIBED_HEIGHT;
+        assertTrue(layout.band().bottom() < view.y() && view.bottom() < layout.done().y());
+        assertEquals(columns, rows(screen).stream().map(AbstractWidget::getX).distinct().count());
+        assertEquals(scrolls, rows(screen).stream().anyMatch(row -> row.getBottom() > view.bottom()));
+        List<Rect> areas = rows(screen).stream().map(NoticeScreenTest::area).toList();
+        for (int i = 0; i < areas.size(); i++) {
+            for (Rect other : areas.subList(i + 1, areas.size())) {
+                Rect overlap = areas.get(i).intersect(other);
+                assertTrue(overlap.width() == 0 || overlap.height() == 0, areas.get(i) + " covers " + other);
+            }
         }
-        assertTrue(content.noteY() > end);
+
+        Set<String> seen = new HashSet<>();
+        for (int key : List.of(InputConstants.KEY_HOME, InputConstants.KEY_PAGEDOWN, InputConstants.KEY_PAGEDOWN, InputConstants.KEY_PAGEDOWN)) {
+            screen.keyPressed(key, 0, 0);
+            Canvas canvas = draw(screen, 0, 0);
+            canvas.texts.forEach(text -> seen.add(text.text()));
+            assertEquals(List.of(view), canvas.clips);
+        }
+        assertTrue(seen.stream().noneMatch(text -> text.endsWith("...")), "cut off: " + seen);
+        for (SwitchRow row : switches(screen)) {
+            assertTrue(seen.contains(row.getMessage().getString()), row.getMessage().getString());
+        }
+        assertEquals(!scrolls, seen.contains("Answers to your actions"));
     }
 
     @Test
-    void onlyOfferedKindsTakeRoomAndTheEdgesIncludeTheirText() {
-        NoticeScreen.Content content = NoticeScreen.Content.of(EnumSet.of(NoticeKind.EVENT_BAR, NoticeKind.UI_UPDATES), 10);
+    void onlyOfferedKindsGetAColumn() {
+        NoticeScreen.Content content = NoticeScreen.Content.of(NoticeScreen.Size.FULL, 660,
+                EnumSet.of(NoticeKind.LEVEL_GAINS, NoticeKind.UI_UPDATES), 0);
 
-        assertEquals(new NoticeScreen.Content(Map.of(NoticeKind.Group.EVENTS, 0, NoticeKind.Group.OTHER, 44),
-                Map.of(NoticeKind.EVENT_BAR, 14, NoticeKind.UI_UPDATES, 58), 88, 98), content);
-        assertEquals(0, content.top(NoticeKind.EVENT_BAR));
-        assertEquals(38, content.bottom(NoticeKind.EVENT_BAR));
-        assertEquals(44, content.top(NoticeKind.UI_UPDATES));
-        assertEquals(98, content.bottom(NoticeKind.UI_UPDATES));
+        assertEquals(List.of(List.of(NoticeKind.LEVEL_GAINS), List.of(NoticeKind.UI_UPDATES)),
+                content.columns().stream().map(column -> column.stream().flatMap(section -> section.kinds().stream()).toList()).toList());
+    }
+
+    @Test
+    void theRowUnderTheMouseIsExplainedBelowTheList() throws Exception {
+        NoticeScreen screen = opened(960, 540);
+        SwitchRow sales = row(screen, NoticeKind.SHOP_SALES);
+        assertHides(screen, "shop.sales.description");
+
+        List<String> texts = draw(screen, sales.getX() + 20, sales.getY() + 5).texts.stream().map(Drawn::text).toList();
+
+        assertTrue(texts.contains(Component.translatable("notices.betterui.shop.sales.description").getString()));
     }
 
     @Test
     void everyTextOfThePageExists() throws Exception {
-        JsonObject texts;
-        try (Reader reader = new InputStreamReader(NoticeScreenTest.class.getResourceAsStream("/assets/betterui/lang/en_us.json"))) {
-            texts = JsonParser.parseReader(reader).getAsJsonObject();
-        }
+        JsonObject texts = texts();
         List<String> keys = new ArrayList<>(List.of("options.betterui.notices", "options.betterui.notices.description"));
         for (String key : List.of("title", "quiet", "quiet.description", "always", "offline", "unsupported", "loading", "no_answer")) {
             keys.add("notices.betterui." + key);
@@ -171,20 +179,20 @@ class NoticeScreenTest {
     }
 
     @ParameterizedTest(name = "{0}x{1}")
-    @CsvSource({"320, 240", "960, 540"})
+    @CsvSource({"480, 270", "960, 540"})
     void theRowsReplaceTheLoadingTextWithoutMovingThePage(int width, int height) throws Exception {
         NoticeScreen screen = open(width, height);
-        Rect panel = layout(screen).panel();
+        Rect panel = layout(screen).frame();
         assertEquals(List.of(), rows(screen));
         assertFalse(quiet(screen).active);
-        assertShows(screen, "loading", UiPalette.MUTED);
+        assertShows(screen, "loading", UiPalette.TEXT);
         assertEquals(List.of("request"), SENT);
 
         answer(ALL_ON);
 
         assertEquals(NoticeKind.values().length, rows(screen).size());
         assertTrue(quiet(screen).active);
-        assertEquals(panel, layout(screen).panel());
+        assertEquals(panel, layout(screen).frame());
     }
 
     @Test
@@ -202,13 +210,14 @@ class NoticeScreenTest {
     @Test
     void outsideAServerThePageSaysSo() throws Exception {
         minecraft.player = null;
-        assertNoRows("offline", UiPalette.MUTED);
+        assertNoRows("offline", UiPalette.TEXT);
+        assertFalse(draw(open(960, 540), 0, 0).texts.stream().anyMatch(drawn -> drawn.text().equals("Wardrobe")), "a link without a server");
     }
 
     @Test
     void aServerWithoutTheModCannotTurnOffAnything() throws Exception {
         serverHasBetterUi = false;
-        assertNoRows("unsupported", UiPalette.MUTED);
+        assertNoRows("unsupported", UiPalette.TEXT);
         assertEquals(List.of(), SENT);
     }
 
@@ -216,10 +225,10 @@ class NoticeScreenTest {
     void anOlderServerCannotTurnOffAnything() throws Exception {
         NoticeScreen screen = open(960, 540);
         ClientUi.snapshot("{\"leveling\":{\"level\":12}}");
-        assertShows(screen, "unsupported", UiPalette.MUTED);
+        assertShows(screen, "unsupported", UiPalette.TEXT);
         assertEquals(List.of(), rows(screen));
 
-        assertNoRows("unsupported", UiPalette.MUTED);
+        assertNoRows("unsupported", UiPalette.TEXT);
     }
 
     @Test
@@ -245,12 +254,12 @@ class NoticeScreenTest {
     void anUnreadableSnapshotIsNoAnswer() throws Exception {
         NoticeScreen screen = open(960, 540);
         ClientUi.snapshot("{");
-        assertShows(screen, "loading", UiPalette.MUTED);
+        assertShows(screen, "loading", UiPalette.TEXT);
     }
 
     @Test
     void lateAnswersKeepTheClickAndTheFocus() throws Exception {
-        NoticeScreen screen = opened(320, 240);
+        NoticeScreen screen = opened(480, 270);
         SwitchRow row = row(screen, NoticeKind.EVENT_BAR);
         minecraft.setLastInputType(InputType.KEYBOARD_TAB);
         screen.setFocused(row);
@@ -313,175 +322,92 @@ class NoticeScreenTest {
         assertEquals(List.of("notice event.popup off", "notice event.bar off"), SENT);
     }
 
-    @ParameterizedTest(name = "{0}x{1}, key {2} and back with {3}")
-    @CsvSource({"320, 240, 264, 265, KEYBOARD_ARROW", "960, 540, 264, 265, KEYBOARD_ARROW", "1920, 1080, 264, 265, KEYBOARD_ARROW",
-        "320, 240, 258, 0, KEYBOARD_TAB", "960, 540, 258, 0, KEYBOARD_TAB"})
-    void theKeyboardVisitsEveryRowInViewAndThenTheButton(int width, int height, int next, int previous, InputType input)
-            throws Exception {
+    @ParameterizedTest(name = "{0}x{1}")
+    @CsvSource({"480, 270", "960, 540"})
+    void theKeyboardReachesEveryRow(int width, int height) throws Exception {
         NoticeScreen screen = opened(width, height);
-        minecraft.setLastInputType(input);
-        List<? extends GuiEventListener> stops = screen.children();
-        assertEquals(NoticeKind.values().length + 2, stops.size());
-
-        for (GuiEventListener stop : stops) {
-            screen.keyPressed(next, 0, 0);
+        minecraft.setLastInputType(InputType.KEYBOARD_TAB);
+        for (GuiEventListener stop : screen.children()) {
+            screen.keyPressed(InputConstants.KEY_TAB, 0, 0);
             assertFocused(screen, stop);
         }
-        if (previous != 0) {
-            for (GuiEventListener stop : stops.reversed().subList(1, stops.size())) {
-                screen.keyPressed(previous, 0, 0);
-                assertFocused(screen, stop);
-            }
-        }
-    }
 
-    // The last row of a group can end exactly where the list ends, with the button nearer than the next row.
-    @Test
-    void theArrowsReachTheNextGroupFromTheEdgeOfTheList() throws Exception {
-        NoticeScreen screen = opened(320, 240);
         minecraft.setLastInputType(InputType.KEYBOARD_ARROW);
-        SwitchRow last = row(screen, NoticeKind.EVENT_FIREWORKS);
-        screen.setFocused(last);
-        assertEquals(layout(screen).list().viewport().bottom(), last.getBottom());
-
-        screen.keyPressed(InputConstants.KEY_DOWN, 0, 0);
-        assertFocused(screen, row(screen, NoticeKind.LEVEL_POPUP));
-
-        scroll(screen, 100);
-        screen.keyPressed(InputConstants.KEY_UP, 0, 0);
-        assertFocused(screen, last);
-    }
-
-    @Test
-    void theFocusShowsTheTextAroundTheFirstAndTheLastRow() throws Exception {
-        NoticeScreen screen = opened(320, 240);
-        Rect view = layout(screen).list().viewport();
-        minecraft.setLastInputType(InputType.KEYBOARD_TAB);
-
-        screen.setFocused(row(screen, NoticeKind.UI_UPDATES));
-        assertTrue(view.bottom() - row(screen, NoticeKind.UI_UPDATES).getBottom() > NoticeScreen.Content.GAP, "the note is cut off");
-
-        screen.setFocused(row(screen, NoticeKind.LEVEL_POPUP));
-        assertEquals(view.y() + NoticeScreen.Content.HEADING_HEIGHT, row(screen, NoticeKind.LEVEL_POPUP).getY());
-    }
-
-    @Test
-    void aMouseClickDoesNotScroll() throws Exception {
-        NoticeScreen screen = opened(320, 240);
-        Rect view = layout(screen).list().viewport();
-        SwitchRow cut = row(screen, NoticeKind.EVENT_FIREWORKS);
-        assertTrue(cut.getY() < view.bottom() && cut.getBottom() > view.bottom(), "the test needs a row that is cut off");
-        int y = cut.getY();
-
-        assertTrue(screen.mouseClicked(view.x() + 20, y + 1, 0));
-
-        assertFalse(isOn(cut));
-        assertEquals(y, cut.getY());
-    }
-
-    @ParameterizedTest(name = "{0}x{1}")
-    @CsvSource({"320, 240", "960, 540"})
-    void rowsReactToTheMouseOnlyWhereTheListShowsThem(int width, int height) throws Exception {
-        NoticeScreen screen = opened(width, height);
-        Rect view = layout(screen).list().viewport();
-        Set<Boolean> seen = new HashSet<>();
-        for (int position = 0; position <= 1; position++) {
-            screen.keyPressed(position == 0 ? InputConstants.KEY_HOME : InputConstants.KEY_END, 0, 0);
-            for (SwitchRow row : rows(screen)) {
-                for (int y = row.getY(); y < row.getBottom(); y++) {
-                    boolean shown = y >= view.y() && y < view.bottom();
-                    seen.add(shown);
-                    assertEquals(shown, row.isMouseOver(view.x() + 20, y));
-                }
-                boolean on = isOn(row);
-                boolean shown = view.contains(view.x() + 20, row.getY());
-                assertEquals(shown, row.mouseClicked(view.x() + 20, row.getY(), 0));
-                assertEquals(shown ? !on : on, isOn(row));
-            }
+        screen.setFocused(quiet(screen));
+        for (NoticeKind kind : List.of(NoticeKind.EVENT_POPUP, NoticeKind.EVENT_BAR)) {
+            screen.keyPressed(InputConstants.KEY_DOWN, 0, 0);
+            assertFocused(screen, row(screen, kind));
         }
-        assertEquals(Set.of(true, false), seen);
+        screen.keyPressed(InputConstants.KEY_RIGHT, 0, 0);
+        assertEquals(NoticeKind.Group.LEVELS, NoticeKind.values()[rows(screen).indexOf(screen.getFocused())].group());
+        screen.setFocused(row(screen, NoticeKind.UI_UPDATES));
+        screen.keyPressed(InputConstants.KEY_DOWN, 0, 0);
+        assertSame(screen.children().getLast(), screen.getFocused());
     }
 
     @Test
-    void hiddenRowsDoNotLightUpUnderTheTopSwitchOrTheButton() throws Exception {
-        NoticeScreen screen = opened(320, 240);
-        NoticeScreen.Layout layout = layout(screen);
-        Rect view = layout.list().viewport();
+    void rowsReactToTheMouseOnlyWhereTheListShowsThem() throws Exception {
+        NoticeScreen screen = opened(480, 270);
+        Rect view = layout(screen).list().viewport();
+        SwitchRow hidden = row(screen, NoticeKind.SHOP_SALES);
+        assertTrue(hidden.getY() >= view.bottom());
+        assertFalse(hidden.mouseClicked(hidden.getX() + 20, hidden.getY() + 5, 0));
+        assertTrue(isOn(hidden));
 
-        screen.keyPressed(InputConstants.KEY_END, 0, 0);
-        Canvas canvas = draw(screen, layout.quiet().x() + 20, layout.quiet().y() + 10);
-        assertEquals(List.of(view), canvas.clips);
-        assertTrue(quiet(screen).isHovered());
-        assertTrue(rows(screen).stream().noneMatch(AbstractWidget::isHovered));
-
-        screen.keyPressed(InputConstants.KEY_HOME, 0, 0);
-        draw(screen, layout.done().x() + 20, layout.done().y() + 5);
-        assertTrue(rows(screen).stream().noneMatch(AbstractWidget::isHovered));
-
-        draw(screen, view.x() + 20, row(screen, NoticeKind.EVENT_BAR).getY() + 5);
-        assertEquals(List.of(row(screen, NoticeKind.EVENT_BAR)), rows(screen).stream().filter(AbstractWidget::isHovered).toList());
+        scroll(screen, -50);
+        SwitchRow last = row(screen, NoticeKind.COINFLIP_INVITE);
+        assertTrue(last.getBottom() <= view.bottom());
+        click(screen, last);
+        assertFalse(isOn(last));
+        assertTrue(rows(screen).stream().filter(row -> row != last).allMatch(NoticeScreenTest::isOn));
     }
 
-    @ParameterizedTest(name = "{0}x{1}")
-    @CsvSource({"320, 240", "960, 540"})
-    void theWheelTheKeysAndTheBarStopAtBothEnds(int width, int height) throws Exception {
-        NoticeScreen screen = opened(width, height);
+    @Test
+    void theBarMovesTheListAndStopsAtBothEnds() throws Exception {
+        NoticeScreen screen = opened(480, 270);
         HubLayout list = layout(screen).list();
         SwitchRow first = rows(screen).getFirst();
-        SwitchRow last = rows(screen).getLast();
         int top = first.getY();
-        scroll(screen, 1);
-        assertEquals(top, first.getY());
-        scroll(screen, -1);
-        assertEquals(top - 24, first.getY());
-
-        screen.keyPressed(InputConstants.KEY_END, 0, 0);
-        int end = last.getY();
-        assertTrue(last.getBottom() < list.viewport().bottom());
-        scroll(screen, -50);
-        assertEquals(end, last.getY());
-
-        for (int page = 0; page < NoticeKind.values().length; page++) {
-            screen.keyPressed(InputConstants.KEY_PAGEUP, 0, 0);
-        }
-        assertEquals(top, first.getY());
-
         int x = list.track().x() + 1;
         assertTrue(screen.mouseClicked(x, list.track().y() + 1, 0));
         assertEquals(top, first.getY(), "taking the bar does not move it");
         assertTrue(screen.mouseDragged(x, 5000, 0, 0, 0));
-        assertEquals(end, last.getY());
+        int end = first.getY();
+        assertTrue(end < top);
         assertTrue(screen.mouseReleased(x, 5000, 0));
-        screen.mouseDragged(x, 0, 0, 0, 0);
-        assertEquals(end, last.getY());
+        scroll(screen, -1);
+        assertEquals(end, first.getY());
+        scroll(screen, 50);
+        assertEquals(top, first.getY());
     }
 
     @Test
-    void resizingKeepsTheListInsideItsNewSize() throws Exception {
-        NoticeScreen screen = opened(320, 240);
-        screen.keyPressed(InputConstants.KEY_END, 0, 0);
-
-        screen.resize(minecraft, 960, 540);
-
-        Rect view = layout(screen).list().viewport();
-        assertEquals(424, view.height());
-        assertTrue(rows(screen).getLast().getBottom() < view.bottom());
-        assertTrue(rows(screen).getLast().getBottom() > view.bottom() - 50, "there is an empty space below the list");
+    void theGearAndTheCrossLeadBack() throws Exception {
+        BetterUiConfigScreen settings = new BetterUiConfigScreen(new PauseScreen(true));
+        ModalShell shell = ModalShell.of(960, 540);
+        for (Rect button : List.of(shell.settingsArea(SettingButton.font()::width), shell.closeArea(SettingButton.font()::width))) {
+            NoticeScreen screen = new NoticeScreen(settings);
+            minecraft.screen = screen;
+            screen.init(minecraft, 960, 540);
+            assertTrue(screen.mouseClicked(button.x() + 2, button.y() + 5, 0));
+            assertSame(settings, minecraft.screen);
+        }
     }
 
     @Test
     void theSettingsOpenThePageAndItReturnsToThem() throws Exception {
         BetterUiConfigScreen settings = new BetterUiConfigScreen(new PauseScreen(true));
         minecraft.screen = settings;
-        settings.init(minecraft, 320, 240);
+        settings.init(minecraft, 960, 540);
         assertTrue(settings.isPauseScreen());
-        Rect link = BetterUiConfigScreen.Layout.of(320, 240).notices();
+        AbstractWidget link = settings.children().stream().filter(AbstractWidget.class::isInstance).map(AbstractWidget.class::cast)
+                .filter(widget -> widget.getMessage().equals(Component.translatable("options.betterui.notices"))).findFirst().orElseThrow();
 
-        assertTrue(settings.mouseClicked(link.x() + 20, link.y() + 5, 0));
+        assertTrue(settings.mouseClicked(link.getX() + 20, link.getY() + 5, 0));
 
         NoticeScreen screen = assertInstanceOf(NoticeScreen.class, minecraft.screen);
         assertFalse(screen.isPauseScreen(), "a paused world never answers");
-        screen.init(minecraft, 320, 240);
+        screen.init(minecraft, 960, 540);
         Rect done = layout(screen).done();
         assertTrue(screen.mouseClicked(done.x() + 20, done.y() + 5, 0));
         assertSame(settings, minecraft.screen);
@@ -514,6 +440,12 @@ class NoticeScreenTest {
         ClientUi.removeForeignButtons(new ScreenEvent.Init.Post(screen, listeners, listeners::add, listeners::remove));
 
         assertEquals(screen.children(), listeners);
+    }
+
+    private static JsonObject texts() throws IOException {
+        try (Reader reader = new InputStreamReader(NoticeScreenTest.class.getResourceAsStream("/assets/betterui/lang/en_us.json"))) {
+            return JsonParser.parseReader(reader).getAsJsonObject();
+        }
     }
 
     private static NoticeScreen open(int width, int height) {
@@ -568,6 +500,10 @@ class NoticeScreenTest {
         return rows(screen).get(kind.ordinal());
     }
 
+    private static Rect area(SwitchRow row) {
+        return new Rect(row.getX(), row.getY(), row.getWidth(), row.getHeight());
+    }
+
     private static boolean isOn(SwitchRow row) {
         return row.narratedState().equals(CommonComponents.optionStatus(row.getMessage(), true));
     }
@@ -595,8 +531,7 @@ class NoticeScreenTest {
         assertSame(expected, screen.getFocused());
         if (rows(screen).contains(expected)) {
             SwitchRow row = (SwitchRow) expected;
-            Rect area = new Rect(row.getX(), row.getY(), row.getWidth(), row.getHeight());
-            assertEquals(area, area.intersect(layout(screen).list().viewport()), row.getMessage() + " is not in view");
+            assertEquals(area(row), area(row).intersect(layout(screen).list().viewport()), row.getMessage() + " is not in view");
         }
     }
 
@@ -608,7 +543,7 @@ class NoticeScreenTest {
         tick(screen, 2 * NoticeSync.ANSWER_TICKS - 1);
         minecraft.setLastInputType(InputType.KEYBOARD_TAB);
         screen.keyPressed(InputConstants.KEY_TAB, 0, 0);
-        assertInstanceOf(FlatButton.class, screen.getFocused());
+        assertSame(screen.children().getLast(), screen.getFocused());
     }
 
     private static void assertShows(NoticeScreen screen, String key, int color) {
@@ -647,6 +582,67 @@ class NoticeScreenTest {
         field(owner, name).set(target, value);
     }
 
+    /** The game does not load the texts of a mod in a test. */
+    private static final class ModTexts extends Language {
+        private final Language game;
+        private final JsonObject texts;
+
+        private ModTexts(Language game, JsonObject texts) {
+            this.game = game;
+            this.texts = texts;
+        }
+
+        @Override
+        public String getOrDefault(String key, String defaultValue) {
+            return texts.has(key) ? texts.get(key).getAsString() : game.getOrDefault(key, defaultValue);
+        }
+
+        @Override
+        public boolean has(String key) {
+            return texts.has(key) || game.has(key);
+        }
+
+        @Override
+        public boolean isDefaultRightToLeft() {
+            return false;
+        }
+
+        @Override
+        public FormattedCharSequence getVisualOrder(FormattedText text) {
+            return game.getVisualOrder(text);
+        }
+    }
+
+    /** The widths of the font of the game. */
+    private static final class GameGlyphs extends FontSet {
+        private GameGlyphs() {
+            super(null, Style.DEFAULT_FONT);
+        }
+
+        @Override
+        public GlyphInfo getGlyphInfo(int character, boolean filterFishyGlyphs) {
+            return new GameGlyph(switch (character) {
+                case 'i', '.', ',', ':', ';', '!', '\'' -> 2;
+                case 'l' -> 3;
+                case 't', 'I', ' ', '"' -> 4;
+                case 'f', 'k' -> 5;
+                default -> 6;
+            });
+        }
+    }
+
+    private record GameGlyph(float advance) implements GlyphInfo {
+        @Override
+        public float getAdvance() {
+            return advance;
+        }
+
+        @Override
+        public BakedGlyph bake(Function<SheetGlyphInfo, BakedGlyph> stitcher) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
     private record Drawn(String text, int color) {
     }
 
@@ -656,11 +652,28 @@ class NoticeScreenTest {
         private Rect clip;
 
         private Canvas() {
-            super(minecraft, null);
+            super(minecraft, new ViewCanvas().bufferSource());
         }
 
         @Override
-        public void fill(int minX, int minY, int maxX, int maxY, int color) {
+        public void flush() {
+        }
+
+        @Override
+        public void fill(RenderType type, int left, int top, int right, int bottom, int z, int color) {
+        }
+
+        @Override
+        public void renderItem(ItemStack stack, int x, int y) {
+        }
+
+        @Override
+        public void renderItemDecorations(Font font, ItemStack stack, int x, int y, String count) {
+        }
+
+        @Override
+        public void blit(ResourceLocation texture, int x, int y, int width, int height, float u, float v, int uWidth, int vHeight,
+                int textureWidth, int textureHeight) {
         }
 
         @Override
@@ -699,6 +712,11 @@ class NoticeScreenTest {
     private static final class RecordingConnection extends ClientPacketListener {
         private RecordingConnection() {
             super(null, null, null);
+        }
+
+        @Override
+        public CommandDispatcher<SharedSuggestionProvider> getCommands() {
+            return new CommandDispatcher<>();
         }
 
         @Override
