@@ -1,6 +1,7 @@
 package com.senne.betterui;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.brigadier.CommandDispatcher;
 import com.senne.betterui.HubLayout.Rect;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -8,15 +9,18 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 import net.minecraft.Util;
+import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ServerboundRenameItemPacket;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
@@ -25,6 +29,7 @@ import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemCooldowns;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
@@ -66,6 +71,8 @@ class TextPromptScreenTest {
         LocalPlayer player = allocate(RecordingPlayer.class);
         inventory = new Inventory(player);
         set(Player.class, player, "inventory", inventory);
+        set(Player.class, player, "cooldowns", new ItemCooldowns());
+        set(Minecraft.class, minecraft, "timer", new DeltaTracker.Timer(20, 0, millis -> millis));
         set(LocalPlayer.class, player, "connection", allocate(RecordingConnection.class));
         anvil = new AnvilMenu(8, inventory);
         player.containerMenu = anvil;
@@ -339,6 +346,16 @@ class TextPromptScreenTest {
     private static final class RecordingConnection extends ClientPacketListener {
         private RecordingConnection() {
             super(null, null, null);
+        }
+
+        @Override
+        public CommandDispatcher<SharedSuggestionProvider> getCommands() {
+            return new CommandDispatcher<>();
+        }
+
+        @Override
+        public boolean hasChannel(ResourceLocation payloadId) {
+            return true;
         }
 
         @Override

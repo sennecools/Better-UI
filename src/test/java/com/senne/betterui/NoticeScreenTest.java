@@ -12,6 +12,7 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -138,6 +139,30 @@ class NoticeScreenTest {
             assertTrue(seen.contains(row.getMessage().getString()), row.getMessage().getString());
         }
         assertEquals(!scrolls, seen.contains("Answers to your actions"));
+    }
+
+    @ParameterizedTest(name = "{0}x{1}, {2} in the shop")
+    @CsvSource({"667, 393, 5, SHOP", "667, 393, 6, EVENTS", "667, 393, 7, EVENTS", "960, 540, 5, SHOP", "960, 540, 6, EVENTS", "960, 540, 7, EVENTS"})
+    void moreShopRowsStillFitWithoutScrolling(int width, int height, int shop, NoticeKind.Group aboveOther) {
+        NoticeScreen.Layout layout = NoticeScreen.Layout.of(width, height);
+        Rect view = layout.list().viewport();
+        Map<NoticeKind.Group, List<NoticeKind>> groups = new EnumMap<>(NoticeKind.Group.class);
+        Map.of(NoticeKind.EVENT_BAR, 5, NoticeKind.LEVEL_GAINS, 7, NoticeKind.SHOP_SALES, shop, NoticeKind.UI_UPDATES, 2)
+                .forEach((kind, count) -> groups.put(kind.group(), Collections.nCopies(count, kind)));
+
+        NoticeScreen.Content content = NoticeScreen.Content.of(layout.size(), view.width(), groups, 0);
+
+        assertTrue(content.height() <= view.height(), content.height() + " in " + view.height());
+        for (List<NoticeScreen.Section> column : content.columns()) {
+            int end = 0;
+            for (NoticeScreen.Section section : column) {
+                assertTrue(section.box().y() >= end && section.row(section.kinds().size() - 1).bottom() <= section.box().bottom());
+                end = section.box().bottom();
+            }
+            assertTrue(end <= content.height());
+        }
+        assertEquals(List.of(aboveOther, NoticeKind.Group.OTHER), content.columns().stream().filter(column -> column.size() > 1)
+                .findFirst().orElseThrow().stream().map(NoticeScreen.Section::group).toList());
     }
 
     @Test

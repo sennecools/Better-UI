@@ -130,7 +130,7 @@ final class AdminShopView implements MenuView {
 
         List<String> spoken() {
             ShopTerms terms = facts.terms();
-            String price = terms.price() + (bundle() == 1 ? " each" : " for " + bundle() + " items, " + terms.perItem());
+            String price = terms.price() + (bundle() == 1 ? "" : " for " + bundle() + " items, " + terms.perItem()) + " each";
             String left = stock.isEmpty() ? "" : facts.purchases() < 0 ? stock.getFirst() + " stock"
                     : out() && facts.rest() > 0 ? stock.getFirst() + ", a purchase needs " + bundle() : stock.getFirst();
             String buysAt = buysAt(facts);

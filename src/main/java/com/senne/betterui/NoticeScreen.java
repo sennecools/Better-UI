@@ -65,7 +65,7 @@ final class NoticeScreen extends Screen {
 
     private static final ItemStack BELL = new ItemStack(Items.BELL);
     private static final ItemStack BOTTLE = new ItemStack(Items.EXPERIENCE_BOTTLE);
-    // Kinds that are not in here have a drawn picture.
+    // Kinds that are not in here have a drawn picture, or else the bell.
     private static final Map<NoticeKind, ItemStack> ITEMS = items();
     private static final List<Fact> ALWAYS = List.of(new Fact(Icon.MAIL, "Private messages"), new Fact(Icon.CLOCK, "Restart warnings"),
             new Fact(Icon.COIN, "Refunds"), new Fact(Icon.CHECK, "Answers to your actions"));
@@ -116,13 +116,14 @@ final class NoticeScreen extends Screen {
 
     /** The measures of the page, from the sketch down to the smallest window. */
     enum Size {
-        FULL(3, 62, 346, 7, 26, 24, 110, 100, 52, 40, 18),
-        MEDIUM(3, 40, 285, 6, 22, 18, 70, 44, 26, 26, 15),
-        SMALL(2, 30, 0, 5, 22, 18, 70, 44, 26, 26, 18),
-        NARROW(1, 28, 0, 4, 22, 18, 50, 36, 26, 26, 18);
+        FULL(3, 62, 346, 7, 26, 24, 110, 44, 100, 52, 40, 18),
+        MEDIUM(3, 40, 285, 6, 22, 18, 70, 26, 44, 26, 26, 15),
+        SMALL(2, 30, 0, 5, 22, 18, 70, 44, 44, 26, 26, 18),
+        NARROW(1, 28, 0, 4, 22, 18, 50, 36, 36, 26, 26, 18);
 
         private static final int MAX_EVENTS = 120;
         private static final int MAX_LEVELS = 64;
+        private static final int MAX_SHOP = 50;
 
         private final int columns;
         private final int quiet;
@@ -133,11 +134,14 @@ final class NoticeScreen extends Screen {
         private final int done;
         private final int doneWidth;
         private final int events;
+        // The height of the picture when nothing stands below it.
+        private final int eventsAlone;
         private final int levels;
         private final int shop;
         private final int other;
 
-        Size(int columns, int quiet, int split, int gap, int row, int done, int doneWidth, int events, int levels, int shop, int other) {
+        Size(int columns, int quiet, int split, int gap, int row, int done, int doneWidth, int events, int eventsAlone, int levels,
+                int shop, int other) {
             this.columns = columns;
             this.quiet = quiet;
             this.split = split;
@@ -146,6 +150,7 @@ final class NoticeScreen extends Screen {
             this.done = done;
             this.doneWidth = doneWidth;
             this.events = events;
+            this.eventsAlone = eventsAlone;
             this.levels = levels;
             this.shop = shop;
             this.other = other;
@@ -172,7 +177,8 @@ final class NoticeScreen extends Screen {
             return columns < 3 ? header(group) : switch (group) {
                 case EVENTS -> MAX_EVENTS;
                 case LEVELS -> MAX_LEVELS;
-                case SHOP, OTHER -> header(group);
+                case SHOP -> MAX_SHOP;
+                case OTHER -> header(group);
             };
         }
 
@@ -192,6 +198,11 @@ final class NoticeScreen extends Screen {
         static Content of(Size size, int width, Set<NoticeKind> kinds, int noteHeight) {
             Map<NoticeKind.Group, List<NoticeKind>> groups = new EnumMap<>(NoticeKind.Group.class);
             kinds.stream().sorted().forEach(kind -> groups.computeIfAbsent(kind.group(), group -> new ArrayList<>()).add(kind));
+            return of(size, width, groups, noteHeight);
+        }
+
+        /** The groups in the order of the page. */
+        static Content of(Size size, int width, Map<NoticeKind.Group, List<NoticeKind>> groups, int noteHeight) {
             int count = Math.max(1, Math.min(size.columns, groups.size()));
             int columnWidth = (width - (count - 1) * size.gap) / count;
             int[] heights = new int[count];
@@ -202,12 +213,18 @@ final class NoticeScreen extends Screen {
             groups.forEach((group, shown) -> {
                 int shortest = 0;
                 for (int i = 1; i < count; i++) {
-                    shortest = heights[i] < heights[shortest] ? i : shortest;
+                    // With equal columns the last one, but every column gets a group first.
+                    if (heights[i] < heights[shortest] || heights[i] == heights[shortest] && heights[i] > 0) {
+                        shortest = i;
+                    }
                 }
                 heights[shortest] += (heights[shortest] == 0 ? 0 : SECTION_GAP) + size.section(group, shown.size());
                 stacked.get(shortest).add(group);
             });
             int tallest = Arrays.stream(heights).max().orElse(0);
+            if (stacked.getFirst().equals(List.of(NoticeKind.Group.EVENTS))) {
+                tallest = Math.max(tallest, heights[0] + size.eventsAlone - size.events);
+            }
             List<List<Section>> columns = new ArrayList<>();
             for (int i = 0; i < count; i++) {
                 List<Section> column = new ArrayList<>();
@@ -273,6 +290,7 @@ final class NoticeScreen extends Screen {
         items.put(NoticeKind.SHOP_SALES, new ItemStack(Items.GOLD_INGOT));
         items.put(NoticeKind.SHOP_ORDERS, new ItemStack(Items.WRITABLE_BOOK));
         items.put(NoticeKind.INBOX_ITEMS, new ItemStack(Items.ENDER_CHEST));
+        items.put(NoticeKind.GAMES_INVITE, new ItemStack(Items.CARROT_ON_A_STICK));
         items.put(NoticeKind.TRADE_REQUEST, new ItemStack(Items.EMERALD));
         items.put(NoticeKind.LIMITS_USAGE, new ItemStack(Items.HOPPER));
         return items;
@@ -473,7 +491,7 @@ final class NoticeScreen extends Screen {
             case EVENTS -> {
                 boolean tall = area.height() >= LARGE_PICTURE;
                 night(g, area, tall ? ITEM : ITEM / 2);
-                heading(g, name[0], rest, left, area.y() + (tall ? 11 : 8), tall ? 2 : 1.5F);
+                heading(g, name[0], rest, left, area.y() + (tall ? 11 : area.height() < LARGE_HEADER ? 4 : 8), tall ? 2 : 1.5F);
             }
             case LEVELS -> {
                 int size = large ? 2 * ITEM : ITEM;
@@ -509,7 +527,7 @@ final class NoticeScreen extends Screen {
         g.fillGradient(area.x(), area.y(), area.right(), area.bottom(), NIGHT, DUSK);
         int count = Math.ceilDiv(area.width(), block);
         for (int column = 0; column < count; column++) {
-            int blocks = GROUND[column * GROUND.length / count];
+            int blocks = area.height() < LARGE_HEADER ? 1 : GROUND[column * GROUND.length / count];
             int x = area.x() + column * block;
             int shown = Math.min(block, area.right() - x);
             for (int i = 0; i < blocks; i++) {
@@ -882,7 +900,7 @@ final class NoticeScreen extends Screen {
                 case CHALLENGE_DONE -> icon(g, Icon.CHECK, x, y, UiPalette.GREEN);
                 case DAILY_REWARD_REMINDER -> CounterArt.chest(g, place, false);
                 case COINFLIP_INVITE -> FlipArt.coin(g, place, true);
-                default -> ShopArt.item(g, font(), ITEMS.get(kind), x - ITEM / 2, y - ITEM / 2, 1, 0, 0);
+                default -> ShopArt.item(g, font(), ITEMS.getOrDefault(kind, BELL), x - ITEM / 2, y - ITEM / 2, 1, 0, 0);
             }
         }
 

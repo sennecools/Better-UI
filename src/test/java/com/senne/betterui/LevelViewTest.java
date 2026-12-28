@@ -74,10 +74,16 @@ class LevelViewTest {
 
     @Test
     void aButtonThatWasNotSentIsNotThere() {
+        arrange(LARGE, menu());
+        assertShows(draw(-1), "Challenges", "Wardrobe");
         arrange(LARGE, without(menu(), 20));
+        assertFalse(layout.cells().stream().anyMatch(cell -> cell.slot() == 20));
         assertEquals(-1, view.press(20, 0, false));
         assertEquals(24, view.press(24, 0, false));
-        assertEquals(1, draw(-1).texts.stream().filter(text -> text.value().equals("Challenges")).count(), "Only the XP source is left");
+        ViewCanvas canvas = draw(-1);
+        // The XP source has the short name here, so the long ones could only be the button.
+        assertShows(canvas, "Daily", "35/300", "Wardrobe");
+        assertFalse(canvas.shows("Challenges") || canvas.shows("Daily Challenges"));
         arrange(LARGE, without(without(menu(), 20), 24));
         assertEquals(-1, view.press(24, 0, false));
         assertFalse(draw(-1).shows("Wardrobe"));
