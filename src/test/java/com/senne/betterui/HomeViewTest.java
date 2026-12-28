@@ -77,6 +77,8 @@ class HomeViewTest {
             "events":{"next":600,"types":[{"name":"Trivia","id":"trivia","about":"Type the answer."},{"name":"Fishing Derby","id":"fishing_derby"}]}""";
     private static final String RTP = "\"rtp\":{\"dimensions\":[{\"id\":\"minecraft:overworld\",\"name\":\"Overworld\"}],\"cooldown\":0}";
     private static final String WAITING = RTP.replace("\"cooldown\":0", "\"cooldown\":75");
+    private static final String FREE = priced(RTP, "{\"amount\":0}");
+    private static final String PAID = priced(RTP, "{\"amount\":250}");
     private static final String CHALLENGES = """
             "challenges":[{"title":"Collect 128 Wheat","icon":"minecraft:chest","progress":100,"target":128,"xp":50,"coins":"75 coins","difficulty":"Medium"},
             {"title":"Craft 4 Enchanting Tables","icon":"minecraft:crafting_table","progress":4,"target":4,"xp":90},
@@ -135,7 +137,7 @@ class HomeViewTest {
     static Stream<Arguments> pages() {
         return screens().flatMap(screen -> Stream.of(root(leveling(OLD), RTP), root(leveling(NEW), HUNT), root(leveling(OLD), QUIZ), root(leveling(NEW), UPCOMING),
                 root(leveling(LEVEL), LIVE), root(leveling("\"level\":100,\"xp\":0"), BOUNTY), "{}", "{" + EXTREME + "}", MALFORMED, root(leveling(OLD), LONG_HUNT),
-                root(leveling(NEW), RANKING), root(leveling(OLD), UNSCORED))
+                root(leveling(NEW), RANKING), root(leveling(OLD), UNSCORED), root(leveling(OLD), PAID))
                 .map(json -> arguments(screen.get()[0], screen.get()[1], json)));
     }
 
@@ -414,6 +416,44 @@ class HomeViewTest {
         assertEquals(List.of("Explore Overworld", "Ready in 1m 15s"), page.target("Teleport now").orElseThrow().tip());
         page.press(InputConstants.KEY_DOWN);
         assertEquals("Teleport now. Explore Overworld. Ready in 1m 15s", SPOKEN.getLast());
+    }
+
+    @Test
+    void aFreeTeleportStartsRightAway() {
+        HubPage page = page(UPCOMING, FREE);
+
+        assertTrue(page.target("Check price").isEmpty());
+        assertEquals(List.of("Explore Overworld", "Ready", "Next event in 10m 0s"), page.target("Teleport now").orElseThrow().tip());
+        page.click("Teleport now");
+        assertEquals(List.of("rtp:minecraft:overworld"), page.actions());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"amount\":250}", "{\"amount\":1}", "{}", "null", "{\"amount\":null}", "{\"amount\":\"0\"}", "{\"amount\":\"free\"}",
+        "{\"amount\":false}", "{\"amount\":-1}", "{\"amount\":0.5}", "{\"amount\":1e-400}", "{\"amount\":[0]}", "{\"amount\":{}}", "{\"price\":0}",
+        "0", "\"0\"", "false", "[]"})
+    void aPriceThatIsNotSurelyFreeIsShownInTheMenuFirst(String price) {
+        HubPage page = page(UPCOMING, priced(RTP, price));
+
+        assertTrue(page.target("Teleport now").isEmpty());
+        assertTrue(page.canvas().shows("Explore Overworld") && page.canvas().shows("Ready") && page.canvas().shows("Next event in 10m 0s"), page.canvas().joined());
+        assertEquals(List.of("Explore Overworld", "Ready", "Next event in 10m 0s"), page.target("Check price").orElseThrow().tip());
+        page.click("Check price");
+        assertEquals(List.of("menu:rtp_picker"), page.actions());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '`', value = {"`{\"amount\":0}`|Teleport now", "`{\"amount\":250}`|Check price", "{}|Check price", "null|Check price"})
+    void aCooldownBlocksTheButtonAtEveryPrice(String price, String button) {
+        String waiting = priced(WAITING, price);
+        HubPage page = page(waiting);
+
+        assertFalse(HomeView.hero(snapshot(waiting)).enabled());
+        assertEquals(List.of("Explore Overworld", "Ready in 1m 15s"), page.target(button).orElseThrow().tip());
+        page.press(InputConstants.KEY_DOWN);
+        assertEquals(button + ". Explore Overworld. Ready in 1m 15s", SPOKEN.getLast());
+        page.press(InputConstants.KEY_RETURN);
+        assertEquals(List.of(), page.actions());
     }
 
     @ParameterizedTest
@@ -990,6 +1030,10 @@ class HomeViewTest {
 
     private static String leveling(String fields) {
         return "\"leveling\":{" + fields + "}";
+    }
+
+    private static String priced(String rtp, String price) {
+        return rtp.replace("\"cooldown\"", "\"randomPrice\":" + price + ",\"cooldown\"");
     }
 
     private static String root(String... sections) {

@@ -4,16 +4,23 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.tree.CommandNode;
+import com.mojang.logging.LogUtils;
 import java.lang.reflect.Field;
 import java.util.Arrays;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import org.slf4j.Logger;
 
 /** Reads the running Better-RTP controller. Server thread only. */
 final class RtpData {
+    private static final Logger LOGGER = LogUtils.getLogger();
+    private static final Set<String> REPORTED = ConcurrentHashMap.newKeySet();
+
     private RtpData() {
     }
 
@@ -23,15 +30,45 @@ final class RtpData {
             throw new ReflectiveOperationException("Better-RTP needs a player");
         }
         Object controller = type.cast(controller(p));
+        Class<?> destination = Class.forName("com.betterrtp.core.Destination");
+        return section(controller, destination, p, p.serverLevel().dimension().location());
+    }
+
+    static JsonObject section(Object controller, Class<?> destination, ServerPlayer p, ResourceLocation dimension)
+            throws ReflectiveOperationException {
+        Class<?> type = controller.getClass();
+        Object settings = type.getMethod("settings").invoke(controller);
+        Object random = destination.getMethod("random").invoke(null);
 
         JsonObject json = new JsonObject();
         JsonArray dimensions = new JsonArray();
         // Better-RTP always searches the dimension the player is in, so that is the only one on offer.
-        if (randomAllowed(type.getMethod("settings").invoke(controller))) {
-            dimensions.add(dimension(p.serverLevel().dimension().location()));
+        if (!(boolean) settings.getClass().getMethod("blocked", destination).invoke(settings, random)) {
+            dimensions.add(dimension(dimension));
         }
         json.add("dimensions", dimensions);
         json.addProperty("cooldown", (int) type.getMethod("remaining", ServerPlayer.class).invoke(controller, p));
+        json.add("randomPrice", randomPrice(controller, settings, destination, random));
+        return json;
+    }
+
+    /** The amount Better-RTP would charge right now, or an empty object when that is unknown. */
+    private static JsonObject randomPrice(Object controller, Object settings, Class<?> destination, Object random) {
+        JsonObject json = new JsonObject();
+        try {
+            Object links = controller.getClass().getMethod("links").invoke(controller);
+            // Mirrors Controller.start: without an economy every teleport is free, whatever the settings say.
+            boolean economy = (boolean) links.getClass().getMethod("economy").invoke(links);
+            long amount = economy ? (long) settings.getClass().getMethod("price", destination).invoke(settings, random) : 0;
+            if (amount < 0) {
+                throw new IllegalStateException("Better-RTP reports a negative price");
+            }
+            json.addProperty("amount", amount);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            if (REPORTED.add(unavailable.toString())) {
+                LOGGER.warn("Better-UI could not read the random teleport price of Better-RTP", unavailable);
+            }
+        }
         return json;
     }
 
@@ -53,12 +90,6 @@ final class RtpData {
             }
         }
         throw new NoSuchFieldException("The /betterrtp command holds no controller supplier");
-    }
-
-    private static boolean randomAllowed(Object settings) throws ReflectiveOperationException {
-        Class<?> destination = Class.forName("com.betterrtp.core.Destination");
-        Object random = destination.getMethod("random").invoke(null);
-        return !(boolean) settings.getClass().getMethod("blocked", destination).invoke(settings, random);
     }
 
     private static JsonObject dimension(ResourceLocation id) {

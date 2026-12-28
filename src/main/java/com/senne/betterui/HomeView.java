@@ -467,15 +467,23 @@ final class HomeView {
         JsonObject destination = destination(root).orElseThrow();
         String id = HubData.string(destination, "id");
         String name = HubData.string(destination, "name");
-        double cooldown = HubData.number(HubData.section(root, "rtp"), "cooldown").orElse(0);
+        JsonObject rtp = HubData.section(root, "rtp");
+        double cooldown = HubData.number(rtp, "cooldown").orElse(0);
+        boolean check = checksPrice(rtp);
         List<Note> notes = new ArrayList<>();
         notes.add(cooldown > 0 ? new Note(ShopArt.Icon.CLOCK, "Ready in " + HubData.duration(cooldown), UiPalette.ORANGE)
                 : new Note(ShopArt.Icon.CHECK, "Ready", UiPalette.GREEN));
         if (!upcoming.isEmpty()) {
             notes.add(new Note(ShopArt.Icon.CLOCK, upcoming, UiPalette.TEXT));
         }
-        return new Hero(Topic.TELEPORT, "Random teleport", "Explore " + (name.isEmpty() ? id : name), List.copyOf(notes), "Teleport now",
-                cooldown <= 0, s -> s.action("rtp", id));
+        return new Hero(Topic.TELEPORT, "Random teleport", "Explore " + (name.isEmpty() ? id : name), List.copyOf(notes),
+                check ? "Check price" : "Teleport now", cooldown <= 0,
+                check ? s -> s.action("menu", Actions.Menu.RTP_PICKER.id()) : s -> s.action("rtp", id));
+    }
+
+    /** Older servers send no price at all; when one is sent, only a zero is known to be free. */
+    private static boolean checksPrice(JsonObject rtp) {
+        return rtp.has("randomPrice") && HubExtras.whole(HubData.section(rtp, "randomPrice"), "amount").orElse(-1) != 0;
     }
 
     private static Optional<JsonObject> destination(JsonObject root) {
