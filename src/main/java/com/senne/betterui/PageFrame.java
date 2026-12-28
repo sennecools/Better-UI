@@ -63,6 +63,13 @@ record PageFrame(Rect area, Size size) {
         return new Rect(button.right() + size.gap, button.y(), width, button.height());
     }
 
+    /** A small button away from the way back, at the bottom right, for something that is lost for good. */
+    Rect away(int width) {
+        Rect foot = foot();
+        int fitting = Math.min(width, foot.width());
+        return new Rect(foot.right() - fitting, foot.y(), fitting, foot.height());
+    }
+
     /** The strip for the page number and its arrows, always at the bottom right. */
     Rect pager() {
         Rect foot = foot();

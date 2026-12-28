@@ -339,8 +339,8 @@ final class RaceView implements MenuView {
         }
         if (race.phase() == Phase.DONE) {
             int again = race.slot("new");
-            add(cells, again, page.answers().yes());
-            add(cells, back, again == NONE ? page.answer() : page.answers().no());
+            add(cells, back, again == NONE ? page.answer() : page.answers().yes());
+            add(cells, again, page.answers().no());
             return cells;
         }
         if (race.phase().joinable()) {
@@ -816,7 +816,7 @@ final class RaceView implements MenuView {
                 rules(place);
             } else if (slot == race.slot("back")) {
                 if (race.phase() == Phase.DONE) {
-                    Ui.button(g, font, place, null, List.of("Back to lobby", "Lobby"), Look.QUIET, hovered);
+                    Ui.button(g, font, place, null, List.of("Back to lobby", "Lobby"), Look.PRIMARY, hovered);
                 } else {
                     Ui.back(g, font, place, hovered);
                 }
@@ -842,7 +842,8 @@ final class RaceView implements MenuView {
                 labels.add(price);
             }
             priceShown = !active || price.isEmpty() || !Ui.fitting(font, labels, place.width() - 2 * Ui.SMALL).isEmpty();
-            Ui.button(g, font, place, null, labels, active && priceShown ? Look.PRIMARY : Look.OFF, hovered && priceShown);
+            Ui.button(g, font, place, null, labels, !active || !priceShown ? Look.OFF : race.phase() == Phase.DONE ? Look.QUIET : Look.PRIMARY,
+                    hovered && priceShown);
         }
 
         private void stake(Rect place, Icon icon, String value, boolean chosen, boolean active, boolean hovered) {

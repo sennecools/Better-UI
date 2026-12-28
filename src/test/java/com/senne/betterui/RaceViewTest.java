@@ -248,8 +248,8 @@ class RaceViewTest {
         assertEquals(page.back(), place(arrange(LARGE), 45));
         finish("won", 2);
         MenuLayout done = arrange(LARGE);
-        assertEquals(page.answers().yes(), place(done, 53));
-        assertEquals(page.answers().no(), place(done, 45));
+        assertEquals(page.answers().no(), place(done, 53));
+        assertEquals(page.answers().yes(), place(done, 45));
     }
 
     @Test

@@ -139,6 +139,7 @@ class FourViewTest {
     void giveUpAsksOnTheSameButtonAndTheRulesOnlyExplain() {
         Menu menu = paid();
         Rect before = button(menu.arrange(LARGE), 45);
+        assertFalse(before.x() < PageFrame.of(LARGE).back().right(), "Not where the way back is on every other page");
         assertEquals(45, menu.view.press(45, 0, false));
         assertEquals(-1, menu.view.press(53, 0, false));
         menu.set(45, Items.BARRIER, "Click again to give up", List.of(), act("giveup"));

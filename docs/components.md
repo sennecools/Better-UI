@@ -51,9 +51,10 @@ A small window uses every button one step smaller. The width follows from the te
 | Place | What |
 |---|---|
 | Bottom left | the way back, then refresh and other small buttons |
+| Bottom right, `away` | giving something up for good in a scene without pages or a main button, so nobody hits it while looking for the way back |
 | Bottom right | the page number with its arrows, or the main button of a form |
 | Top left | the title of a page below a tab |
 | Top right of the page | a filter, or the one action for the whole page |
-| Middle at the bottom | the two answers of a question, the main one first, with one line above them; or the one answer after a result |
+| Middle at the bottom | the two answers of a question, the main one first, with one line above them; or the one answer after a result. After a game the main one is always Back to lobby |
 
 There is no Close button, the cross at the top right does that.

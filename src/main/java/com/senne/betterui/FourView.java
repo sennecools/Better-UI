@@ -484,7 +484,7 @@ final class FourView implements MenuView {
         if (giveUp != null) {
             // The question is longer than the button, which only grows away from the pointer.
             int width = name(items.apply(giveUp)).equals("Give up") ? 80 : 144;
-            buttons.put(giveUp, new Rect(first.x(), first.y(), Math.min(page.area().width() / 3, width), first.height()));
+            buttons.put(giveUp, page.away(Math.min(page.area().width() / 3, width)));
         }
         if (game.phase() == Phase.DONE) {
             if (back != null) {
