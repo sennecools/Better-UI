@@ -6,11 +6,12 @@
 [![CI](https://github.com/sennecools/Better-UI/actions/workflows/ci.yml/badge.svg)](https://github.com/sennecools/Better-UI/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
-Better-UI is a NeoForge mod that adds a player menu and a better chat to Minecraft. Press **U** to open the menu.
+Better-UI adds a player menu and a richer chat to Minecraft on NeoForge. Press **U** to open **Home** and check
+your level, today's challenges and the next event.
 
 **[Download the latest version](https://github.com/sennecools/Better-UI/releases/latest)**
 
-![The Home screen with your character, level and the current event](docs/screenshots/home.png)
+![Home with your character and level](docs/screenshots/home.png)
 
 ## Install
 
@@ -40,17 +41,39 @@ delete the old Better-UI file from the `mods` folder and put the new one there.
 
 ### Player menu
 
-These screens work on servers that also use Better-UI. A server chooses which parts it offers, so some screens can be
-unavailable.
+Servers with Better-UI choose which pages to offer. The layout stays the same at every GUI scale. Increasing the scale
+makes the menu bigger until it fills the available space.
 
-| Today: daily challenges and login streak | Wardrobe: titles, badges, name colors and trails |
+| Today | Wardrobe |
 |---|---|
-| ![The Today screen with four challenges](docs/screenshots/today.png) | ![The Wardrobe screen with a flame trail on the character](docs/screenshots/wardrobe.png) |
-| **Shop: browse, search and buy** | **Events: time left, scores and rewards** |
-| ![The Shop screen with items and prices](docs/screenshots/shop.png) | ![The Events screen with a running scavenger hunt](docs/screenshots/events.png) |
+| ![Daily challenges and login streak](docs/screenshots/today.png) | ![Wardrobe with a character preview](docs/screenshots/wardrobe.png) |
+| **Level** | **Events** |
+| ![Level progress and upcoming rewards](docs/screenshots/level.png) | ![Event countdown and prizes](docs/screenshots/events.png) |
 
-The menu also has a random teleport, your block limits, and the speed of the server and your base. Menus that a server
-opens with commands, such as `/today` and `/dailies`, get the same look.
+Pick a title, badge, name color or trail in the Wardrobe. Open Events during a game to see live scores. You can also
+check block limits and server performance. Commands such as `/today` and `/dailies` open the same style of menu.
+
+### Shops, trading and travel
+
+Browse the market, collect purchases from your inbox or claim a daily reward. To swap items and coins directly,
+type `/trade <player>`. Both players must confirm before anything moves.
+
+| Shop | Economy |
+|---|---|
+| ![Marketplace listings and prices](docs/screenshots/shop.png) | ![Coin balance and economy menu](docs/screenshots/economy.png) |
+| **Trade** | **Random teleport** |
+| ![Two players' trade offers](docs/screenshots/trade.png) | ![Cherry Grove and its 10-coin teleport price](docs/screenshots/rtp.png) |
+
+Open **RTP** to pick a biome or structure. If the trip costs coins, Better-UI shows the price and asks you to confirm.
+
+### Games
+
+Type `/games` to pick Coinflip, Pig race or Connect four. You can play Connect four for free or for coins.
+Trading, Pig race and Connect four need SimpleEconomy 2.4.0 or newer on the server.
+
+| Games | Pig race |
+|---|---|
+| ![Coinflip, Pig race and Connect four](docs/screenshots/games.png) | ![Four pigs racing for a 150-coin pot](docs/screenshots/game.png) |
 
 ### Chat and player list
 
@@ -73,6 +96,9 @@ Click the gear in the menu to change the look or turn features off. You can choo
 | **Minecraft+** | Minecraft font, with all chat features. This is the default. |
 | **Modern** | Smooth font, with all chat features |
 | **Vanilla** | The normal Minecraft chat and player list. The new menus stay on. |
+
+On servers with Better-UI, open **Notifications** to turn alerts for events, level-ups, shop sales, trade requests
+and game invites on or off. Private messages, restart warnings, refunds and replies to your actions always stay on.
 
 To use another key than **U**, go to **Options > Controls > Key Binds** and look for **Better-UI**.
 
