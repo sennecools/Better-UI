@@ -14,8 +14,10 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.TreeSet;
 import java.util.stream.IntStream;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -140,7 +142,7 @@ class RtpPickerTest {
     @CsvSource({"660, 350", "524, 238", "364, 172", "244, 150", "228, 130"})
     void theBlockStandsOnAFlatFloorUnderOneSky(int width, int height) {
         Rect area = new Rect(17, 23, width, height);
-        arrange(area, menu(45, PAID, 2, 3, 100), 0);
+        arrange(area, biomes(menu(45, PAID, 2, 3, 100)), 0);
         for (String dimension : List.of("minecraft:overworld", NETHER, "minecraft:the_end", "allthemodium:mining")) {
             ViewCanvas canvas = draw(NONE, dimension);
             Rect sky = scene(canvas);
@@ -159,8 +161,8 @@ class RtpPickerTest {
     @ParameterizedTest
     @CsvSource({"minecraft:overworld, OVERWORLD, block/grass_block_side", "minecraft:the_nether, NETHER, block/crimson_nylium_side",
             "minecraft:the_end, END, block/end_stone", "allthemodium:mining, OTHER, block/stone"})
-    void theSceneIsThatOfTheDimensionForEveryDestination(String dimension, Scenery.Kind kind, String floor) {
-        List<MenuEntry> menu = menu(45, PAID, 1, 2, 61);
+    void theSceneOfABiomeIsThatOfTheDimension(String dimension, Scenery.Kind kind, String floor) {
+        List<MenuEntry> menu = biomes(menu(45, PAID, 1, 2, 61));
         assertEquals(floor, RtpPicker.floor(kind));
         for (MenuEntry chosen : List.of(menu.getFirst(), menu.get(2))) {
             picker.arrange(LARGE, menu, "", 0, chosen, false);
@@ -169,6 +171,53 @@ class RtpPickerTest {
             assertEquals(2, sky.size());
             assertTrue(sky.containsAll(List.of(kind.skyTop, kind.skyBottom)), sky.toString());
             assertTrue(inside(canvas, scene(canvas)).size() >= 3, "something stands on both sides");
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"660, 350", "524, 238", "364, 172", "244, 150", "228, 130"})
+    void aStructureStandsOnALedgeOfItsOwnWallInEveryDimension(int width, int height) {
+        Rect area = new Rect(17, 23, width, height);
+        arrange(area, menu(45, PAID, 2, 3, 100), 0);
+        ViewCanvas first = draw(NONE, "minecraft:overworld");
+        Rect block = first.stacks.getLast().area();
+        List<ViewCanvas.Fill> behind = first.fills.stream().filter(fill -> overlap(fill.area(), block)).toList();
+        Rect wall = behind.get(behind.size() - 2).area();
+        ViewCanvas.Fill shade = behind.getLast();
+        assertEquals(new Rect(wall.x(), wall.y(), wall.width(), block.bottom() - 1 - wall.y()), shade.area(), "the ledge stays light");
+        assertTrue(shade.area().bottom() < wall.bottom(), "there is a ledge");
+        assertTrue(shade.color() >>> 24 > 0 && shade.color() >>> 24 < 255, "the wall shows through its shade");
+        assertEquals(block, block.intersect(wall));
+        assertFalse(first.quads().isEmpty(), "a glow");
+        assertTrue(first.quads().stream().allMatch(quad -> quad.area().equals(quad.area().intersect(wall))), "the glow stays on the wall");
+        for (String dimension : List.of(NETHER, "minecraft:the_end", "allthemodium:mining")) {
+            ViewCanvas other = draw(NONE, dimension);
+            assertEquals(first.fills, other.fills, dimension);
+            assertEquals(first.quads(), other.quads(), dimension);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"Ancient City, deepslate_bricks", "Desert Pyramid, sandstone", "Igloo, packed_ice", "Jungle Pyramid, mossy_cobblestone",
+            "Monument, prismarine_bricks", "Mansion, dark_oak_planks", "Trial Chambers, tuff_bricks", "Sky Dungeon, stone"})
+    void theWallIsWhatTheStructureIsBuiltOf(String name, String block) {
+        assertEquals("block/" + block, RtpPicker.wall(entry(0, name, "Structure from Minecraft\n" + PAID), new ItemStack(Items.FILLED_MAP)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Ancient City", "Mansion"})
+    void aModWithTheNameOfAVanillaStructureDoesNotGetItsWall(String name) {
+        for (String source : List.of("Some Mod", "Minecraft Dungeons")) {
+            MenuEntry modded = entry(0, name, "Structure from " + source + "\n" + PAID);
+            assertEquals("block/stone", RtpPicker.wall(modded, new ItemStack(Items.FILLED_MAP)), source);
+        }
+    }
+
+    @Test
+    void onlyAWholeBlockCanBeTheWallOfAnUnknownStructure() {
+        assertEquals(Blocks.GILDED_BLACKSTONE.defaultBlockState(), RtpPicker.wholeBlock(new ItemStack(Items.GILDED_BLACKSTONE)));
+        for (Item item : List.of(Items.CROSSBOW, Items.RAIL, Items.SPAWNER, Items.CHEST, Items.BELL, Items.AIR)) {
+            assertNull(RtpPicker.wholeBlock(new ItemStack(item)), item.toString());
         }
     }
 
@@ -220,8 +269,7 @@ class RtpPickerTest {
 
     @Test
     void theTitleNamesTheKindOfPlace() {
-        List<MenuEntry> menu = new ArrayList<>(menu(3, PAID, 1, 1, 3));
-        menu.replaceAll(entry -> entry.slot() < 45 ? entry(entry.slot(), entry.name(), entry.lore().replace("Structure", "Biome")) : entry);
+        List<MenuEntry> menu = new ArrayList<>(biomes(menu(3, PAID, 1, 1, 3)));
         arrange(LARGE, menu, 0);
         assertTrue(draw(NONE).shows("Biomes"));
         menu.set(1, entry(1, "Igloo", "Structure from Minecraft\n" + PAID));
@@ -623,6 +671,10 @@ class RtpPickerTest {
         entries.add(entry(52, "Mod: All", "Left click: next mod\nRight click: previous mod"));
         entries.add(entry(53, "Close", ""));
         return List.copyOf(entries);
+    }
+
+    private static List<MenuEntry> biomes(List<MenuEntry> menu) {
+        return menu.stream().map(entry -> entry(entry.slot(), entry.name(), entry.lore().replace("Structure from", "Biome from"))).toList();
     }
 
     private static List<MenuEntry> priced(String price, String balance) {

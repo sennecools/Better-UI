@@ -101,10 +101,8 @@ class EventStageTest {
     private static final String RANKING_RULES = "5 points per catch, 15 for treasure. Move or look around between catches. "
             + "Same score: whoever got there first is higher.";
     private static final String FIRST_POINTS = "Your first points already earn you this";
-    private static final int SKY = 0xFF142F3F;
-    private static final int WATER = 0xFF0A1834;
-    private static final int GROUND_EDGE = UiPalette.DISABLED;
-    private static final int GROUND = UiPalette.HOVER;
+    /** What a texture becomes without a game: first the curtain, then its hem and the floor. */
+    private static final int TEXTURE = UiPalette.PANEL_BOTTOM;
     private static final Set<Item> CLOCK = Set.of(Items.CLOCK);
     private static final Set<Item> FISH = Set.of(Items.TROPICAL_FISH, Items.COD, Items.SALMON);
     private static final String PRIZES = """
@@ -311,7 +309,7 @@ class EventStageTest {
                 ViewCanvas.Text word = host.canvas.text("place");
                 ViewCanvas.Text points = host.canvas.text(Integer.toString(score));
                 assertEquals(medal.color(Integer.toString(rank)), place.color(), "the color of its medal");
-                assertEquals(UiPalette.MUTED, word.color());
+                assertEquals(UiPalette.TEXT, word.color());
                 assertEquals(UiPalette.TEXT, points.color());
                 assertFalse(host.canvas.shows(Integer.toString(rank)), "no number without its ending");
                 assertEquals(List.of(), filled(host, UiPalette.HOVER), "no medal");
@@ -363,41 +361,49 @@ class EventStageTest {
     }
 
     @Test
-    void aRankingIsAFlatSceneOverTheWholeWidth() {
+    void everyEventHasTheCurtainAndTheFloorWithAVeilBehindEveryWord() {
         Stream<String> unknown = RANKINGS.stream().map(events -> events.replace("fishing_derby", "treasure_rush"));
-        for (String events : Stream.concat(RANKINGS.stream(), unknown).toList()) {
-            boolean fishing = events.contains("fishing_derby");
+        for (String events : Stream.concat(Stream.concat(RANKINGS.stream(), unknown), Stream.of(HUNT, WORD, QUESTION, OLDEST, IDLE, "{}")).toList()) {
             for (int[] size : SIZES) {
                 Host host = new Host(events, size[0], size[1]);
                 for (int height : new int[] {host.stage.height(), Math.max(host.stage.height(), size[1])}) {
                     host.draw(height);
-                    Rect scene = filled(host, SKY).getFirst();
-                    Rect floor = filled(host, fishing ? WATER : GROUND).getFirst();
-                    assertEquals(List.of(0, size[0]), List.of(scene.x(), scene.width()));
-                    assertEquals(new Rect(0, scene.bottom() - floor.height(), size[0], floor.height()), floor);
-                    assertEquals(List.of(), filled(host, fishing ? GROUND : WATER));
-                    assertEquals(!fishing, filled(host, GROUND_EDGE).contains(new Rect(0, floor.y(), size[0], 3)));
-                    List<Rect> words = host.canvas.texts.stream().map(ViewCanvas.Text::area).filter(text -> meets(text, scene)).toList();
-                    assertFalse(words.isEmpty());
-                    assertTrue(words.stream().allMatch(text -> text.y() >= scene.y() && text.bottom() <= floor.y()), "in the sky: " + words);
+                    List<Rect> textures = filled(host, TEXTURE);
+                    assertEquals(3, textures.size());
+                    Rect wool = textures.getFirst();
+                    Rect planks = textures.getLast();
+                    assertEquals(new Rect(0, 0, size[0], planks.y()), wool);
+                    assertEquals(size[0], planks.width());
+                    assertTrue(planks.height() >= 7, "a floor of " + planks.height());
+                    Rect stage = new Rect(0, 0, size[0], planks.bottom());
                     Rect button = host.hit(EventStage.BAR).area();
-                    assertTrue(filled(host, UiPalette.BACKDROP).stream().allMatch(dark -> dark.equals(dark.intersect(button))), "no dark box");
+                    List<Rect> words = host.canvas.texts.stream().map(ViewCanvas.Text::area)
+                            .filter(text -> meets(text, stage) && !text.equals(text.intersect(button))).toList();
+                    assertFalse(words.isEmpty());
+                    List<Rect> veils = host.canvas.quads().stream()
+                            .filter(quad -> quad.corners().stream().allMatch(corner -> corner.color() == EventStage.VEIL)).map(ViewCanvas.Quad::area).toList();
+                    for (Rect text : words) {
+                        assertTrue(veils.stream().anyMatch(veil -> text.equals(text.intersect(veil))), text + " without a veil in " + veils);
+                    }
+                    assertTrue(filled(host, UiPalette.BACKDROP).stream().filter(dark -> meets(dark, stage))
+                            .allMatch(dark -> dark.equals(dark.intersect(button))), "no dark box");
                 }
             }
         }
     }
 
     @Test
-    void theFishSwimInTheWaterBelowTheWords() {
+    void theFishStandOnTheFloorBelowTheWords() {
         for (String events : RANKINGS) {
             for (int[] size : RANKING_SIZES.subList(0, 2)) {
                 Host host = new Host(events, size[0], size[1]);
                 host.draw(size[1]);
-                Rect water = filled(host, WATER).getFirst();
+                Rect planks = filled(host, TEXTURE).getLast();
                 List<Rect> fish = pictures(host, FISH);
                 assertEquals(3, fish.size());
-                assertTrue(fish.stream().allMatch(area -> area.equals(area.intersect(water))), fish + " in " + water);
+                assertTrue(fish.stream().allMatch(area -> area.bottom() > planks.y() && area.bottom() < planks.bottom()), fish + " on " + planks);
                 assertTrue(fish.get(0).right() < fish.get(1).x() && fish.get(1).right() < fish.get(2).x(), "spread over the width: " + fish);
+                assertTrue(host.canvas.texts.stream().noneMatch(text -> fish.stream().anyMatch(area -> meets(area, text.area()))));
             }
             Host owner = new Host(events, WIDTH, HEIGHT);
             owner.draw(HEIGHT);
@@ -406,12 +412,13 @@ class EventStageTest {
     }
 
     @Test
-    void otherThingsStandOnTheGround() {
+    void otherThingsStandOnTheFloor() {
         Host host = new Host(RANKED_FOURTH.replace("fishing_derby", "battle_blitz"), WIDTH, HEIGHT);
         host.draw(HEIGHT);
         List<Rect> swords = pictures(host, Set.of(Items.IRON_SWORD));
         assertEquals(1, swords.size(), "the test has no Cobblemon");
-        assertEquals(filled(host, GROUND).getFirst().y() + 1, swords.getFirst().bottom());
+        Rect planks = filled(host, TEXTURE).getLast();
+        assertTrue(swords.getFirst().bottom() > planks.y() && swords.getFirst().bottom() < planks.bottom());
         assertTrue(host.canvas.texts.stream().noneMatch(text -> meets(text.area(), swords.getFirst())));
         assertEquals(List.of(), pictures(host, FISH));
     }
@@ -488,7 +495,7 @@ class EventStageTest {
                     Rect reward = pictures(host, Set.of(Items.GOLDEN_CARROT)).getFirst();
                     assertTrue(lead.getLast().bottom() < reward.y());
                     assertTrue(reward.bottom() < way.area().y());
-                    assertEquals(UiPalette.MUTED, way.color());
+                    assertEquals(UiPalette.TEXT, way.color());
                     for (Rect line : List.of(lead.getFirst(), way.area())) {
                         assertEquals(size[0] / 2F, line.x() + line.width() / 2F, 2, "in the middle");
                     }
@@ -583,7 +590,7 @@ class EventStageTest {
         assertTrue(host.canvas.shows("Next event in"));
         assertEquals(3, host.canvas.text("1:10:10").scale());
         assertFalse(host.canvas.shows("LIVE"));
-        assertEquals(List.of(), host.canvas.quads(), "the time between events is not sent, so there is no ring");
+        assertEquals(List.of(), host.quads(UiPalette.CYAN), "the time between events is not sent, so there is no ring");
         assertEquals(List.of(EventStage.BAR), host.labels());
         List<ViewCanvas.Fill> around = host.canvas.fills;
         host.events.addProperty("next", 4209);
@@ -622,8 +629,7 @@ class EventStageTest {
                         assertTrue(shared.equals(text.area()) || shared.width() == 0 || shared.height() == 0, text + " covers the button in " + events);
                     }
                     assertTrue(host.canvas.fills.stream().filter(fill -> fill.color() == UiPalette.BACKDROP)
-                            .allMatch(fill -> fill.area().equals(fill.area().intersect(button)) || meets(fill.area(), pictures(host, CLOCK).getFirst())),
-                            "only the button and the clock have a dark box");
+                            .allMatch(fill -> fill.area().equals(fill.area().intersect(button))), "only the button has a dark box");
                 }
             }
         }
@@ -641,7 +647,7 @@ class EventStageTest {
     }
 
     @Test
-    void aRealClockStandsFreeBesideEveryCountdownWithoutALandscape() {
+    void aRealClockWithoutAFrameStandsOnTheFloorBesideEveryCountdown() {
         for (int[] size : Stream.concat(SIZES.stream(), Stream.of(new int[] {308, 220}, new int[] {489, 220}, new int[] {204, HEIGHT})).toList()) {
             for (Font font : List.of(ViewCanvas.FONT, MODERN_WIDTH, GAME_WIDTH)) {
                 for (int extra : new int[] {0, 37, 200}) {
@@ -654,7 +660,16 @@ class EventStageTest {
                         assertEquals(size[0] == WIDTH ? 64 : 48, clock.width(), "whole pixels");
                         assertFalse(meets(clock, host.hit(EventStage.BAR).area()));
                         assertTrue(host.canvas.texts.stream().noneMatch(text -> meets(clock, text.area())), host.canvas.joined());
-                        assertEquals(List.of(), filled(host, SKY));
+                        Rect panel = new Rect(host.area.x() + 1, host.area.y(), host.area.width() - 2, host.area.height());
+                        for (ViewCanvas.Fill fill : host.canvas.fills) {
+                            if (meets(clock, fill.area())) {
+                                assertTrue(fill.color() == TEXTURE || fill.color() == UiPalette.RAISED && fill.area().equals(panel),
+                                        () -> "Unexpected frame around " + clock + ": " + fill);
+                            }
+                        }
+                        Rect planks = filled(host, TEXTURE).getLast();
+                        assertTrue(clock.bottom() > planks.y() && clock.bottom() < planks.bottom(), clock + " on " + planks);
+                        assertEquals(host.area.bottom(), planks.bottom());
                         assertTrue(first.isEmpty() || first.equals(List.of(clock)), "the clock does not move with the time");
                         first = List.of(clock);
                     }

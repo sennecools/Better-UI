@@ -1,6 +1,7 @@
 package com.senne.betterui;
 
 import com.google.gson.JsonObject;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.ShopArt.Icon;
 import com.senne.betterui.ShopArt.Look;
@@ -16,10 +17,13 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.Style;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import org.jetbrains.annotations.Nullable;
+import org.joml.Matrix4f;
 
 /** The left panel of Events: what the running event asks and its controls, or the time until the next one. */
 final class EventStage {
@@ -91,17 +95,27 @@ final class EventStage {
     private static final List<Float> PROMPT_SCALES = List.of(2F, 1.5F, 1F);
     private static final List<Integer> REWARD_SIZES = List.of(32, 24, ITEM);
 
-    private static final int SKY = 0xFF142F3F;
-    private static final Floor WATER = new Floor(0xFF2A5F86, 0xFF0A1834);
-    private static final Floor GROUND = new Floor(UiPalette.DISABLED, UiPalette.HOVER);
-    private static final int FLOOR_EDGE = 3;
+    private static final String CURTAIN = "block/red_wool";
+    private static final String HEM = "block/gold_block";
+    private static final String PLANKS = "block/spruce_planks";
+    private static final int FOLD = 14;
+    private static final int FOLD_LIGHT = MenuPainter.alpha(UiPalette.BACKDROP, 0x20);
+    private static final int FOLD_DARK = MenuPainter.alpha(UiPalette.BACKDROP, 0x98);
+    private static final int SHADOW = MenuPainter.alpha(UiPalette.BACKDROP, 0x90);
+    private static final int SHADOW_HEIGHT = 10;
+    private static final int HEM_HEIGHT = 2;
+    /** Dark enough for every color of text in front of the curtain. */
+    static final int VEIL = MenuPainter.alpha(UiPalette.BACKDROP, 0xB0);
+    private static final int VEIL_CORE = 2;
+    private static final int BIG_VEIL = 12;
+    private static final int SMALL_VEIL = 8;
+    private static final int[][] CORNERS = {{0, 0}, {0, 1}, {1, 1}, {1, 0}};
     private static final int FLOOR_SHARE = 5;
     private static final int LOW_FLOOR = 12;
     private static final int LOWEST_FLOOR = 5;
     private static final int TIGHT = 3;
     private static final float[] THING_SCALES = {4.5F, 4, 3.5F, 3, 2.5F, 2, 1.5F};
     private static final int THING_SPACE = 12;
-    private static final int DRIFT = 2;
 
     private static final int CONTROL = 34;
     private static final int SMALL_CONTROL = 20;
@@ -114,6 +128,8 @@ final class EventStage {
     private static final int LARGE_IDLE_WINDOW = 300;
     private static final int LARGE_IDLE_HEIGHT = 80;
     private static final int IDLE_TOGGLE = 120;
+    /** How deep an item stands on the floor. */
+    private static final int STANDS = 8;
     private static final int CLOCK_GAP = 12;
     /** A wait of hours at the largest scale, in the widest font. */
     private static final int COUNTDOWN_ROOM = 126;
@@ -144,7 +160,7 @@ final class EventStage {
             return big ? 10 : 5;
         }
 
-        /** Between and around the words of a landscape. */
+        /** Between and around the words of a scene. */
         int space() {
             return roomy ? PANEL_PAD : TIGHT;
         }
@@ -157,9 +173,13 @@ final class EventStage {
         void draw(BetterUiScreen s, Rect area);
     }
 
-    /** Over the whole width; the growth is how much higher it may become. */
-    private record Part(int height, int growth, Painter painter) {
+    /** Over the whole width; the growth is how much higher it may become. What stands on the stage knows how high the floor is for its height. */
+    private record Part(int height, int growth, @Nullable IntUnaryOperator floor, Painter painter) {
         static final Part NONE = new Part(0, 0, (s, area) -> { });
+
+        private Part(int height, int growth, Painter painter) {
+            this(height, growth, null, painter);
+        }
 
         static Part of(int height, Painter painter) {
             return new Part(height, 0, painter);
@@ -178,10 +198,6 @@ final class EventStage {
     }
 
     private record Step(String name, ItemStack picture, boolean done) {
-    }
-
-    /** What a landscape stands on: its edge and what is below that. */
-    private record Floor(int edge, int body) {
     }
 
     /** The own place and points on one row, with a line below it. Without a place the points start at 0. */
@@ -228,7 +244,7 @@ final class EventStage {
             return beside ? 0 : form(beside).gap() + TOGGLE_HEIGHT;
         }
 
-        /** Whole pixels of the item inside the border of its slot. */
+        /** Whole pixels of the item with one around it. */
         private static int slot(int scale) {
             return scale * ITEM + 2;
         }
@@ -246,6 +262,10 @@ final class EventStage {
         Rect clock(Rect area) {
             int size = slot(clockScale);
             return new Rect(area.x(), area.y() + (area.height() - below(beside) - size) / 2, size, size);
+        }
+
+        int floor(int height) {
+            return height - clock(new Rect(0, 0, 0, height)).bottom() + STANDS;
         }
 
         /** Beside the clock and as high as it. */
@@ -300,11 +320,78 @@ final class EventStage {
         int pad = plan.form().pad();
         int y = area.y() + pad + (gaps == 0 ? rest / 2 : 0);
         int space = plan.form().gap() + (gaps == 0 ? 0 : rest / gaps);
+        List<Rect> places = new ArrayList<>();
         for (Part part : parts) {
             int height = part.height() + Math.min(extra, part.growth());
-            part.painter().draw(s, new Rect(area.x() + pad, y, area.width() - 2 * pad, height));
+            places.add(new Rect(area.x() + pad, y, area.width() - 2 * pad, height));
             y += height + space;
         }
+        // The last part that stands on the stage has the floor.
+        for (int i = parts.size() - 1; i >= 0; i--) {
+            IntUnaryOperator floor = parts.get(i).floor();
+            if (floor != null) {
+                Rect front = places.get(i);
+                int bottom = EventsView.live(events) ? front.bottom() + plan.form().gap() / 2 : area.bottom();
+                theatre(s.graphics(), new Rect(area.x(), area.y(), area.width(), bottom - area.y()),
+                        front.bottom() - floor.applyAsInt(front.height()), pad - HEM_HEIGHT);
+                break;
+            }
+        }
+        for (int i = 0; i < parts.size(); i++) {
+            parts.get(i).painter().draw(s, places.get(i));
+        }
+    }
+
+    /** A wool curtain in folds with a hem along the top, behind a floor of planks. */
+    private static void theatre(GuiGraphics g, Rect area, int floor, int hem) {
+        Rect wool = new Rect(area.x(), area.y(), area.width(), floor - area.y());
+        GameArt.tiles(g, wool, CURTAIN, 1);
+        folds(g, wool);
+        Rect edge = new Rect(area.x(), area.y() + hem - HEM_HEIGHT, area.width(), HEM_HEIGHT);
+        GameArt.tiles(g, edge, HEM, 1);
+        GameArt.sky(g, new Rect(area.x(), edge.bottom(), area.width(), SHADOW_HEIGHT), SHADOW, 0);
+        Rect planks = new Rect(area.x(), floor, area.width(), area.bottom() - floor);
+        GameArt.tiles(g, planks, PLANKS, 1);
+        GameArt.sky(g, new Rect(planks.x(), planks.y(), planks.width(), Math.min(SHADOW_HEIGHT, planks.height())), SHADOW, 0);
+    }
+
+    /** Every fold is light in its middle and gets darker towards both sides. */
+    private static void folds(GuiGraphics g, Rect wool) {
+        VertexConsumer out = g.bufferSource().getBuffer(RenderType.gui());
+        Matrix4f pose = g.pose().last().pose();
+        int count = Math.max(1, Math.round((float) wool.width() / FOLD));
+        for (int half = 0; half < 2 * count; half++) {
+            int left = wool.x() + half * wool.width() / (2 * count);
+            int right = wool.x() + (half + 1) * wool.width() / (2 * count);
+            int from = half % 2 == 0 ? FOLD_DARK : FOLD_LIGHT;
+            int to = half % 2 == 0 ? FOLD_LIGHT : FOLD_DARK;
+            out.addVertex(pose, left, wool.y(), 0).setColor(from);
+            out.addVertex(pose, left, wool.bottom(), 0).setColor(from);
+            out.addVertex(pose, right, wool.bottom(), 0).setColor(to);
+            out.addVertex(pose, right, wool.y(), 0).setColor(to);
+        }
+        g.flush();
+    }
+
+    /** Darkness behind words that is gone at this distance around them, so it has no edge. */
+    private static void veil(GuiGraphics g, Rect words, int distance) {
+        VertexConsumer out = g.bufferSource().getBuffer(RenderType.gui());
+        Matrix4f pose = g.pose().last().pose();
+        int[] xs = {words.x() - distance, words.x() - VEIL_CORE, words.right() + VEIL_CORE, words.right() + distance};
+        int[] ys = {words.y() - distance, words.y() - VEIL_CORE, words.bottom() + VEIL_CORE, words.bottom() + distance};
+        for (int cell = 0; cell < 9; cell++) {
+            int column = cell % 3;
+            int row = cell / 3;
+            // A quad is split from its first to its third corner, which has to run outwards in all four corners.
+            int first = column + row == 2 && column != row ? 1 : 0;
+            for (int i = 0; i < CORNERS.length; i++) {
+                int x = column + CORNERS[(i + first) % CORNERS.length][0];
+                int y = row + CORNERS[(i + first) % CORNERS.length][1];
+                boolean core = x % 3 != 0 && y % 3 != 0;
+                out.addVertex(pose, xs[x], ys[y], 0).setColor(core ? VEIL : MenuPainter.alpha(VEIL, 0));
+            }
+        }
+        g.flush();
     }
 
     private static Step step(JsonObject step, boolean mob) {
@@ -372,7 +459,7 @@ final class EventStage {
         int controls = parts.size();
         add(parts, uncut(text(reward(), inner, UiPalette.TEXT), form, parts, room));
         if (!form.big() && form.how()) {
-            add(parts, uncut(text(how, inner, UiPalette.MUTED), form, parts, room));
+            add(parts, uncut(text(how, inner, UiPalette.TEXT), form, parts, room));
         }
         if (!EventsView.ranking(events)) {
             add(parts, gift(s, inner, form.gap()));
@@ -429,17 +516,21 @@ final class EventStage {
         int titleY = 18;
         int taskY = titleY + title.height() + 5;
         int height = Math.max(2 * RING, taskY + task.size() * LINE);
-        return Part.of(height, (s, area) -> {
+        return new Part(height, 0, high -> high - BIG_ICON + STANDS, (s, area) -> {
             GuiGraphics g = s.graphics();
             int x = area.x() + left;
-            ShopArt.glow(g, area.x() + 6 + BIG_ICON / 2, area.y() + 2 + BIG_ICON / 2, GLOW, UiPalette.CYAN);
+            int first = LIVE_TEXT + font.width("LIVE") + (urgent() ? PANEL_PAD + font.width("Ending soon") : 0);
+            int words = Math.min(room, Math.max(first, Math.max(width(title), width(new Lines(1, task)))));
+            veil(g, new Rect(x, area.y() + 4, words, taskY + task.size() * LINE - 4), BIG_VEIL);
+            veil(g, new Rect(area.right() - clock, area.y(), clock, 2 * RING), BIG_VEIL);
+            ShopArt.glow(g, area.x() + 6 + BIG_ICON / 2, area.y() + 2 + BIG_ICON / 2, GLOW, UiPalette.TEXT);
             ShopArt.item(g, font, picture, area.x() + 6, area.y(), (float) BIG_ICON / ITEM, 0, 0);
             int live = live(g, x, area.y() + 4);
             if (urgent() && live + PANEL_PAD + font.width("Ending soon") <= x + room) {
                 ShopArt.text(g, font, "Ending soon", live + PANEL_PAD, area.y() + 4, 1, UiPalette.ORANGE);
             }
             lines(g, title, x, area.y() + titleY, UiPalette.TEXT);
-            lines(g, task, x, area.y() + taskY, UiPalette.MUTED);
+            lines(g, task, x, area.y() + taskY, UiPalette.TEXT);
             bigClock(g, area.right() - clock, area.y(), clock);
         });
     }
@@ -456,12 +547,18 @@ final class EventStage {
         int taskY = 3 + title.height() + 5;
         int header = Math.max(SMALL_ICON, fits ? taskY + task.size() * GLYPH : taskY - 5);
         int height = fits ? header : header + SLOT_PAD + new Lines(1, task).height();
-        return Part.of(height, (s, area) -> {
+        return new Part(height, 0, high -> high - SMALL_ICON + STANDS, (s, area) -> {
             GuiGraphics g = s.graphics();
             int x = area.x() + left;
+            int told = width(new Lines(1, task));
+            veil(g, new Rect(x, area.y() + 3, fits ? Math.max(width(title), told) : width(title), (fits ? height : taskY - 5) - 3), SMALL_VEIL);
+            veil(g, new Rect(area.right() - clock, area.y(), clock, GLYPH + SLOT_PAD + 2 * SMALL_RING), SMALL_VEIL);
+            if (!fits) {
+                veil(g, new Rect(area.x(), area.y() + header + SLOT_PAD, told, height - header - SLOT_PAD), SMALL_VEIL);
+            }
             ShopArt.item(g, font, picture, area.x(), area.y(), (float) SMALL_ICON / ITEM, 0, 0);
             lines(g, title, x, area.y() + 3, UiPalette.TEXT);
-            lines(g, task, fits ? x : area.x(), area.y() + (fits ? taskY : header + SLOT_PAD), UiPalette.MUTED);
+            lines(g, task, fits ? x : area.x(), area.y() + (fits ? taskY : header + SLOT_PAD), UiPalette.TEXT);
             live(g, area.right() - LIVE_TEXT - font.width("LIVE"), area.y());
             smallClock(g, area.right(), area.y() + GLYPH + SLOT_PAD);
         });
@@ -531,7 +628,7 @@ final class EventStage {
     private void bigClock(GuiGraphics g, int x, int y, int width) {
         String time = time(remaining());
         if (!ringed()) {
-            right(g, "Time left", x + width, y + SLOT_PAD, 1, UiPalette.MUTED);
+            right(g, "Time left", x + width, y + SLOT_PAD, 1, UiPalette.TEXT);
             right(g, time, x + width, y + 18, Math.max(1, ShopArt.scaleFor(font, time, width, 2, 1)), timeColor());
             return;
         }
@@ -548,7 +645,7 @@ final class EventStage {
             ShopArt.ring(g, right - SMALL_RING, y + SMALL_RING, SMALL_RING, 3, remaining().orElse(0) / duration(),
                     urgent() ? UiPalette.ORANGE : UiPalette.CYAN);
         } else {
-            ShopArt.icon(g, Icon.CLOCK, right - size, y + SLOT_PAD, 1, UiPalette.MUTED);
+            ShopArt.icon(g, Icon.CLOCK, right - size, y + SLOT_PAD, 1, UiPalette.TEXT);
         }
         right(g, time(remaining()), right - size - SLOT_PAD, y + SLOT_PAD, 1, timeColor());
     }
@@ -759,7 +856,7 @@ final class EventStage {
     private void progressName(GuiGraphics g, int x, int y, int room) {
         boolean reached = EventsView.reached(events) && !finished;
         List<String> names = reached ? List.of(REACHED_REWARD, REACHED) : List.of("Your progress", "Progress");
-        ShopArt.text(g, font, ShopArt.fitting(font, names, room), x, y, 1, reached ? UiPalette.GREEN : UiPalette.MUTED);
+        ShopArt.text(g, font, ShopArt.fitting(font, names, room), x, y, 1, reached ? UiPalette.GREEN : UiPalette.TEXT);
     }
 
     private Part progressBar(int inner) {
@@ -794,7 +891,7 @@ final class EventStage {
             float scale = Math.max(1, ShopArt.scaleFor(font, done, room - font.width(ofGoal()) - 6, 3, 2, 1.5F, 1));
             int base = y + 13 + 3 * GLYPH;
             ShopArt.text(g, font, done, x, base - Math.round(GLYPH * scale), scale, UiPalette.TEXT);
-            ShopArt.text(g, font, ofGoal(), x + Math.round(font.width(done) * scale) + 6, base - GLYPH - (scale > 1 ? 2 : 0), 1, UiPalette.MUTED);
+            ShopArt.text(g, font, ofGoal(), x + Math.round(font.width(done) * scale) + 6, base - GLYPH - (scale > 1 ? 2 : 0), 1, UiPalette.TEXT);
             pieces(g, new Rect(x, base + 5, room, 10));
         });
     }
@@ -839,6 +936,7 @@ final class EventStage {
             int middle = sky.x() + sky.width() / 2;
             int x = middle - shown.width() / 2;
             int y = sky.y() + (sky.height() - shown.height()) / 2;
+            veil(g, around(middle, y, Math.max(shown.width(), width(shown.next())), shown.height()), form.pad());
             placed(g, rank, ordinal, shown, x, y + (shown.row() - shown.placeHeight()) / 2);
             x += shown.pointsX();
             int digits = Math.round(GLYPH * shown.scale());
@@ -846,7 +944,7 @@ final class EventStage {
             ShopArt.text(g, font, points, x, top, shown.scale(), UiPalette.TEXT);
             // The lowest row of a glyph is empty, so this puts both on one line.
             int unitY = top + Math.round((GLYPH - 1) * shown.scale()) - (GLYPH - 1) * shown.unitScale();
-            ShopArt.text(g, font, unit, x + Math.round(font.width(points) * shown.scale()) + UNIT_GAP, unitY, shown.unitScale(), UiPalette.MUTED);
+            ShopArt.text(g, font, unit, x + Math.round(font.width(points) * shown.scale()) + UNIT_GAP, unitY, shown.unitScale(), UiPalette.TEXT);
             centered(g, shown.next(), middle, y + shown.row() + shown.space(), rank == 1 ? UiPalette.GOLD : UiPalette.TEXT);
         });
     }
@@ -873,7 +971,7 @@ final class EventStage {
         if (!ordinal.isEmpty()) {
             int middle = x + shown.placeWidth() / 2;
             centered(g, ordinal, middle, y, shown.placeScale(), placeColor(rank));
-            centered(g, PLACE, middle, y + shown.placeHeight() - GLYPH, 1, UiPalette.MUTED);
+            centered(g, PLACE, middle, y + shown.placeHeight() - GLYPH, 1, UiPalette.TEXT);
         }
     }
 
@@ -902,39 +1000,33 @@ final class EventStage {
             Prompt shown = sizes.stream().filter(size -> size.height() <= sky.height()).findFirst().orElse(least);
             int middle = sky.x() + sky.width() / 2;
             int y = sky.y() + (sky.height() - shown.height()) / 2;
+            veil(g, around(middle, y, Math.max(shown.reward().width(), Math.max(width(shown.lead()), width(next))), shown.height()), form.pad());
             centered(g, shown.lead(), middle, y, UiPalette.TEXT);
             shown.reward().draw(g, font, middle - shown.reward().width() / 2, y + shown.rewardY());
-            centered(g, next, middle, y + shown.nextY(), UiPalette.MUTED);
+            centered(g, next, middle, y + shown.nextY(), UiPalette.TEXT);
         });
     }
 
-    /** A flat scene over the whole width of the stage, with the words in its sky; for each height of the words its things have a largest size. */
-    @SuppressWarnings("deprecation")
+    /** The words in front of the curtain and the things below them on the floor; for each height of the words the things have a largest size. */
     private Part scene(Form form, int least, int wanted, IntUnaryOperator largestThing, Painter words) {
-        boolean swimming = HubData.string(events, "id").equals("fishing_derby");
-        Floor floor = swimming ? WATER : GROUND;
         List<ItemStack> things = things();
         int around = 2 * form.space();
         int low = form.roomy() ? LOW_FLOOR : LOWEST_FLOOR;
-        return new Part(least + around + low, ANY_GROWTH, (s, area) -> {
-            GuiGraphics g = s.graphics();
+        IntUnaryOperator thing = height -> things.isEmpty() ? 0 : thingSize(height - around, wanted, largestThing);
+        IntUnaryOperator empty = height -> Math.clamp(height / FLOOR_SHARE, low, Math.max(low, height - wanted - around));
+        IntUnaryOperator floor = height -> {
+            int size = thing.applyAsInt(height);
+            return size > 0 ? THING_SPACE + size / 4 : empty.applyAsInt(height);
+        };
+        return new Part(least + around + low, ANY_GROWTH, floor, (s, area) -> {
             int left = area.x() - form.pad();
-            int right = area.right() + form.pad();
-            int size = things.isEmpty() ? 0 : thingSize(area.height() - around, wanted, largestThing);
-            int empty = Math.clamp(area.height() / FLOOR_SHARE, low, Math.max(low, area.height() - wanted - around));
-            int taken = size > 0 ? size + THING_SPACE : empty;
-            int top = area.bottom() - (size > 0 && !swimming ? THING_SPACE : taken);
-            // On its own every fill is a draw call.
-            g.drawManaged(() -> {
-                g.fill(left, area.y(), right, area.bottom(), SKY);
-                g.fill(left, top, right, area.bottom(), floor.body());
-                g.fill(left, top, right, top + FLOOR_EDGE, floor.edge());
-            });
+            int width = area.width() + 2 * form.pad();
+            int size = thing.applyAsInt(area.height());
             for (int i = 0; size > 0 && i < things.size(); i++) {
-                int x = left + (2 * i + 1) * (right - left) / (2 * things.size()) - size / 2;
-                int y = swimming ? top + THING_SPACE / 2 + (i % 2 == 0 ? -DRIFT : DRIFT) : top + 1 - size;
-                ShopArt.item(g, font, things.get(i), x, y, (float) size / ITEM, 0, 0);
+                int x = left + (2 * i + 1) * width / (2 * things.size()) - size / 2;
+                ShopArt.item(s.graphics(), font, things.get(i), x, area.bottom() - THING_SPACE - size, (float) size / ITEM, 0, 0);
             }
+            int taken = size > 0 ? size + THING_SPACE : empty.applyAsInt(area.height());
             words.draw(s, new Rect(area.x(), area.y() + form.space(), area.width(), area.height() - taken - around));
         });
     }
@@ -972,7 +1064,7 @@ final class EventStage {
         int ownWidth = own.isEmpty() ? 0 : Math.clamp(PANEL_PAD * 3 + HEAD + own.stream().mapToInt(font::width).max().orElse(0),
                 MIN_OWN, Math.max(MIN_OWN, inner * 2 / 5));
         int left = ownWidth == 0 ? inner : inner - ownWidth - 10;
-        Part control = howIsControl() ? text(how, left, UiPalette.MUTED) : control(left, CONTROL, true);
+        Part control = howIsControl() ? text(how, left, UiPalette.TEXT) : control(left, CONTROL, true);
         if (own.isEmpty()) {
             return control;
         }
@@ -1042,7 +1134,7 @@ final class EventStage {
         JsonObject last = HubData.section(events, "answer");
         boolean wrong = !answer.waiting() && HubData.string(last, "result").equals("wrong");
         String status = EventsView.answerStatus(events, answer.waiting());
-        ShopArt.text(g, font, status, x, y, 1, wrong ? UiPalette.RED : UiPalette.MUTED);
+        ShopArt.text(g, font, status, x, y, 1, wrong ? UiPalette.RED : UiPalette.TEXT);
         double count = HubData.number(last, "count").orElse(0);
         String tries = HubData.amount(count) + " tries";
         if (count > 1 && font.width(status) + PANEL_PAD + font.width(tries) <= width) {
@@ -1079,7 +1171,7 @@ final class EventStage {
     private Part bottom(int inner, String beside) {
         Lines lines = new Lines(1, wrap(beside, inner - TOGGLE_WIDTH - 12));
         return Part.of(Math.max(TOGGLE_HEIGHT, lines.height()), (s, area) -> {
-            lines(s.graphics(), lines, area.x(), area.y() + (area.height() - lines.height()) / 2, UiPalette.MUTED);
+            lines(s.graphics(), lines, area.x(), area.y() + (area.height() - lines.height()) / 2, UiPalette.TEXT);
             toggle(s, new Rect(area.right() - TOGGLE_WIDTH, area.y() + (area.height() - TOGGLE_HEIGHT) / 2, TOGGLE_WIDTH, TOGGLE_HEIGHT));
         });
     }
@@ -1114,10 +1206,13 @@ final class EventStage {
     }
 
     private Plan idle() {
-        return new Plan(idle.form(), List.of(new Part(idle.height(), ANY_GROWTH, (s, area) -> {
+        return new Plan(idle.form(), List.of(new Part(idle.height(), ANY_GROWTH, idle::floor, (s, area) -> {
             GuiGraphics g = s.graphics();
             OptionalDouble next = HubData.number(events, "next");
-            ShopArt.slot(g, font, idle.clock(area), new ItemStack(Items.CLOCK), false);
+            Rect clock = idle.clock(area);
+            int middle = clock.width() / 2;
+            ShopArt.glow(g, clock.x() + middle, clock.y() + middle, middle + idle.form().pad() - 1, UiPalette.TEXT);
+            ShopArt.item(g, font, new ItemStack(Items.CLOCK), clock.x() + 1, clock.y() + 1, idle.clockScale(), 0, 0);
             if (next.isEmpty()) {
                 nothingPlanned(g, idle.words(area));
             } else {
@@ -1130,14 +1225,18 @@ final class EventStage {
     private void countdown(GuiGraphics g, Rect words, String time) {
         Lines label = fitted("Next event in", words.width(), idle.clockScale() == 4 ? 1.5F : 1, 1);
         Lines digits = fitted(time, words.width(), COUNTDOWN_SCALES);
-        int y = words.y() + (words.height() - label.height() - PANEL_PAD - digits.height()) / 2;
+        int height = label.height() + PANEL_PAD + digits.height();
+        int y = words.y() + (words.height() - height) / 2;
+        veil(g, new Rect(words.x(), y, Math.max(width(label), width(digits)), height), idle.form().pad());
         lines(g, label, words.x(), y, UiPalette.TEXT);
         lines(g, digits, words.x(), y + label.height() + PANEL_PAD, UiPalette.TEXT);
     }
 
     private void nothingPlanned(GuiGraphics g, Rect words) {
         Lines none = fitted("No event is running", words.width(), 2, 1.5F, 1);
-        lines(g, none, words.x(), words.y() + (words.height() - none.height()) / 2, UiPalette.TEXT);
+        int y = words.y() + (words.height() - none.height()) / 2;
+        veil(g, new Rect(words.x(), y, width(none), none.height()), idle.form().pad());
+        lines(g, none, words.x(), y, UiPalette.TEXT);
     }
 
     private static List<String> sentences(String value) {
@@ -1152,6 +1251,14 @@ final class EventStage {
     private List<String> wrap(String value, int width) {
         return value.isEmpty() ? List.of()
                 : font.getSplitter().splitLines(value, Math.max(1, width), Style.EMPTY).stream().map(FormattedText::getString).toList();
+    }
+
+    private int width(Lines lines) {
+        return Math.round(lines.lines().stream().mapToInt(font::width).max().orElse(0) * lines.scale());
+    }
+
+    private static Rect around(int middle, int y, int width, int height) {
+        return new Rect(middle - width / 2, y, width, height);
     }
 
     private void lines(GuiGraphics g, List<String> lines, int x, int y, int color) {

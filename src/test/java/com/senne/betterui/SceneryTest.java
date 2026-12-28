@@ -13,6 +13,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.Scenery.Kind;
+import com.senne.betterui.Scenery.Over;
+import com.senne.betterui.Scenery.Plan;
 import com.senne.betterui.Scenery.Size;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -121,7 +123,7 @@ class SceneryTest {
     @EnumSource(Kind.class)
     void theSkyIsOneSmoothGradient(Kind kind) {
         for (int height : new int[] {112, 230, 350}) {
-            try (NativeImage image = Scenery.bake(kind, Size.of(new Rect(0, 0, 408, height)), false, sprites)) {
+            try (NativeImage image = Scenery.bake(kind, Size.of(new Rect(0, 0, 408, height)), null, sprites)) {
                 // The one column without a ceiling, a tree, the sun or a plant close to it.
                 int x = 13 * 16;
                 int from = kind == Kind.NETHER ? 64 : 0;
@@ -138,7 +140,7 @@ class SceneryTest {
     @Test
     void staysWithoutASunWhenItsPictureIsMissing() {
         sprites.sunny = false;
-        try (NativeImage image = Scenery.bake(Kind.OVERWORLD, Size.of(AREA), false, sprites)) {
+        try (NativeImage image = Scenery.bake(Kind.OVERWORLD, Size.of(AREA), null, sprites)) {
             assertTrue(!contains(image, SUN));
         }
     }
@@ -149,8 +151,8 @@ class SceneryTest {
         for (Rect area : List.of(AREA, new Rect(0, 0, 421, 112), new Rect(0, 0, 237, 150), new Rect(0, 0, 660, 60),
                 new Rect(0, 0, 40, 200), new Rect(0, 0, 300, 9), new Rect(0, 0, 1, 1))) {
             Size size = Size.of(area);
-            for (boolean banner : new boolean[] {false, true}) {
-                try (NativeImage image = Scenery.bake(kind, size, banner, sprites)) {
+            for (Over over : new Over[] {null, over(area, area.width() / 2).in(area, size)}) {
+                try (NativeImage image = Scenery.bake(kind, size, over, sprites)) {
                     assertEquals(size.width(), image.getWidth());
                     assertEquals(size.height(), image.getHeight());
                     for (int color : image.getPixelsRGBA()) {
@@ -163,8 +165,8 @@ class SceneryTest {
 
     @Test
     void bakesTheSameLandscapeAgain() {
-        try (NativeImage first = Scenery.bake(Kind.END, Size.of(AREA), false, sprites);
-                NativeImage second = Scenery.bake(Kind.END, Size.of(AREA), false, sprites)) {
+        try (NativeImage first = Scenery.bake(Kind.END, Size.of(AREA), null, sprites);
+                NativeImage second = Scenery.bake(Kind.END, Size.of(AREA), null, sprites)) {
             assertArrayEquals(first.getPixelsRGBA(), second.getPixelsRGBA());
         }
     }
@@ -172,7 +174,7 @@ class SceneryTest {
     @Test
     void stacksGrassDirtAndStoneUnderTheSky() {
         sprites.solid("dirt", DIRT);
-        try (NativeImage image = Scenery.bake(Kind.OVERWORLD, Size.of(AREA), false, sprites)) {
+        try (NativeImage image = Scenery.bake(Kind.OVERWORLD, Size.of(AREA), null, sprites)) {
             int x = 200;
             int ground = Scenery.ground(Kind.OVERWORLD, AREA, AREA.x() + x) - AREA.y();
 
@@ -187,7 +189,7 @@ class SceneryTest {
 
     @Test
     void tintsOnlyWhatTheGameTints() {
-        try (NativeImage image = Scenery.bake(Kind.OVERWORLD, Size.of(AREA), false, sprites)) {
+        try (NativeImage image = Scenery.bake(Kind.OVERWORLD, Size.of(AREA), null, sprites)) {
             assertEquals(Set.of(Blocks.GRASS_BLOCK, Blocks.OAK_LEAVES, Blocks.WATER), sprites.tinted);
             assertTrue(contains(image, FastColor.ARGB32.multiply(0xFFFFFFFF, LEAVES)), "leaves");
         }
@@ -196,7 +198,7 @@ class SceneryTest {
     @Test
     void keepsTheSunAndTreesOfAPlainLandscape() {
         plantTrees();
-        try (NativeImage image = Scenery.bake(Kind.OVERWORLD, Size.of(AREA), false, sprites)) {
+        try (NativeImage image = Scenery.bake(Kind.OVERWORLD, Size.of(AREA), null, sprites)) {
             assertEquals(new Rect(340, 25, 16, 16), span(image, SUN));
             for (int column : new int[] {1, 9, 19}) {
                 int foot = Scenery.ground(Kind.OVERWORLD, AREA, AREA.x() + column * 16) - AREA.y();
@@ -210,60 +212,82 @@ class SceneryTest {
     }
 
     @Test
-    void leavesRoomForTheTitleAndTheRingOfTheHomeBanner() {
-        Rect banner = new Rect(236, 39, 421, 112);
-        int ring = 343;
+    void theFullBannerHasAWholeOakAHillAndAFreeSunAndPicture() {
+        Rect hero = new Rect(236, 39, 434, 115);
+        Over over = over(hero, 204).in(hero, Size.of(hero));
+        Plan plan = Plan.of(Kind.OVERWORLD, Size.of(hero), over);
+        assertArrayEquals(new int[] {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, plan.levels());
+        assertEquals(List.of(19, 5, 240), List.of(plan.tree(), plan.logs(), plan.sun()));
+
         plantTrees();
-        try (NativeImage image = Scenery.bake(Kind.OVERWORLD, Size.of(banner), true, sprites)) {
-            Rect sun = span(image, SUN);
-            Rect crown = span(image, LEAVES);
-            assertEquals(new Rect(253, 16, 16, 16), sun);
-            assertEquals(new Rect(288, crown.y(), 48, 48), crown);
-            assertTrue(sun.right() < crown.x() && crown.right() < ring);
+        try (NativeImage image = Scenery.bake(Kind.OVERWORLD, Size.of(hero), over, sprites)) {
+            assertEquals(new Rect(232, 16, 16, 16), span(image, SUN));
+            assertEquals(new Rect(272, 3, 80, 64), span(image, LEAVES));
+            assertEquals(new Rect(304, 67, 16, 32), span(image, TREE));
         }
     }
 
     @ParameterizedTest
     @EnumSource(Kind.class)
-    void keepsTheTextAndTheSunOfAnyBannerFree(Kind kind) {
+    void nothingInABannerIsCutOffOrCrossesItsTextAndPicture(Kind kind) {
         plantTrees();
-        for (int height : new int[] {40, 60, 95, 96, 112, 160}) {
-            for (int width : new int[] {100, 148, 204, 237, 299, 300, 345, 414, 421, 434, 660}) {
-                Size size = Size.of(new Rect(0, 0, width, height));
-                try (NativeImage image = Scenery.bake(kind, size, true, sprites)) {
-                    String where = kind + " " + width + "x" + height;
-                    int trees = Math.min(left(image, TREE), left(image, LEAVES));
-                    assertTrue(trees > size.width() / 2, where);
-                    assertEquals(kind != Kind.OTHER, trees < size.width(), where);
-                    if (kind == Kind.OVERWORLD) {
-                        Rect sun = span(image, SUN);
-                        assertEquals(size.height() >= 112 ? 16 * 16 : 8 * 8, count(image, SUN), where);
-                        assertTrue(sun.x() >= size.width() / 2 && sun.right() <= trees && sun.right() <= size.width() * 3 / 4, where);
+        for (int width : new int[] {204, 299, 300, 364, 464, 465, 551, 660}) {
+            for (int height : new int[] {120, 172, 178, 238, 271, 330, HomeView.HEIGHT}) {
+                Rect hero = HomeView.Layout.of(width, height).hero();
+                for (int share : new int[] {30, 47, 70, 100}) {
+                    Size size = Size.of(hero);
+                    Over over = over(hero, HomeView.Banner.of(hero).label().width() * share / 100).in(hero, size);
+                    try (NativeImage image = Scenery.bake(kind, size, over, sprites)) {
+                        assertClear(kind, image, over, Plan.of(kind, size, over), kind + " " + hero + " text " + share);
                     }
                 }
             }
+        }
+        for (String left : List.of("stone", "water_still", "blackstone", "lava_still")) {
+            assertTrue(kind == Kind.OTHER || !sprites.known.containsKey(ResourceLocation.withDefaultNamespace("block/" + left)), left);
         }
     }
 
-    @Test
-    void standsOnTheSameGroundInABanner() {
-        for (Kind kind : Kind.values()) {
-            try (NativeImage plain = Scenery.bake(kind, Size.of(AREA), false, sprites);
-                    NativeImage banner = Scenery.bake(kind, Size.of(AREA), true, sprites)) {
-                for (int x = 0; x < AREA.width(); x++) {
-                    for (int y = Scenery.ground(kind, AREA, AREA.x() + x) - AREA.y(); y < AREA.height(); y++) {
-                        assertEquals(argb(plain, x, y), argb(banner, x, y), kind + " at " + x + ", " + y);
-                    }
-                }
-                assertEquals(kind == Kind.OTHER, Arrays.equals(plain.getPixelsRGBA(), banner.getPixelsRGBA()), kind.toString());
+    private static void assertClear(Kind kind, NativeImage image, Over over, Plan plan, String where) {
+        Rect picture = over.picture();
+        for (int y = picture.y(); y < picture.bottom(); y++) {
+            int sky = FastColor.ARGB32.lerp(y / (image.getHeight() - 1F), kind.skyTop, kind.skyBottom);
+            for (int x = picture.x(); x < picture.right(); x++) {
+                assertEquals(sky, argb(image, x, y), where + " behind the picture at " + x + ", " + y);
             }
         }
+        if (kind == Kind.OVERWORLD) {
+            int whole = image.getHeight() >= 112 ? 16 * 16 : 8 * 8;
+            assertEquals(plan.sun() < 0 ? 0 : whole, count(image, SUN), where);
+            assertEquals(plan.logs() == 0 ? 0 : 16 * 16 * 16, count(image, LEAVES), where);
+            for (int color : new int[] {SUN, LEAVES}) {
+                if (contains(image, color)) {
+                    Rect behind = span(image, color).intersect(over.text());
+                    assertTrue(behind.width() == 0 || behind.height() == 0, where);
+                }
+            }
+        }
+        int[] levels = plan.levels();
+        for (int from = 0, to; from < levels.length; from = to) {
+            to = from;
+            while (to < levels.length && levels[to] == levels[from]) {
+                to++;
+            }
+            boolean hill = (from == 0 || levels[from - 1] < levels[from]) && (to == levels.length || levels[to] < levels[from]);
+            assertTrue(!hill || to - from >= 3, where + " " + Arrays.toString(levels));
+        }
+    }
+
+    /** The parts of a real banner, with a text of this width. */
+    private static Over over(Rect hero, int textWidth) {
+        HomeView.Banner banner = HomeView.Banner.of(hero);
+        return new Over(new Rect(hero.x(), hero.y(), textWidth, banner.title().bottom() + 24 - hero.y()), HomeView.picture(banner.ring()), banner.button());
     }
 
     @Test
     void showsWhatIsBehindTheHolesOfLeaves() {
         sprites.solid("oak_leaves", 0);
-        try (NativeImage image = Scenery.bake(Kind.OVERWORLD, Size.of(AREA), false, sprites)) {
+        try (NativeImage image = Scenery.bake(Kind.OVERWORLD, Size.of(AREA), null, sprites)) {
             assertTrue(!contains(image, LEAVES) && !contains(image, 0xFF000000), "leaves are not black");
         }
     }
@@ -271,7 +295,7 @@ class SceneryTest {
     @ParameterizedTest
     @EnumSource(Kind.class)
     void usesOnlyTheFirstFrameAndKeepsTheSpriteOpen(Kind kind) {
-        try (NativeImage image = Scenery.bake(kind, Size.of(AREA), false, sprites)) {
+        try (NativeImage image = Scenery.bake(kind, Size.of(AREA), null, sprites)) {
             assertTrue(!contains(image, LATER_FRAME) && !contains(image, FastColor.ARGB32.multiply(LATER_FRAME, GRASS)));
         }
 
@@ -286,14 +310,14 @@ class SceneryTest {
             stripes.setPixelRGBA(i % 64, i / 64, i % 2 == 0 ? 0xFF000000 : 0xFFC8C8C8);
         }
         sprites.add("stone", 64, stripes);
-        try (NativeImage image = Scenery.bake(Kind.OTHER, Size.of(AREA), false, sprites)) {
+        try (NativeImage image = Scenery.bake(Kind.OTHER, Size.of(AREA), null, sprites)) {
             assertEquals(0xFF646464, argb(image, 0, AREA.height() - 1));
         }
     }
 
     @Test
     void promisesNothingAboutAnotherDimension() {
-        Scenery.bake(Kind.OTHER, Size.of(AREA), false, sprites).close();
+        Scenery.bake(Kind.OTHER, Size.of(AREA), null, sprites).close();
 
         assertEquals(Set.of(ResourceLocation.parse("minecraft:block/stone")), sprites.known.keySet());
     }
@@ -318,7 +342,7 @@ class SceneryTest {
     void standsOnThePoolsOfItsDimension(Kind kind, String liquid) {
         int color = kind == Kind.NETHER ? 0xFFFF8000 : LEAVES;
         sprites.solid(liquid, kind == Kind.NETHER ? color : 0xFFFFFFFF);
-        try (NativeImage image = Scenery.bake(kind, Size.of(AREA), false, sprites)) {
+        try (NativeImage image = Scenery.bake(kind, Size.of(AREA), null, sprites)) {
             int pools = 0;
             for (int x = 0; x < AREA.width(); x++) {
                 int ground = Scenery.ground(kind, AREA, AREA.x() + x);
@@ -364,7 +388,7 @@ class SceneryTest {
 
         for (Kind kind : Kind.values()) {
             Scenery.draw(blits, kind, new Rect(10, 39, width, height));
-            Scenery.drawBanner(blits, kind, new Rect(10, 39, width, height));
+            Scenery.drawBanner(blits, kind, new Rect(10, 39, width, height), over(AREA, 100));
         }
 
         assertEquals(Scenery.KEPT, blits.drawn.size());
@@ -388,12 +412,12 @@ class SceneryTest {
     @Test
     void keepsABannerBesideThePlainLandscape() {
         DynamicTexture plain = draw(Kind.OVERWORLD, AREA);
-        DynamicTexture banner = draw(Kind.OVERWORLD, AREA, true);
+        DynamicTexture banner = draw(Kind.OVERWORLD, AREA, over(AREA, 200));
         int baked = sprites.asked;
 
         assertNotSame(plain, banner);
         assertSame(plain, draw(Kind.OVERWORLD, AREA));
-        assertSame(banner, draw(Kind.OVERWORLD, AREA, true));
+        assertSame(banner, draw(Kind.OVERWORLD, AREA, over(AREA, 200)));
         assertEquals(baked, sprites.asked);
         assertEquals(2, alive());
         assertEquals(List.of(AREA, AREA, AREA, AREA), blits.drawn.stream().map(Blit::area).toList());
@@ -403,9 +427,17 @@ class SceneryTest {
     }
 
     @Test
+    void bakesABannerAgainOnlyForAnotherBlockOfText() {
+        DynamicTexture banner = draw(Kind.OVERWORLD, AREA, over(AREA, 196));
+
+        assertSame(banner, draw(Kind.OVERWORLD, AREA, over(AREA, 203)));
+        assertNotSame(banner, draw(Kind.OVERWORLD, AREA, over(AREA, 230)));
+    }
+
+    @Test
     void countsBannersForTheSameLimit() {
         for (int i = 0; i < Scenery.KEPT; i++) {
-            draw(Kind.OTHER, sized(i), i % 2 == 0);
+            draw(Kind.OTHER, sized(i), i % 2 == 0 ? over(sized(i), 20) : null);
         }
         DynamicTexture oldest = (DynamicTexture) textures.getTexture(blits.drawn.getFirst().location(), null);
 
@@ -461,7 +493,7 @@ class SceneryTest {
 
         assertReleased(baked);
         sprites.solid("stone", DIRT);
-        try (NativeImage changed = Scenery.bake(Kind.OTHER, Size.of(AREA), false, sprites)) {
+        try (NativeImage changed = Scenery.bake(Kind.OTHER, Size.of(AREA), null, sprites)) {
             DynamicTexture again = draw(Kind.OTHER, AREA);
             assertEquals(DIRT, argb(changed, 0, AREA.height() - 1));
             assertEquals(DIRT, argb(again.getPixels(), 0, AREA.height() - 1));
@@ -473,7 +505,7 @@ class SceneryTest {
         setTextures(null);
 
         Scenery.draw(blits, Kind.OVERWORLD, AREA);
-        Scenery.drawBanner(blits, Kind.OVERWORLD, AREA);
+        Scenery.drawBanner(blits, Kind.OVERWORLD, AREA, over(AREA, 100));
         Scenery.clear();
 
         assertTrue(blits.drawn.isEmpty());
@@ -496,12 +528,12 @@ class SceneryTest {
 
     @Nullable
     private DynamicTexture draw(Kind kind, Rect area) {
-        return draw(kind, area, false);
+        return draw(kind, area, null);
     }
 
     @Nullable
-    private DynamicTexture draw(Kind kind, Rect area, boolean banner) {
-        Scenery.draw(blits, kind, area, banner, textures, sprites);
+    private DynamicTexture draw(Kind kind, Rect area, @Nullable Over over) {
+        Scenery.draw(blits, kind, area, over, textures, sprites);
         return blits.drawn.isEmpty() ? null : (DynamicTexture) textures.getTexture(blits.drawn.getLast().location(), null);
     }
 

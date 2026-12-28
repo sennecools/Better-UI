@@ -549,13 +549,19 @@ final class HomeView {
         Rect label = at.label();
         Title title = title(font, hero.title(), at.title());
         List<Note> notes = notes(font, shown, hero);
-        Scenery.drawBanner(g, shown.scenery(), area);
-        ShopArt.panel(g, backing(font, shown, hero, title, notes), BACKING, 0);
+        Rect backing = backing(font, shown, hero, title, notes);
+        Rect picture = picture(at.ring());
         String time = HubContent.eventTime(HubData.section(shown.root(), "events"));
-        if (hero.topic() == Topic.LIVE) {
-            Rect ring = at.ring();
-            int wider = shown.ring() ? 0 : Math.max(0, Math.ceilDiv(font.width(time) - ring.width(), 2));
-            ShopArt.panel(g, around(new Rect(ring.x() - wider, ring.y(), ring.width() + 2 * wider, ring.height()), area), BACKING, 0);
+        boolean live = hero.topic() == Topic.LIVE;
+        Rect ring = at.ring();
+        int wider = shown.ring() ? 0 : Math.max(0, Math.ceilDiv(font.width(time) - ring.width(), 2));
+        Rect timed = around(new Rect(ring.x() - wider, ring.y(), ring.width() + 2 * wider, ring.height()), area);
+        Rect text = shown.slots().isEmpty() ? backing : new Rect(backing.x(), backing.y(),
+                Math.max(backing.right(), at.middle().right()) - backing.x(), at.middle().bottom() - backing.y());
+        Scenery.drawBanner(g, shown.scenery(), area, new Scenery.Over(text, live || shown.ring() ? timed : picture, at.button()));
+        ShopArt.panel(g, backing, BACKING, 0);
+        if (live) {
+            ShopArt.panel(g, timed, BACKING, 0);
             g.fill(label.x(), label.y() + 1, label.x() + LIVE_DOT, label.y() + 1 + LIVE_DOT, UiPalette.RED);
             ShopArt.text(g, font, hero.label(), label.x() + LIVE_DOT + 4, label.y(), 1, UiPalette.RED);
         } else {
@@ -567,8 +573,8 @@ final class HomeView {
         if (shown.ring()) {
             timeRing(s, HubData.section(shown.root(), "events"), at.ring());
         } else {
-            large(g, font, shown.picture(), at.ring());
-            if (hero.topic() == Topic.LIVE) {
+            ShopArt.item(g, font, shown.picture(), picture.x(), picture.y(), (float) picture.width() / ITEM, 0, 0);
+            if (live) {
                 caption(g, font, time, at.ring());
             }
         }
@@ -641,11 +647,10 @@ final class HomeView {
         return String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
     }
 
-    private static void large(GuiGraphics g, Font font, ItemStack picture, Rect area) {
-        float scale = area.height() >= 2 * RING ? 3 : 2;
-        int x = area.x() + area.width() / 2;
-        int y = area.y() + area.height() / 2;
-        ShopArt.item(g, font, picture, x - Math.round(ITEM * scale / 2), y - Math.round(ITEM * scale / 2), scale, 0, 0);
+    /** Where the large picture stands in the room of the ring. */
+    static Rect picture(Rect ring) {
+        int size = ITEM * (ring.height() >= 2 * RING ? 3 : 2);
+        return new Rect(ring.x() + (ring.width() - size) / 2, ring.y() + (ring.height() - size) / 2, size, size);
     }
 
     private static int pictureRoom(Rect area) {

@@ -47,6 +47,10 @@ final class EventBoard implements Part {
     /** In the order of the modes. */
     private static final List<String> TITLES = List.of("Most points wins", "Finish the list", "Right answer");
     private static final String PRIZES = "What can you win?";
+    private static final List<String> PLACE_NAMES = List.of("1st", "2nd", "3rd");
+    private static final List<Integer> PLACE_COLORS = List.of(UiPalette.GOLD, 0xFFB9C4D6, 0xFFC98553);
+    /** For explanations and points: softer than a name, but not the grey of what cannot be used. */
+    private static final int SOFT = 0xFFC5CDDE;
 
     private final boolean split;
     private final int resultsWidth;
@@ -126,9 +130,8 @@ final class EventBoard implements Part {
 
     /** The items are drawn at this size; coins and XP keep theirs. */
     static Flow takePart(Font font, JsonObject events, int innerWidth, int itemSize) {
-        List<Chip> chips = HubData.objects(events, "rewards").stream().filter(row -> mode(row).equals(RANKING) && place(row) == 0)
-                .findFirst().map(row -> Chip.of(font, row, itemSize, innerWidth)).orElse(List.of());
-        return Flow.of(chips, innerWidth);
+        return HubData.objects(events, "rewards").stream().filter(row -> mode(row).equals(RANKING) && place(row) == 0)
+                .findFirst().map(row -> Flow.readable(font, row, itemSize, innerWidth)).orElseGet(() -> Flow.of(List.of(), innerWidth));
     }
 
     /** The prizes without the one that is on the stage. */
@@ -208,6 +211,10 @@ final class EventBoard implements Part {
     private static List<String> wrap(Font font, String value, int room) {
         return value.isEmpty() ? List.of()
                 : font.getSplitter().splitLines(value, Math.max(1, room), Style.EMPTY).stream().map(FormattedText::getString).toList();
+    }
+
+    private static void placeName(GuiGraphics g, Font font, int place, int x, int y, float scale) {
+        ShopArt.text(g, font, PLACE_NAMES.get(place - 1), x, y, scale, PLACE_COLORS.get(place - 1));
     }
 
     private static int widest(Font font, List<String> lines) {
@@ -300,11 +307,11 @@ final class EventBoard implements Part {
         }
 
         void draw(GuiGraphics g, Font font, int rank, int x, int y, int width) {
-            ShopArt.text(g, font, Integer.toString(rank), x, y, 1, UiPalette.MUTED);
+            ShopArt.text(g, font, Integer.toString(rank), x, y, 1, SOFT);
             ShopArt.head(g, font, scorer.player(), x + HEAD_X, y - 1, HEAD);
             int below = lines(g, font, name, x + TEXT_X, y, UiPalette.TEXT);
             int left = beside ? x + width - font.width(scorer.points()) : x + TEXT_X;
-            lines(g, font, points, left, beside ? y : below, UiPalette.MUTED);
+            lines(g, font, points, left, beside ? y : below, SOFT);
         }
     }
 
@@ -320,10 +327,12 @@ final class EventBoard implements Part {
             long all = HubExtras.whole(events, "lastScorers").orElse(0);
             String among = all > 1 && all >= rank ? " of " + count(all) : "";
             JsonObject reward = earned(events);
-            Award score = new Award(0, List.of(Scorer.points(Long.toString(points.getAsLong()))), 0, ITEM, "Your reward",
-                    wrap(font, HubData.string(reward, "value"), TIP_WIDTH), Chip.of(font, reward, ITEM, room));
+            Line score = Stream.of(true, false).map(worded -> new Award(0, List.of(Scorer.points(Long.toString(points.getAsLong()))), 0, ITEM,
+                    "Your reward", wrap(font, HubData.string(reward, "value"), TIP_WIDTH), Chip.of(font, reward, ITEM, room, worded)))
+                    .map(award -> Line.table(font, List.of(award), room).getFirst())
+                    .reduce((worded, bare) -> worded.plain() ? worded : bare).orElseThrow();
             return new Own(rank, wrap(font, "Well done, you came " + EventStage.ordinal(rank) + among + "!", room),
-                    Line.table(font, List.of(score), room).getFirst());
+                    score);
         }
 
         int height() {
@@ -341,17 +350,19 @@ final class EventBoard implements Part {
         private static final int[] COLUMN = {1, 0, 2};
         private static final int MAX_STEP_WIDTH = 64;
         private static final int STEP_GAP = 2;
-        private static final int LOWEST_WINNER = 28;
+        private static final List<String> BLOCKS = List.of("block/gold_block", "block/iron_block", "block/copper_block");
+        private static final int BLOCK = 16;
+        private static final int LOWEST_WINNER = 2 * BLOCK;
         private static final int USUAL_WINNER = 64;
         private static final int HIGHEST_WINNER = 96;
-        private static final int LOWEST_STEP = 15;
+        private static final int PLATE_PAD = 4;
         private static final int HEAD = 24;
         private static final int LARGE_HEAD = 32;
         private static final int ROOM_FOR_LARGE = 24;
         private static final int HEAD_SPACE = 2;
         private static final int MOST_BELOW = 12;
         private static final int CROWN_ROOM = 8;
-        private static final int LABEL_SPACE = 5;
+        private static final int LABEL_SPACE = 4;
 
         private final Font font;
         private final Title title;
@@ -427,8 +438,10 @@ final class EventBoard implements Part {
             int head = rest >= ROOM_FOR_LARGE ? LARGE_HEAD : HEAD;
             // Most of what is left goes above the winner, so the places below stay with the podium.
             int share = (rest - (head - HEAD)) / 4;
-            int floor = area.bottom() - bottom() - labels() - Math.min(MOST_BELOW, share);
-            steps(g, area, floor, Math.min(HIGHEST_WINNER, usual + share), head);
+            int below = Math.min(MOST_BELOW, share);
+            int floor = area.bottom() - bottom() - labels() - below;
+            int highest = Math.min(HIGHEST_WINNER, LOWEST_WINNER + spare - (head - HEAD) - below);
+            steps(g, area, floor, Math.min(highest, usual + share + BLOCK / 2) / BLOCK * BLOCK, head);
 
             int y = area.bottom() - bottom() + SPACE;
             for (int i = 0; i < runners.size(); i++) {
@@ -439,17 +452,19 @@ final class EventBoard implements Part {
             if (own != null) {
                 own.draw(s, x, y, inner);
             }
-            lines(g, font, total, x, y, UiPalette.MUTED);
+            lines(g, font, total, x, y, SOFT);
         }
 
         private void steps(GuiGraphics g, Rect area, int floor, int winner, int headSize) {
             int left = area.x() + (area.width() - PLACES * stepWidth - (PLACES - 1) * STEP_GAP) / 2;
+            // One size of number for the whole podium, so it must fit on the lowest step.
+            int number = stepHeight(winner, PLACES - 1) >= LOWEST_WINNER ? 2 : 1;
             int row = 0;
             for (int i = 0; i < PLACES; i++) {
                 int x = left + COLUMN[i] * (stepWidth + STEP_GAP);
                 int height = stepHeight(winner, i);
                 Rect head = new Rect(x + (stepWidth - headSize) / 2, floor - height - HEAD_SPACE - headSize, headSize, headSize);
-                ShopArt.step(g, font, new Rect(x, floor - height, stepWidth, height), i + 1);
+                step(g, new Rect(x, floor - height, stepWidth, height), i, number);
                 if (row >= names.size() || scorers.get(row).place() != i + 1) {
                     ShopArt.dashed(g, head, UiPalette.DISABLED);
                     continue;
@@ -460,18 +475,26 @@ final class EventBoard implements Part {
                     ShopArt.icon(g, crown, head.x() + (headSize - crown.width()) / 2, head.y() - CROWN_ROOM, 1, UiPalette.GOLD);
                 }
                 centered(g, font, names.get(row), x, floor + LABEL_SPACE, stepWidth, UiPalette.TEXT);
-                centered(g, font, points.get(row), x, floor + LABEL_SPACE + nameLines * LINE, stepWidth, UiPalette.MUTED);
+                centered(g, font, points.get(row), x, floor + LABEL_SPACE + nameLines * LINE, stepWidth, SOFT);
                 row++;
             }
-            centered(g, font, none, area.x(), floor + LABEL_SPACE, area.width(), UiPalette.MUTED);
+            centered(g, font, none, area.x(), floor + LABEL_SPACE, area.width(), SOFT);
         }
 
+        /** Whole blocks from the floor up, with the number on a dark plate. */
+        private void step(GuiGraphics g, Rect step, int index, int scale) {
+            GameArt.tiles(g, step, BLOCKS.get(index), 1, step.x(), step.bottom());
+            String number = Integer.toString(index + 1);
+            int width = font.width(number) * scale + 2 * PLATE_PAD;
+            int height = GLYPH * scale + PLATE_PAD;
+            Rect plate = new Rect(step.x() + (step.width() - width) / 2, step.y() + (step.height() - height) / 2, width, height);
+            ShopArt.panel(g, plate, UiPalette.BACKDROP, 0);
+            ShopArt.text(g, font, number, plate.x() + PLATE_PAD, plate.y() + PLATE_PAD / 2, scale, PLACE_COLORS.get(index));
+        }
+
+        /** A block lower per place; only the lowest podium needs half a block. */
         private static int stepHeight(int winner, int index) {
-            return switch (index) {
-                case 0 -> winner;
-                case 1 -> winner * 2 / 3;
-                default -> Math.max(LOWEST_STEP, winner * 7 / 16);
-            };
+            return winner - index * (winner > LOWEST_WINNER ? BLOCK : BLOCK / 2);
         }
     }
 
@@ -562,7 +585,7 @@ final class EventBoard implements Part {
                 }
             }
             ShopArt.panel(g, new Rect(left, floor, width, FLOOR), UiPalette.GREEN, 0);
-            ShopArt.text(g, font, more, left + width + SPACE, top + (head - GLYPH) / 2, 1, UiPalette.MUTED);
+            ShopArt.text(g, font, more, left + width + SPACE, top + (head - GLYPH) / 2, 1, SOFT);
             if (!tip.isEmpty()) {
                 s.hit(new Rect(left, top, width + moreRoom(), floor + FLOOR - top), String.join(" ", total), tip, null);
             }
@@ -574,9 +597,9 @@ final class EventBoard implements Part {
     private record Chip(Reward reward, List<String> words, int size, float scale, int lead, int width, int height) {
         private static final int PICTURE_SPACE = 3;
 
-        static Chip of(Font font, Reward reward, int size, int room) {
+        static Chip of(Font font, Reward reward, int size, int room, boolean worded) {
             if (reward.icon() != null) {
-                return pictured(font, reward, reward.text(), size, 1, reward.icon().width() + PICTURE_SPACE);
+                return pictured(font, reward, worded ? worded(reward) : reward.text(), size, 1, reward.icon().width() + PICTURE_SPACE);
             }
             if (!reward.stack().isEmpty()) {
                 return pictured(font, reward, "x" + reward.text(), size, 1, size + PICTURE_SPACE);
@@ -585,21 +608,33 @@ final class EventBoard implements Part {
             return new Chip(reward, words, size, 1, 0, widest(font, words), Math.max(size, textY(size) + words.size() * LINE));
         }
 
-        /** With the amount at this scale beside a whole item; coins and XP are only as high as their amount. */
-        static Chip scaled(Font font, Reward reward, float scale, int room) {
+        /** For a card: coins and XP are only as high as their amount, and an item has its name when that is wanted and fits. */
+        static Chip scaled(Font font, Reward reward, float scale, int room, boolean named) {
             if (reward.icon() != null) {
-                return pictured(font, reward, reward.text(), Math.round(GLYPH * scale), scale, reward.icon().width() + Ui.TIGHT);
+                return pictured(font, reward, worded(reward), Math.round(GLYPH * scale), scale, reward.icon().width() + Ui.TIGHT);
             }
-            return reward.stack().isEmpty() ? of(font, reward, GLYPH, room)
-                    : pictured(font, reward, "x" + reward.text(), ITEM, scale, ITEM + Ui.TIGHT);
+            if (reward.stack().isEmpty()) {
+                return of(font, reward, GLYPH, room, true);
+            }
+            Chip name = pictured(font, reward, reward.text() + "x " + reward.stack().getHoverName().getString(), ITEM, 1, ITEM + Ui.TIGHT);
+            return named && name.width() <= room ? name : pictured(font, reward, "x" + reward.text(), ITEM, scale, ITEM + Ui.TIGHT);
+        }
+
+        /** An amount with a dollar sign needs no word. */
+        private static String worded(Reward reward) {
+            String amount = reward.text();
+            if (reward.icon() == ShopArt.Icon.XP) {
+                return amount + " XP";
+            }
+            return amount.startsWith("$") ? amount : amount + (amount.equals("1") ? " coin" : " coins");
         }
 
         private static Chip pictured(Font font, Reward reward, String amount, int size, float scale, int lead) {
             return new Chip(reward, List.of(amount), size, scale, lead, lead + Math.round(font.width(amount) * scale), size);
         }
 
-        static List<Chip> of(Font font, JsonObject row, int size, int room) {
-            return rewards(row).stream().map(reward -> of(font, reward, size, room)).toList();
+        static List<Chip> of(Font font, JsonObject row, int size, int room, boolean worded) {
+            return rewards(row).stream().map(reward -> of(font, reward, size, room, worded)).toList();
         }
 
         /** Puts one line in the middle of a picture of this size. */
@@ -653,6 +688,16 @@ final class EventBoard implements Part {
             return placed(chips, chips.stream().map(chip -> Column.of(List.of(chip))).toList(), room);
         }
 
+        /** Says "coins" and "XP" when everything still fits on one line. */
+        static Flow readable(Font font, JsonObject row, int size, int room) {
+            Flow worded = of(Chip.of(font, row, size, room, true), room);
+            return worded.oneLine() && worded.width() <= room ? worded : of(Chip.of(font, row, size, room, false), room);
+        }
+
+        boolean oneLine() {
+            return areas.stream().allMatch(area -> area.y() == 0);
+        }
+
         private static Flow placed(List<Chip> chips, List<Column> columns, int room) {
             List<Rect> areas = new ArrayList<>();
             int x = 0;
@@ -703,7 +748,7 @@ final class EventBoard implements Part {
         private static final Pattern GOAL_POINTS = Pattern.compile("\\((\\d{1,10}) points?\\)");
 
         /** The shared goal is 0 when the server does not send it apart from the names. */
-        static Award of(Font font, JsonObject row, int sharedGoal, int room) {
+        static Award of(Font font, JsonObject row, int sharedGoal, int room, boolean worded) {
             String name = HubData.string(row, "name");
             String mode = mode(row);
             int group = MODES.contains(mode) ? MODES.indexOf(mode) : MODES.size();
@@ -728,14 +773,15 @@ final class EventBoard implements Part {
                 default -> ITEM;
             };
             int chipRoom = medal > 0 ? room - Line.MEDAL_ROOM : room;
-            return new Award(group, labels, medal, size, name.isEmpty() ? label : name, tip, Chip.of(font, row, size, chipRoom));
+            return new Award(group, labels, medal, size, name.isEmpty() ? label : name, tip, Chip.of(font, row, size, chipRoom, worded));
         }
 
-        /** The same prize for a card. */
-        static Award scaled(Font font, JsonObject row, int sharedGoal, int room, float scale) {
-            Award award = of(font, row, sharedGoal, room);
-            return new Award(award.group, award.labels, award.medal, ITEM, award.spoken, award.tip,
-                    rewards(row).stream().map(reward -> Chip.scaled(font, reward, scale, room)).toList());
+        /** The same prize for a card, where the places and the first prizes can be larger than the rest. */
+        static Award scaled(Font font, JsonObject row, int sharedGoal, int room, Sizes sizes) {
+            Award award = of(font, row, sharedGoal, room, true);
+            boolean first = award.medal > 0 || award.group < MODES.size() && award.labels.contains(TITLES.get(award.group));
+            return new Award(award.group, award.labels, award.medal, ITEM, award.spoken, award.tip, rewards(row).stream()
+                    .map(reward -> Chip.scaled(font, reward, first ? sizes.first() : sizes.rest(), room, !sizes.beside())).toList());
         }
 
         private static List<String> together(String name, int sharedGoal) {
@@ -750,11 +796,11 @@ final class EventBoard implements Part {
         }
     }
 
-    /** The label or medal beside the reward, or the label above it when that needs the room. */
+    /** The label or place beside the reward, or the label above it when that needs the room. */
     private record Line(Award award, String label, List<String> above, Flow flow, int left) {
         private static final int LABEL_SPACE = 6;
-        private static final int LARGE_MEDAL = 20;
-        private static final int MEDAL_ROOM = LARGE_MEDAL + LABEL_SPACE;
+        private static final int PLACE = 20;
+        private static final int MEDAL_ROOM = PLACE + LABEL_SPACE;
 
         /** All rewards stand in the same columns, right of the longest label that fits beside them. */
         static List<Line> table(Font font, List<Award> awards, int room) {
@@ -783,29 +829,27 @@ final class EventBoard implements Part {
             return award.medal() > 0 ? MEDAL_ROOM : font.width(label) + LABEL_SPACE;
         }
 
-        private int labelHeight() {
-            // The number must still fit below the medal edge when the item is smaller.
-            return award.medal() > 0 ? Math.max(ITEM, award.size()) : award.size();
+        /** Everything on one line. */
+        boolean plain() {
+            return above.isEmpty() && flow.oneLine();
         }
 
         int height() {
-            return above.isEmpty() ? Math.max(labelHeight(), flow.height()) : above.size() * LINE + flow.height();
+            return above.isEmpty() ? Math.max(award.size(), flow.height()) : above.size() * LINE + flow.height();
         }
 
         void draw(BetterUiScreen s, int x, int y, int width) {
             GuiGraphics g = s.graphics();
             Font font = s.font();
             int size = award.size();
-            int color = size < ITEM ? UiPalette.MUTED : UiPalette.TEXT;
             int rewardY = y;
             if (award.medal() > 0) {
-                int medal = size > ITEM ? LARGE_MEDAL : Prizes.MEDAL;
-                ShopArt.step(g, font, new Rect(x + (LARGE_MEDAL - medal) / 2, y, medal, labelHeight()), award.medal());
+                placeName(g, font, award.medal(), x, y + (height() - GLYPH) / 2, 1);
                 rewardY += (height() - flow.height()) / 2;
             } else if (above.isEmpty()) {
-                ShopArt.text(g, font, label, x, y + Chip.textY(size), 1, color);
+                ShopArt.text(g, font, label, x, y + Chip.textY(size), 1, UiPalette.TEXT);
             }
-            flow.draw(g, font, x + left, lines(g, font, above, x, rewardY, color));
+            flow.draw(g, font, x + left, lines(g, font, above, x, rewardY, UiPalette.TEXT));
             if (!award.chips().isEmpty()) {
                 s.hit(new Rect(x, y, width, height()), award.spoken(), award.tip(), null);
             }
@@ -814,7 +858,7 @@ final class EventBoard implements Part {
 
     /** A row of an older server; the tip has its words, because a picture does not name the item. */
     private record Prize(String name, int medal, List<String> tip, List<Chip> chips) {
-        static Prize of(Font font, JsonObject row, int room) {
+        static Prize of(Font font, JsonObject row, int room, boolean worded) {
             String name = HubData.string(row, "name");
             int medal = switch (name) {
                 case "1st place" -> 1;
@@ -824,7 +868,7 @@ final class EventBoard implements Part {
             };
             int chipRoom = medal > 0 ? room - Prizes.MEDAL - Flow.SIDE_SPACE : room;
             return new Prize(name, medal, wrap(font, HubData.string(row, "value"), TIP_WIDTH),
-                    Chip.of(font, row, ITEM, chipRoom));
+                    Chip.of(font, row, ITEM, chipRoom, worded));
         }
     }
 
@@ -833,6 +877,7 @@ final class EventBoard implements Part {
         private static final int LINE_SPACE = 1;
         private static final int GROUP_SPACE = 2;
         private static final int DIVIDER = 1;
+        private static final int ROOM_FOR_WORDS = 200;
 
         private record Group(List<String> title, List<Line> rows) {
             int height() {
@@ -850,16 +895,23 @@ final class EventBoard implements Part {
             int room = width - 2 * PAD;
             heading = wrap(font, PRIZES, room);
             int sharedGoal = HubExtras.community(events).map(HubExtras.Community::goal).orElse(0);
-            List<Award> awards = sent.stream().map(row -> Award.of(font, row, sharedGoal, room))
-                    .sorted(Comparator.comparingInt(Award::group).thenComparingInt(Award::order)).toList();
-            List<Line> rows = Line.table(font, awards, room);
-            int[] kinds = awards.stream().mapToInt(Award::group).distinct().toArray();
+            List<Line> worded = rows(font, sent, sharedGoal, room, true);
+            int[] kinds = worded.stream().mapToInt(row -> row.award().group()).distinct().toArray();
+            // Beside a running event there is room for a label above its reward, but not for one in every group.
+            boolean clear = worded.stream().allMatch(Line::plain)
+                    || kinds.length == 1 && room >= ROOM_FOR_WORDS && worded.stream().allMatch(row -> row.flow().oneLine());
+            List<Line> rows = clear ? worded : rows(font, sent, sharedGoal, room, false);
             // Only beside other kinds of events does it need words that these places are for points.
             groups = IntStream.of(kinds).mapToObj(kind -> new Group(
                     kinds.length > 1 && kind == MODES.indexOf(RANKING) ? wrap(font, TITLES.getFirst(), room) : List.of(),
                     rows.stream().filter(row -> row.award().group() == kind).toList())).toList();
             height = PAD + heading.size() * LINE + HEADING_SPACE + groups.stream().mapToInt(Group::height).sum()
                     + (groups.size() - 1) * (2 * GROUP_SPACE + DIVIDER) + FOOT;
+        }
+
+        private static List<Line> rows(Font font, List<JsonObject> sent, int sharedGoal, int room, boolean worded) {
+            return Line.table(font, sent.stream().map(row -> Award.of(font, row, sharedGoal, room, worded))
+                    .sorted(Comparator.comparingInt(Award::group).thenComparingInt(Award::order)).toList(), room);
         }
 
         @Override
@@ -880,7 +932,7 @@ final class EventBoard implements Part {
                     g.fill(x, y, x + room, y + DIVIDER, UiPalette.BORDER);
                     y += DIVIDER + GROUP_SPACE;
                 }
-                int top = lines(g, font, group.title(), x, y, UiPalette.MUTED);
+                int top = lines(g, font, group.title(), x, y, UiPalette.TEXT);
                 for (Line row : group.rows()) {
                     row.draw(s, x, top, room);
                     top += row.height() + LINE_SPACE;
@@ -890,69 +942,25 @@ final class EventBoard implements Part {
         }
     }
 
-    /** Where the amounts of all cards stand: coins and items left, XP and every second item right. */
-    private record Grid(Column left, Column right, int rightX) {
-        private static final int MOST_SPACE = 8;
-        private static final int LEAST_SPACE = 6;
-
-        static Grid of(List<List<Chip>> prizes, int room) {
-            Column left = Column.of(prizes.stream().flatMap(chips -> side(chips, false)).toList());
-            Column right = Column.of(prizes.stream().flatMap(chips -> side(chips, true)).toList());
-            return new Grid(left, right, left.width() + Math.clamp(room - left.width() - right.width(), LEAST_SPACE, MOST_SPACE));
-        }
-
-        private static Stream<Chip> side(List<Chip> chips, boolean right) {
-            return IntStream.range(0, chips.size()).filter(i -> chips.get(i).lead() > 0 && right(chips, i) == right).mapToObj(chips::get);
-        }
-
-        private static boolean right(List<Chip> chips, int index) {
-            ShopArt.Icon icon = chips.get(index).reward().icon();
-            return icon == null ? items(chips.subList(0, index)) % 2 == 1 : icon == ShopArt.Icon.XP;
-        }
-
-        private static int items(List<Chip> chips) {
-            return (int) chips.stream().filter(chip -> !chip.reward().stack().isEmpty()).count();
-        }
-
-        int width() {
-            return right.width() == 0 ? left.width() : rightX + right.width();
-        }
-
-        /** Coins and XP on the first line, the items below them and then what has only words. */
-        Flow place(List<Chip> sent) {
-            List<Chip> chips = sent.stream().sorted(Comparator.comparing(chip -> chip.lead() == 0)).toList();
-            int money = chips.stream().filter(chip -> chip.reward().icon() != null).mapToInt(Chip::height).max().orElse(0);
-            int below = money == 0 ? 0 : money + Flow.LINE_SPACE;
-            int bottom = money;
-            List<Column> columns = new ArrayList<>();
-            List<Rect> areas = new ArrayList<>();
-            for (int i = 0; i < chips.size(); i++) {
-                Chip chip = chips.get(i);
-                boolean words = chip.lead() == 0;
-                boolean second = !words && right(chips, i);
-                Column column = words ? Column.of(List.of(chip)) : second ? right : left;
-                int y = words ? bottom == 0 ? 0 : bottom + Flow.LINE_SPACE
-                        : chip.reward().icon() != null ? 0 : below + items(chips.subList(0, i)) / 2 * (ITEM + Flow.LINE_SPACE);
-                Rect area = new Rect(second ? rightX : 0, y, chip.width(column.amountX()), chip.height());
-                columns.add(column);
-                areas.add(area);
-                bottom = Math.max(bottom, area.bottom());
-            }
-            return new Flow(chips, columns, areas, areas.stream().mapToInt(Rect::right).max().orElse(0), bottom);
-        }
+    /** The scale of the first prizes and of the others; beside puts a picture of an item without its name after the XP. */
+    private record Sizes(float first, float rest, boolean beside) {
+        private static final float LARGE = 1.5F;
+        /** From clear and high to compact. */
+        private static final List<Sizes> ALL = List.of(new Sizes(LARGE, LARGE, false), new Sizes(LARGE, 1, false), new Sizes(LARGE, 1, true),
+                new Sizes(1, 1, false), new Sizes(1, 1, true));
     }
 
     /**
-     * The same prizes between events: a card per kind of event, side by side on one grid. The amounts have the same columns in
-     * every card, and the prizes for taking part and for the group goal each start at one height.
+     * The same prizes between events: a card per kind of event, side by side on one grid. Every amount has its own line behind
+     * its picture, and the prizes for taking part and for the group goal each start at one height. Only the names of the
+     * places stand before their amounts, and the card with places is so much wider.
      */
     private static final class Cards implements Part {
-        private static final float LARGE = 1.5F;
-        private static final int MEDAL_WIDTH = 18;
         private static final int PAD_INSIDE = Ui.NORMAL;
         private static final int MOST_SPACE = Ui.WIDE;
         private static final int LEAST_SPACE = Ui.SMALL;
         private static final int TITLE_LINES = 2;
+        private static final int EVENT_SPACE = 1;
         private static final String SHORT_RANKING = "Most points";
         /** The places or the first prize, then the group goal and then everything else. */
         private static final int FIRST = 0;
@@ -960,9 +968,16 @@ final class EventBoard implements Part {
         private static final int REST = 2;
 
         private record Entry(Award award, int zone, List<String> label, Flow flow) {
+            int labelHeight() {
+                return label.isEmpty() ? 0 : label.size() * LINE + Ui.TIGHT;
+            }
+
+            int height() {
+                return labelHeight() + flow.height();
+            }
         }
 
-        private record Card(List<String> title, List<ItemStack> pictures, List<Entry> entries, int left) {
+        private record Card(int width, List<String> title, List<ItemStack> pictures, List<Entry> entries) {
         }
 
         /** From the first prize down, per card and prize. */
@@ -970,41 +985,45 @@ final class EventBoard implements Part {
         }
 
         private final Font font;
+        private final Sizes sizes;
         private final List<String> heading;
-        private final int width;
-        private final Rect medal;
-        /** From the top of a first prize to its amounts, so they stand beside the middle of a medal. */
-        private final int lift;
+        /** Before the amounts of a place. */
+        private final int places;
         private final boolean fits;
         /** The same in every card, so the first prizes start at one height. */
         private final int titleHeight;
         private final List<Card> cards;
         private final Plan plan;
 
-        private Cards(Font font, JsonObject events, List<JsonObject> rows, int width, float scale, int available, boolean pictured) {
+        private Cards(Font font, JsonObject events, List<JsonObject> rows, int width, Sizes sizes, int available, boolean pictured) {
             this.font = font;
-            boolean large = scale > 1;
+            this.sizes = sizes;
             heading = wrap(font, PRIZES, width - 2 * PAD);
             int[] kinds = rows.stream().mapToInt(row -> MODES.indexOf(mode(row))).distinct().sorted().toArray();
-            this.width = (width - 2 * PAD - (kinds.length - 1) * GAP) / kinds.length;
-            int room = room();
+            boolean ranked = rows.stream().anyMatch(row -> mode(row).equals(RANKING) && EventBoard.place(row) > 0);
+            places = ranked ? Math.round(widest(font, PLACE_NAMES) * sizes.first()) + Ui.SMALL : 0;
+            int inner = width - 2 * PAD - (kinds.length - 1) * GAP;
+            int usual = (inner - places) / kinds.length;
+            int room = usual - 2 * PAD_INSIDE;
             int sharedGoal = HubExtras.community(events).map(HubExtras.Community::goal).orElse(0);
-            Rect step = large ? new Rect(0, 0, MEDAL_WIDTH, Award.LARGE) : new Rect(0, 0, Prizes.MEDAL, ITEM);
-            int beside = step.width() + Ui.SMALL;
             List<List<Award>> awards = IntStream.of(kinds).mapToObj(kind -> rows.stream().filter(row -> MODES.indexOf(mode(row)) == kind)
-                    .map(row -> Award.scaled(font, row, sharedGoal, kind == MODES.indexOf(RANKING) ? room - beside : room, scale))
-                    .sorted(Comparator.comparingInt(Award::order)).toList()).toList();
-            boolean medals = awards.stream().anyMatch(Cards::medals);
-            medal = medals ? step : new Rect(0, 0, 0, 0);
-            lift = medals ? (step.height() - Math.round(GLYPH * scale)) / 2 : 0;
-            int narrowest = medals ? room - beside : room;
-            Grid grid = Grid.of(awards.stream().flatMap(List::stream).map(Award::chips).toList(), narrowest);
-            cards = awards.stream().map(list -> card(font, events, list, grid, room, medals(list) ? beside : 0, pictured)).toList();
+                    .map(row -> Award.scaled(font, row, sharedGoal, room, sizes)).sorted(Comparator.comparingInt(Award::order)).toList()).toList();
+            List<List<Chip>> prizes = awards.stream().flatMap(List::stream).map(Award::chips).toList();
+            int amountX = prizes.stream().flatMap(List::stream).mapToInt(Chip::lead).max().orElse(0);
+            int besideX = sizes.beside() ? besideX(prizes, amountX) : 0;
+            List<Card> placed = new ArrayList<>();
+            for (List<Award> list : awards) {
+                // The ranking comes first and also takes what is left of the division.
+                int cardWidth = ranked && placed.isEmpty() ? inner - (kinds.length - 1) * usual : usual;
+                List<ItemStack> pictures = pictured ? pictures(events, MODES.get(list.getFirst().group())) : List.of();
+                placed.add(card(font, cardWidth, list, pictures, room, amountX, besideX));
+            }
+            cards = List.copyOf(placed);
             titleHeight = cards.stream().mapToInt(card -> card.title().size()).max().orElseThrow() * LINE - (LINE - GLYPH);
-            fits = grid.width() <= narrowest && cards.stream().allMatch(card -> !card.title().isEmpty() && card.entries().stream()
-                    .allMatch(entry -> entry.flow().width() <= room - card.left() && single(entry.award().chips())));
+            fits = cards.stream().allMatch(card -> !card.title().isEmpty()
+                    && card.entries().stream().allMatch(entry -> entry.flow().width() <= room));
             Plan chosen = plan(MOST_SPACE);
-            for (int space = MOST_SPACE; large && space >= LEAST_SPACE; space--) {
+            for (int space = MOST_SPACE; space >= LEAST_SPACE; space--) {
                 Plan closer = plan(space);
                 if (around() + closer.height() <= available) {
                     chosen = closer;
@@ -1014,69 +1033,94 @@ final class EventBoard implements Part {
             plan = chosen;
         }
 
-        /** With large amounts where they fit, else with small ones; null when a card is too narrow for both. */
+        /** The clearest that fits, with the events of a kind beside its title if possible; null when a card is too narrow. */
         @Nullable
         static Cards of(Font font, JsonObject events, List<JsonObject> rows, int width, int available) {
-            Cards large = new Cards(font, events, rows, width, LARGE, available, true);
-            if (large.fits) {
-                // The pictures can take a second line of the titles, which alone must not make the page scroll.
-                Cards plain = new Cards(font, events, rows, width, LARGE, available, false);
-                return large.height() > available && plain.height() <= available ? plain : large;
+            Cards clearest = null;
+            for (Sizes sizes : Sizes.ALL) {
+                for (boolean pictured : new boolean[] {true, false}) {
+                    Cards cards = new Cards(font, events, rows, width, sizes, available, pictured);
+                    if (cards.fits && cards.height() <= available) {
+                        return cards;
+                    }
+                    clearest = clearest == null && cards.fits ? cards : clearest;
+                }
             }
-            Cards small = new Cards(font, events, rows, width, 1, available, false);
-            return small.fits ? small : null;
+            return clearest;
         }
 
-        private static boolean medals(List<Award> awards) {
-            return awards.stream().anyMatch(award -> award.medal() > 0);
+        private static boolean item(Chip chip) {
+            return !chip.reward().stack().isEmpty();
         }
 
-        /** Coins and XP each have one place. */
-        private static boolean single(List<Chip> chips) {
-            List<ShopArt.Icon> icons = chips.stream().map(chip -> chip.reward().icon()).filter(icon -> icon != null).toList();
-            return icons.stream().distinct().count() == icons.size();
+        /** Whether this item comes directly after coins or XP. */
+        private static boolean follows(List<Chip> chips, int index) {
+            return index > 0 && item(chips.get(index)) && chips.get(index - 1).reward().icon() != null;
         }
 
-        private static Card card(Font font, JsonObject events, List<Award> awards, Grid grid, int room, int left, boolean pictured) {
+        private static int besideX(List<List<Chip>> prizes, int amountX) {
+            return Flow.SIDE_SPACE + prizes.stream().flatMapToInt(chips -> IntStream.range(0, chips.size()).filter(i -> follows(chips, i))
+                    .map(i -> chips.get(i - 1).width(amountX))).max().orElse(0);
+        }
+
+        /** Every part on its own line; with a place beside them, an item that fits there shares the line before it. */
+        private static Flow place(List<Chip> chips, int amountX, int besideX, int room) {
+            List<Column> columns = new ArrayList<>();
+            List<Rect> areas = new ArrayList<>();
+            int y = 0;
+            for (int i = 0; i < chips.size(); i++) {
+                Chip chip = chips.get(i);
+                if (besideX > 0 && follows(chips, i) && besideX + chip.width() <= room) {
+                    Rect before = areas.removeLast();
+                    int line = Math.max(before.height(), chip.height());
+                    areas.add(new Rect(before.x(), before.y() + (line - before.height()) / 2, before.width(), before.height()));
+                    areas.add(new Rect(besideX, before.y() + (line - chip.height()) / 2, chip.width(), chip.height()));
+                    columns.add(new Column(chip.lead(), chip.width()));
+                    y = before.y() + line + Flow.LINE_SPACE;
+                } else {
+                    Rect area = new Rect(0, y, chip.width(amountX), chip.height());
+                    areas.add(area);
+                    columns.add(new Column(amountX, area.width()));
+                    y = area.bottom() + Flow.LINE_SPACE;
+                }
+            }
+            return new Flow(chips, columns, areas, areas.stream().mapToInt(Rect::right).max().orElse(0),
+                    areas.stream().mapToInt(Rect::bottom).max().orElse(0));
+        }
+
+        private static Card card(Font font, int width, List<Award> awards, List<ItemStack> pictures, int room, int amountX, int besideX) {
             int kind = awards.getFirst().group();
             String full = TITLES.get(kind);
             List<String> titles = kind == MODES.indexOf(RANKING) ? List.of(full, SHORT_RANKING) : List.of(full);
-            List<ItemStack> pictures = pictured ? pictures(events, MODES.get(kind)) : List.of();
-            List<String> title = pictures.isEmpty() ? List.of() : title(font, titles, room - width(pictures) - Ui.SMALL, TITLE_LINES);
-            if (title.isEmpty()) {
-                pictures = List.of();
-                title = title(font, titles, room, 1);
-            }
+            int titleRoom = width - 2 * PAD_INSIDE;
+            List<String> title = title(font, titles, titleRoom - (pictures.isEmpty() ? 0 : width(pictures) + Ui.TIGHT));
+            boolean pictured = !title.isEmpty();
             List<Entry> entries = new ArrayList<>();
             for (Award award : awards) {
                 // The title of the card already says what its first prize is for.
                 boolean first = award.medal() > 0 || entries.isEmpty() && award.labels().contains(full);
-                String label = award.labels().stream().filter(text -> font.width(text) <= room - left).findFirst().orElse(award.labels().getLast());
+                String label = award.labels().stream().filter(text -> font.width(text) <= room).findFirst().orElse(award.labels().getLast());
                 entries.add(new Entry(award, first ? FIRST : award.labels().contains(Award.GROUP_GOAL) ? GROUP : REST,
-                        first ? List.of() : wrap(font, label, room - left), grid.place(award.chips())));
+                        first ? List.of() : wrap(font, label, room), place(award.chips(), amountX, besideX, room)));
             }
             entries.sort(Comparator.comparingInt(Entry::zone));
-            return new Card(title, pictures, List.copyOf(entries), left);
+            return new Card(width, pictured ? title : title(font, titles, titleRoom), pictured ? pictures : List.of(), List.copyOf(entries));
         }
 
-        /** The first wording that fits on so many lines without breaking a word; empty when none does. */
-        private static List<String> title(Font font, List<String> longestFirst, int room, int most) {
+        /** The first wording that fits without breaking a word; empty when none does. */
+        private static List<String> title(Font font, List<String> longestFirst, int room) {
             return longestFirst.stream().filter(text -> Stream.of(text.split(" ")).allMatch(word -> font.width(word) <= room))
-                    .map(text -> wrap(font, text, room)).filter(lines -> lines.size() <= most).findFirst().orElse(List.of());
+                    .map(text -> wrap(font, text, room)).filter(lines -> lines.size() <= TITLE_LINES).findFirst().orElse(List.of());
         }
 
         private static int width(List<ItemStack> pictures) {
-            return pictures.size() * (ITEM + Ui.TIGHT) - Ui.TIGHT;
+            return pictures.size() * (ITEM + EVENT_SPACE) - EVENT_SPACE;
         }
 
         /** All events of this kind that the server can start, without the ones that this client does not know. */
         private static List<ItemStack> pictures(JsonObject events, String mode) {
             return HubData.objects(events, "types").stream().filter(type -> mode(type).equals(mode)).map(type -> HubData.string(type, "id"))
                     .filter(Kind.BRIEF::containsKey).map(id -> Pictures.event(id, "")).toList();
-        }
-
-        private int room() {
-            return width - 2 * PAD_INSIDE;
         }
 
         private int top() {
@@ -1086,14 +1130,6 @@ final class EventBoard implements Part {
         /** Everything above and below the prizes. */
         private int around() {
             return top() + 3 * PAD_INSIDE + titleHeight + Ui.NORMAL;
-        }
-
-        private static int labelHeight(Entry entry) {
-            return entry.label().size() * LINE + Ui.TIGHT;
-        }
-
-        private int height(Entry entry) {
-            return entry.zone() == FIRST ? Math.max(medal.height(), lift + entry.flow().height()) : labelHeight(entry) + entry.flow().height();
         }
 
         /** The same zone starts at the same height in every card that has it. */
@@ -1113,7 +1149,7 @@ final class EventBoard implements Part {
                         Entry entry = cards.get(i).entries().get(j);
                         if (entry.zone() == zone) {
                             tops.get(i)[j] = y;
-                            y += height(entry) + space;
+                            y += entry.height() + space;
                             next[i] = y;
                         }
                     }
@@ -1133,8 +1169,9 @@ final class EventBoard implements Part {
             lines(s.graphics(), font, heading, area.x() + PAD, area.y() + PAD, UiPalette.TEXT);
             int x = area.x() + PAD;
             for (int i = 0; i < cards.size(); i++) {
-                draw(s, cards.get(i), plan.tops().get(i), new Rect(x, area.y() + top(), width, area.height() - top() - Ui.NORMAL));
-                x += width + GAP;
+                Card card = cards.get(i);
+                draw(s, card, plan.tops().get(i), new Rect(x, area.y() + top(), card.width(), area.height() - top() - Ui.NORMAL));
+                x += card.width() + GAP;
             }
         }
 
@@ -1143,28 +1180,31 @@ final class EventBoard implements Part {
             ShopArt.panel(g, box, UiPalette.BACKDROP, 0);
             int x = box.x() + PAD_INSIDE;
             int y = box.y() + PAD_INSIDE;
+            int inner = box.width() - 2 * PAD_INSIDE;
             lines(g, font, card.title(), x, y + (titleHeight + LINE - GLYPH - card.title().size() * LINE) / 2, UiPalette.TEXT);
-            int pictureX = x + room() - width(card.pictures());
+            int pictureX = x + inner - width(card.pictures());
             for (ItemStack picture : card.pictures()) {
                 ShopArt.item(g, font, picture, pictureX, y + (titleHeight - ITEM) / 2, 1, 0, 0);
-                pictureX += ITEM + Ui.TIGHT;
+                pictureX += ITEM + EVENT_SPACE;
             }
             for (int i = 0; i < tops.length; i++) {
                 Entry entry = card.entries().get(i);
                 Award award = entry.award();
                 int top = y + titleHeight + PAD_INSIDE + tops[i];
                 if (award.medal() > 0) {
-                    ShopArt.step(g, font, new Rect(x, top, medal.width(), medal.height()), award.medal());
+                    Rect beside = entry.flow().areas().getFirst();
+                    int middle = beside.y() + (beside.height() - Math.round(GLYPH * sizes.first())) / 2;
+                    placeName(g, font, award.medal(), x, top + middle, sizes.first());
                 }
-                lines(g, font, entry.label(), x + card.left(), top, UiPalette.MUTED);
-                entry.flow().draw(g, font, x + card.left(), top + (entry.zone() == FIRST ? lift : labelHeight(entry)));
-                s.hit(new Rect(x, top, room(), height(entry)), award.spoken(), award.tip(), null);
+                lines(g, font, entry.label(), x, top, UiPalette.TEXT);
+                entry.flow().draw(g, font, award.medal() > 0 ? x + places : x, top + entry.labelHeight());
+                s.hit(new Rect(x, top, inner, entry.height()), award.spoken(), award.tip(), null);
             }
         }
     }
 
     private static final class Prizes implements Part {
-        private static final int MEDAL = 14;
+        private static final int MEDAL = Line.PLACE;
         private static final int ROW_PAD = 6;
         private static final int ROW_SPACE = 3;
         private static final int CHIP_Y = 3;
@@ -1183,16 +1223,22 @@ final class EventBoard implements Part {
             this.font = font;
             int room = width - 2 * PAD - 2 * ROW_PAD;
             heading = wrap(font, PRIZES, width - 2 * PAD);
-            List<Prize> prizes = sent.stream().map(row -> Prize.of(font, row, room)).toList();
-            List<Column> columns = Flow.columns(prizes.stream().map(Prize::chips).toList());
-            int medal = prizes.stream().anyMatch(prize -> prize.medal() > 0) ? MEDAL : 0;
-            int name = prizes.stream().filter(prize -> prize.medal() == 0).mapToInt(prize -> font.width(prize.name())).max().orElse(0);
-            boolean beside = Math.max(medal, name) + Flow.SIDE_SPACE + Flow.width(columns) <= room;
+            List<Prize> worded = sent.stream().map(row -> Prize.of(font, row, room, true)).toList();
+            int medal = worded.stream().anyMatch(prize -> prize.medal() > 0) ? MEDAL : 0;
+            int name = worded.stream().filter(prize -> prize.medal() == 0).mapToInt(prize -> font.width(prize.name())).max().orElse(0);
+            int most = room - Math.max(medal, name) - Flow.SIDE_SPACE;
+            List<Prize> prizes = Flow.width(columns(worded)) <= most ? worded : sent.stream().map(row -> Prize.of(font, row, room, false)).toList();
+            List<Column> columns = columns(prizes);
+            boolean beside = Flow.width(columns) <= most;
             int left = (beside ? Math.max(medal, name) : medal) + Flow.SIDE_SPACE;
             rows = prizes.stream().map(prize -> beside || prize.medal() > 0
                     ? beside(prize, columns, left, room) : below(font, prize, columns, room)).toList();
             height = PAD + heading.size() * LINE + HEADING_SPACE + rows.stream().mapToInt(Row::height).sum()
                     + (rows.size() - 1) * ROW_SPACE + FOOT;
+        }
+
+        private static List<Column> columns(List<Prize> prizes) {
+            return Flow.columns(prizes.stream().map(Prize::chips).toList());
         }
 
         private static Row beside(Prize prize, List<Column> columns, int left, int room) {
@@ -1232,7 +1278,7 @@ final class EventBoard implements Part {
                 return;
             }
             if (row.prize().medal() > 0) {
-                ShopArt.step(g, font, new Rect(x, y + CHIP_Y, MEDAL, ITEM), row.prize().medal());
+                placeName(g, font, row.prize().medal(), x, y + CHIP_Y + Chip.textY(ITEM), 1);
             } else {
                 ShopArt.text(g, font, row.prize().name(), x, y + CHIP_Y + Chip.textY(ITEM), 1, UiPalette.TEXT);
             }
@@ -1268,8 +1314,8 @@ final class EventBoard implements Part {
             this.font = font;
             this.total = total;
             int room = total == null ? width - BUNDLE - BUNDLE_SPACE : width;
-            prize = row == null ? null : Prize.of(font, row, room);
-            flow = Flow.of(prize == null ? List.of() : prize.chips(), room);
+            prize = row == null ? null : Prize.of(font, row, room, true);
+            flow = row == null ? Flow.of(List.of(), room) : Flow.readable(font, row, ITEM, room);
             amount = total == null ? "" : count(total.points()) + " of " + count(total.goal()) + " points";
             oneLine = font.width(TITLE) + PAD + font.width(amount) <= width;
             amountLines = wrap(font, amount, width);
@@ -1311,7 +1357,7 @@ final class EventBoard implements Part {
             int bundleY = total == null ? area.y() : area.y() + barY + (BAR - BUNDLE) / 2;
             ShopArt.item(g, font, Pictures.item("minecraft:bundle"), bundleX, bundleY, (float) BUNDLE / ITEM, 0, 0);
             int left = total == null ? x + BUNDLE + BUNDLE_SPACE : x;
-            int below = lines(g, font, text, left, area.y() + textY, total == null ? UiPalette.TEXT : UiPalette.MUTED);
+            int below = lines(g, font, text, left, area.y() + textY, total == null ? UiPalette.TEXT : SOFT);
             flow.draw(g, font, left, below + 2);
 
             List<String> tip = new ArrayList<>(prize.tip());
@@ -1324,7 +1370,7 @@ final class EventBoard implements Part {
         private void progress(GuiGraphics g, Rect area, HubExtras.Community total) {
             ShopArt.text(g, font, TITLE, area.x(), area.y(), 1, UiPalette.TEXT);
             lines(g, font, amountLines, oneLine ? area.right() - font.width(amount) : area.x(), oneLine ? area.y() : area.y() + LINE,
-                    UiPalette.MUTED);
+                    SOFT);
             int width = prize == null ? area.width() : area.width() - BUNDLE - SPACE;
             int pieces = Math.min(PIECES, total.goal());
             ShopArt.pieces(g, new Rect(area.x(), area.y() + barY, width, BAR), filled(total, pieces), pieces, UiPalette.GOLD);
@@ -1487,7 +1533,7 @@ final class EventBoard implements Part {
             ShopArt.item(g, font, tile.kind().picture(), place.x(), place.y() + (place.height() - picture) / 2, (float) picture / ITEM, 0, 0);
             int x = place.x() + picture + TEXT_SPACE;
             int y = place.y() + (place.height() - tile.lines() * LINE) / 2 + 1;
-            lines(g, font, tile.about(), x, lines(g, font, tile.name(), x, y, UiPalette.TEXT), UiPalette.MUTED);
+            lines(g, font, tile.about(), x, lines(g, font, tile.name(), x, y, UiPalette.TEXT), SOFT);
         }
     }
 }

@@ -54,19 +54,21 @@ class EventsViewTest {
     private static final int SILVER = 0xFFB9C4D6;
     private static final int BRONZE = 0xFFC98553;
     private static final int DONE = 0xFF17302A;
-    private static final int SKY = 0xFF142F3F;
-    private static final Set<Integer> WATER = Set.of(0xFF2A5F86, 0xFF0A1834);
-    private static final Set<Integer> SURFACES = Set.of(UiPalette.BACKDROP, UiPalette.RAISED, UiPalette.HOVER, UiPalette.DISABLED, DONE);
+    private static final int SOFT = 0xFFC5CDDE;
+    /** A block texture has the color of the bottom of a panel without a loaded game. */
+    private static final Set<Integer> SURFACES = Set.of(UiPalette.BACKDROP, UiPalette.RAISED, UiPalette.HOVER, UiPalette.DISABLED,
+            UiPalette.PANEL_BOTTOM, DONE);
     private static final Set<Integer> MARKS = Set.of(UiPalette.BORDER, UiPalette.MUTED, UiPalette.CYAN, UiPalette.GREEN, UiPalette.GOLD,
-            UiPalette.RED, SILVER, BRONZE);
+            UiPalette.TEXT, UiPalette.RED, SILVER, BRONZE);
     /** What a text may say in each color; a color that is not here is not for text. */
     private static final Map<Integer, String> MEANINGS = Map.of(
             UiPalette.TEXT, ".*",
             UiPalette.MUTED, ".*",
+            SOFT, ".*",
             UiPalette.BACKDROP, "Send|Hand in.*",
             UiPalette.RED, "LIVE|Not the word, try again\\.|Not right, try again\\.",
-            UiPalette.GREEN, "in|[\\d,]+|Goal reached!.*|The answer was: .*",
-            UiPalette.GOLD, "[\\d,]+(?:(?:st|nd|rd|th) place)?|1st|You are in the lead",
+            UiPalette.GREEN, "in|[\\d,]+(?: XP)?|Goal reached!.*|The answer was: .*",
+            UiPalette.GOLD, "[\\d,]+(?:(?:st|nd|rd|th) place| coins?)?|1st|You are in the lead",
             SILVER, "2|2nd",
             BRONZE, "3|3rd");
 
@@ -365,8 +367,6 @@ class EventsViewTest {
         ViewCanvas canvas = page.canvas();
         JsonObject snapshot = json(events);
         boolean live = EventsView.live(snapshot);
-        boolean scenic = EventsView.ranking(snapshot);
-        Set<Integer> floor = HubData.string(snapshot, "id").equals("fishing_derby") ? WATER : Set.of();
         List<ViewCanvas.Text> praise = sentence(canvas, PRAISE);
         assertEquals(snapshot.has("lastRank"), !praise.isEmpty(), () -> canvas.joined());
         assertTrue(praise.stream().allMatch(line -> line.color() == UiPalette.GOLD), () -> "The wrong color for " + praise);
@@ -374,13 +374,11 @@ class EventsViewTest {
             assertTrue(praise.contains(text) || text.value().matches(MEANINGS.getOrDefault(text.color(), "")), () -> "The wrong color for " + text);
             int behind = canvas.fills.stream().filter(fill -> inside(fill.area(), text.area())).reduce((below, above) -> above).orElseThrow().color();
             boolean dark = text.color() == UiPalette.BACKDROP;
-            boolean sky = scenic && behind == SKY;
-            assertTrue(dark ? behind == UiPalette.CYAN : sky || SURFACES.contains(behind), () -> "Hard to read: " + text);
+            assertTrue(dark ? behind == UiPalette.CYAN : SURFACES.contains(behind), () -> "Hard to read: " + text);
         }
         Rect stage = laidOut(view(page)).layout().stage();
         for (ViewCanvas.Fill fill : canvas.fills) {
-            boolean landscape = scenic && inside(stage, fill.area()) && (fill.color() == SKY || floor.contains(fill.color()));
-            assertTrue(landscape || SURFACES.contains(fill.color()) || MARKS.contains(fill.color()), () -> "Not in the palette: " + fill);
+            assertTrue(SURFACES.contains(fill.color()) || MARKS.contains(fill.color()), () -> "Not in the palette: " + fill);
             assertTrue(fill.color() != UiPalette.CYAN || inside(stage, fill.area()), () -> "Only the stage has something to do: " + fill);
         }
         assertEquals(live, canvas.shows("LIVE"));

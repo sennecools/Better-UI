@@ -5,6 +5,7 @@ import com.mojang.blaze3d.platform.Window;
 import com.senne.betterui.HubLayout.Rect;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -42,7 +43,7 @@ final class Scenery {
     private static final int POOL = 4;
     private static final int[] TREES = {2, 13, 26};
     private static final int TREE_SPACE = 6;
-    private static final int BANNER_TREE = 25;
+    private static final int SUN_ROOM = 24;
     private static final int[] PLANTS = {5, 8, 15, 21, 23, 30};
     private static final int PLANT_SPACE = 4;
     private static final ResourceLocation SUN = ResourceLocation.withDefaultNamespace("textures/environment/sun.png");
@@ -88,7 +89,7 @@ final class Scenery {
         NativeImage sun();
     }
 
-    private record Key(Kind kind, Size size, boolean banner) {
+    private record Key(Kind kind, Size size, @Nullable Over over) {
     }
 
     /** The size of the texture, and how wide its blocks of 16 pixels are on the screen. */
@@ -119,35 +120,142 @@ final class Scenery {
             return blocks(GROUND[column * GROUND.length / columns()]);
         }
 
+        private int sunY() {
+            return height / 9 + SUN_ROOM / 2;
+        }
+
         private int blocks(int height) {
             return Math.max(1, Math.round((float) height * this.height / GROUND_HEIGHT));
         }
     }
 
+    /** What the view draws over a banner: its text, its picture and its button. */
+    record Over(Rect text, Rect picture, Rect button) {
+        /** In pixels of the texture; the text in whole blocks, so a clock in it does not bake a new one every second. */
+        Over in(Rect area, Size size) {
+            Rect said = in(text, area, size);
+            return new Over(new Rect(0, 0, Math.ceilDiv(said.right(), BLOCK) * BLOCK, said.bottom()), in(picture, area, size), in(button, area, size));
+        }
+
+        private static Rect in(Rect part, Rect area, Size size) {
+            return new Rect(Size.pixels(part.x() - area.x(), size.block()), Size.pixels(part.y() - area.y(), size.block()),
+                    Size.pixels(part.width(), size.block()), Size.pixels(part.height(), size.block()));
+        }
+    }
+
+    /**
+     * Where everything stands in a banner, so nothing is half behind the text or crosses the picture. The tree has its column,
+     * the ground under it and its logs; without room for a whole one there are no logs. The sun is -1 without room.
+     */
+    record Plan(int[] levels, int[] ceiling, int tree, int logs, int sun, List<Integer> plants) {
+        private static final int CROWN = 5;
+        private static final int LEAST_LOGS = 4;
+        private static final int MOST_LOGS = 6;
+        private static final int LEAST_HILL = 3;
+        private static final int MARGIN = 4;
+
+        static Plan of(Kind kind, Size size, Over over) {
+            int height = size.height();
+            Rect text = over.text();
+            Rect picture = over.picture();
+            // The button stands in the ground, and the picture never does.
+            int plateau = Math.max(2, Math.ceilDiv(height - over.button().y(), BLOCK));
+            int under = Math.max(1, (height - picture.bottom() - Ui.TIGHT) / BLOCK);
+            int free = Math.clamp((picture.x() - 2 * MARGIN) / BLOCK, 0, size.columns());
+            int said = text.right() / BLOCK;
+            int crown = free - CROWN;
+            boolean beside = crown >= said;
+            int foot = beside ? Math.min(plateau - 1, under) : plateau;
+            int roof = kind == Kind.NETHER ? height - (Math.ceilDiv(height, BLOCK) - 2) * BLOCK : 0;
+            int top = beside ? roof : Math.max(roof, text.bottom());
+            int room = crown < 0 || kind == Kind.OTHER ? 0 : Math.min(MOST_LOGS, (height - top) / BLOCK - foot - 1);
+            int logs = room < LEAST_LOGS ? 0 : room;
+
+            int slope = crown - 1;
+            int hill = slope - Math.clamp(slope - said, LEAST_HILL, CROWN);
+            int[] levels = IntStream.range(0, size.columns()).map(column -> {
+                if (logs == 0) {
+                    return column >= free ? Math.min(plateau, under) : column >= free - LEAST_HILL - 1 ? plateau + 1 : plateau;
+                }
+                if (!beside) {
+                    return column >= free ? Math.min(plateau + 1, under) : plateau;
+                }
+                return column >= crown ? foot : column >= hill && column < slope ? plateau + 1 : plateau;
+            }).toArray();
+            int whole = logs == 0 ? 0 : (foot + logs + 1) * BLOCK;
+            Rect tree = new Rect(crown * BLOCK, height - whole, logs == 0 ? 0 : CROWN * BLOCK, whole);
+            int trunk = crown + CROWN / 2;
+            int sun = sun(size, text, tree, picture);
+            int[] ceiling = IntStream.range(0, size.columns()).map(column -> {
+                Rect second = new Rect(column * BLOCK, 0, BLOCK, 2 * BLOCK);
+                return CEILING[column * CEILING.length / size.columns()] > 2 && column != sun / BLOCK && !touch(second, picture, MARGIN) ? 2 : 1;
+            }).toArray();
+            return new Plan(levels, ceiling, trunk, logs, sun, plants(size, levels, over, logs == 0 ? -1 : trunk));
+        }
+
+        /** The middle of the widest free part of the sky at its height. */
+        private static int sun(Size size, Rect text, Rect tree, Rect picture) {
+            int from = 0;
+            int start = 0;
+            int end = 0;
+            for (int x = 0; x <= size.width(); x++) {
+                Rect strip = new Rect(x, size.sunY() - SUN_ROOM / 2, 1, SUN_ROOM);
+                if (x == size.width() || touch(strip, text, 0) || touch(strip, tree, 0) || touch(strip, picture, MARGIN)) {
+                    if (x - from > end - start) {
+                        start = from;
+                        end = x;
+                    }
+                    from = x + 1;
+                }
+            }
+            return end - start < SUN_ROOM ? -1 : (start + end) / 2;
+        }
+
+        /** A few, only right of the button and clear of everything else. */
+        private static List<Integer> plants(Size size, int[] levels, Over over, int trunk) {
+            List<Integer> plants = new ArrayList<>();
+            int column = Math.ceilDiv(over.button().right(), BLOCK);
+            while ((column + 1) * BLOCK <= size.width()) {
+                Rect plant = new Rect(column * BLOCK, size.height() - (levels[column] + 1) * BLOCK, BLOCK, BLOCK);
+                boolean clear = column != trunk && !touch(plant, over.text(), MARGIN) && !touch(plant, over.picture(), MARGIN);
+                if (clear) {
+                    plants.add(column);
+                }
+                column += clear ? 2 + (plants.size() + 1) % 2 : 1;
+            }
+            return List.copyOf(plants);
+        }
+
+        private static boolean touch(Rect one, Rect other, int margin) {
+            Rect shared = one.intersect(new Rect(other.x() - margin, other.y() - margin, other.width() + 2 * margin, other.height() + 2 * margin));
+            return shared.width() > 0 && shared.height() > 0;
+        }
+    }
+
     /** Fills the whole area; what moves or stands in the landscape is drawn on top by the view. */
     static void draw(GuiGraphics g, Kind kind, Rect area) {
-        draw(g, kind, area, false);
+        draw(g, kind, area, null);
     }
 
-    /** The same ground with room for a title on the left and a ring on the right, so with other trees and another sun. */
-    static void drawBanner(GuiGraphics g, Kind kind, Rect area) {
-        draw(g, kind, area, true);
+    /** A landscape around what the view draws on top of it. */
+    static void drawBanner(GuiGraphics g, Kind kind, Rect area, Over over) {
+        draw(g, kind, area, over);
     }
 
-    private static void draw(GuiGraphics g, Kind kind, Rect area, boolean banner) {
+    private static void draw(GuiGraphics g, Kind kind, Rect area, @Nullable Over over) {
         if (area.width() <= 0 || area.height() <= 0) {
             return;
         }
         Minecraft client = Minecraft.getInstance();
         // Null only in a unit test, where no texture can exist.
         if (client.getTextureManager() != null) {
-            draw(g, kind, area, banner, client.getTextureManager(), new Atlas(client));
+            draw(g, kind, area, over, client.getTextureManager(), new Atlas(client));
         }
     }
 
-    static void draw(GuiGraphics g, Kind kind, Rect area, boolean banner, TextureManager textures, Source source) {
+    static void draw(GuiGraphics g, Kind kind, Rect area, @Nullable Over over, TextureManager textures, Source source) {
         Size size = Size.of(area);
-        g.blit(texture(new Key(kind, size, banner), textures, source), area.x(), area.y(), area.width(), area.height(),
+        g.blit(texture(new Key(kind, size, over == null ? null : over.in(area, size)), textures, source), area.x(), area.y(), area.width(), area.height(),
                 0, 0, size.width(), size.height(), size.width(), size.height());
     }
 
@@ -163,7 +271,7 @@ final class Scenery {
         if (known != null) {
             return known;
         }
-        NativeImage image = bake(key.kind(), key.size(), key.banner(), source);
+        NativeImage image = bake(key.kind(), key.size(), key.over(), source);
         ResourceLocation baked = textures.register("betterui_scenery", new DynamicTexture(image));
         TEXTURES.put(key, baked);
         if (TEXTURES.size() > KEPT) {
@@ -180,8 +288,8 @@ final class Scenery {
     }
 
     /** The caller owns the image. */
-    static NativeImage bake(Kind kind, Size size, boolean banner, Source source) {
-        Painter painter = new Painter(size, banner, source);
+    static NativeImage bake(Kind kind, Size size, @Nullable Over over, Source source) {
+        Painter painter = new Painter(size, over == null ? null : Plan.of(kind, size, over), source);
         painter.sky(kind.skyTop, kind.skyBottom);
         switch (kind) {
             case OVERWORLD -> {
@@ -202,7 +310,7 @@ final class Scenery {
             }
             case END -> {
                 painter.ground(plain("end_stone"), plain("end_stone"), plain("end_stone"));
-                painter.pillars(plain("obsidian"));
+                painter.pillars(plain("obsidian"), plain("bedrock"));
             }
             case OTHER -> painter.ground(plain("stone"), plain("stone"), plain("stone"));
         }
@@ -252,7 +360,6 @@ final class Scenery {
 
     /** Works in ARGB; rows of blocks count from the bottom, so only the top row can be cut off. */
     private static final class Painter {
-        private static final int SUN_ROOM = 24;
         // Only a quarter of the picture is the sun itself, the rest is its light.
         private static final int SUN_PICTURE = 32;
         private static final int LARGE_SUN_FROM = 112;
@@ -264,16 +371,19 @@ final class Scenery {
         private static final int[] SMALL_CROWN = {1, 1, 0};
 
         private final Size size;
-        private final boolean banner;
+        @Nullable
+        private final Plan plan;
+        private final int[] levels;
         private final int width;
         private final int height;
         private final Source source;
         private final int[] pixels;
         private final Map<Layer, int[]> textures = new HashMap<>();
 
-        private Painter(Size size, boolean banner, Source source) {
+        private Painter(Size size, @Nullable Plan plan, Source source) {
             this.size = size;
-            this.banner = banner;
+            this.plan = plan;
+            levels = plan == null ? IntStream.range(0, size.columns()).map(size::ground).toArray() : plan.levels();
             this.source = source;
             width = size.width();
             height = size.height();
@@ -296,13 +406,17 @@ final class Scenery {
 
         /** Adds its light to the sky, as the game does. */
         private void sun() {
+            if (plan != null && plan.sun() < 0) {
+                return;
+            }
             try (NativeImage picture = source.sun()) {
                 if (picture == null) {
                     return;
                 }
                 int scale = height >= LARGE_SUN_FROM ? 2 : 1;
-                int left = Math.min(sunLeft() + SUN_ROOM / 2, width - SUN_PICTURE * scale / 8) - SUN_PICTURE * scale / 2;
-                int top = height / 9 + SUN_ROOM / 2 - SUN_PICTURE * scale / 2;
+                int middle = plan != null ? plan.sun() : Math.min(width * 33 / 40 + SUN_ROOM / 2, width - SUN_PICTURE * scale / 8);
+                int left = middle - SUN_PICTURE * scale / 2;
+                int top = size.sunY() - SUN_PICTURE * scale / 2;
                 int[] light = texture(picture, picture.getWidth(), picture.getHeight(), SUN_PICTURE);
                 for (int i = 0; i < light.length * scale * scale; i++) {
                     int x = i % (SUN_PICTURE * scale);
@@ -312,23 +426,21 @@ final class Scenery {
             }
         }
 
-        private int sunLeft() {
-            return banner ? width * 62 / 100 - SUN_ROOM / 2 : width * 33 / 40;
-        }
-
         private void ground(List<Layer> top, List<Layer> middle, List<Layer> low) {
             for (int column = 0; column < size.columns(); column++) {
-                int blocks = size.ground(column);
+                int blocks = levels[column];
                 for (int depth = 0; depth < blocks; depth++) {
-                    tile(depth == 0 ? top : depth < 3 ? middle : low, column, blocks - 1 - depth);
+                    // Only a hill of a banner is that deep, where one lower block would look lost.
+                    tile(depth == 0 ? top : depth < 3 || plan != null ? middle : low, column, blocks - 1 - depth);
                 }
             }
         }
 
+        /** None in a banner, where a pool would be cut off at the edge. */
         private void pools(List<Layer> liquid, List<Layer> floor) {
-            int level = size.blocks(POOL);
+            int level = plan == null ? size.blocks(POOL) : 0;
             for (int column = 0; column < size.columns(); column++) {
-                int blocks = size.ground(column);
+                int blocks = levels[column];
                 if (blocks < level) {
                     tile(floor, column, blocks - 1);
                     for (int row = blocks; row < level; row++) {
@@ -338,14 +450,15 @@ final class Scenery {
             }
         }
 
+        /** In a banner it is thin, and its only lamp hangs where another dimension has the sun. */
         private void ceiling(List<Layer> rock, List<Layer> lamp) {
             int rows = Math.ceilDiv(height, BLOCK);
             for (int column = 0; column < size.columns(); column++) {
-                int blocks = size.blocks(CEILING[column * CEILING.length / size.columns()]);
+                int blocks = plan == null ? size.blocks(CEILING[column * CEILING.length / size.columns()]) : plan.ceiling()[column];
                 for (int depth = 0; depth < blocks; depth++) {
                     tile(rock, column, rows - 1 - depth);
                 }
-                if (column % 7 == 3) {
+                if (plan == null ? column % 7 == 3 : plan.sun() >= 0 && column == plan.sun() / BLOCK) {
                     tile(lamp, column, rows - 1 - blocks);
                 }
             }
@@ -354,47 +467,67 @@ final class Scenery {
         /** Fewer in a narrow landscape and none in a pool. */
         private void plants(List<List<Layer>> plants) {
             int step = Math.ceilDiv(PLANT_SPACE * PLANTS.length, size.columns());
-            for (int i = 0; i < PLANTS.length; i += step) {
-                int column = PLANTS[i] * size.columns() / GROUND.length;
-                if (size.ground(column) >= size.blocks(POOL)) {
-                    tile(plants.get(i % plants.size()), column, size.ground(column));
-                }
+            List<Integer> columns = plan != null ? plan.plants() : IntStream.range(0, PLANTS.length).filter(i -> i % step == 0)
+                    .map(i -> PLANTS[i] * size.columns() / GROUND.length).filter(column -> levels[column] >= size.blocks(POOL)).boxed().toList();
+            for (int i = 0; i < columns.size(); i++) {
+                tile(plants.get(i % plants.size()), columns.get(i), levels[columns.get(i)]);
             }
         }
 
         private void trees(List<Layer> trunk, List<Layer> crown) {
-            int length = Math.min(MAX_TRUNK, height / TRUNK_HEIGHT);
-            for (int column : places(length)) {
-                int foot = size.ground(column);
-                for (int i = 0; i < length; i++) {
-                    tile(trunk, column, foot + i);
+            if (plan != null) {
+                if (plan.logs() > 0) {
+                    // The highest three logs are inside the leaves.
+                    tree(plan.tree(), plan.logs() - 3, FULL_CROWN, trunk, crown);
                 }
-                int[] sides = length == MAX_TRUNK && !banner ? FULL_CROWN : SMALL_CROWN;
-                for (int row = 0; row < sides.length; row++) {
-                    for (int side = -sides[row]; side <= sides[row]; side++) {
-                        tile(crown, column + side, foot + length + row);
-                    }
+                return;
+            }
+            int length = trunkLength();
+            for (int column : places(length)) {
+                tree(column, length, length == MAX_TRUNK ? FULL_CROWN : SMALL_CROWN, trunk, crown);
+            }
+        }
+
+        private void tree(int column, int length, int[] sides, List<Layer> trunk, List<Layer> crown) {
+            int foot = levels[column];
+            for (int i = 0; i < length; i++) {
+                tile(trunk, column, foot + i);
+            }
+            for (int row = 0; row < sides.length; row++) {
+                for (int side = -sides[row]; side <= sides[row]; side++) {
+                    tile(crown, column + side, foot + length + row);
                 }
             }
         }
 
-        private void pillars(List<Layer> block) {
-            int length = Math.min(MAX_TRUNK, height / TRUNK_HEIGHT);
+        private void pillars(List<Layer> block, List<Layer> top) {
+            if (plan != null) {
+                for (int row = 0; row < plan.logs(); row++) {
+                    for (int side = -1; side <= 1; side++) {
+                        tile(block, plan.tree() + side, levels[plan.tree()] + row);
+                    }
+                }
+                if (plan.logs() > 0) {
+                    tile(top, plan.tree(), levels[plan.tree()] + plan.logs());
+                }
+                return;
+            }
+            int length = trunkLength();
             for (int column : places(length)) {
                 for (int side = 0; side <= 1 && column + side < size.columns(); side++) {
-                    for (int row = size.ground(column + side); row < size.ground(column) + length + 2; row++) {
+                    for (int row = levels[column + side]; row < levels[column] + length + 2; row++) {
                         tile(block, column + side, row);
                     }
                 }
             }
         }
 
-        /** Fewer in a narrow landscape and none in a low one; a banner has at most one, to the right of its sun. */
+        private int trunkLength() {
+            return Math.min(MAX_TRUNK, height / TRUNK_HEIGHT);
+        }
+
+        /** Fewer in a narrow landscape and none in a low one. */
         private int[] places(int length) {
-            if (banner) {
-                int column = Math.max(BANNER_TREE * size.columns() / GROUND.length, Math.ceilDiv(sunLeft() + SUN_ROOM, BLOCK) + 1);
-                return length == 0 || column >= size.columns() ? new int[0] : new int[] {column};
-            }
             int step = Math.ceilDiv(TREE_SPACE * TREES.length, size.columns());
             return IntStream.range(0, length == 0 ? 0 : TREES.length).filter(i -> i % step == 0)
                     .map(i -> TREES[i] * size.columns() / GROUND.length).toArray();

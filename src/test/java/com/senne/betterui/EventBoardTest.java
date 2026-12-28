@@ -44,6 +44,8 @@ class EventBoardTest {
     private static final List<int[]> SIZES = List.of(new int[] {195, 271}, new int[] {234, 350}, new int[] {204, 90},
             new int[] {395, 150}, new int[] {396, 150}, new int[] {489, 238});
     private static final int GIFT_BAR = 10;
+    private static final int SILVER = 0xFFB9C4D6;
+    private static final int BRONZE = 0xFFC98553;
     private static final int WIDE_ADVANCE = 6;
     private static final int MODERN_ADVANCE = 5;
     private static final List<Integer> ARROWS = List.of(InputConstants.KEY_DOWN, InputConstants.KEY_RIGHT, InputConstants.KEY_LEFT,
@@ -161,9 +163,9 @@ class EventBoardTest {
             return canvas.stacks.stream().flatMap(stack -> Stream.of(stack.area().width(), stack.area().height())).distinct().toList();
         }
 
-        /** The blocks of the podium, first place first. */
+        /** The blocks of the podium, first place first; without a loaded game their texture is one color. */
         List<Rect> steps() {
-            return canvas.fills.stream().filter(fill -> fill.color() == UiPalette.HOVER).map(ViewCanvas.Fill::area).toList();
+            return canvas.fills.stream().filter(fill -> fill.color() == UiPalette.PANEL_BOTTOM).map(ViewCanvas.Fill::area).toList();
         }
 
         long goalPieces() {
@@ -246,6 +248,30 @@ class EventBoardTest {
         assertEquals(canvas.text("Robin").area().y(), canvas.text("5").area().y());
         assertTrue(canvas.text("Alex").area().bottom() < canvas.text("Noor").area().y());
         assertTrue(canvas.text("Noor").area().bottom() < canvas.text("Robin").area().y());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 8, 40, 60, 160, 400})
+    void thePodiumStandsOnWholeBlocksWithANumberOnEach(int more) {
+        for (String events : List.of(HUNT, "{}")) {
+            Shown shown = show(events, 234, 0, board(events, 234).height() + more);
+            List<Rect> steps = shown.steps();
+            assertEquals(3, steps.size());
+            assertEquals(0, steps.getFirst().height() % 16, steps.toString());
+            assertEquals(steps.getFirst().height() - steps.get(1).height(), steps.get(1).height() - steps.get(2).height());
+            assertEquals(0, steps.getLast().height() % 16, steps.toString());
+            for (int place = 1; place <= 3; place++) {
+                Rect step = steps.get(place - 1);
+                String number = Integer.toString(place);
+                assertEquals(64, step.width());
+                Rect plate = shown.canvas().fills.stream().filter(fill -> fill.color() == UiPalette.BACKDROP).map(ViewCanvas.Fill::area)
+                        .filter(area -> area.intersect(step).equals(area)).findFirst().orElseThrow();
+                assertTrue(shown.canvas().texts.stream().anyMatch(text -> text.value().equals(number)
+                        && text.area().intersect(plate).equals(text.area())), "Missing number on step " + number);
+            }
+            assertEquals(1, shown.canvas().texts.stream().filter(text -> List.of("1", "2", "3").contains(text.value()))
+                    .map(ViewCanvas.Text::scale).distinct().count(), "The numbers have one size");
+        }
     }
 
     @Test
@@ -407,7 +433,7 @@ class EventBoardTest {
         assertFalse(canvas.shows("1st place"));
         assertTrue(canvas.shows("500") && canvas.shows("x5") && canvas.shows("Everyone who scores"));
         assertTrue(canvas.shows("2x Mystery Relic") && canvas.shows("+2 more"));
-        assertEquals(2, canvas.texts.stream().filter(text -> text.value().equals("1")).count(), "The step and the medal");
+        assertEquals(List.of(UiPalette.GOLD, SILVER, BRONZE), Stream.of("1st", "2nd", "3rd").map(canvas::color).toList());
     }
 
     @Test
@@ -452,7 +478,7 @@ class EventBoardTest {
         assertTrue(canvas.joined().contains("Reach 100 together and everyone with points gets"), canvas.joined());
         assertEquals(12, shown.goalPieces());
         assertEquals(List.of("bundle", "experience_bottle"), shown.items());
-        assertTrue(canvas.shows("100") && canvas.shows("50") && canvas.shows("x8"));
+        assertTrue(canvas.shows("100 coins") && canvas.shows("50 XP") && canvas.shows("x8"));
         HubPage.Target target = shown.target("Community goal (100 points)");
         assertEquals("60 of 100 points", target.tip().getFirst());
         assertEquals("100 coins, 50 XP, 8x Bottle o' Enchanting", String.join(" ", target.tip().subList(1, target.tip().size())));
@@ -695,9 +721,12 @@ class EventBoardTest {
         assertEquals(List.of(24, 16, 14, 12), canvas.stacks.stream().map(stack -> stack.area().height()).toList());
         Shown narrow = show(RACE, 185, 238);
         assertEquals(List.of(18, 16, 14, 12), narrow.canvas().stacks.stream().map(stack -> stack.area().height()).toList());
-        assertEquals(6, shown.steps().size(), "The podium and a medal for each of its places");
+        assertEquals(3, shown.steps().size(), "Only the podium");
+        for (String words : List.of("1st", "2nd", "3rd", "500 coins", "250 XP", "x5", "25 coins", "25 XP", "x2")) {
+            assertTrue(canvas.shows(words), words + " is not in " + canvas.joined());
+        }
         assertEquals(1, canvas.icons(ShopArt.Icon.COIN).stream().mapToInt(Rect::x).distinct().count());
-        assertEquals(UiPalette.MUTED, canvas.color("Take part"));
+        assertEquals(UiPalette.TEXT, canvas.color("Take part"));
         assertFalse(canvas.joined().contains("Most points wins"), "There is no other kind of event to tell it from");
         assertWithoutBoxes(shown);
 
@@ -710,15 +739,15 @@ class EventBoardTest {
 
     @ParameterizedTest
     @ValueSource(ints = {234, 185})
-    void everyPrizeMedalShowsItsOwnPlace(int width) {
+    void everyPrizeForAPlaceStartsWithItsName(int width) {
         for (String events : List.of(RACE, NEW_IDLE)) {
             Shown shown = show(events, width, 350);
-            for (int place = 1; place <= 3; place++) {
-                Rect row = shown.targets().get(place - 1).area();
-                Rect medal = shown.steps().stream().filter(step -> step.intersect(row).equals(step)).findFirst().orElseThrow();
-                String number = Integer.toString(place);
-                assertTrue(shown.canvas().texts.stream().anyMatch(text -> text.value().equals(number)
-                        && text.area().intersect(medal).equals(text.area())), "Missing number on medal " + number);
+            for (int i = 0; i < 3; i++) {
+                Rect row = shown.targets().get(i).area();
+                ViewCanvas.Text place = shown.canvas().text(List.of("1st", "2nd", "3rd").get(i));
+                assertEquals(place.area(), place.area().intersect(row));
+                assertEquals(row.x(), place.area().x());
+                assertEquals(List.of(UiPalette.GOLD, SILVER, BRONZE).get(i), place.color());
             }
         }
     }
@@ -794,7 +823,7 @@ class EventBoardTest {
 
         assertEquals(List.of("diamond", "apple"), shown.items());
         assertEquals(middle(canvas.icons(ShopArt.Icon.COIN).getFirst()), middle(apple));
-        assertEquals(canvas.text("500").area().x(), canvas.text("x2").area().x());
+        assertEquals(canvas.text("500 coins").area().x(), canvas.text("x2").area().x());
         assertEquals(apple.x(), canvas.text("A surprise").area().x());
         assertTrue(canvas.icons(ShopArt.Icon.XP).getFirst().x() > canvas.text("A surprise").area().right());
     }
@@ -812,7 +841,7 @@ class EventBoardTest {
             Rect row = shown.target(List.of("Lists: community goal (100 points)", "Quizzes: community goal (100 points)").get(i)).area();
             assertEquals(12, row.height(), "The label stands beside the rewards");
             assertEquals(labels.get(i).area(), labels.get(i).area().intersect(row));
-            assertEquals(UiPalette.MUTED, labels.get(i).color());
+            assertEquals(UiPalette.TEXT, labels.get(i).color());
         }
         assertFalse(shown.canvas().shows("Together"));
     }
@@ -887,7 +916,7 @@ class EventBoardTest {
         assertFalse(canvas.shows("Noor") || canvas.shows("Robin") || canvas.shows("You"), canvas.joined());
         assertTrue(canvas.shows("Well done, you came 4th of 7!") && canvas.shows("30 points"), canvas.joined());
         assertEquals(List.of("apple"), shown.items());
-        assertEquals(2, canvas.texts.stream().filter(text -> text.value().equals("25")).count());
+        assertTrue(canvas.shows("25 coins") && canvas.shows("25 XP"), canvas.joined());
         assertEquals(canvas.text("30 points").area().y(), canvas.text("x2").area().y());
         assertFalse(canvas.joined().contains("scored"));
         assertEquals(List.of("Your reward"), shown.labels());
@@ -1013,7 +1042,7 @@ class EventBoardTest {
 
     @ParameterizedTest
     @ValueSource(ints = {WIDE_ADVANCE, MODERN_ADVANCE})
-    void betweenEventsEveryKindOfEventHasACardWithLargeAmounts(int advance) {
+    void betweenEventsEveryKindOfEventHasACardWithItsWholeReward(int advance) {
         useFont(advance);
         assertTrue(prizes(NEW_IDLE, 416, 232).height() <= 232);
         assertTrue(prizes(BARE_PLACES, 416, 192).height() <= 192, "Also beside the podium of a points event");
@@ -1024,9 +1053,8 @@ class EventBoardTest {
         assertEquals("Lists: community goal (100 points) 100 coins, 50 XP, 2x Emerald",
                 String.join(" ", shown.target("Lists: community goal (100 points)").tip()));
         assertEquals(3, shown.targets().stream().mapToInt(target -> target.area().x()).distinct().count(), "Three cards");
-        assertEquals(3, canvas.icons(ShopArt.Icon.COIN).stream().mapToInt(Rect::x).distinct().count(), "Coins stand under coins");
-        for (String amount : List.of("500", "250", "x5")) {
-            assertEquals(1.5F, canvas.text(amount).scale());
+        for (String words : List.of("1st", "2nd", "3rd", "500 coins", "250 XP", "x5", "25 coins", "25 XP", "x2")) {
+            assertTrue(canvas.shows(words), words + " is not in " + canvas.joined());
         }
         assertEquals(List.of(16), shown.pictureSizes());
         for (String title : List.of("Most points wins", "Finish the list", "Right answer")) {
@@ -1034,6 +1062,33 @@ class EventBoardTest {
             assertEquals(1, canvas.texts.stream().filter(text -> text.value().equals(title)).count(), "Only as the title of its card");
         }
         assertEquals(2, canvas.texts.stream().filter(text -> text.value().equals("Group goal")).count());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {WIDE_ADVANCE, MODERN_ADVANCE})
+    void withRoomThePrizesAreLargeAndTheItemsHaveTheirName(int advance) {
+        useFont(advance);
+        ViewCanvas canvas = showPrizes(BARE_PLACES, 416, 229).canvas();
+        for (String words : List.of("1st", "2nd", "3rd", "500 coins", "250 XP", "25 coins", "25 XP", "100 coins")) {
+            assertEquals(1.5F, canvas.text(words).scale(), words);
+        }
+        assertTrue(canvas.shows("2x Apple") && canvas.shows("2x Emerald"), canvas.joined());
+        assertEquals(List.of(UiPalette.GOLD, SILVER, BRONZE), Stream.of("1st", "2nd", "3rd").map(canvas::color).toList());
+        assertTrue(canvas.texts.stream().noneMatch(text -> text.color() == UiPalette.MUTED), "Nothing here is inactive");
+    }
+
+    @Test
+    void anItemWithoutRoomForItsNameKeepsItInTheTip() {
+        Shown shown = showPrizes(BARE_PLACES.replace("minecraft:apple", "minecraft:enchanted_golden_apple"), 416, 229);
+        assertTrue(shown.canvas().shows("x2"), shown.canvas().joined());
+        assertFalse(shown.canvas().joined().contains("Enchanted"));
+        assertEquals("25 coins, 25 XP, 2x Apple", String.join(" ", shown.target("Points events: Take part").tip()));
+    }
+
+    @Test
+    void oneCoinIsNotWrittenAsMore() {
+        ViewCanvas canvas = showPrizes(BARE_PLACES.replace("\"coins\":500", "\"coins\":1"), 416, 229).canvas();
+        assertTrue(canvas.shows("1 coin") && !canvas.shows("1 coins"), canvas.joined());
     }
 
     @ParameterizedTest
@@ -1045,10 +1100,22 @@ class EventBoardTest {
             ViewCanvas canvas = shown.canvas();
             List<Rect> coins = canvas.icons(ShopArt.Icon.COIN);
             assertEquals(9, coins.size());
-            assertEquals(3, coins.stream().mapToInt(Rect::x).distinct().count(), "One column of coins per card");
-            assertEquals(3, canvas.icons(ShopArt.Icon.XP).stream().mapToInt(Rect::x).distinct().count(), "One column of XP per card");
+            List<Rect> xp = canvas.icons(ShopArt.Icon.XP);
+            assertEquals(coins.stream().map(EventBoardTest::middle).toList(), xp.stream().map(EventBoardTest::middle).toList(), "XP under coins");
+            Set<Integer> cards = shown.targets().stream().map(target -> target.area().x()).collect(Collectors.toSet());
+            Rect first = canvas.text("1st").area();
+            Set<Integer> starts = new HashSet<>();
+            for (int i = 0; i < coins.size(); i++) {
+                Rect coin = coins.get(i);
+                int card = cards.stream().filter(x -> x <= coin.x()).mapToInt(Integer::intValue).max().orElseThrow();
+                // Only the places stand before their amounts.
+                starts.add(coin.x() - (i < 3 ? first.right() : card));
+            }
+            assertEquals(2, starts.size(), "Every other reward starts at the left edge of its card: " + starts);
             Set<Integer> middles = new HashSet<>(coins.stream().map(EventBoardTest::middle).toList());
-            assertTrue(canvas.stacks.stream().allMatch(stack -> middles.contains(middle(stack.area()))), "Items stand under the coins");
+            assertTrue(canvas.stacks.stream().map(ViewCanvas.Stack::area).allMatch(item -> middles.contains(middle(item))
+                    || xp.stream().anyMatch(icon -> icon.right() < item.x() && icon.y() >= item.y() && icon.bottom() <= item.bottom())),
+                    "Items stand under the coins or behind the XP");
             for (String label : List.of("Take part", "Group goal")) {
                 List<Rect> labels = canvas.texts.stream().filter(text -> text.value().equals(label)).map(ViewCanvas.Text::area).toList();
                 assertEquals(2, labels.size(), canvas.joined());
@@ -1064,7 +1131,7 @@ class EventBoardTest {
 
     @Test
     void aSmallerWindowHasSmallAmountsWithTheSameSpaceAndScrolls() {
-        assertEquals(1, showPrizes(NEW_IDLE, 364, 172).canvas().text("500").scale());
+        assertEquals(1, showPrizes(NEW_IDLE, 364, 172).canvas().text("500 coins").scale());
         assertEquals(prizes(NEW_IDLE, 364, Integer.MAX_VALUE).height(), prizes(NEW_IDLE, 364, 100).height());
     }
 
@@ -1077,7 +1144,7 @@ class EventBoardTest {
         assertTrue(prizes(known, 416, 232).height() <= 232, "Needs " + prizes(known, 416, 232).height());
         Shown shown = showPrizes(known, 416, 232);
         ViewCanvas canvas = shown.canvas();
-        int first = canvas.text("500").area().y();
+        int first = canvas.text("500 coins").area().y();
         List<ViewCanvas.Stack> events = canvas.stacks.stream().filter(stack -> stack.area().bottom() <= first).toList();
 
         assertEquals(List.of("fishing_rod", "spyglass", "iron_sword", "crafting_table", "book", "name_tag"),
@@ -1087,7 +1154,7 @@ class EventBoardTest {
             assertTrue(events.get(i - 1).area().right() < events.get(i).area().x(), "The pictures stand apart");
         }
         assertTrue(canvas.joined().contains("Most points wins") && canvas.joined().contains("Finish the list"), canvas.joined());
-        for (String amount : List.of("300", "150")) {
+        for (String amount : List.of("300 coins", "150 coins")) {
             assertTrue(canvas.texts.stream().anyMatch(text -> text.value().equals(amount) && text.area().y() == first), "The first prizes line up");
         }
         assertEquals(showPrizes(BARE_PLACES, 416, 232).items(), shown.items().stream().filter(List.of("apple", "emerald")::contains).toList());
@@ -1110,8 +1177,11 @@ class EventBoardTest {
                 known.replaceAll("\"id\":\"(trivia|\\w+_\\w+)\"", "\"id\":\"new\""))) {
             assertEquals(without, showPrizes(unknown, 416, 232).items());
         }
-        assertEquals(without, showPrizes(known, 416, 192).items(), "Not when only that makes the page scroll");
-        assertEquals(without, showPrizes(known, 364, 172).items());
+        // The narrowest vertical fit leaves just enough room for a one-line heading.
+        int room = java.util.stream.IntStream.rangeClosed(100, 232)
+                .filter(height -> prizes(BARE_PLACES, 416, height).height() <= height).findFirst().orElseThrow();
+        assertTrue(prizes(known, 416, room).height() <= room);
+        assertEquals(without, showPrizes(known, 416, room).items(), "Not when only that makes the page scroll");
         assertEquals(without.size() + 5, showPrizes(known, 416, 100).items().size());
     }
 
@@ -1121,7 +1191,7 @@ class EventBoardTest {
         Shown rich = showPrizes(NEW_IDLE.replace("\"coins\":500", "\"coins\":9223372036854775807"), 416, 232);
         assertWithoutBoxes(rich);
         assertEquals(kindsOfPrizes(), rich.labels());
-        assertTrue(rich.canvas().shows("9,223,372,036,854,775,807"), rich.canvas().joined());
+        assertTrue(rich.canvas().joined().contains("9,223,372,036,854,775,807"), rich.canvas().joined());
         assertEquals(0, prizes("{}", 416, 232).height());
     }
 
@@ -1133,7 +1203,7 @@ class EventBoardTest {
 
         assertEquals(16, flow.height());
         assertEquals(List.of("apple"), shown.items());
-        assertEquals("25 25 x2", shown.canvas().joined());
+        assertEquals("25 coins 25 XP x2", shown.canvas().joined());
         for (String events : List.of("{}", HUNT, HUNTED.replace("\"mode\":\"ranking\",\"place\":0", "\"mode\":\"ranking\""))) {
             EventBoard.Flow nothing = EventBoard.takePart(host.font(), json(events), 200);
             assertEquals(List.of(0, 0), List.of(nothing.width(), nothing.height()));
@@ -1141,14 +1211,14 @@ class EventBoardTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"200, 16, 93, 16", "200, 32, 109, 32", "60, 32, 54, 66"})
-    void theStageCanEnlargeAndCenterTheRewardForTakingPart(int room, int itemSize, int width, int height) {
+    @CsvSource({"200, 16, 147, 16, 25 coins 25 XP x2", "200, 32, 163, 32, 25 coins 25 XP x2", "60, 32, 54, 66, 25 25 x2"})
+    void theStageCanEnlargeAndCenterTheRewardForTakingPart(int room, int itemSize, int width, int height, String words) {
         EventBoard.Flow flow = EventBoard.takePart(host.font(), json(RACE), room, itemSize);
         assertEquals(List.of(width, height), List.of(flow.width(), flow.height()));
 
         Rect area = new Rect(20, 30, flow.width(), flow.height());
         Shown shown = drawn(area, s -> flow.draw(s.graphics(), s.font(), area.x(), area.y()));
-        assertEquals("25 25 x2", shown.canvas().joined());
+        assertEquals(words, shown.canvas().joined());
         assertEquals(List.of(itemSize), shown.pictureSizes());
         assertEquals(area.right(), shown.canvas().texts.stream().mapToInt(text -> text.area().right()).max().orElseThrow());
     }
@@ -1172,8 +1242,10 @@ class EventBoardTest {
         return results.toString();
     }
 
+    /** Apart from the plates on the podium. */
     private static void assertWithoutBoxes(Shown shown) {
-        assertTrue(shown.canvas().fills.stream().noneMatch(fill -> fill.color() == UiPalette.BACKDROP), shown.canvas().fills.toString());
+        List<Rect> boxes = shown.canvas().fills.stream().filter(fill -> fill.color() == UiPalette.BACKDROP).map(ViewCanvas.Fill::area).toList();
+        assertTrue(boxes.stream().allMatch(box -> shown.steps().stream().anyMatch(step -> box.intersect(step).equals(box))), boxes.toString());
     }
 
     private static void useFont(int advance) {

@@ -16,10 +16,17 @@ import java.util.function.IntFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.neoforge.client.model.data.ModelData;
 import org.jetbrains.annotations.Nullable;
 
 /** The biomes or structures of Random Teleport: a page of at most twelve pictures beside a large preview of the chosen one. */
@@ -59,6 +66,7 @@ final class RtpPicker {
     private static final int BACKDROP_SIDE = 40;
     private static final int TREE_AWAY = 28;
     private static final int PILLAR_AWAY = 24;
+    private static final int WALL_SHADE = 140;
 
     private static final float[] CARD_SCALES = {2.5F, 2, 1.5F, 1};
     private static final float[] PREVIEW_SCALES = {5, 4, 3, 2.5F, 2, 1.5F, 1};
@@ -66,6 +74,9 @@ final class RtpPicker {
     private static final int TITLE = -1;
     private static final String FREE = "Free";
     private static final String EVERY = "Every ";
+    private static final String STRUCTURE = "Structure from ";
+    private static final String VANILLA = STRUCTURE + "Minecraft";
+    private static final String STONE = "block/stone";
     private static final Pattern SOURCE = Pattern.compile("(?:Structure|Biome) from (.+)");
     private static final Rect NOWHERE = new Rect(0, 0, 0, 0);
 
@@ -351,9 +362,13 @@ final class RtpPicker {
 
     /** The search of the server mixes both kinds. */
     private static String title(List<MenuEntry> all) {
-        boolean structures = all.stream().anyMatch(entry -> entry.lore().contains("Structure from "));
+        boolean structures = all.stream().anyMatch(RtpPicker::structure);
         boolean biomes = all.stream().anyMatch(entry -> entry.lore().contains("Biome from "));
         return structures == biomes ? "Destinations" : structures ? "Structures" : "Biomes";
+    }
+
+    private static boolean structure(MenuEntry entry) {
+        return entry.lore().contains(STRUCTURE);
     }
 
     private void place(int slot, Rect box) {
@@ -408,8 +423,51 @@ final class RtpPicker {
             case OVERWORLD -> "block/grass_block_side";
             case NETHER -> "block/crimson_nylium_side";
             case END -> "block/end_stone";
-            case OTHER -> "block/stone";
+            case OTHER -> STONE;
         };
+    }
+
+    /** What a structure of the game is built of or in. One of a mod can have the same name, so that always shows the block of its icon. */
+    static String wall(MenuEntry structure, ItemStack icon) {
+        boolean vanilla = structure.lore().lines().map(MenuPainter::clean).anyMatch(VANILLA::equals);
+        return switch (vanilla ? MenuPainter.clean(structure.name()) : "") {
+            case "Ancient City" -> "block/deepslate_bricks";
+            case "Bastion Remnant", "Ruined Portal Nether" -> "block/polished_blackstone_bricks";
+            case "Buried Treasure" -> "block/sand";
+            case "Desert Pyramid", "Ocean Ruin Warm", "Village Desert" -> "block/sandstone";
+            case "End City" -> "block/purpur_block";
+            case "Fortress" -> "block/nether_bricks";
+            case "Igloo" -> "block/packed_ice";
+            case "Jungle Pyramid" -> "block/mossy_cobblestone";
+            case "Mansion", "Mineshaft Mesa", "Pillager Outpost" -> "block/dark_oak_planks";
+            case "Mineshaft", "Village Plains" -> "block/oak_planks";
+            case "Monument" -> "block/prismarine_bricks";
+            case "Nether Fossil" -> "block/soul_sand";
+            case "Ocean Ruin Cold", "Stronghold", "Ruined Portal", "Ruined Portal Desert", "Ruined Portal Jungle", "Ruined Portal Mountain",
+                    "Ruined Portal Ocean", "Ruined Portal Swamp" -> "block/stone_bricks";
+            case "Shipwreck", "Shipwreck Beached", "Swamp Hut", "Village Snowy", "Village Taiga" -> "block/spruce_planks";
+            case "Trail Ruins" -> "block/mud_bricks";
+            case "Trial Chambers" -> "block/tuff_bricks";
+            case "Village Savanna" -> "block/acacia_planks";
+            default -> texture(wholeBlock(icon));
+        };
+    }
+
+    /** Null for an item, and for a block that a wall would have holes with, such as a rail or a spawner. */
+    @Nullable
+    static BlockState wholeBlock(ItemStack icon) {
+        BlockState state = icon.getItem() instanceof BlockItem item ? item.getBlock().defaultBlockState() : null;
+        return state != null && state.isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) ? state : null;
+    }
+
+    /** The picture of the particles when it breaks, because every model has that one, also of a mod. */
+    private static String texture(@Nullable BlockState state) {
+        Minecraft client = Minecraft.getInstance();
+        if (state == null || client.getModelManager() == null) {
+            return STONE;
+        }
+        ResourceLocation sprite = client.getBlockRenderer().getBlockModel(state).getParticleIcon(ModelData.EMPTY).contents().name();
+        return sprite.equals(MissingTextureAtlasSprite.getLocation()) ? STONE : sprite.toString();
     }
 
     private static Rect band(Rect box, int top, int bottom) {
@@ -541,7 +599,7 @@ final class RtpPicker {
             button(RtpView.CANCEL, null, List.of("Cancel", "No"), Look.QUIET);
         }
 
-        /** The chosen block on the ground of its dimension, which takes only what the block leaves. */
+        /** The chosen block on a ledge of its structure or on the ground of its dimension, which takes only what the block leaves. */
         private void scene(Rect area, Scenery.Kind kind) {
             int least = Math.max(LEAST_FLOOR, area.height() / LOW_FLOOR_SHARE);
             float scale = choice == null ? 0 : largest(PREVIEW_SCALES, area.width(), area.height() - least - 1);
@@ -550,13 +608,32 @@ final class RtpPicker {
             int depth = Math.clamp(blocks * BLOCK, least, Math.max(least, area.height() - size - GLYPH));
             Rect air = band(area, area.y(), area.bottom() - depth);
             int side = (area.width() - size) / 2;
-            GameArt.sky(g, area, kind.skyTop, kind.skyBottom);
-            if (scale > 0 && side >= BACKDROP_SIDE && air.height() >= BACKDROP_ROWS * BLOCK) {
-                backdrop(air, kind, area.x() + side, area.x() + side + size);
+            ItemStack icon = choice == null ? ItemStack.EMPTY : stacks.apply(choice.entry().slot());
+            if (choice != null && structure(choice.entry())) {
+                ledge(area, air, wall(choice.entry(), icon), blocks, size);
+            } else {
+                GameArt.sky(g, area, kind.skyTop, kind.skyBottom);
+                if (scale > 0 && side >= BACKDROP_SIDE && air.height() >= BACKDROP_ROWS * BLOCK) {
+                    backdrop(air, kind, area.x() + side, area.x() + side + size);
+                }
+                GameArt.tiles(g, low(area, depth), floor(kind), blocks);
             }
-            GameArt.tiles(g, low(area, depth), floor(kind), blocks);
             if (scale > 0) {
-                ShopArt.item(g, font, stacks.apply(choice.entry().slot()), area.x() + side, air.bottom() + 1 - size, scale, 0, 0);
+                ShopArt.item(g, font, icon, area.x() + side, air.bottom() + 1 - size, scale, 0, 0);
+            }
+        }
+
+        /** One wall of whole blocks; what stays light below the shade is the ledge. */
+        private void ledge(Rect area, Rect shaded, String block, int blocks, int size) {
+            GameArt.tiles(g, area, block, blocks, area.x(), shaded.bottom());
+            g.fill(shaded.x(), shaded.y(), shaded.right(), shaded.bottom(), MenuPainter.alpha(UiPalette.BACKDROP, WALL_SHADE));
+            int x = area.x() + area.width() / 2;
+            int y = shaded.bottom() + 1 - size / 2;
+            int radius = Math.min(size, Math.min(area.width() / 2, Math.min(y - area.y(), area.bottom() - y)));
+            if (radius > 0) {
+                // The item covers the bright middle, and one glow is too faint around it.
+                ShopArt.glow(g, x, y, radius, UiPalette.TEXT);
+                ShopArt.glow(g, x, y, radius, UiPalette.TEXT);
             }
         }
 

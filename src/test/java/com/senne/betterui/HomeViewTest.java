@@ -193,6 +193,8 @@ class HomeViewTest {
                     }
                 }
                 assertTrue(banner.middle().height() >= 18 && banner.middle().width() >= 60, banner.toString());
+                Rect picture = HomeView.picture(banner.ring());
+                assertTrue(holds(banner.ring(), picture) && picture.width() % 16 == 0, picture + " in " + banner);
             }
         }
     }
