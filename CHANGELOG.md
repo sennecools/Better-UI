@@ -2,6 +2,20 @@
 
 Notes for older versions are on the [releases page](https://github.com/sennecools/Better-UI/releases).
 
+## 3.7.0
+
+- **Home in pictures.** See your character, the event that is running, your challenges of today and what your next
+  levels unlock.
+- **Today at a glance.** Every challenge has its own picture, progress and reward. Swapping one shows the price first,
+  asks you to confirm and warns you when you would lose progress.
+- **A new Events tab.** Big pictures show what can come next and a large clock counts down to it. During an event you
+  see what to do, how long is left, who is ahead and what you can win.
+- **Points events.** See your points, your place and how many points you need for the next place. Afterwards you see how
+  you did and what you earned. Quizzes and lists show everybody who won side by side.
+- **Keyboard and narrator.** You can move through these screens with the keyboard and hear what each control does.
+
+Places and prizes in points events need Better-Events 1.3.0 on the server. Older servers keep their own goals.
+
 ## 3.6.0
 
 - **Choose your notifications.** Open the gear menu and select Notifications. You can hide event pop-ups, mute level-up
