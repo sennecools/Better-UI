@@ -9,33 +9,31 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.blaze3d.font.GlyphInfo;
+import com.mojang.blaze3d.font.SheetGlyphInfo;
+import com.mojang.blaze3d.platform.InputConstants;
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.LimitsView.Block;
 import com.senne.betterui.LimitsView.Group;
 import com.senne.betterui.LimitsView.Layout;
+import com.senne.betterui.LimitsView.Pane;
 import com.senne.betterui.LimitsView.Usage;
-import com.senne.betterui.Network.UiActionPayload;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.Random;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import net.minecraft.client.GameNarrator;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.multiplayer.ClientPacketListener;
-import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.commands.SharedSuggestionProvider;
-import net.minecraft.network.protocol.Packet;
-import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.item.ItemStack;
-import org.joml.Matrix4f;
+import net.minecraft.client.gui.font.FontSet;
+import net.minecraft.client.gui.font.glyphs.BakedGlyph;
+import net.minecraft.network.chat.Style;
+import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,87 +45,113 @@ import org.junit.jupiter.params.provider.MethodSource;
 import sun.misc.Unsafe;
 
 class LimitsViewTest {
-    private static final int TEXT_HEIGHT = 9;
-    // Sent actions and closed screens, in order.
-    private static final List<Object> EVENTS = new ArrayList<>();
     private static final String OLD = """
             {"limits":{"groups":[{"name":"Hoppers","count":5,"limit":8},{"name":"Spawners","count":2,"limit":2}]}}""";
-    private static boolean menuAvailable;
-
-    private LimitsView view;
-    private BetterUiScreen screen;
-    private JsonObject root;
-    private int width;
-    private int height;
+    private static final String HOPPERS = """
+            {"name":"Hoppers","count":3,"limit":4,"teamCount":3,"teamLimit":-1,"icon":"minecraft:hopper","placed":[
+            {"x":120,"y":64,"z":-340,"dimension":"minecraft:overworld","distance":56,"owner":"Ally"},
+            {"x":204,"y":70,"z":-360,"dimension":"minecraft:overworld","distance":61,"owner":"Steve"},
+            {"x":216,"y":12,"z":-260,"dimension":"minecraft:overworld","distance":64,"owner":"Steve"}]}""";
+    private static final String FURNACES = """
+            {"name":"Furnaces","count":2,"limit":8,"teamCount":2,"teamLimit":16,"icon":"minecraft:furnace"}""";
+    private static final String BEACONS = """
+            {"name":"Beacons","count":0,"limit":1,"teamCount":0,"teamLimit":2,"icon":"minecraft:beacon","placed":[]}""";
+    private static final String SPAWNERS = """
+            {"name":"Spawners","count":0,"limit":0,"teamCount":0,"teamLimit":0,"icon":"minecraft:spawner","placed":[]}""";
+    private static final String SKETCH = groupsJson(HOPPERS + "," + FURNACES + "," + BEACONS + "," + SPAWNERS);
+    private static final String ELSEWHERE = groupsJson("""
+            {"name":"Hoppers","count":2,"limit":8,"icon":"minecraft:hopper","placed":[
+            {"x":120,"y":64,"z":-340,"dimension":"minecraft:overworld","distance":37,"owner":"Ally"},
+            {"x":8,"y":70,"z":9,"dimension":"minecraft:the_nether","owner":"Steve"}]}""");
+    private static final String ODD = groupsJson("""
+            {"name":"Free","count":900,"limit":-1,"teamCount":123456789,"teamLimit":-1,"icon":"minecraft:chest","placed":[]},
+            {"name":"Over","count":11,"limit":9,"teamCount":11,"teamLimit":-1,"icon":"minecraft:hopper","placed":[]},
+            {"name":"Forbidden here but still placed by somebody","count":3,"limit":0,"teamCount":123456,"teamLimit":0,"icon":"minecraft:tnt"},
+            {"name":"Huge","count":987654321,"limit":999999999,"teamCount":987654321,"teamLimit":2147483647,"icon":"no icon"},
+            {"name":"Only the team","teamCount":15,"teamLimit":16,"icon":"nothing:here"},{"name":"Nothing known"},{},
+            {"name":"Forty","count":39,"limit":40,"icon":"minecraft:item_frame","placed":[{"x":1,"y":2,"z":3}]}""");
+    private static final int DEFAULT_ADVANCE = 6;
+    private static final int MODERN_ADVANCE = 5;
+    private static final Font MODERN = new Font(id -> new Glyphs(), false);
+    private static final List<String> SPOKEN = new ArrayList<>();
 
     @BeforeAll
     static void startClient() throws Exception {
-        NativeMenuScreenTest.startClient();
-        LocalPlayer player = allocate(LocalPlayer.class);
-        set(LocalPlayer.class, player, "connection", allocate(Connection.class));
-        Minecraft.getInstance().player = player;
+        HubPage.startClient();
+        Unsafe unsafe = (Unsafe) field(Unsafe.class, "theUnsafe").get(null);
+        field(Minecraft.class, "narrator").set(Minecraft.getInstance(), unsafe.allocateInstance(Narrator.class));
     }
 
     @AfterAll
     static void stopClient() throws Exception {
-        NativeMenuScreenTest.stopClient();
+        HubPage.stopClient();
     }
 
     @BeforeEach
-    void openScreen() throws Exception {
-        EVENTS.clear();
-        menuAvailable = true;
-        view = new LimitsView();
-        screen = new BetterUiScreen(Tab.LIMITS) {
-            @Override
-            public void onClose() {
-                EVENTS.add("closed");
-            }
-        };
-        set(Screen.class, screen, "font", Minecraft.getInstance().font);
+    void forget() {
+        SPOKEN.clear();
     }
 
     static Stream<Arguments> screens() {
         int[][] windows = {{854, 480}, {1280, 960}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
         Stream<Arguments> scaled = Stream.of(windows).flatMap(window -> IntStream.rangeClosed(1, 4)
                 .mapToObj(scale -> arguments(Math.ceilDiv(window[0], scale), Math.ceilDiv(window[1], scale))));
-        return Stream.concat(scaled, Stream.of(arguments(320, 240), arguments(160, 120)));
+        return Stream.concat(scaled, Stream.of(arguments(667, 393), arguments(480, 270), arguments(427, 240), arguments(320, 240), arguments(160, 120)));
     }
 
     static Stream<Arguments> drawings() {
-        List<String> snapshots = List.of(many(9, 40), many(9, 40, 512), many(3, 2), many(1, 0), OLD, "{}", "{\"limits\":{\"groups\":[]}}");
-        int[][] sizes = {{660, 350}, {544, 238}, {364, 162}, {300, 200}, {264, 150}, {204, 60}};
-        return Stream.of(sizes).flatMap(size -> IntStream.range(0, snapshots.size())
-                .mapToObj(i -> arguments(size[0], size[1], i, snapshots.get(i))));
+        List<String> snapshots = List.of(SKETCH, many(9, 40), many(9, 40, 512), many(3, 2), many(1, 0), OLD, ELSEWHERE, ODD,
+                groupsJson(SPAWNERS), "{}", "{\"limits\":{\"groups\":[]}}");
+        return screens().flatMap(screen -> IntStream.range(0, snapshots.size())
+                .mapToObj(i -> arguments(screen.get()[0], screen.get()[1], i, snapshots.get(i))));
+    }
+
+    static Stream<Arguments> positions() {
+        int[][] sizes = {{660, 350}, {600, 220}, {551, 271}, {544, 238}, {364, 172}, {340, 189}, {325, 150}, {264, 150}, {204, 70}};
+        List<int[]> positions = List.of(new int[] {120, 64, -340}, new int[] {-12345, 64, -12345}, new int[] {-25000, 319, -25000}, new int[] {25000, -60, -25000},
+                new int[] {-29999984, 319, -29999984});
+        return Stream.of(sizes).flatMap(size -> Stream.of(DEFAULT_ADVANCE, MODERN_ADVANCE).flatMap(advance -> positions.stream()
+                .map(at -> arguments(size[0], size[1], advance, at[0], at[1], at[2]))));
     }
 
     @Test
-    void theLargestModalShowsSixGroupsNextToTheSelectedOne() {
+    void theLargestModalShowsFourGroupsNextToTheSelectedOne() {
         Layout layout = Layout.of(660, 350, 9);
 
-        assertEquals(new Rect(0, 0, 300, 350), layout.list());
-        assertEquals(new Rect(310, 0, 350, 350), layout.detail());
-        assertEquals(51, layout.rowHeight());
+        assertEquals(new Rect(0, 0, 336, 350), layout.list());
+        assertEquals(new Rect(346, 0, 314, 350), layout.detail());
+        assertEquals(4, layout.rows());
+        assertEquals(77, layout.rowHeight());
         assertEquals(350, layout.height());
+        assertEquals(78, Layout.of(660, 350, 4).rowHeight());
+
+        Pane pane = Pane.of(layout.detail());
+        assertEquals(new Rect(358, 26, 190, 190), pane.map());
+        assertEquals(new Rect(558, 26, 90, 190), pane.blocks());
+        assertEquals(3, pane.perPage());
     }
 
     @Test
     void compactModalsKeepBothPanesAndOnlyTheSmallestScrolls() {
+        assertEquals(271, Layout.of(551, 271, 9).height());
+        assertEquals(4, Layout.of(551, 271, 9).rows());
         assertEquals(238, Layout.of(544, 238, 9).height());
         assertEquals(238, Layout.of(544, 238, 3).height());
 
         Layout small = Layout.of(364, 162, 9);
-        assertEquals(236, small.height());
-        assertEquals(new Rect(0, 0, 165, 236), small.list());
-        assertEquals(new Rect(175, 0, 189, 236), small.detail());
+        assertEquals(197, small.height());
+        assertEquals(new Rect(0, 0, 154, 197), small.list());
+        assertEquals(new Rect(164, 0, 200, 197), small.detail());
+        assertEquals(3, small.rows());
+        assertEquals(2, Pane.of(small.detail()).perPage());
     }
 
     @Test
     void aNarrowScreenStacksThePanes() {
         Layout layout = Layout.of(264, 150, 2);
 
-        assertEquals(new Rect(0, 0, 264, 68), layout.list());
-        assertEquals(new Rect(0, 78, 264, LimitsView.MIN_DETAIL), layout.detail());
+        assertEquals(new Rect(0, 0, 264, 114), layout.list());
+        assertEquals(new Rect(0, 124, 264, LimitsView.MIN_DETAIL), layout.detail());
         assertEquals(layout.detail().bottom(), layout.height());
     }
 
@@ -137,7 +161,7 @@ class LimitsViewTest {
         HubLayout modal = HubLayout.of(width, height);
         int content = modal.contentWidth();
         int visible = modal.viewport().height();
-        for (int groups : new int[] {1, 2, 6, 7, 40}) {
+        for (int groups : new int[] {1, 2, 3, 4, 5, 40}) {
             Layout layout = Layout.of(content, visible, groups);
             Rect list = layout.list();
             Rect detail = layout.detail();
@@ -147,38 +171,63 @@ class LimitsViewTest {
             assertTrue(detail.x() >= 0 && detail.right() <= content && detail.bottom() <= layout.height(), detail + " leaves the content");
             assertTrue(detail.x() - list.right() >= LimitsView.GAP || detail.y() - list.bottom() >= LimitsView.GAP, "the panes overlap");
             assertTrue(layout.rowHeight() >= LimitsView.MIN_ROW);
-            int rows = Math.min(groups, LimitsView.ROWS);
-            int pager = groups > LimitsView.ROWS ? LimitsView.ROW_GAP + 20 : 0;
+            int rows = Math.min(groups, layout.rows());
+            int pager = groups > layout.rows() ? LimitsView.ROW_GAP + 17 : 0;
             assertTrue(rows * (layout.rowHeight() + LimitsView.ROW_GAP) - LimitsView.ROW_GAP + pager <= list.height(), "rows leave the list");
+        }
+    }
+
+    @Test
+    void theMapIsSquareAndLeavesRoomForItsBlocksAtEverySize() {
+        for (int width = 200; width <= 340; width++) {
+            for (int height = LimitsView.MIN_DETAIL; height <= 350; height++) {
+                Rect area = new Rect(7, 5, width, height);
+                Pane pane = Pane.of(area);
+
+                assertTrue(pane.map().width() == pane.map().height() && pane.map().width() >= 90 && pane.map().width() <= LimitsView.MAP, pane.toString());
+                assertTrue(pane.blocks().x() - pane.map().right() == LimitsView.GAP && pane.blocks().right() == area.right() - pane.pad(), pane.toString());
+                assertTrue(pane.blocks().width() >= 84 && pane.blockRow() >= LimitsView.BLOCK_ROW, pane.toString());
+                assertTrue(pane.blocks().bottom() + 6 + 17 + 8 + 32 <= area.bottom(), pane + " leaves " + area);
+            }
         }
     }
 
     @ParameterizedTest(name = "{0}x{1} snapshot {2}")
     @MethodSource("drawings")
-    void nothingOverlapsOrLeavesTheContent(int width, int height, int snapshot, String json) throws Exception {
-        Drawing drawing = draw(json, width, height);
-        Rect content = new Rect(0, 0, width, drawing.height());
+    void nothingOverlapsOrLeavesTheContent(int width, int height, int snapshot, String json) {
+        HubPage page = HubPage.window(Tab.LIMITS, width, height).show(json);
 
-        assertTrue(drawing.height() >= height);
-        List<Rect> parts = new ArrayList<>(drawing.canvas().texts.stream().map(Text::area).toList());
-        parts.addAll(drawing.canvas().icons);
-        parts.addAll(drawing.canvas().bars);
-        for (int i = 0; i < parts.size(); i++) {
-            Rect part = parts.get(i);
-            assertTrue(inside(part, content), part + " leaves the content");
-            for (Rect other : parts.subList(i + 1, parts.size())) {
-                assertFalse(overlap(part, other), part + " overlaps " + other);
+        assertTrue(page.content().height() >= page.visible().height());
+        page.canvas().assertInside(page.content());
+        page.canvas().assertTextsApart();
+        List<HubPage.Target> targets = page.targets();
+        for (int i = 0; i < targets.size(); i++) {
+            Rect area = targets.get(i).area();
+            assertEquals(area, area.intersect(page.content()), targets.get(i) + " leaves the content");
+            for (HubPage.Target other : targets.subList(i + 1, targets.size())) {
+                Rect both = area.intersect(other.area());
+                assertTrue(both.width() == 0 || both.height() == 0, targets.get(i) + " overlaps " + other);
             }
-            for (BetterUiScreen.Hit hit : drawing.hits()) {
-                assertTrue(inside(part, hit.area()) || !overlap(part, hit.area()), part + " sticks out of " + hit.area());
+            for (ViewCanvas.Text text : page.canvas().texts) {
+                Rect both = text.area().intersect(area);
+                assertTrue(both.width() == 0 || both.height() == 0 || both.equals(text.area()), text + " sticks out of " + targets.get(i));
             }
         }
-        for (int i = 0; i < drawing.hits().size(); i++) {
-            Rect hit = drawing.hits().get(i).area();
-            assertTrue(inside(hit, content), hit + " leaves the content");
-            for (BetterUiScreen.Hit other : drawing.hits().subList(i + 1, drawing.hits().size())) {
-                assertFalse(overlap(hit, other.area()), hit + " overlaps " + other.area());
+    }
+
+    @ParameterizedTest(name = "{0}x{1} snapshot {2}")
+    @MethodSource("drawings")
+    void everyTargetCanBeReachedByMouse(int width, int height, int snapshot, String json) {
+        HubPage page = HubPage.window(Tab.LIMITS, width, height).show(json);
+
+        for (HubPage.Target target : page.targets()) {
+            // A window smaller than the game allows cuts off the right side of every tab.
+            if (target.area().x() + target.area().width() / 2 >= page.visible().right()) {
+                assertTrue(width < 320 && page.visible().width() < HubLayout.MIN_CONTENT_WIDTH, target + " is out of reach");
+                continue;
             }
+            page.point(target.area());
+            assertEquals(target.label(), page.hovered().orElseThrow().label());
         }
     }
 
@@ -191,7 +240,7 @@ class LimitsViewTest {
                 {"name":"Team full","count":1,"limit":8,"teamCount":16,"teamLimit":16},
                 {"name":"Empty","count":0,"limit":8,"teamCount":0,"teamLimit":16}""");
 
-        assertEquals(List.of("Team full", "Unused ban", "Half", "Empty", "Free"), groups.stream().map(Group::name).toList());
+        assertEquals(List.of("Team full", "Half", "Empty", "Unused ban", "Free"), groups.stream().map(Group::name).toList());
     }
 
     @Test
@@ -204,9 +253,14 @@ class LimitsViewTest {
 
     @Test
     void groupsWithTheSameNameStayApart() {
-        List<Group> groups = groups("{\"name\":\"Machines\",\"count\":1,\"limit\":2},{\"name\":\"Machines\",\"count\":0,\"limit\":2}");
+        String machines = "{\"name\":\"Machines\",\"count\":1,\"limit\":2},{\"name\":\"Machines\",\"count\":0,\"limit\":2}";
+        assertEquals(2, groups(machines).stream().map(Group::key).distinct().count());
 
-        assertEquals(2, groups.stream().map(Group::key).distinct().count());
+        HubPage page = page(groupsJson(machines));
+        List<HubPage.Target> cards = page.targets().stream().filter(target -> target.label().equals("Machines")).toList();
+        page.click(cards.get(1));
+        assertEquals(List.of(false, true), page.targets().stream().filter(target -> target.label().equals("Machines"))
+                .map(target -> target.tip().contains("Selected")).toList());
     }
 
     @ParameterizedTest(name = "{0} of {1}")
@@ -220,79 +274,147 @@ class LimitsViewTest {
 
     @ParameterizedTest(name = "{0} of {1}, team {2} of {3}")
     @CsvSource({
-        "5, 8, 5, 16, ''",
-        "6, 8, 6, 16, 2 left",
-        "5, 8, 15, 16, 1 left",
-        "8, 8, 8, 16, Full",
-        "5, 8, 16, 16, Full",
-        "0, 0, 0, 0, Not allowed",
-        "500, -1, 500, -1, ''"
+        "5, 8, 5, 16, 3 left, GREEN",
+        "6, 8, 6, 16, 2 left, ORANGE",
+        "0, 1, 0, 2, 1 left, GREEN",
+        "5, 8, 15, 16, 1 left, ORANGE",
+        "8, 8, 8, 16, Full, RED",
+        "5, 8, 16, 16, Full, RED",
+        "11, 9, 11, 16, 2 too many, RED",
+        "500, -1, 500, -1, No limit, MUTED"
     })
-    void theListNamesWhatNeedsAttention(int count, int limit, int teamCount, int teamLimit, String tag) throws Exception {
+    void theCardNamesWhatIsLeft(int count, int limit, int teamCount, int teamLimit, String tag, String color) throws Exception {
         String group = "{\"name\":\"Hoppers\",\"count\":%d,\"limit\":%d,\"teamCount\":%d,\"teamLimit\":%d,\"placed\":[]}"
                 .formatted(count, limit, teamCount, teamLimit);
 
         assertEquals(tag, groups(group).getFirst().tag());
-        assertTrue(draw(groupsJson(group), 364, 162).shows(tag));
+        for (int[] size : new int[][] {{660, 350}, {364, 162}}) {
+            assertEquals(field(UiPalette.class, color).get(null), page(groupsJson(group), size[0], size[1]).canvas().color(tag));
+        }
     }
 
-    @ParameterizedTest(name = "{0} of {1}")
-    @CsvSource({"5, 8, You 5/8, 5 / 8", "5, -1, You 5, '5, no limit'", "0, 0, You 0/0, Not allowed", "2, 0, You 2/0, 2 / 0"})
-    void usageNamesItsLimit(int used, int limit, String brief, String text) {
-        Usage usage = new Usage("You", used, limit);
-
-        assertEquals(brief, usage.brief());
-        assertEquals(text, usage.text());
+    @ParameterizedTest(name = "{0} {1} of {2}")
+    @CsvSource({
+        "You, 5, 8, You placed 5 of 8, You 5 of 8, You 5/8",
+        "You, 5, -1, You placed 5, You 5, You 5",
+        "You, 2, 0, You placed 2 of 0, You 2 of 0, You 2/0",
+        "Team, 5, 8, Team 5 of 8, Team 5/8,",
+        "Team, 5, -1, Team 5, Team 5,"
+    })
+    void usageNamesItsLimit(String label, int used, int limit, String longest, String shorter, String shortest) {
+        assertEquals(Stream.of(longest, shorter, shortest).filter(text -> text != null).toList(), new Usage(label, used, limit).texts());
     }
 
     @ParameterizedTest(name = "{4}")
     @CsvSource({
         "5, 8, 11, 16, 3 more can be placed",
-        "5, 8, 15, 16, 1 more can be placed",
+        "7, 8, 11, 16, One more and you are full",
+        "5, 8, 15, 16, One more and your team is full",
         "8, 8, 11, 16, Your limit is reached",
         "5, 8, 16, 16, Your team's limit is reached",
         "0, 0, 0, 0, Cannot be placed on this server",
         "5, -1, 5, -1, No limit",
-        "5, -1, 15, 16, 1 more can be placed"
+        "5, -1, 14, 16, 2 more can be placed"
     })
     void theStatusNamesTheNearestCap(int count, int limit, int teamCount, int teamLimit, String status) {
-        assertEquals(status, groups("{\"name\":\"Hoppers\",\"count\":%d,\"limit\":%d,\"teamCount\":%d,\"teamLimit\":%d}"
-                .formatted(count, limit, teamCount, teamLimit)).getFirst().status());
-    }
+        String group = "{\"name\":\"Hoppers\",\"count\":%d,\"limit\":%d,\"teamCount\":%d,\"teamLimit\":%d}".formatted(count, limit, teamCount, teamLimit);
 
-    @Test
-    void anUnusedBanIsStatedOncePerPane() throws Exception {
-        String ban = "{\"name\":\"Spawners\",\"count\":0,\"limit\":0,\"teamCount\":0,\"teamLimit\":0,\"placed\":[]}";
-        Drawing drawing = draw(groupsJson(ban), 660, 350);
-
-        assertEquals(List.of("Spawners", "Not allowed", "Spawners", "Cannot be placed on this server"),
-                drawing.canvas().texts.stream().map(Text::value).filter(text -> !text.isEmpty()).toList());
-        assertEquals(List.of(), drawing.canvas().bars);
-
-        Drawing older = draw(groupsJson(ban.replace(",\"placed\":[]", "")), 660, 350);
-        assertEquals(1, older.count("Not allowed"));
-        assertEquals(1, older.count("Open Limits Menu"));
-        assertEquals(List.of(), older.canvas().bars);
-
-        draw(groupsJson("{\"name\":\"Hoppers\",\"count\":9,\"limit\":8}," + ban), 660, 350).click("Hoppers");
-        Drawing other = redraw();
-        assertEquals(0, other.count("Cannot be placed on this server"));
-        other.click("Not allowed");
-        assertEquals(1, redraw().count("Cannot be placed on this server"));
+        assertEquals(status, groups(group).getFirst().status());
+        assertTrue(page(groupsJson(group)).canvas().shows(status));
     }
 
     @ParameterizedTest(name = "{0} of {1}, team {2} of {3}")
-    @CsvSource({"0, 0, 2, 16, You 0/0, Team 2/16", "0, 0, 0, 16, You 0/0, Team 0/16", "0, 0, 0, -1, You 0/0, Team 0", "0, 0, 1, 0, You 0/0, Team 1/0"})
-    void aBanWithUsageOrAnotherScopeKeepsItsNumbers(int count, int limit, int teamCount, int teamLimit, String own, String team) throws Exception {
-        Drawing drawing = draw(groupsJson("{\"name\":\"Spawners\",\"count\":%d,\"limit\":%d,\"teamCount\":%d,\"teamLimit\":%d,\"placed\":[{\"x\":1,\"y\":2,\"z\":3}]}"
-                .formatted(count, limit, teamCount, teamLimit)), 660, 350);
+    @CsvSource({
+        "3, 4, 3, 16, Break one of yours to free a place",
+        "4, 4, 4, 16, Break one of yours to free a place",
+        "6, 4, 6, 16, Break 3 of yours to free a place",
+        "1, 4, 16, 16, Break one to free a place",
+        "1, 4, 18, 16, Break 3 to free a place",
+        "5, 8, 5, 16, You placed 5 of 8 · Team 5 of 16",
+        "0, 1, 0, 2, You placed 0 of 1 · Team 0 of 2",
+        "2, 0, 2, 0, You placed 2 of 0 · Team 2 of 0",
+        "9, -1, 9, -1, You placed 9 · Team 9"
+    })
+    void adviceOnlyPromisesAPlaceThatBreakingReallyFrees(int count, int limit, int teamCount, int teamLimit, String note) {
+        assertTrue(page(groupsJson("{\"name\":\"Hoppers\",\"count\":%d,\"limit\":%d,\"teamCount\":%d,\"teamLimit\":%d,\"placed\":[]}"
+                .formatted(count, limit, teamCount, teamLimit))).canvas().shows(note));
+    }
 
-        assertEquals(1, drawing.count(own));
-        assertEquals(1, drawing.count(team));
-        assertTrue(drawing.shows("1, 2, 3"));
-        assertFalse(drawing.canvas().bars.isEmpty());
-        assertFalse(groups("{\"name\":\"Spawners\",\"count\":%d,\"limit\":%d,\"teamCount\":%d,\"teamLimit\":%d,\"placed\":[]}"
-                .formatted(count, limit, teamCount, teamLimit)).getFirst().isUnusedBan());
+    @Test
+    void everyAllowedBlockIsOnePlace() {
+        HubPage page = page(SKETCH);
+
+        assertPlaces(page, "Hoppers", 4, 1);
+        assertPlaces(page, "Furnaces", 8, 6);
+        assertPlaces(page, "Beacons", 1, 1);
+        ViewCanvas canvas = page.canvas();
+        assertTrue(canvas.shows("You placed 3 of 4") && canvas.shows("Team 3") && canvas.shows("You placed 2 of 8") && canvas.shows("Team 2 of 16"), canvas.joined());
+        assertEquals(UiPalette.ORANGE, canvas.color("1 left"));
+        assertEquals(UiPalette.GREEN, canvas.color("6 left"));
+        assertTrue(canvas.shows("Where are your hoppers?") && canvas.shows("3 placed"), canvas.joined());
+        assertTrue(canvas.shows("One more and you are full") && canvas.shows("Break one of yours to free a place"), canvas.joined());
+    }
+
+    @Test
+    void placesFollowTheTeamOnlyWithoutAnOwnLimit() {
+        assertPlaces(page(groupsJson(FURNACES.replace("\"limit\":8", "\"limit\":-1").replace("16", "6"))), "Furnaces", 6, 4);
+        assertPlaces(page(groupsJson(FURNACES.replace("\"limit\":8", "\"limit\":-1").replace("16", "-1"))), "Furnaces", 1, 0);
+        assertPlaces(page(groupsJson(FURNACES.replace("\"count\":2,\"limit\":8,", "").replace("16", "6"))), "Furnaces", 6, 4);
+    }
+
+    @Test
+    void aLimitWithMorePlacesThanFitBecomesABar() {
+        String many = groupsJson(FURNACES.replace("\"limit\":8", "\"limit\":32"));
+        HubPage pieces = page(many);
+        Rect card = pieces.target("Furnaces").orElseThrow().area();
+        assertPlaces(pieces, "Furnaces", 1, 0);
+        assertEquals(2, pieces.canvas().fills.stream().filter(fill -> inside(fill.area(), card) && fill.color() == UiPalette.CYAN && fill.area().height() == 10).count());
+        assertEquals(30, pieces.canvas().fills.stream().filter(fill -> inside(fill.area(), card) && fill.color() == UiPalette.BORDER && fill.area().height() == 10).count());
+
+        HubPage bar = page(many.replace("32", "4000"));
+        assertEquals(1, bar.canvas().fills.stream().filter(fill -> inside(fill.area(), card) && fill.color() == UiPalette.CYAN && fill.area().height() == 10).count());
+        assertEquals(0, bar.canvas().fills.stream().filter(fill -> inside(fill.area(), card) && fill.color() == UiPalette.BORDER && fill.area().height() == 10).count());
+    }
+
+    @Test
+    void aGroupOverItsLimitHasOnlyRedPlaces() {
+        HubPage page = page(groupsJson(FURNACES.replace("\"count\":2", "\"count\":10")));
+        Rect card = page.target("Furnaces").orElseThrow().area();
+
+        assertPlaces(page, "Furnaces", 8, 0);
+        assertEquals(2 * 8, page.canvas().fills.stream().filter(fill -> inside(fill.area(), card) && fill.color() == UiPalette.RED && fill.area().height() == 1).count());
+        assertTrue(page.canvas().shows("2 too many"));
+    }
+
+    @Test
+    void anUnusedBanIsARedCardWithOneMessage() {
+        HubPage page = page(groupsJson(SPAWNERS));
+
+        assertEquals(List.of("Spawners", "Cannot be placed on this server", "Spawners", "Cannot be placed on this server"),
+                page.canvas().texts.stream().map(ViewCanvas.Text::value).toList());
+        assertEquals(52, page.target("Spawners").orElseThrow().area().height());
+        assertTrue(page.canvas().fills.stream().anyMatch(fill -> fill.color() == UiPalette.RED && fill.z() == 200), "No line through the picture");
+
+        HubPage older = page(groupsJson(SPAWNERS.replace(",\"placed\":[]", "")));
+        assertTrue(older.canvas().shows("Positions are not available") && older.target(LimitsView.OPEN_MENU).isPresent());
+        assertFalse(older.canvas().joined().contains("0 of 0"));
+
+        HubPage other = page(groupsJson(FURNACES.replace("\"count\":2", "\"count\":10") + "," + SPAWNERS));
+        assertEquals(1, count(other, "Cannot be placed on this server"));
+        other.click("Spawners");
+        assertEquals(2, count(other, "Cannot be placed on this server"));
+    }
+
+    @ParameterizedTest(name = "{0} of {1}, team {2} of {3}")
+    @CsvSource({"0, 0, 2, 16, You placed 0 of 0, Team 2 of 16", "0, 0, 0, 16, You placed 0 of 0, Team 0 of 16", "0, 0, 0, -1, You placed 0 of 0, Team 0",
+        "0, 0, 1, 0, You placed 0 of 0, Team 1 of 0"})
+    void aBanWithUsageOrAnotherScopeKeepsItsNumbers(int count, int limit, int teamCount, int teamLimit, String own, String team) {
+        String numbers = "{\"name\":\"Spawners\",\"count\":%d,\"limit\":%d,\"teamCount\":%d,\"teamLimit\":%d,".formatted(count, limit, teamCount, teamLimit);
+        ViewCanvas canvas = page(groupsJson(numbers + "\"placed\":[{\"x\":1,\"y\":2,\"z\":3}]}")).canvas();
+
+        assertTrue(canvas.shows(own) && canvas.shows(team) && canvas.shows("1, 2, 3"), canvas.joined());
+        assertTrue(canvas.shows(own + " · " + team), canvas.joined());
+        assertFalse(groups(numbers + "\"placed\":[]}").getFirst().isUnusedBan());
     }
 
     @Test
@@ -307,6 +429,71 @@ class LimitsViewTest {
         assertEquals("minecraft:overworld 120 64 -340", near.argument());
         assertTrue(near.canHighlight());
         assertFalse(far.canHighlight());
+        assertEquals(List.of("120, 64, -340", "37 blocks · Ally"), near.tip());
+        assertEquals(List.of("8, 70, 9", "The Nether", "Go to The Nether to show it"), far.tip());
+        assertEquals(List.of("0, 0, 0", "Unknown dimension"), new Block("", 0, 0, 0, OptionalDouble.empty(), "").tip());
+    }
+
+    @Test
+    void everyBlockHasItsNumberPlaceAndOwner() {
+        ViewCanvas canvas = page(SKETCH).canvas();
+
+        for (String text : List.of("1", "56 blocks", "120, 64, -340", "Ally", "2", "61 blocks", "204, 70, -360", "3", "64 blocks", "216, 12, -260")) {
+            assertTrue(canvas.shows(text), text + " is missing in: " + canvas.joined());
+        }
+        assertEquals(2, canvas.texts.stream().filter(text -> text.value().equals("Steve")).count());
+        assertEquals(3, canvas.icons(ShopArt.Icon.EYE).size());
+    }
+
+    @ParameterizedTest(name = "{0}x{1} letters of {2}: {3}, {4}, {5}")
+    @MethodSource("positions")
+    void aPositionIsNeverCutAndMovesNothingElse(int width, int height, int advance, int x, int y, int z) throws Exception {
+        HubPage page = positionPage(width, height, advance, x, y, z, true);
+        String position = x + ", " + y + ", " + z;
+        assertEquals(advance, page.font().width("m"));
+
+        assertEquals("1 56 blocks " + position + " Steve", rowText(page, "", position));
+        assertEquals("2 The Nether " + position + " Ally Not here", rowText(page, "Block 2", position));
+        page.canvas().assertInside(page.content());
+        page.canvas().assertTextsApart();
+        for (ViewCanvas.Text text : page.canvas().texts) {
+            assertTrue(text.scale() >= (width == 660 ? 1 : 0.75F), text + " is too small to read");
+        }
+
+        HubPage shorter = positionPage(width, height, advance, 1, 2, 3, true);
+        assertEquals(shorter.targets().stream().map(HubPage.Target::area).toList(), page.targets().stream().map(HubPage.Target::area).toList());
+        page.click("Show block 1");
+        assertEquals(List.of("limits_highlight:minecraft:overworld " + x + " " + y + " " + z), page.actions());
+    }
+
+    @ParameterizedTest(name = "{0}x{1} letters of {2}: {3}, {4}, {5}")
+    @MethodSource("positions")
+    void aPositionWithoutAnOwnerIsNotCutEither(int width, int height, int advance, int x, int y, int z) throws Exception {
+        HubPage page = positionPage(width, height, advance, x, y, z, false);
+        String position = x + ", " + y + ", " + z;
+
+        assertEquals("1 56 blocks " + position, rowText(page, "", position));
+        assertEquals("2 The Nether " + position + " Not here", rowText(page, "Block 2", position));
+        page.canvas().assertInside(page.content());
+        page.canvas().assertTextsApart();
+        List<HubPage.Target> targets = page.targets();
+        for (int i = 0; i < targets.size(); i++) {
+            for (HubPage.Target other : targets.subList(i + 1, targets.size())) {
+                assertFalse(touch(targets.get(i).area(), other.area()), targets.get(i) + " overlaps " + other);
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "{0}x{1}")
+    @CsvSource({"660, 350", "551, 271", "364, 172", "204, 70"})
+    void evenAnImpossiblePositionStaysCompleteInsideItsRow(int width, int height) throws Exception {
+        for (int advance : new int[] {DEFAULT_ADVANCE, MODERN_ADVANCE}) {
+            HubPage page = positionPage(width, height, advance, Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE, true);
+
+            assertEquals("1 56 blocks -2147483648, -2147483648, -2147483648 Steve", rowText(page, "", "-2147483648, -2147483648, -2147483648"));
+            page.canvas().assertInside(page.content());
+            page.canvas().assertTextsApart();
+        }
     }
 
     @Test
@@ -324,143 +511,266 @@ class LimitsViewTest {
         Group unlisted = groups("{\"name\":\"H\",\"count\":2,\"limit\":9,\"teamCount\":3,\"teamLimit\":9,\"placed\":[]}").getFirst();
         Group empty = groups("{\"name\":\"H\",\"count\":0,\"limit\":9,\"teamCount\":0,\"teamLimit\":9,\"placed\":[]}").getFirst();
 
-        assertEquals("Nearest blocks 1 of 3", partial.blocksTitle() + " " + partial.blocksCount());
-        assertEquals("Placed blocks 1", complete.blocksTitle() + " " + complete.blocksCount());
+        assertEquals(List.of("Nearest 1 of 3", "1 of 3"), partial.blocksCounts());
+        assertEquals(List.of("1 placed", "1"), complete.blocksCounts());
         assertEquals("Positions are not available", unlisted.blocksNotice());
         assertEquals("No blocks placed", empty.blocksNotice());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"Hoppers, Where are your hoppers?", "Mob spawners, Where are your mob spawners?", "AE2 Drives, Where are your AE2 Drives?", "TNT, TNT", "Glass, Glass", "'', Unnamed limit"})
+    void onlyAPluralNameBecomesAQuestion(String name, String title) {
+        String group = "{\"name\":\"%s\",\"count\":1,\"limit\":9,\"placed\":[%s]}";
+
+        assertTrue(page(groupsJson(group.formatted(name, "{\"x\":1,\"y\":2,\"z\":3}"))).canvas().shows(title));
+        assertEquals(1, groups(group.formatted(name, "")).getFirst().titles().size());
     }
 
     @Test
     void everyBlockIsOnExactlyOnePage() {
         List<Integer> blocks = IntStream.range(0, 512).boxed().toList();
-        for (int room : new int[] {10, 60, 160, 268}) {
-            int perPage = LimitsView.blocksPerPage(room, blocks.size());
+        for (int perPage : new int[] {1, 2, 3}) {
             List<Integer> shown = IntStream.range(0, LimitsView.pages(blocks.size(), perPage)).boxed()
                     .flatMap(page -> LimitsView.page(blocks, page, perPage).stream()).toList();
             assertEquals(blocks, shown);
         }
-        assertEquals(1, LimitsView.pages(0, 4));
+        assertEquals(1, LimitsView.pages(0, 3));
     }
 
     @Test
-    void allGroupsCanBeReachedAndSelected() throws Exception {
-        String json = many(9, 0);
-        Drawing first = draw(json, 660, 350);
-        assertTrue(first.shows("1 / 2"));
-        assertEquals(2, first.count("Group 0"));
-        assertEquals(1, first.count("Group 1"));
-        assertFalse(first.shows("Group 6"));
+    void allGroupsCanBeReachedAndSelected() {
+        HubPage page = page(many(9, 0));
+        assertTrue(page.canvas().shows("1 / 3"));
+        assertEquals(2, count(page, "Group 0"));
+        assertEquals(1, count(page, "Group 1"));
+        assertTrue(page.target("Group 4").isEmpty());
 
-        first.click("Group 1");
-        Drawing selected = redraw();
-        assertEquals(1, selected.count("Group 0"));
-        assertEquals(2, selected.count("Group 1"));
+        page.click("Group 1");
+        assertEquals(1, count(page, "Group 0"));
+        assertEquals(2, count(page, "Group 1"));
 
-        selected.click("Next");
-        Drawing second = redraw();
-        assertTrue(second.shows("2 / 2"));
-        assertTrue(second.shows("Group 8"));
-        assertEquals(1, second.count("Group 1"));
+        page.click("Next limits");
+        page.click("Next limits");
+        assertTrue(page.canvas().shows("3 / 3"));
+        assertTrue(page.target("Group 8 with a name that is far too long for its row").isPresent());
+        assertEquals(1, count(page, "Group 1"));
+
+        page.click("Previous limits");
+        assertTrue(page.canvas().shows("2 / 3") && page.target("Group 4").isPresent());
     }
 
     @Test
-    void aRefreshKeepsTheSelectionWhileGroupsMove() throws Exception {
-        draw(groupsJson("{\"name\":\"A\",\"count\":7,\"limit\":8},{\"name\":\"B\",\"count\":1,\"limit\":8}"), 660, 350).click("B");
-        assertEquals(2, redraw().count("B"));
+    void aRefreshKeepsTheSelectionWhileGroupsMove() {
+        HubPage page = page(groupsJson("{\"name\":\"A\",\"count\":7,\"limit\":8},{\"name\":\"B\",\"count\":1,\"limit\":8}"));
+        page.click("B");
+        assertEquals(2, count(page, "B"));
 
-        assertEquals(2, draw(groupsJson("{\"name\":\"A\",\"count\":1,\"limit\":8},{\"name\":\"B\",\"count\":8,\"limit\":8}"), 660, 350).count("B"));
-        assertEquals(2, draw(groupsJson("{\"name\":\"A\",\"count\":1,\"limit\":8}"), 660, 350).count("A"));
+        page.show(groupsJson("{\"name\":\"A\",\"count\":1,\"limit\":8},{\"name\":\"B\",\"count\":8,\"limit\":8}"));
+        assertEquals(2, count(page, "B"));
+        page.show(groupsJson("{\"name\":\"A\",\"count\":1,\"limit\":8}"));
+        assertEquals(2, count(page, "A"));
     }
 
     @Test
-    void blockPagesFollowTheSelectionAndShrinkWithTheList() throws Exception {
-        Drawing drawing = draw(many(2, 40), 660, 350);
-        assertTrue(drawing.shows("0, 64, 0"));
-        drawing.click("Next");
-        Drawing second = redraw();
-        assertFalse(second.shows("0, 64, 0"));
+    void blockPagesFollowTheSelectionAndShrinkWithTheList() {
+        HubPage page = page(many(2, 40));
+        assertTrue(page.canvas().shows("0, 64, 0") && page.canvas().shows("1 / 14"));
+        page.click("Next blocks");
+        assertFalse(page.canvas().shows("0, 64, 0"));
 
-        second.click("Group 1");
-        assertTrue(redraw().shows("0, 64, 0"));
+        page.click("Group 1");
+        assertTrue(page.canvas().shows("0, 64, 0"));
 
-        redraw().click("Next");
-        assertTrue(draw(many(2, 1), 660, 350).shows("0, 64, 0"));
+        page.click("Next blocks");
+        page.show(many(2, 1));
+        assertTrue(page.canvas().shows("0, 64, 0"));
+        assertTrue(page.target("Next blocks").isEmpty());
     }
 
     @Test
-    void highlightSendsThePositionOfTheBlockAndShowsTheWorld() throws Exception {
-        Drawing drawing = draw(groupsJson("""
-                {"name":"Hoppers","count":2,"limit":8,"placed":[
-                {"x":120,"y":64,"z":-340,"dimension":"minecraft:overworld","distance":37},
-                {"x":8,"y":70,"z":9,"dimension":"minecraft:the_nether"}]}"""), 660, 350);
-        assertEquals(2, drawing.count("Highlight"));
+    void showItSendsThePositionOfTheBlockAndShowsTheWorld() {
+        HubPage page = page(ELSEWHERE);
+        assertTrue(page.target("Show block 2").isEmpty());
+        assertEquals(List.of("8, 70, 9", "The Nether · Steve", "Go to The Nether to show it"), page.target("Block 2").orElseThrow().tip());
+        assertTrue(page.canvas().shows("Not here"));
 
-        Rect other = drawing.canvas().texts.stream().filter(text -> text.value().equals("Highlight")).skip(1).findFirst().orElseThrow().area();
-        assertEquals(Optional.empty(), BetterUiScreen.hitAt(drawing.hits(), other.x() + 5, other.y() + 4));
-
-        drawing.click("Highlight");
-        assertEquals(List.of(new UiActionPayload("limits_highlight", "minecraft:overworld 120 64 -340"), "closed"), EVENTS);
+        page.click("Show block 1");
+        assertEquals(List.of("limits_highlight:minecraft:overworld 120 64 -340"), page.actions());
+        assertTrue(page.closed());
     }
 
     @Test
-    void olderServersStillShowTheirUsage() throws Exception {
-        Drawing drawing = draw(OLD, 660, 350);
+    void theSecondPageShowsItsOwnBlocks() {
+        String rows = String.join(",", IntStream.rangeClosed(1, 5)
+                .mapToObj(i -> "{\"x\":%d,\"y\":64,\"z\":0,\"dimension\":\"minecraft:overworld\",\"distance\":%d}".formatted(i, i)).toList());
+        HubPage page = page(groupsJson("{\"name\":\"Hoppers\",\"count\":5,\"limit\":8,\"placed\":[" + rows + "]}"));
+        page.click("Next blocks");
+        assertTrue(page.target("Show block 3").isEmpty());
 
-        assertTrue(drawing.canvas().icons.isEmpty());
-        assertTrue(drawing.shows("You 5/8"));
-        assertTrue(drawing.shows("Your limit is reached"));
-        assertTrue(drawing.shows("Positions are not available"));
-        assertFalse(drawing.canvas().texts.stream().anyMatch(text -> text.value().startsWith("Team")));
+        page.click("Show block 2");
+        assertEquals(List.of("limits_highlight:minecraft:overworld 5 64 0"), page.actions());
     }
 
     @Test
-    void withoutPositionsTheLimitsMenuIsStillInReach() throws Exception {
-        Drawing old = draw(OLD, 660, 350);
-        old.click("Open Limits Menu");
-        assertEquals(List.of(new UiActionPayload("menu", "block_limits")), EVENTS);
+    void withoutAMapTheDimensionOfTheBlocksIsNamed() {
+        String nether = ELSEWHERE.replace("\"dimension\":\"minecraft:overworld\",\"distance\":37,", "\"dimension\":\"minecraft:the_nether\",");
+        assertEquals(3, count(page(nether), "The Nether"));
+        assertTrue(page(nether).canvas().shows("No map from here"));
 
-        menuAvailable = false;
-        Drawing unavailable = redraw();
-        Rect button = unavailable.canvas().texts.stream().filter(text -> text.value().equals("Open Limits Menu")).findFirst().orElseThrow().area();
-        assertEquals(Optional.empty(), BetterUiScreen.hitAt(unavailable.hits(), button.x() + 5, button.y() + 4));
+        assertTrue(page(ELSEWHERE.replace("\"dimension\":\"minecraft:overworld\",\"distance\":37,", "\"dimension\":\"minecraft:the_end\",")).canvas().shows("Other dimensions"));
+    }
+
+    @Test
+    void olderServersStillShowTheirUsage() {
+        HubPage page = page(OLD);
+        ViewCanvas canvas = page.canvas();
+
+        assertTrue(canvas.stacks.isEmpty());
+        assertTrue(canvas.shows("You placed 5 of 8"));
+        assertTrue(canvas.shows("Your limit is reached"));
+        assertTrue(canvas.shows("Positions are not available"));
+        assertFalse(canvas.joined().contains("Team"));
+    }
+
+    @Test
+    void withoutPositionsTheLimitsMenuIsStillInReach() {
+        HubPage page = page(OLD);
+        page.click(LimitsView.OPEN_MENU);
+        assertEquals(List.of("menu:block_limits"), page.actions());
+
+        page.offer();
+        assertEquals(List.of("Not available on this server"), page.target(LimitsView.OPEN_MENU).orElseThrow().tip());
+        assertEquals(UiPalette.DISABLED, page.canvas().color(LimitsView.OPEN_MENU));
     }
 
     @ParameterizedTest(name = "{0} of {1}")
     @CsvSource({"0, 0, false", "3, 3, false", "0, 5, true", "3, 5, true", "40, 512, true"})
-    void theLimitsMenuListsTheBlocksThatTheSnapshotLeavesOut(int listed, int placed, boolean expected) throws Exception {
+    void theLimitsMenuListsTheBlocksThatTheSnapshotLeavesOut(int listed, int placed, boolean expected) {
         for (int[] size : new int[][] {{660, 350}, {544, 238}, {364, 162}}) {
-            Drawing drawing = draw(many(1, listed, placed), size[0], size[1]);
-            assertEquals(expected ? 1 : 0, drawing.count("Open Limits Menu"));
-            assertEquals(listed > 0, drawing.shows("0, 64, 0"));
+            HubPage page = page(many(1, listed, placed), size[0], size[1]);
+            assertEquals(expected, page.target(LimitsView.OPEN_MENU).isPresent());
+            assertEquals(listed > 0, page.canvas().shows("0, 64, 0"));
             if (expected) {
-                EVENTS.clear();
-                drawing.click("Open Limits Menu");
-                assertEquals(List.of(new UiActionPayload("menu", "block_limits")), EVENTS);
+                page.click(LimitsView.OPEN_MENU);
+                assertEquals(List.of("menu:block_limits"), page.actions());
             }
         }
     }
 
     @Test
-    void blocksOutOfReachSayWhyTheyCannotBeHighlighted() throws Exception {
-        Drawing drawing = draw(groupsJson("""
+    void blocksOutOfReachSayWhyTheyCannotBeShown() {
+        HubPage page = page(groupsJson("""
                 {"name":"Hoppers","count":2,"limit":8,"placed":[
                 {"x":1,"y":64,"z":1,"dimension":"minecraft:overworld","distance":256},
-                {"x":2,"y":64,"z":2,"dimension":"minecraft:overworld","distance":257,"owner":"Ally"}]}"""), 660, 350);
+                {"x":2,"y":64,"z":2,"dimension":"minecraft:overworld","distance":257,"owner":"Ally"}]}"""));
 
-        assertEquals(1, drawing.count("Highlight"));
-        assertEquals(1, drawing.count("256 blocks"));
-        assertEquals(1, drawing.count("257 blocks (max 256) · Ally"));
-        Rect tooFar = drawing.canvas().texts.stream().filter(text -> text.value().equals("Too far")).findFirst().orElseThrow().area();
-        assertEquals(Optional.empty(), BetterUiScreen.hitAt(drawing.hits(), tooFar.x() + 5, tooFar.y() + 4));
+        assertTrue(page.canvas().shows("256 blocks") && page.canvas().shows("257 blocks") && page.canvas().shows("Too far"), page.canvas().joined());
+        assertTrue(page.target("Show block 2").isEmpty());
+        assertEquals(List.of("2, 64, 2", "257 blocks (max 256) · Ally", "Come within 256 blocks to show it"), page.target("Block 2").orElseThrow().tip());
 
-        drawing.click("Highlight");
-        assertEquals(List.of(new UiActionPayload("limits_highlight", "minecraft:overworld 1 64 1"), "closed"), EVENTS);
+        page.click("Show block 1");
+        assertEquals(List.of("limits_highlight:minecraft:overworld 1 64 1"), page.actions());
     }
 
     @Test
-    void missingLimitsAreExplained() throws Exception {
-        assertTrue(draw("{}", 660, 350).shows("Not available on this server"));
-        assertTrue(draw("{\"limits\":{\"groups\":[]}}", 660, 350).shows("No blocks are limited on this server"));
+    void missingLimitsAreExplained() {
+        assertTrue(page("{}").canvas().shows("Not available on this server"));
+        assertTrue(page("{\"limits\":{\"groups\":[]}}").canvas().shows("No blocks are limited on this server"));
+    }
+
+    @Test
+    void anUnknownIconIsLeftOut() {
+        assertTrue(groups(FURNACES.replace("minecraft:furnace", "nothing:here")).getFirst().icon().isEmpty());
+        assertTrue(groups(FURNACES.replace("minecraft:furnace", "no icon")).getFirst().icon().isEmpty());
+        assertTrue(groups(FURNACES).getFirst().icon().is(Items.FURNACE));
+    }
+
+    @Test
+    void theKeyboardSpeaksTheStateOfEveryLimit() {
+        HubPage page = page(groupsJson(FURNACES + "," + HOPPERS));
+
+        assertTrue(page.press(InputConstants.KEY_DOWN));
+        assertEquals("Hoppers. One more and you are full. You placed 3 of 4. Team 3. Selected", SPOKEN.getLast());
+        assertTrue(page.press(InputConstants.KEY_DOWN));
+        assertEquals("Furnaces. 6 more can be placed. You placed 2 of 8. Team 2 of 16", SPOKEN.getLast());
+        assertTrue(page.press(InputConstants.KEY_RETURN));
+        assertTrue(page.target("Furnaces").orElseThrow().tip().contains("Selected"));
+    }
+
+    @Test
+    void theKeyboardKeepsItsPlaceOnTheLastPage() {
+        HubPage page = page(many(1, 4));
+        for (int i = 0; i < 40 && (SPOKEN.isEmpty() || !SPOKEN.getLast().startsWith("Next blocks")); i++) {
+            page.press(i % 2 == 0 ? InputConstants.KEY_RIGHT : InputConstants.KEY_DOWN);
+        }
+        assertEquals("Next blocks. Page 2 of 2", SPOKEN.getLast());
+
+        page.press(InputConstants.KEY_RETURN);
+        assertTrue(page.canvas().shows("2 / 2"));
+        assertEquals(List.of("No more pages"), page.target("Next blocks").orElseThrow().tip());
+        page.press(InputConstants.KEY_LEFT);
+        assertEquals("Previous blocks. Page 1 of 2", SPOKEN.getLast());
+    }
+
+    @ParameterizedTest(name = "{0}x{1}")
+    @CsvSource({"960, 540", "667, 393", "427, 240", "160, 120"})
+    void everyNamedTargetIsWithinReachOfTheArrows(int width, int height) {
+        HubPage page = HubPage.window(Tab.LIMITS, width, height).show(many(9, 40, 512));
+        List<String> wanted = page.targets().stream().map(HubPage.Target::label).filter(label -> !label.isEmpty()).toList();
+        int[] keys = {InputConstants.KEY_DOWN, InputConstants.KEY_RIGHT, InputConstants.KEY_UP, InputConstants.KEY_LEFT};
+        new Random(1).ints(1_500, 0, keys.length).forEach(key -> page.press(keys[key]));
+        for (String label : wanted) {
+            assertTrue(SPOKEN.stream().anyMatch(line -> line.startsWith(label)), label + " was never chosen");
+        }
+    }
+
+    private static void assertPlaces(HubPage page, String group, int places, int empty) {
+        Rect card = page.target(group).orElseThrow().area();
+        assertEquals(places, page.canvas().stacks.stream().filter(stack -> inside(stack.area(), card)).count(), "places of " + group);
+        int shade = MenuPainter.alpha(UiPalette.BACKDROP, 204);
+        assertEquals(empty, page.canvas().fills.stream().filter(fill -> inside(fill.area(), card) && fill.color() == shade).count(), "empty places of " + group);
+    }
+
+    /** Two blocks at the same place, one within reach and one in another dimension. */
+    private static HubPage positionPage(int width, int height, int advance, int x, int y, int z, boolean owned) throws ReflectiveOperationException {
+        String at = "{\"x\":" + x + ",\"y\":" + y + ",\"z\":" + z + ",";
+        String json = groupsJson("{\"name\":\"Hoppers\",\"count\":2,\"limit\":8,\"icon\":\"minecraft:hopper\",\"placed\":["
+                + at + "\"dimension\":\"minecraft:overworld\",\"distance\":56,\"owner\":\"" + (owned ? "Steve" : "") + "\"},"
+                + at + "\"dimension\":\"minecraft:the_nether\",\"owner\":\"" + (owned ? "Ally" : "") + "\"}]}");
+        Field font = field(Minecraft.class, "font");
+        // A screen keeps the font that the game has when it opens.
+        font.set(Minecraft.getInstance(), advance == MODERN_ADVANCE ? MODERN : ViewCanvas.FONT);
+        try {
+            return HubPage.of(Tab.LIMITS, width, height).show(json);
+        } finally {
+            font.set(Minecraft.getInstance(), ViewCanvas.FONT);
+        }
+    }
+
+    /** What the player reads in the row of this block, from top to bottom, with only its number on the tile. */
+    private static String rowText(HubPage page, String label, String position) {
+        Rect row = page.targets().stream().filter(target -> target.label().equals(label) && !target.tip().isEmpty() && target.tip().getFirst().equals(position))
+                .findFirst().orElseThrow().area();
+        Rect tile = new Rect(row.x(), row.y(), 10, 10);
+        assertEquals(1, page.canvas().texts.stream().filter(text -> touch(text.area(), tile)).count(), "texts on the number of " + position);
+        return page.canvas().texts.stream().filter(text -> inside(text.area(), row)).map(ViewCanvas.Text::value).collect(Collectors.joining(" "));
+    }
+
+    private static boolean touch(Rect a, Rect b) {
+        Rect both = a.intersect(b);
+        return both.width() > 0 && both.height() > 0;
+    }
+
+    private static long count(HubPage page, String value) {
+        return page.canvas().texts.stream().filter(text -> text.value().equals(value)).count();
+    }
+
+    private static HubPage page(String json) {
+        return page(json, 660, 350);
+    }
+
+    private static HubPage page(String json, int width, int height) {
+        return HubPage.of(Tab.LIMITS, width, height).show(json);
     }
 
     private static String many(int groups, int blocks) {
@@ -508,121 +818,52 @@ class LimitsViewTest {
         return LimitsView.groups(JsonParser.parseString(groupsJson(groups)).getAsJsonObject().getAsJsonObject("limits"));
     }
 
-    private Drawing draw(String json, int width, int height) throws Exception {
-        root = JsonParser.parseString(json).getAsJsonObject();
-        this.width = width;
-        this.height = height;
-        return redraw();
-    }
-
-    @SuppressWarnings("unchecked")
-    private Drawing redraw() throws Exception {
-        Canvas canvas = new Canvas();
-        // An unclipped viewport keeps clicks in the same coordinates as the drawing.
-        Rect everything = new Rect(0, 0, width, 10_000);
-        set(BetterUiScreen.class, screen, "layout", new HubLayout(everything, everything, new Rect(0, 0, 0, 0), width));
-        set(BetterUiScreen.class, screen, "graphics", canvas);
-        List<BetterUiScreen.Hit> hits = (List<BetterUiScreen.Hit>) field(BetterUiScreen.class, "hits").get(screen);
-        hits.clear();
-        int drawn = view.draw(screen, root, width, height);
-        return new Drawing(canvas, List.copyOf(hits), drawn);
-    }
-
     private static boolean inside(Rect part, Rect area) {
-        return part.x() >= area.x() && part.y() >= area.y() && part.right() <= area.right() && part.bottom() <= area.bottom();
+        return part.equals(part.intersect(area));
     }
 
-    private static boolean overlap(Rect one, Rect other) {
-        return one.x() < other.right() && other.x() < one.right() && one.y() < other.bottom() && other.y() < one.bottom();
-    }
-
-    private static <T> T allocate(Class<T> type) throws ReflectiveOperationException {
-        return type.cast(((Unsafe) field(Unsafe.class, "theUnsafe").get(null)).allocateInstance(type));
-    }
-
-    private static Field field(Class<?> owner, String name) throws NoSuchFieldException {
+    private static Field field(Class<?> owner, String name) throws ReflectiveOperationException {
         Field field = owner.getDeclaredField(name);
         field.setAccessible(true);
         return field;
     }
 
-    private static void set(Class<?> owner, Object target, String name, Object value) throws ReflectiveOperationException {
-        field(owner, name).set(target, value);
-    }
-
-    private record Text(String value, Rect area) {
-    }
-
-    private record Drawing(Canvas canvas, List<BetterUiScreen.Hit> hits, int height) {
-        private long count(String value) {
-            return canvas.texts.stream().filter(text -> text.value().equals(value)).count();
+    private static final class Glyphs extends FontSet {
+        private Glyphs() {
+            super(null, Style.DEFAULT_FONT);
         }
 
-        private boolean shows(String value) {
-            return canvas.texts.stream().anyMatch(text -> text.value().startsWith(value));
-        }
-
-        private void click(String value) {
-            Rect area = canvas.texts.stream().filter(text -> text.value().equals(value)).findFirst().orElseThrow().area();
-            BetterUiScreen.hitAt(hits, area.x() + area.width() / 2.0, area.y() + area.height() / 2.0).orElseThrow().action().run();
+        @Override
+        public GlyphInfo getGlyphInfo(int character, boolean filterFishyGlyphs) {
+            return new Glyph(MODERN_ADVANCE);
         }
     }
 
-    private static final class Canvas extends GuiGraphics {
-        private final List<Text> texts = new ArrayList<>();
-        private final List<Rect> bars = new ArrayList<>();
-        private final List<Rect> icons = new ArrayList<>();
-
-        private Canvas() {
-            super(Minecraft.getInstance(), null);
+    private record Glyph(float advance) implements GlyphInfo {
+        @Override
+        public float getAdvance() {
+            return advance;
         }
 
         @Override
-        public void fill(int minX, int minY, int maxX, int maxY, int color) {
-            if (color == UiPalette.BACKDROP) {
-                bars.add(new Rect(minX, minY, maxX - minX, maxY - minY));
-            }
-        }
-
-        @Override
-        public void fillGradient(int minX, int minY, int maxX, int maxY, int from, int to) {
-        }
-
-        @Override
-        public int drawString(Font font, String text, int x, int y, int color, boolean shadow) {
-            texts.add(new Text(text, new Rect(x, y, font.width(text), TEXT_HEIGHT)));
-            return 0;
-        }
-
-        @Override
-        public void renderItem(ItemStack stack, int x, int y) {
-            Matrix4f pose = pose().last().pose();
-            icons.add(new Rect((int) pose.m30(), (int) pose.m31(), (int) (16 * pose.m00()), (int) (16 * pose.m11())));
+        public BakedGlyph bake(Function<SheetGlyphInfo, BakedGlyph> stitcher) {
+            throw new UnsupportedOperationException();
         }
     }
 
-    private static final class Connection extends ClientPacketListener {
-        private Connection() {
-            super(null, null, null);
+    private static final class Narrator extends GameNarrator {
+        private Narrator() {
+            super(null);
         }
 
         @Override
-        public CommandDispatcher<SharedSuggestionProvider> getCommands() {
-            CommandDispatcher<SharedSuggestionProvider> commands = new CommandDispatcher<>();
-            if (menuAvailable) {
-                commands.register(LiteralArgumentBuilder.<SharedSuggestionProvider>literal("limits").executes(context -> 1));
-            }
-            return commands;
+        public boolean isActive() {
+            return false;
         }
 
         @Override
-        public boolean hasChannel(ResourceLocation payloadId) {
-            return true;
-        }
-
-        @Override
-        public void send(Packet<?> packet) {
-            EVENTS.add(((ServerboundCustomPayloadPacket) packet).payload());
+        public void sayNow(String text) {
+            SPOKEN.add(text);
         }
     }
 }
