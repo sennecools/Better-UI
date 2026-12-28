@@ -1,5 +1,6 @@
 package com.senne.betterui;
 
+import com.google.gson.JsonObject;
 import com.mojang.logging.LogUtils;
 import java.lang.reflect.Field;
 import java.util.Arrays;
@@ -111,7 +112,25 @@ final class Actions {
             fail(player, "Random teleport only works in the dimension you are in.");
             return;
         }
-        command(player, RTP, "betterrtp random");
+        if (installed(player, RTP)) {
+            command(player, RTP, randomCommand(asked -> isRandomFree(RtpData.read(asked)), player));
+        }
+    }
+
+    /** The price can change after the player saw it, so anything not known to be free opens the menu that shows it. */
+    static String randomCommand(State free, ServerPlayer player) {
+        try {
+            if (free.test(player)) {
+                return "betterrtp random";
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            LOGGER.warn("Could not confirm the random teleport price of {}", RTP, unavailable);
+        }
+        return Menu.RTP_PICKER.command();
+    }
+
+    static boolean isRandomFree(JsonObject rtp) {
+        return HubExtras.whole(HubData.section(rtp, "randomPrice"), "amount").orElse(-1) == 0;
     }
 
     private static void lagwatchHighlight(ServerPlayer player, String arg) {
