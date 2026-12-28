@@ -2,6 +2,18 @@
 
 Notes for older versions are on the [releases page](https://github.com/sennecools/Better-UI/releases).
 
+## 3.8.0
+
+- **Straight to your quests.** `/dailies` and `/today` open the same quest page as Home. It also tells you when progress
+  is paused, when a pinned challenge is hidden and when you have used your swaps.
+- **Travel you can see first.** Pick a biome or structure, see where you go and what it costs, and confirm before you
+  spend coins. Home checks the price again when a free trip has become paid.
+- **Your limits on a map.** See where your limited blocks stand on a map of the land around you. In the Nether and the End
+  a plain grid is shown, so nothing underground is given away.
+- **LagWatch in plain words.** See how the server is doing and which parts of your base cost the most.
+
+The quest commands and the price check need Better-UI 3.8.0 on the server. Older servers keep their own menus.
+
 ## 3.7.0
 
 - **Home in pictures.** See your character, the event that is running, your challenges of today and what your next
