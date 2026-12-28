@@ -156,6 +156,48 @@ class MenuScaleTest {
         assertWindow(4, 480, 270);
     }
 
+    // Minecraft.setScreen runs inside run(null), and FancyMenu sets the scale of the next screen in there.
+    @Test
+    void theScaleAnotherModGivesTheNextScreenStays() {
+        MenuScale.run(ours, () -> {
+            MenuScale.run(null, () -> {
+                assertWindow(4, 480, 270);
+                window.setGuiScale(2);
+                assertEquals(List.of(960, 540), layout(foreign, 960, 540));
+            });
+            assertWindow(2, 960, 540);
+        });
+        assertWindow(2, 960, 540);
+    }
+
+    @Test
+    void ourNextScreenGetsOurScaleAndLeavesThePlayersScale() {
+        window.setGuiScale(2);
+        MenuScale.run(ours, () -> {
+            MenuScale.run(null, () -> {
+                window.setGuiScale(4);
+                assertEquals(List.of(768, 432), layout(ours, 480, 270));
+                assertWindow(4, 480, 270);
+            });
+            assertWindow(2.5, 768, 432);
+        });
+        assertWindow(4, 480, 270);
+    }
+
+    @Test
+    void anErrorWhileOpeningKeepsTheScopesInOrder() {
+        IllegalStateException error = new IllegalStateException();
+        MenuScale.run(ours, () -> {
+            assertThrows(IllegalStateException.class, () -> MenuScale.run(null, () -> {
+                window.setGuiScale(2);
+                throw error;
+            }));
+            assertWindow(2, 960, 540);
+        });
+        assertWindow(2, 960, 540);
+        MenuScale.run(foreign, () -> assertWindow(2, 960, 540));
+    }
+
     @Test
     void anErrorRestoresTheScaleAndTheProjection() {
         IllegalStateException error = new IllegalStateException();
