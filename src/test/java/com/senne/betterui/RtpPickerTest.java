@@ -321,6 +321,7 @@ class RtpPickerTest {
         arrange(LARGE, priced(price, balance), 0);
         ViewCanvas canvas = draw(NONE);
         assertEquals(expected.startsWith("You need") ? UiPalette.RED : UiPalette.MUTED, canvas.color(expected));
+        assertEquals(expected.startsWith("You need") ? UiPalette.TEXT : UiPalette.BACKDROP, canvas.color("Teleport"));
         assertNotNull(cell(arrange(LARGE, priced(price, balance), 0), RtpView.TELEPORT), "the server decides, not this sum");
         assertTrue(picker.describe(RtpView.TELEPORT).contains(expected));
     }
@@ -346,7 +347,7 @@ class RtpPickerTest {
             boolean fits = area == LARGE;
             assertEquals(fits, canvas.shows("$12,345,678.90"), canvas.joined());
             assertEquals(fits, picker.priced());
-            assertEquals(fits ? UiPalette.BACKDROP : UiPalette.DISABLED, canvas.color("Teleport"));
+            assertEquals(fits ? UiPalette.TEXT : UiPalette.DISABLED, canvas.color("Teleport"));
             assertEquals(!fits, canvas.shows("Window too small"), canvas.joined());
             assertTrue(picker.describe(RtpView.TELEPORT).contains("Price: $12,345,678.90"));
             assertTrue(canvas.texts.stream().allMatch(text -> text.scale() >= 1));

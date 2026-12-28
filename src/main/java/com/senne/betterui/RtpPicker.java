@@ -534,7 +534,8 @@ final class RtpPicker {
                 line(Ui.fitting(font, choice.balance().labels(), preview.rest().width()), preview.rest(), Ui.Align.CENTER,
                         choice.balance().enough() ? UiPalette.MUTED : UiPalette.RED);
             }
-            Look main = priced ? Look.PRIMARY : Look.OFF;
+            // The balance is only as new as the menu, so the server decides; the button just does not invite.
+            Look main = !priced ? Look.OFF : choice.balance() == null || choice.balance().enough() ? Look.PRIMARY : Look.QUIET;
             button(RtpView.TELEPORT, null, List.of("Teleport"), main);
             button(RtpView.CONFIRM, null, confirmLabels(choice), main);
             button(RtpView.CANCEL, null, List.of("Cancel", "No"), Look.QUIET);

@@ -447,7 +447,7 @@ final class RtpHub {
                 return;
             }
             priced = terms(random, places.side());
-            Look main = open() ? Look.PRIMARY : Look.OFF;
+            Look main = !open() ? Look.OFF : shortage(random).isEmpty() ? Look.PRIMARY : Look.QUIET;
             if (armed) {
                 PageFrame.Answers answers = PageFrame.split(places.button());
                 button(answers.yes(), confirmLabels(random), main, open() && pointed == RtpView.CONFIRM);

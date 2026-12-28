@@ -462,15 +462,20 @@ final class LevelView implements MenuView {
 
         boolean large = frame.size() == PageFrame.Size.LARGE;
         Rect foot = frame.foot();
-        wardrobe = climb.has(WARDROBE) ? cutRight(foot, large, "Wardrobe") : NOWHERE;
-        foot = climb.has(WARDROBE) ? new Rect(foot.x(), foot.y(), wardrobe.x() - gap - foot.x(), foot.height()) : foot;
-        challenges = climb.has(CHALLENGES) ? cutRight(foot, large, large ? "Daily Challenges" : "Challenges") : NOWHERE;
-        extras = climb.has(CHALLENGES) ? new Rect(foot.x(), foot.y(), challenges.x() - gap - foot.x(), foot.height()) : foot;
+        challenges = climb.has(CHALLENGES) ? link(foot, large, large ? "Daily Challenges" : "Challenges") : NOWHERE;
+        foot = climb.has(CHALLENGES) ? rest(foot, challenges, gap) : foot;
+        wardrobe = climb.has(WARDROBE) ? link(foot, large, "Wardrobe") : NOWHERE;
+        extras = climb.has(WARDROBE) ? rest(foot, wardrobe, gap) : foot;
     }
 
-    private static Rect cutRight(Rect row, boolean large, String label) {
+    private static Rect link(Rect row, boolean large, String label) {
         int width = (large ? Ui.Button.NORMAL : Ui.Button.SMALL).width(SettingButton.font(), null, label);
-        return new Rect(row.right() - width, row.y(), width, row.height());
+        return new Rect(row.x(), row.y(), width, row.height());
+    }
+
+    private static Rect rest(Rect row, Rect taken, int gap) {
+        int left = taken.right() + gap;
+        return new Rect(left, row.y(), row.right() - left, row.height());
     }
 
     @Override

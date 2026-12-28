@@ -300,6 +300,7 @@ class RtpHubTest {
         assertEquals(UiPalette.GOLD, canvas.color("10 coins"));
         assertEquals(UiPalette.RED, canvas.color("from 15 coins"));
         assertEquals(UiPalette.ORANGE, canvas.color("You have only 12 coins"));
+        assertEquals(UiPalette.TEXT, canvas.color("Random teleport"), "a button that does not invite");
         assertTrue(hub.open(), "the server decides, because the balance is only as new as the menu");
 
         for (String balance : List.of("Balance: loading\n", "Balance: unavailable\n", "")) {

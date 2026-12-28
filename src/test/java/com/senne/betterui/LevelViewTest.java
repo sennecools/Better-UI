@@ -140,8 +140,10 @@ class LevelViewTest {
             canvas.assertTextsApart();
             assertShows(canvas, "63", "65", "70", width > 480 ? "35/300" : "35", "+12", "+3", "+2");
             List<Cell> cells = layout.cells();
+            Rect challenges = rect(cells.get(0));
             Rect wardrobe = rect(cells.get(1));
-            assertEquals(area.right(), wardrobe.right());
+            assertEquals(area.x(), challenges.x(), "Small buttons stand at the bottom left");
+            assertEquals(PageFrame.of(area).after(challenges, wardrobe.width()), wardrobe);
             assertEquals(PageFrame.of(area).foot().y(), wardrobe.y());
             for (int i = 0; i < cells.size(); i++) {
                 for (Cell other : cells.subList(i + 1, cells.size())) {
