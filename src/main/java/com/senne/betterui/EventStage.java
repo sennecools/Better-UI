@@ -9,6 +9,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.OptionalDouble;
+import java.util.function.IntFunction;
+import java.util.function.IntUnaryOperator;
 import java.util.stream.Stream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -28,6 +30,11 @@ final class EventStage {
     private static final String BAR_TIP = "The BossBar button also hides event titles";
     private static final String REACHED = "Goal reached!";
     private static final String REACHED_REWARD = REACHED + " Your reward comes when the event ends.";
+    private static final String FIRST_POINTS = "Your first points already earn you this";
+    private static final String FIRST_POINTS_SHORT = "Your first points earn you this";
+    private static final String NO_POINTS = "No points yet";
+    private static final String LEADING = "You are in the lead";
+    private static final String PLACE = "place";
 
     private static final int GLYPH = 8;
     private static final int LINE = 11;
@@ -70,6 +77,35 @@ final class EventStage {
     private static final int MIN_WIDTH_WITH_THINGS = 290;
     private static final int POINTS_HEIGHT = 69;
 
+    private static final int PODIUM = 3;
+    /** The same as on the medals of the board. */
+    private static final int SILVER = 0xFFB9C4D6;
+    private static final int BRONZE = 0xFFC98553;
+    private static final int PLACE_GAP = 8;
+    private static final int PLACE_LINE = GLYPH + 2;
+    private static final int UNIT_GAP = 6;
+    private static final int LARGE_SCORE = 6;
+    private static final int LEAST_RANKED_SCORE = 3;
+    private static final int COMFORTABLE_SCORE = 4;
+    private static final List<Float> SCORE_SCALES = List.of(9F, 8F, 7F, 6F, 5F, 4F, 3F, 2F, 1.5F, 1F);
+    private static final List<Float> PROMPT_SCALES = List.of(2F, 1.5F, 1F);
+    private static final List<Integer> REWARD_SIZES = List.of(32, 24, ITEM);
+
+    /** The same as the sky of Home. */
+    private static final int SKY = 0xFF142F3F;
+    private static final Floor WATER = new Floor(0xFF2A5F86, 0xFF0A1834);
+    private static final Floor GROUND = new Floor(0xFF304823, 0xFF503B2D);
+    private static final int FLOOR_EDGE = 3;
+    private static final int FLOOR_SHARE = 5;
+    private static final int LOW_FLOOR = 12;
+    private static final int LOWEST_FLOOR = 5;
+    private static final int TIGHT = 3;
+    private static final float[] THING_SCALES = {4.5F, 4, 3.5F, 3, 2.5F, 2, 1.5F};
+    private static final int THING_SPACE = 12;
+    private static final int DRIFT = 2;
+    /** The height of the ground of Home where its blocks are smallest. */
+    private static final int LEAST_HILLS = 32;
+
     private static final int CONTROL = 34;
     private static final int SMALL_CONTROL = 20;
     private static final int STATUS = 13;
@@ -83,9 +119,8 @@ final class EventStage {
     private static final int LARGE_IDLE_HEIGHT = 80;
     private static final int IDLE_TOGGLE = 120;
     private static final float[] COUNTDOWN_SCALES = {6, 5, 4, 3.5F, 3, 2.5F, 2, 1.5F, 1};
-    private static final int COUNTDOWN_SIDES = 12;
     private static final int COUNTDOWN_TOP = 6;
-    /** From the top of the plate to the digits, and with the room below them. */
+    /** From the top of the words to the digits, and with the room below them. */
     private static final int COUNTDOWN_DIGITS = 19;
     private static final int COUNTDOWN_AROUND = 24;
 
@@ -101,6 +136,7 @@ final class EventStage {
     private final List<String> howTip;
     private final List<String> own;
     private final int viewportHeight;
+    private final Idle idle;
     private final Plan plan;
 
     /** One way to arrange the panel; without its text, how it works is still the tooltip of a button. */
@@ -111,6 +147,11 @@ final class EventStage {
 
         int gap() {
             return big ? 10 : 5;
+        }
+
+        /** Between and around the words of a landscape. */
+        int space() {
+            return roomy ? PANEL_PAD : TIGHT;
         }
     }
 
@@ -144,6 +185,79 @@ final class EventStage {
     private record Step(String name, ItemStack picture, boolean done) {
     }
 
+    /** What a landscape stands on: its edge and what is below that. */
+    private record Floor(int edge, int body) {
+    }
+
+    /** The own place and points on one row, with a line below it. Without a place the points start at 0. */
+    private record Standing(float scale, int placeScale, int placeWidth, int placeHeight, int pointsX, int unitScale, int width,
+            Lines next, int space) {
+        int row() {
+            return Math.max(Math.round(GLYPH * scale), placeHeight);
+        }
+
+        int height() {
+            return row() + (next.height() == 0 ? 0 : space + next.height());
+        }
+    }
+
+    /** What the first points bring, from top to bottom. */
+    private record Prompt(Lines lead, EventBoard.Flow reward, Lines next, int space) {
+        int rewardY() {
+            return lead.height() + space;
+        }
+
+        int nextY() {
+            return reward.height() == 0 ? rewardY() : rewardY() + reward.height() + space;
+        }
+
+        int height() {
+            return next.height() == 0 ? nextY() - space : nextY() + next.height();
+        }
+    }
+
+    /** Between events: the countdown with the button beside it, or below it in a narrow window. */
+    private record Idle(boolean beside, int most, int height) {
+        static Idle of(int width, int viewportHeight) {
+            boolean beside = width >= BIG_WIDTH;
+            boolean large = beside && viewportHeight >= LARGE_IDLE_WINDOW;
+            // The button below the countdown has to be in view too.
+            int most = large ? 6 : beside || viewportHeight >= SHORT_IDLE_WINDOW ? 5 : 4;
+            return new Idle(beside, most, large ? LARGE_IDLE_HEIGHT : COUNTDOWN_AROUND + most * GLYPH + below(beside));
+        }
+
+        private static Form form(boolean beside) {
+            return new Form(beside, true, true);
+        }
+
+        private static int below(boolean beside) {
+            return beside ? 0 : form(beside).gap() + TOGGLE_HEIGHT;
+        }
+
+        Form form() {
+            return form(beside);
+        }
+
+        Rect button(Rect area) {
+            int width = Math.min(IDLE_TOGGLE, area.width());
+            return new Rect(area.right() - width, area.bottom() - TOGGLE_HEIGHT, width, TOGGLE_HEIGHT);
+        }
+
+        Rect free(Rect area) {
+            int width = beside ? area.width() - button(area).width() - PANEL_PAD : area.width();
+            return new Rect(area.x(), area.y(), width, area.height() - below(beside));
+        }
+
+        static int digitsY(Rect free, float scale) {
+            return free.y() + (free.height() - COUNTDOWN_AROUND - Math.round(GLYPH * scale)) / 2 + COUNTDOWN_DIGITS;
+        }
+
+        /** Below the largest digits, so the ground is the same for every time. */
+        int horizon(Rect area) {
+            return digitsY(free(area), most) + most * GLYPH;
+        }
+    }
+
     private record Grid(int columns, int rows, int cell, int cellHeight, int lines, List<List<String>> names) {
         int height() {
             return rows * (cellHeight + SLOT_GAP) - SLOT_GAP;
@@ -169,7 +283,8 @@ final class EventStage {
         howTip = sentences(how);
         own = own(events, answer.open());
         this.viewportHeight = viewportHeight;
-        plan = EventsView.live(events) ? running(s, width, viewportHeight) : idle(width);
+        idle = Idle.of(width, viewportHeight);
+        plan = EventsView.live(events) ? running(s, width, viewportHeight) : idle();
     }
 
     /** The least height that shows everything. */
@@ -187,11 +302,28 @@ final class EventStage {
         int pad = plan.form().pad();
         int y = area.y() + pad + (gaps == 0 ? rest / 2 : 0);
         int space = plan.form().gap() + (gaps == 0 ? 0 : rest / gaps);
+        if (!EventsView.live(events)) {
+            int height = parts.getFirst().height() + Math.min(extra, parts.getFirst().growth());
+            landscape(s.graphics(), area, idle.horizon(new Rect(area.x() + pad, y, area.width() - 2 * pad, height)));
+        }
         for (Part part : parts) {
             int height = part.height() + Math.min(extra, part.growth());
             part.painter().draw(s, new Rect(area.x() + pad, y, area.width() - 2 * pad, height));
             y += height + space;
         }
+    }
+
+    /** The landscape of Home in the dimension of the player, but all of its ground is below the horizon. */
+    private static void landscape(GuiGraphics g, Rect area, int horizon) {
+        Rect inside = new Rect(area.x() + 1, area.y() + 1, area.width() - 2, area.height() - 2);
+        int room = inside.bottom() - horizon;
+        int shrink = room >= LEAST_HILLS ? 1 : 2;
+        g.fill(inside.x(), inside.y(), inside.right(), horizon, SKY);
+        g.pose().pushPose();
+        g.pose().translate(inside.x(), horizon, 0);
+        g.pose().scale(1F / shrink, 1F / shrink, 1);
+        HomeView.eventLandscape(g, new Rect(0, 0, inside.width() * shrink, room * shrink));
+        g.pose().popPose();
     }
 
     private static Step step(JsonObject step, boolean mob) {
@@ -213,11 +345,17 @@ final class EventStage {
                 ? task.substring(TO_UNSCRAMBLE.length()).replace(" ", "") : "";
     }
 
-    /** The points and the place of this player; empty when the server sent neither or a quiz still waits for the answer. */
+    /** Whether the middle shows how this player does in a ranking; without a score it only repeats the task. */
+    private static boolean standing(JsonObject events) {
+        return EventsView.ranking(events) && HubData.number(events, "score").isPresent();
+    }
+
+    /** The points and the place of this player; empty in a ranking, when neither was sent or when a quiz waits for the answer. */
     private static List<String> own(JsonObject events, boolean answering) {
         OptionalDouble score = HubData.number(events, "score");
         int rank = (int) HubData.number(events, "rank").orElse(0);
-        if (!EventsView.live(events) || answering || EventsView.quiz(events) && !EventsView.reached(events) || score.isEmpty() && rank <= 0) {
+        if (!EventsView.live(events) || standing(events) || answering || EventsView.quiz(events) && !EventsView.reached(events)
+                || score.isEmpty() && rank <= 0) {
             return List.of();
         }
         String points = score.isEmpty() ? "" : HubData.amount(score.getAsDouble()) + (score.getAsDouble() == 1 ? " point" : " points");
@@ -255,7 +393,9 @@ final class EventStage {
         if (!form.big() && form.how()) {
             add(parts, uncut(text(how, inner, UiPalette.MUTED), form, parts, room));
         }
-        add(parts, gift(s, inner, form.gap()));
+        if (!EventsView.ranking(events)) {
+            add(parts, gift(s, inner, form.gap()));
+        }
         if (form.big()) {
             add(parts, bottom(inner, form.how() && !howIsControl() ? how : ""));
             controls = parts.size();
@@ -281,7 +421,7 @@ final class EventStage {
 
     /** The board shows every reward it gets, so this is only for a server that sends no rows. */
     private String reward() {
-        return HubData.objects(events, "rewards").isEmpty() ? EventsView.rewardLine(events) : "";
+        return HubData.objects(events, "rewards").isEmpty() && !EventsView.ranking(events) ? EventsView.rewardLine(events) : "";
     }
 
     private Part text(String value, int inner, int color) {
@@ -356,7 +496,7 @@ final class EventStage {
     }
 
     private boolean asksInTheMiddle() {
-        return !finished && EventsView.guided(events) && (EventsView.quiz(events) || steps.isEmpty() && goal().isEmpty());
+        return !finished && !standing(events) && EventsView.guided(events) && (EventsView.quiz(events) || steps.isEmpty() && goal().isEmpty());
     }
 
     private OptionalDouble goal() {
@@ -433,6 +573,9 @@ final class EventStage {
     }
 
     private Part middle(int inner, Form form) {
+        if (standing(events)) {
+            return rank() > 0 || score() > 0 ? place(inner, form) : firstPoints(inner, form);
+        }
         if (!letters.isEmpty()) {
             return letterTiles(inner, form.roomy());
         }
@@ -505,10 +648,7 @@ final class EventStage {
             GuiGraphics g = s.graphics();
             ShopArt.panel(g, area, UiPalette.BACKDROP, UiPalette.BORDER);
             Lines shown = sizes.stream().filter(lines -> lines.height() <= area.height() - 2 * PANEL_PAD).findFirst().orElse(least);
-            int y = area.y() + (area.height() - shown.height()) / 2;
-            for (int i = 0; i < shown.lines().size(); i++) {
-                centered(g, shown.lines().get(i), area.x() + area.width() / 2, y + Math.round(i * LINE * shown.scale()), shown.scale(), UiPalette.TEXT);
-            }
+            centered(g, shown, area.x() + area.width() / 2, area.y() + (area.height() - shown.height()) / 2, UiPalette.TEXT);
         });
     }
 
@@ -656,13 +796,14 @@ final class EventStage {
     }
 
     private Part points(int inner) {
-        List<ItemStack> things = things();
-        int left = things.isEmpty() || inner < MIN_WIDTH_WITH_THINGS ? PANEL_PAD : THINGS_WIDTH + 2 * PANEL_PAD;
+        List<ItemStack> things = inner < MIN_WIDTH_WITH_THINGS ? List.of() : things();
+        int left = things.isEmpty() ? PANEL_PAD : THINGS_WIDTH + 2 * PANEL_PAD;
         return new Part(POINTS_HEIGHT, ANY_GROWTH, (s, area) -> {
             GuiGraphics g = s.graphics();
             ShopArt.panel(g, area, UiPalette.BACKDROP, UiPalette.BORDER);
-            if (left > PANEL_PAD) {
-                ShopArt.heap(g, font, things, new Rect(area.x() + PANEL_PAD, area.y() + PANEL_PAD, THINGS_WIDTH, area.height() - 2 * PANEL_PAD));
+            if (!things.isEmpty()) {
+                Rect heap = new Rect(area.x() + PANEL_PAD, area.y() + PANEL_PAD, THINGS_WIDTH, area.height() - 2 * PANEL_PAD);
+                ShopArt.heap(g, font, things, heap);
             }
             int x = area.x() + left;
             int room = area.right() - PANEL_PAD - x;
@@ -675,6 +816,158 @@ final class EventStage {
             ShopArt.text(g, font, ofGoal(), x + Math.round(font.width(done) * scale) + 6, base - GLYPH - (scale > 1 ? 2 : 0), 1, UiPalette.MUTED);
             pieces(g, new Rect(x, base + 5, room, 10));
         });
+    }
+
+    private int rank() {
+        return (int) HubData.number(events, "rank").orElse(0);
+    }
+
+    private double score() {
+        return HubData.number(events, "score").orElse(0);
+    }
+
+    /** What the place above takes, as the server counted it; empty when it was not sent. */
+    private String ahead() {
+        JsonObject ahead = HubData.section(events, "ahead");
+        int place = (int) HubData.number(ahead, "place").orElse(0);
+        double points = HubData.number(ahead, "points").orElse(0);
+        if (place <= 0 || points <= 0) {
+            return "";
+        }
+        boolean more = score() > 0;
+        return HubData.amount(points) + (more ? " more" : "") + (points == 1 ? " point" : " points")
+                + " for " + ordinal(place) + " place" + (more ? "" : " right now");
+    }
+
+    /** The own place and points in the middle, as large as they fit, above what the place above takes. */
+    private Part place(int inner, Form form) {
+        int rank = rank();
+        String ordinal = rank > 0 ? ordinal(rank) : "";
+        String points = HubData.amount(score());
+        String unit = score() == 1 ? "point" : "points";
+        String next = rank == 1 ? LEADING : ahead();
+        List<Standing> all = SCORE_SCALES.stream().map(scale -> standing(scale, rank, ordinal, points, unit, next, inner, form.space())).toList();
+        List<Standing> fitting = all.stream().filter(size -> size.width() <= inner).toList();
+        List<Standing> sizes = fitting.isEmpty() ? List.of(all.getLast()) : fitting;
+        Standing least = upTo(sizes, form.roomy() || rank > 0 ? LEAST_RANKED_SCORE : 2);
+        IntFunction<Standing> largest = height -> sizes.stream().filter(size -> size.height() <= height).findFirst().orElse(least);
+        IntUnaryOperator digitsHeight = height -> Math.round(GLYPH * largest.apply(height).scale());
+        return scene(form, least.height(), upTo(sizes, COMFORTABLE_SCORE).height(), digitsHeight, (s, sky) -> {
+            GuiGraphics g = s.graphics();
+            Standing shown = largest.apply(sky.height());
+            int middle = sky.x() + sky.width() / 2;
+            int x = middle - shown.width() / 2;
+            int y = sky.y() + (sky.height() - shown.height()) / 2;
+            placed(g, rank, ordinal, shown, x, y + (shown.row() - shown.placeHeight()) / 2);
+            x += shown.pointsX();
+            int digits = Math.round(GLYPH * shown.scale());
+            int top = y + (shown.row() - digits) / 2;
+            ShopArt.text(g, font, points, x, top, shown.scale(), UiPalette.TEXT);
+            // The lowest row of a glyph is empty, so this puts both on one line.
+            int unitY = top + Math.round((GLYPH - 1) * shown.scale()) - (GLYPH - 1) * shown.unitScale();
+            ShopArt.text(g, font, unit, x + Math.round(font.width(points) * shown.scale()) + UNIT_GAP, unitY, shown.unitScale(), UiPalette.MUTED);
+            centered(g, shown.next(), middle, y + shown.row() + shown.space(), rank == 1 ? UiPalette.GOLD : UiPalette.TEXT);
+        });
+    }
+
+    private static Standing upTo(List<Standing> largestFirst, float scale) {
+        return largestFirst.stream().filter(size -> size.scale() <= scale).findFirst().orElse(largestFirst.getLast());
+    }
+
+    private Standing standing(float scale, int rank, String ordinal, String points, String unit, String next, int inner, int space) {
+        int placeScale = Math.max(scale < LEAST_RANKED_SCORE ? 1 : 2, (int) (scale / 3));
+        int placeWidth = ordinal.isEmpty() ? 0 : Math.max(font.width(ordinal) * placeScale, font.width(PLACE));
+        int placeHeight = ordinal.isEmpty() ? 0 : GLYPH * placeScale + PLACE_LINE;
+        // A place on the podium stands further away, so it never reads as a digit of the points.
+        int gap = rank <= PODIUM ? Math.max(PLACE_GAP, Math.round(2 * scale)) : PLACE_GAP;
+        int pointsX = ordinal.isEmpty() ? 0 : placeWidth + gap;
+        int unitScale = scale >= LARGE_SCORE ? 2 : 1;
+        int width = pointsX + Math.round(font.width(points) * scale) + UNIT_GAP + font.width(unit) * unitScale;
+        boolean largeNext = scale >= LARGE_SCORE && ShopArt.scaleFor(font, next, inner, 1.5F) > 0;
+        Lines below = largeNext ? new Lines(1.5F, wrap(next, inner)) : new Lines(1, wrap(next, inner));
+        return new Standing(scale, placeScale, placeWidth, placeHeight, pointsX, unitScale, width, below, space);
+    }
+
+    private void placed(GuiGraphics g, int rank, String ordinal, Standing shown, int x, int y) {
+        if (!ordinal.isEmpty()) {
+            int middle = x + shown.placeWidth() / 2;
+            centered(g, ordinal, middle, y, shown.placeScale(), placeColor(rank));
+            centered(g, PLACE, middle, y + shown.placeHeight() - GLYPH, 1, UiPalette.MUTED);
+        }
+    }
+
+    private static int placeColor(int rank) {
+        return switch (rank) {
+            case 1 -> UiPalette.GOLD;
+            case 2 -> SILVER;
+            case 3 -> BRONZE;
+            default -> UiPalette.TEXT;
+        };
+    }
+
+    /** Before the first points: the reward they earn, and below that what a place on the podium takes. */
+    private Part firstPoints(int inner, Form form) {
+        List<EventBoard.Flow> rewards = REWARD_SIZES.stream().map(size -> EventBoard.takePart(font, events, inner, size)).toList();
+        boolean shorter = !form.roomy() && font.width(FIRST_POINTS) > inner && font.width(FIRST_POINTS_SHORT) <= inner;
+        String lead = rewards.getLast().height() == 0 ? NO_POINTS : shorter ? FIRST_POINTS_SHORT : FIRST_POINTS;
+        List<Lines> leads = PROMPT_SCALES.stream().map(scale -> new Lines(scale, wrap(lead, (int) (inner / scale))))
+                .filter(lines -> lines.scale() == 1 || lines.lines().size() == 1).toList();
+        Lines next = new Lines(1, wrap(ahead(), inner));
+        List<Prompt> sizes = rewards.stream().flatMap(reward -> leads.stream().map(words -> new Prompt(words, reward, next, form.space()))).toList();
+        Prompt least = sizes.getLast();
+        int wanted = new Prompt(leads.getLast(), rewards.get(1), next, form.space()).height();
+        return scene(form, least.height(), wanted, height -> Integer.MAX_VALUE, (s, sky) -> {
+            GuiGraphics g = s.graphics();
+            Prompt shown = sizes.stream().filter(size -> size.height() <= sky.height()).findFirst().orElse(least);
+            int middle = sky.x() + sky.width() / 2;
+            int y = sky.y() + (sky.height() - shown.height()) / 2;
+            centered(g, shown.lead(), middle, y, UiPalette.TEXT);
+            shown.reward().draw(g, font, middle - shown.reward().width() / 2, y + shown.rewardY());
+            centered(g, next, middle, y + shown.nextY(), UiPalette.MUTED);
+        });
+    }
+
+    /** A flat landscape over the whole width of the stage, with the words in its sky; for each height of the words its things have a largest size. */
+    @SuppressWarnings("deprecation")
+    private Part scene(Form form, int least, int wanted, IntUnaryOperator largestThing, Painter words) {
+        boolean swimming = HubData.string(events, "id").equals("fishing_derby");
+        Floor floor = swimming ? WATER : GROUND;
+        List<ItemStack> things = things();
+        int around = 2 * form.space();
+        int low = form.roomy() ? LOW_FLOOR : LOWEST_FLOOR;
+        return new Part(least + around + low, ANY_GROWTH, (s, area) -> {
+            GuiGraphics g = s.graphics();
+            int left = area.x() - form.pad();
+            int right = area.right() + form.pad();
+            int size = things.isEmpty() ? 0 : thingSize(area.height() - around, wanted, largestThing);
+            int empty = Math.clamp(area.height() / FLOOR_SHARE, low, Math.max(low, area.height() - wanted - around));
+            int taken = size > 0 ? size + THING_SPACE : empty;
+            int top = area.bottom() - (size > 0 && !swimming ? THING_SPACE : taken);
+            // On its own every fill is a draw call.
+            g.drawManaged(() -> {
+                g.fill(left, area.y(), right, area.bottom(), SKY);
+                g.fill(left, top, right, area.bottom(), floor.body());
+                g.fill(left, top, right, top + FLOOR_EDGE, floor.edge());
+            });
+            for (int i = 0; size > 0 && i < things.size(); i++) {
+                int x = left + (2 * i + 1) * (right - left) / (2 * things.size()) - size / 2;
+                int y = swimming ? top + THING_SPACE / 2 + (i % 2 == 0 ? -DRIFT : DRIFT) : top + 1 - size;
+                ShopArt.item(g, font, things.get(i), x, y, (float) size / ITEM, 0, 0);
+            }
+            words.draw(s, new Rect(area.x(), area.y() + form.space(), area.width(), area.height() - taken - around));
+        });
+    }
+
+    /** The largest size that leaves the words what they want and at least half of the height; 0 when none does. */
+    private static int thingSize(int height, int wanted, IntUnaryOperator largestThing) {
+        for (float scale : THING_SCALES) {
+            int size = Math.round(ITEM * scale);
+            int words = height - size - THING_SPACE;
+            if (words >= Math.max(wanted, height / 2) && size <= largestThing.applyAsInt(words)) {
+                return size;
+            }
+        }
+        return 0;
     }
 
     /** What this kind of event is about, not what the player has. */
@@ -839,58 +1132,32 @@ final class EventStage {
         ShopArt.text(g, font, place, x, y + step, 1, HubData.number(events, "rank").orElse(0) > 0 ? UiPalette.GOLD : UiPalette.MUTED);
     }
 
-    /** A landscape with the countdown on the left and the button in the bottom right corner, below it in a narrow window. */
-    private Plan idle(int width) {
-        boolean beside = width >= BIG_WIDTH;
-        boolean large = beside && viewportHeight >= LARGE_IDLE_WINDOW;
-        Form form = new Form(beside, true, true);
-        int pad = form.pad();
-        // The button below the countdown has to be in view too.
-        int most = large ? 6 : beside || viewportHeight >= SHORT_IDLE_WINDOW ? 5 : 4;
-        int below = beside ? 0 : form.gap() + TOGGLE_HEIGHT;
-        int height = large ? LARGE_IDLE_HEIGHT : COUNTDOWN_AROUND + most * GLYPH + below;
-        return new Plan(form, List.of(new Part(height, ANY_GROWTH, (s, area) -> {
-            GuiGraphics g = s.graphics();
-            // Always the same landscape, so it says nothing about the next event or where it is.
-            Scenery.drawBanner(g, Scenery.Kind.OVERWORLD,
-                    new Rect(area.x() - pad + 1, area.y() - pad + 1, area.width() + 2 * pad - 2, area.height() + 2 * pad - 2));
-            int toggle = Math.min(IDLE_TOGGLE, area.width());
-            Rect free = new Rect(area.x(), area.y(), beside ? area.width() - toggle - PANEL_PAD : area.width(), area.height() - below);
+    private Plan idle() {
+        return new Plan(idle.form(), List.of(new Part(idle.height(), ANY_GROWTH, (s, area) -> {
             OptionalDouble next = HubData.number(events, "next");
             if (next.isEmpty()) {
-                nothingPlanned(g, free);
+                nothingPlanned(s.graphics(), idle.free(area));
             } else {
-                countdown(g, free, time(next), most);
+                countdown(s.graphics(), idle.free(area), time(next));
             }
-            toggle(s, new Rect(area.right() - toggle, area.bottom() - TOGGLE_HEIGHT, toggle, TOGGLE_HEIGHT));
+            toggle(s, idle.button(area));
         })), 1);
     }
 
-    private void countdown(GuiGraphics g, Rect free, String time, int most) {
-        int name = Icon.CLOCK.width() + SLOT_PAD;
-        float scale = Math.clamp(ShopArt.scaleFor(font, time, free.width() - COUNTDOWN_SIDES, COUNTDOWN_SCALES), 1F, (float) most);
-        int width = Math.max(name + font.width("Next event in"), Math.round(font.width(time) * scale));
-        Rect plate = plate(g, free, COUNTDOWN_SIDES + width, COUNTDOWN_AROUND + Math.round(GLYPH * scale));
-        int x = plate.x() + PANEL_PAD;
-        ShopArt.icon(g, Icon.CLOCK, x, plate.y() + COUNTDOWN_TOP, 1, UiPalette.CYAN);
-        ShopArt.text(g, font, "Next event in", x + name, plate.y() + COUNTDOWN_TOP, 1, UiPalette.MUTED);
-        ShopArt.text(g, font, time, x, plate.y() + COUNTDOWN_DIGITS, scale, UiPalette.TEXT);
+    private void countdown(GuiGraphics g, Rect free, String time) {
+        float scale = Math.clamp(ShopArt.scaleFor(font, time, free.width(), COUNTDOWN_SCALES), 1F, (float) idle.most());
+        int digits = Idle.digitsY(free, scale);
+        int label = digits - COUNTDOWN_DIGITS + COUNTDOWN_TOP;
+        ShopArt.icon(g, Icon.CLOCK, free.x(), label, 1, UiPalette.CYAN);
+        ShopArt.text(g, font, "Next event in", free.x() + Icon.CLOCK.width() + SLOT_PAD, label, 1, UiPalette.TEXT);
+        ShopArt.text(g, font, time, free.x(), digits, scale, UiPalette.TEXT);
     }
 
     private void nothingPlanned(GuiGraphics g, Rect free) {
         int icon = 2 * Icon.CLOCK.width();
-        Lines none = fitted("No event is running", free.width() - icon - 3 * PANEL_PAD, 2, 1.5F, 1);
-        int width = Math.round(none.lines().stream().mapToInt(font::width).max().orElse(0) * none.scale());
-        Rect plate = plate(g, free, icon + 3 * PANEL_PAD + width, Math.max(icon, none.height()) + 2 * PANEL_PAD);
-        ShopArt.icon(g, Icon.CLOCK, plate.x() + PANEL_PAD, plate.y() + (plate.height() - icon) / 2, 2, UiPalette.DISABLED);
-        lines(g, none, plate.x() + icon + 2 * PANEL_PAD, plate.y() + (plate.height() - none.height()) / 2, UiPalette.MUTED);
-    }
-
-    /** The landscape has every color, so words on it need a dark surface of their own. */
-    private static Rect plate(GuiGraphics g, Rect free, int width, int height) {
-        Rect plate = new Rect(free.x(), free.y() + (free.height() - height) / 2, width, height);
-        ShopArt.panel(g, plate, UiPalette.BACKDROP, UiPalette.BORDER);
-        return plate;
+        Lines none = fitted("No event is running", free.width() - icon - PANEL_PAD, 2, 1.5F, 1);
+        ShopArt.icon(g, Icon.CLOCK, free.x(), free.y() + (free.height() - icon) / 2, 2, UiPalette.MUTED);
+        lines(g, none, free.x() + icon + PANEL_PAD, free.y() + (free.height() - none.height()) / 2, UiPalette.TEXT);
     }
 
     private static List<String> sentences(String value) {
@@ -914,6 +1181,12 @@ final class EventStage {
     private void lines(GuiGraphics g, Lines lines, int x, int y, int color) {
         for (int i = 0; i < lines.lines().size(); i++) {
             ShopArt.text(g, font, lines.lines().get(i), x, y + Math.round(i * LINE * lines.scale()), lines.scale(), color);
+        }
+    }
+
+    private void centered(GuiGraphics g, Lines lines, int middle, int y, int color) {
+        for (int i = 0; i < lines.lines().size(); i++) {
+            centered(g, lines.lines().get(i), middle, y + Math.round(i * LINE * lines.scale()), lines.scale(), color);
         }
     }
 

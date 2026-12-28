@@ -8,6 +8,7 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.mojang.blaze3d.font.GlyphInfo;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.senne.betterui.HomeView.Layout;
@@ -16,6 +17,7 @@ import com.senne.betterui.HomeView.Stop;
 import com.senne.betterui.HubLayout.Rect;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -26,12 +28,15 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import net.minecraft.client.GameNarrator;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.font.FontSet;
 import net.minecraft.client.particle.SpriteSet;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.metadata.animation.FrameSize;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceMetadata;
 import net.minecraft.util.FastColor;
@@ -61,6 +66,13 @@ class HomeViewTest {
     private static final String BOUNTY = """
             "events":{"id":"variety_mob_bounty","title":"Variety Mob Bounty","remaining":1800,"duration":1800,"steps":[{"name":"Zombie","done":false},
             {"name":"Not A Name","kind":"entity","id":"minecraft:creeper","done":true}]}""";
+    private static final String TO_CATCH = "Catch fish. Most points when the time is up wins.";
+    private static final String OWN = "\"score\":30,\"rank\":4";
+    private static final String RANKING = """
+            "events":{"id":"fishing_derby","title":"Fishing Derby","mode":"ranking","remaining":312,"duration":600,"task":"%s",%s,
+            "ahead":{"place":3,"points":16},"scorers":7,"top":[{"name":"Player01","value":"85"}],"canAnswer":false,"canSubmit":false,
+            "partReward":"25 coins","lastTitle":"Battle Blitz","lastMode":"ranking","lastRank":1,"lastScore":95}""".formatted(TO_CATCH, OWN);
+    private static final String UNSCORED = RANKING.replace(OWN, "\"score\":0");
     private static final String UPCOMING = """
             "events":{"next":600,"types":[{"name":"Trivia","id":"trivia","about":"Type the answer."},{"name":"Fishing Derby","id":"fishing_derby"}]}""";
     private static final String RTP = "\"rtp\":{\"dimensions\":[{\"id\":\"minecraft:overworld\",\"name\":\"Overworld\"}],\"cooldown\":0}";
@@ -89,6 +101,7 @@ class HomeViewTest {
     private static final int SKY = 0xFF142F3F;
     private static final String LONG_HUNT = HUNT.replace("Scavenger Hunt", LONG).replace("Quartz", LONG);
 
+    private static final Font MODERN = new Font(id -> new Glyphs(), false);
     private static final List<String> SPOKEN = new ArrayList<>();
 
     @BeforeAll
@@ -121,7 +134,8 @@ class HomeViewTest {
 
     static Stream<Arguments> pages() {
         return screens().flatMap(screen -> Stream.of(root(leveling(OLD), RTP), root(leveling(NEW), HUNT), root(leveling(OLD), QUIZ), root(leveling(NEW), UPCOMING),
-                root(leveling(LEVEL), LIVE), root(leveling("\"level\":100,\"xp\":0"), BOUNTY), "{}", "{" + EXTREME + "}", MALFORMED, root(leveling(OLD), LONG_HUNT))
+                root(leveling(LEVEL), LIVE), root(leveling("\"level\":100,\"xp\":0"), BOUNTY), "{}", "{" + EXTREME + "}", MALFORMED, root(leveling(OLD), LONG_HUNT),
+                root(leveling(NEW), RANKING), root(leveling(OLD), UNSCORED))
                 .map(json -> arguments(screen.get()[0], screen.get()[1], json)));
     }
 
@@ -281,6 +295,87 @@ class HomeViewTest {
 
         boolean cut = page.canvas().texts.stream().anyMatch(text -> text.value().endsWith("..."));
         assertEquals(cut ? QUESTION : "", String.join(" ", page.target(QUESTION).orElseThrow().tip()));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(delimiter = '|', value = {
+            "\"score\":85,\"rank\":1|85 points|1st place|true",
+            "\"score\":1,\"rank\":3|1 point|3rd place|true",
+            "\"score\":30,\"rank\":4|30 points|4th place|false",
+            "\"score\":12345,\"rank\":12|12.3k points|12th place|false"})
+    void aRankingShowsThePointsAndPlaceOfThePlayer(String own, String points, String place, boolean podium) {
+        HubPage page = page(RANKING.replace(OWN, own));
+
+        assertEquals(Set.of("LIVE NOW", "Fishing Derby", "5:12", "time left", points, place, "View event"), heroTexts(page));
+        assertEquals(UiPalette.TEXT, page.canvas().color(points));
+        assertEquals(podium ? UiPalette.GOLD : UiPalette.TEXT, page.canvas().color(place));
+        HubPage.Target standing = page.target(points + ", " + place).orElseThrow();
+        assertEquals(TO_CATCH, String.join(" ", standing.tip()));
+        page.click(standing);
+        assertEquals(Tab.EVENTS, page.tab());
+    }
+
+    @Test
+    void aPlayerWithoutPointsHasNoPlaceYet() {
+        HubPage page = page(UNSCORED);
+
+        assertEquals(Set.of("LIVE NOW", "Fishing Derby", "5:12", "time left", "No points yet", "View event"), heroTexts(page));
+        assertEquals(TO_CATCH, String.join(" ", page.target("No points yet").orElseThrow().tip()));
+    }
+
+    @ParameterizedTest(name = "{0}: {1}")
+    @CsvSource(delimiter = '|', value = {
+            "\"score\":30|30 points",
+            "\"rank\":4|4th place",
+            "\"score\":\"x\",\"rank\":0|" + TO_CATCH})
+    void aStandingIsNeverGuessed(String own, String label) {
+        HubPage page = page(RANKING.replace(OWN, own));
+
+        assertTrue(page.target(label).isPresent(), page.targets().toString());
+        assertFalse(page.canvas().shows("1st place") || page.canvas().shows("95 points"), page.canvas().joined());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "\"mode\":\"finish\",", "\"mode\":\"answer\","})
+    void onlyARankingShowsAStanding(String mode) {
+        HubPage page = page(RANKING.replace("\"mode\":\"ranking\",", mode));
+
+        assertTrue(page.target(TO_CATCH).isPresent(), page.targets().toString());
+        assertFalse(page.canvas().shows("30 points") || page.canvas().shows("4th place"), page.canvas().joined());
+    }
+
+    static Stream<Arguments> rankings() {
+        return Stream.of(new int[] {660, 350}, new int[] {551, 271}, new int[] {524, 238}, new int[] {364, 172})
+                .flatMap(size -> Stream.of(true, false).map(modern -> arguments(size[0], size[1], modern)));
+    }
+
+    @ParameterizedTest(name = "{0}x{1}, modern font: {2}")
+    @MethodSource("rankings")
+    void aStandingIsWholeAndInViewWithItsButton(int width, int height, boolean modern) throws Exception {
+        for (String events : List.of(RANKING, UNSCORED)) {
+            HubPage page = open(width, height, modern).show(root(leveling(NEW), events));
+            List<String> own = events.equals(RANKING) ? List.of("30 points", "4th place") : List.of("No points yet");
+            Rect hero = Layout.of(width, height).hero();
+            HomeView.Banner banner = HomeView.Banner.of(hero);
+
+            assertEquals(modern ? 5 : 6, page.font().width("m"));
+            assertTrue(hero.bottom() <= height, hero.toString());
+            for (String text : own) {
+                assertTrue(holds(banner.middle(), page.canvas().text(text).area()), text + " in " + banner);
+            }
+            assertTrue(page.target(String.join(", ", own)).isPresent(), page.targets().toString());
+            assertEquals(banner.button(), page.target("View event").orElseThrow().area());
+            page.canvas().assertInside(page.content());
+            page.canvas().assertTextsApart();
+        }
+    }
+
+    @Test
+    void aNarrowStandingKeepsItsNumbers() {
+        HubPage page = HubPage.of(Tab.OVERVIEW, 300, 200).show(root(RANKING.replace(OWN, "\"score\":1234,\"rank\":4")));
+
+        assertTrue(page.canvas().shows("1,234") && page.canvas().shows("4th place"), page.canvas().joined());
+        assertTrue(page.target("1,234 points, 4th place").isPresent(), page.targets().toString());
     }
 
     @Test
@@ -629,7 +724,7 @@ class HomeViewTest {
     static Stream<Arguments> heroes() {
         return Stream.of(new int[] {660, 350}, new int[] {465, 240}, new int[] {320, 200}, new int[] {250, 300}, new int[] {204, 120})
                 .flatMap(size -> Stream.of(HUNT, BOUNTY, LONG_HUNT, QUIZ, UPCOMING, RTP, RTP.replace("overworld", "the_nether"), RTP.replace("overworld", "the_end"),
-                        WAITING, LIVE, EXTREME).map(json -> arguments(size[0], size[1], json)));
+                        WAITING, LIVE, EXTREME, UNSCORED, RANKING.replace("\"rank\":4", "\"rank\":2")).map(json -> arguments(size[0], size[1], json)));
     }
 
     @ParameterizedTest(name = "{0}x{1} {2}")
@@ -676,6 +771,16 @@ class HomeViewTest {
                 .map(area -> (hero.bottom() - area.y()) / 16).toList();
         assertEquals(List.of(2, 2, 3, 3, 2, 2, 1, 1, 2, 2, 2, 3, 3, 4, 4, 3, 3, 2, 2, 2, 3, 3, 2, 2, 1, 1, 1), heights);
         assertEquals(hero.right(), grass.getLast().right());
+    }
+
+    @Test
+    void theEventsPageHasTheSameLandscape() {
+        ViewCanvas banner = new ViewCanvas();
+        HomeView.eventLandscape(banner, Layout.of(660, 350).hero());
+
+        assertFalse(banner.fills.isEmpty());
+        assertTrue(Collections.indexOfSubList(page(HUNT).canvas().fills, banner.fills) >= 0, banner.fills.toString());
+        assertEquals(List.of(), banner.quads());
     }
 
     @ParameterizedTest(name = "{0}x{1} {2}")
@@ -803,6 +908,23 @@ class HomeViewTest {
         return HubPage.of(Tab.OVERVIEW, 660, 350).show(root(sections));
     }
 
+    /** A screen takes its font from the game when it opens and keeps it, so the game has the narrow one only that long. */
+    private static HubPage open(int width, int height, boolean modern) throws ReflectiveOperationException {
+        Field font = field(Minecraft.class, "font");
+        font.set(Minecraft.getInstance(), modern ? MODERN : ViewCanvas.FONT);
+        try {
+            return HubPage.of(Tab.OVERVIEW, width, height);
+        } finally {
+            font.set(Minecraft.getInstance(), ViewCanvas.FONT);
+        }
+    }
+
+    private static Set<String> heroTexts(HubPage page) {
+        Rect hero = Layout.of(660, 350).hero();
+        return page.canvas().texts.stream().filter(text -> holds(hero, text.area()) && !text.value().isBlank())
+                .map(ViewCanvas.Text::value).collect(Collectors.toSet());
+    }
+
     private static List<Item> items(HubPage page) {
         return items(page.canvas());
     }
@@ -901,6 +1023,18 @@ class HomeViewTest {
         @Override
         public TextureAtlasSprite get(RandomSource random) {
             return sprite;
+        }
+    }
+
+    /** The characters of the modern style, one pixel narrower than those of {@link ViewCanvas#FONT}. */
+    private static final class Glyphs extends FontSet {
+        private Glyphs() {
+            super(null, Style.DEFAULT_FONT);
+        }
+
+        @Override
+        public GlyphInfo getGlyphInfo(int character, boolean filterFishyGlyphs) {
+            return (GlyphInfo.SpaceGlyphInfo) () -> 5;
         }
     }
 

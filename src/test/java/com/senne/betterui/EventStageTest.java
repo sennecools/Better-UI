@@ -13,8 +13,10 @@ import com.senne.betterui.HubLayout.Rect;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.IntUnaryOperator;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -97,6 +99,32 @@ class EventStageTest {
     // The server goes on sending the button and every instruction after the last item.
     private static final String HUNT_DONE = HUNT.replace("\"done\":false", "\"done\":true").replace("\"progress\":2", "\"progress\":6")
             .replace("\"reached\":false", "\"reached\":true");
+    private static final String RANKING_RULES = "5 points per catch, 15 for treasure. Move or look around between catches. "
+            + "Same score: whoever got there first is higher.";
+    private static final String FIRST_POINTS = "Your first points already earn you this";
+    private static final int SKY = 0xFF142F3F;
+    private static final int WATER = 0xFF0A1834;
+    private static final int GRASS = 0xFF304823;
+    private static final int EARTH = 0xFF503B2D;
+    private static final Set<Item> FISH = Set.of(Items.TROPICAL_FISH, Items.COD, Items.SALMON);
+    private static final String PRIZES = """
+            "partReward":"25 coins, 25 XP, 2x Golden Carrot","rewards":[
+            {"name":"1st place","value":"500 coins, 250 XP, 5x Diamond","parts":{"coins":500,"xp":250,"items":[{"id":"minecraft:diamond","count":5}]},
+            "mode":"ranking","place":1},
+            {"name":"2nd place","value":"300 coins, 150 XP, 3x Diamond","parts":{"coins":300,"xp":150,"items":[{"id":"minecraft:diamond","count":3}]},
+            "mode":"ranking","place":2},
+            {"name":"3rd place","value":"150 coins, 100 XP, 1x Diamond","parts":{"coins":150,"xp":100,"items":[{"id":"minecraft:diamond","count":1}]},
+            "mode":"ranking","place":3},
+            {"name":"Take part","value":"25 coins, 25 XP, 2x Golden Carrot","parts":{"coins":25,"xp":25,"items":[{"id":"minecraft:golden_carrot","count":2}]},
+            "mode":"ranking","place":0}]""";
+    private static final String RANKED_FIRST = ranking("\"score\":85,\"rank\":1");
+    private static final String RANKED_FOURTH = ranking("\"score\":30,\"rank\":4,\"ahead\":{\"place\":3,\"points\":16}");
+    private static final String UNRANKED = ranking("\"score\":0,\"ahead\":{\"place\":3,\"points\":46}");
+    private static final String NOBODY_RANKED = ranking("\"score\":0,\"ahead\":{\"place\":1,\"points\":1}");
+    private static final List<String> RANKINGS = List.of(RANKED_FIRST, RANKED_FOURTH, UNRANKED, NOBODY_RANKED);
+    // The stage in windows of 960x540, 667x393, 640x360 and 480x270.
+    private static final List<int[]> RANKING_SIZES = List.of(new int[] {WIDTH, HEIGHT}, new int[] {347, 271}, new int[] {329, 238},
+            new int[] {364, 172});
     private static final String IDLE = "{\"next\":4210,\"canSubmit\":false,\"bossbar\":false,\"lastTitle\":\"Trivia\",\"lastAnswer\":\"Creeper\"}";
 
     @BeforeAll
@@ -123,9 +151,9 @@ class EventStageTest {
     }
 
     static Stream<Arguments> panels() {
-        return Stream.of(WORD, WORD_WRONG, WORD_RIGHT, QUESTION, LIST, LIST_DONE, LIST_TOGETHER, CRAFT, BOUNTY, FISHING, FISHING_TOGETHER,
-                        CATCHING, BATTLES, HARVEST, NEW_KIND, OLD_LIST, OLDEST, HUNT, forScreen(HUNT, SCREEN_TASK, SCREEN_RULES), CRAFT_DONE,
-                        HUNT_DONE, forScreen(HUNT_DONE, SCREEN_TASK, SCREEN_RULES), IDLE, "{}")
+        return Stream.concat(RANKINGS.stream(), Stream.of(WORD, WORD_WRONG, WORD_RIGHT, QUESTION, LIST, LIST_DONE, LIST_TOGETHER, CRAFT, BOUNTY,
+                        FISHING, FISHING_TOGETHER, CATCHING, BATTLES, HARVEST, NEW_KIND, OLD_LIST, OLDEST, HUNT,
+                        forScreen(HUNT, SCREEN_TASK, SCREEN_RULES), CRAFT_DONE, HUNT_DONE, forScreen(HUNT_DONE, SCREEN_TASK, SCREEN_RULES), IDLE, "{}"))
                 .flatMap(events -> SIZES.stream().map(size -> Arguments.of(events, size[0], size[1])));
     }
 
@@ -240,6 +268,314 @@ class EventStageTest {
         assertTrue(unknown.canvas.shows("unknown"));
     }
 
+    @Test
+    void aRankingShowsEverythingWithoutScrolling() {
+        for (String events : RANKINGS) {
+            for (int[] size : RANKING_SIZES) {
+                for (Font font : List.of(ViewCanvas.FONT, MODERN_WIDTH, GAME_WIDTH)) {
+                    Host host = new Host(events, size[0], size[1], font);
+                    String shown = host.canvas.joined();
+                    assertTrue(host.stage.height() <= size[1], host.stage.height() + " of " + size[1] + " for " + shown);
+                    for (String expected : List.of("Fishing Derby", "LIVE", "5:12", "Catch fish. Most points when the time is up wins.", RANKING_RULES)) {
+                        assertTrue(shown.contains(expected), expected + " in " + shown);
+                    }
+                    assertEquals(List.of(EventStage.BAR), host.labels());
+                    assertControlsVisible(host, size[1]);
+                    host.canvas.assertInside(host.area);
+                    host.canvas.assertTextsApart();
+                }
+            }
+        }
+    }
+
+    static Stream<Arguments> podium() {
+        return Stream.of(new int[] {960, 540}, new int[] {667, 393}, new int[] {640, 360}, new int[] {480, 270})
+                .flatMap(window -> Stream.of(1, 2, 3).flatMap(rank -> Stream.of(5, 20, 105)
+                        .map(score -> Arguments.of(window[0], window[1], rank, score))));
+    }
+
+    @ParameterizedTest
+    @MethodSource("podium")
+    void aPlaceOnThePodiumNeverReadsAsPartOfThePoints(int windowWidth, int windowHeight, int rank, int score) {
+        Rect page = HubLayout.of(windowWidth, windowHeight).viewport();
+        int width = EventsView.Layout.stageWidth(page.width());
+        ViewCanvas medal = new ViewCanvas();
+        ShopArt.step(medal, ViewCanvas.FONT, new Rect(0, 0, 40, 40), rank);
+        String ahead = rank == 1 ? "" : ",\"ahead\":{\"place\":%d,\"points\":16}".formatted(rank - 1);
+        for (Font font : List.of(ViewCanvas.FONT, MODERN_WIDTH, GAME_WIDTH)) {
+            Host host = new Host(ranking("\"score\":%d,\"rank\":%d%s".formatted(score, rank, ahead)), width, page.height(), font);
+            assertTrue(host.stage.height() <= page.height(), host.stage.height() + " of " + page.height());
+            for (int height : new int[] {host.stage.height(), page.height()}) {
+                host.draw(height);
+                ViewCanvas.Text place = host.canvas.text(List.of("1st", "2nd", "3rd").get(rank - 1));
+                ViewCanvas.Text word = host.canvas.text("place");
+                ViewCanvas.Text points = host.canvas.text(Integer.toString(score));
+                assertEquals(medal.color(Integer.toString(rank)), place.color(), "the color of its medal");
+                assertEquals(UiPalette.MUTED, word.color());
+                assertEquals(UiPalette.TEXT, points.color());
+                assertFalse(host.canvas.shows(Integer.toString(rank)), "no number without its ending");
+                assertEquals(List.of(), filled(host, UiPalette.HOVER), "no medal");
+
+                assertTrue(3 * place.scale() <= 2 * points.scale(), place + " is too large beside " + points);
+                assertTrue(place.area().bottom() <= word.area().y(), "the word is below the place");
+                int gap = points.area().x() - Math.max(place.area().right(), word.area().right());
+                assertTrue(gap >= Math.max(8, 2 * points.scale()), gap + " between " + place + " and " + points);
+
+                host.canvas.assertInside(host.area);
+                host.canvas.assertTextsApart();
+                assertControlsVisible(host, page.height());
+            }
+        }
+    }
+
+    @Test
+    void theOwnerSeesThePlaceAtAThirdOfThePoints() {
+        for (int rank : new int[] {1, 2, 3, 4}) {
+            Host host = new Host(ranking("\"score\":105,\"rank\":" + rank), WIDTH, HEIGHT);
+            host.draw(HEIGHT);
+            assertEquals(3, host.canvas.text(EventStage.ordinal(rank)).scale());
+            assertEquals(9, host.canvas.text("105").scale());
+        }
+    }
+
+    @Test
+    void thePlaceAndThePointsStandInTheMiddleAboveTheNextPlace() {
+        Map<String, List<String>> shown = Map.of(RANKED_FIRST, List.of("1st", "85", "You are in the lead"),
+                RANKED_FOURTH, List.of("4th", "30", "16 more points for 3rd place"),
+                ranking("\"score\":12345,\"rank\":2,\"ahead\":{\"place\":1,\"points\":1200}"),
+                List.of("2nd", "12.3k", "1,200 more points for 1st place"));
+        shown.forEach((events, texts) -> {
+            for (int[] size : RANKING_SIZES) {
+                for (Font font : List.of(ViewCanvas.FONT, MODERN_WIDTH, GAME_WIDTH)) {
+                    Host host = new Host(events, size[0], size[1], font);
+                    for (int height : new int[] {host.stage.height(), size[1]}) {
+                        host.draw(height);
+                        Rect points = host.canvas.text(texts.get(1)).area();
+                        Rect next = host.canvas.text(texts.getLast()).area();
+                        int left = Math.min(host.canvas.text(texts.getFirst()).area().x(), host.canvas.text("place").area().x());
+                        assertEquals(size[0] / 2F, (left + host.canvas.text("points").area().right()) / 2F, 2, host.canvas.joined());
+                        assertEquals(size[0] / 2F, next.x() + next.width() / 2F, 2, host.canvas.joined());
+                        assertTrue(points.bottom() <= next.y(), points + " and " + next);
+                    }
+                }
+            }
+        });
+    }
+
+    @Test
+    void aRankingIsAFlatSceneOverTheWholeWidth() {
+        Stream<String> unknown = RANKINGS.stream().map(events -> events.replace("fishing_derby", "treasure_rush"));
+        for (String events : Stream.concat(RANKINGS.stream(), unknown).toList()) {
+            boolean fishing = events.contains("fishing_derby");
+            for (int[] size : SIZES) {
+                Host host = new Host(events, size[0], size[1]);
+                for (int height : new int[] {host.stage.height(), Math.max(host.stage.height(), size[1])}) {
+                    host.draw(height);
+                    Rect scene = filled(host, SKY).getFirst();
+                    Rect floor = filled(host, fishing ? WATER : EARTH).getFirst();
+                    assertEquals(List.of(0, size[0]), List.of(scene.x(), scene.width()));
+                    assertEquals(new Rect(0, scene.bottom() - floor.height(), size[0], floor.height()), floor);
+                    assertEquals(List.of(), filled(host, fishing ? EARTH : WATER));
+                    assertEquals(fishing ? 0 : 1, filled(host, GRASS).size());
+                    List<Rect> words = host.canvas.texts.stream().map(ViewCanvas.Text::area).filter(text -> meets(text, scene)).toList();
+                    assertFalse(words.isEmpty());
+                    assertTrue(words.stream().allMatch(text -> text.y() >= scene.y() && text.bottom() <= floor.y()), "in the sky: " + words);
+                    Rect button = host.hit(EventStage.BAR).area();
+                    assertTrue(filled(host, UiPalette.BACKDROP).stream().allMatch(dark -> dark.equals(dark.intersect(button))), "no dark box");
+                }
+            }
+        }
+    }
+
+    @Test
+    void theFishSwimInTheWaterBelowTheWords() {
+        for (String events : RANKINGS) {
+            for (int[] size : RANKING_SIZES.subList(0, 2)) {
+                Host host = new Host(events, size[0], size[1]);
+                host.draw(size[1]);
+                Rect water = filled(host, WATER).getFirst();
+                List<Rect> fish = pictures(host, FISH);
+                assertEquals(3, fish.size());
+                assertTrue(fish.stream().allMatch(area -> area.equals(area.intersect(water))), fish + " in " + water);
+                assertTrue(fish.get(0).right() < fish.get(1).x() && fish.get(1).right() < fish.get(2).x(), "spread over the width: " + fish);
+            }
+            Host owner = new Host(events, WIDTH, HEIGHT);
+            owner.draw(HEIGHT);
+            assertTrue(pictures(owner, FISH).stream().allMatch(area -> area.width() == 72), "almost twice the 40 of before");
+        }
+    }
+
+    @Test
+    void otherThingsStandOnTheGround() {
+        Host host = new Host(RANKED_FOURTH.replace("fishing_derby", "battle_blitz"), WIDTH, HEIGHT);
+        host.draw(HEIGHT);
+        List<Rect> swords = pictures(host, Set.of(Items.IRON_SWORD));
+        assertEquals(1, swords.size(), "the test has no Cobblemon");
+        assertEquals(filled(host, GRASS).getFirst().y() + 1, swords.getFirst().bottom());
+        assertTrue(host.canvas.texts.stream().noneMatch(text -> meets(text.area(), swords.getFirst())));
+        assertEquals(List.of(), pictures(host, FISH));
+    }
+
+    @Test
+    void aLowerPlaceHasTheColorOfOtherText() {
+        for (int[] size : RANKING_SIZES) {
+            Host host = new Host(RANKED_FOURTH, size[0], size[1]);
+            assertEquals(UiPalette.TEXT, host.canvas.color("4th"));
+            assertTrue(host.canvas.shows("place"));
+            assertFalse(host.canvas.shows("4"));
+        }
+    }
+
+    @Test
+    void theOwnPointsAreTheLargestText() {
+        String earlyLead = ranking("\"score\":5,\"rank\":1");
+        for (Map.Entry<String, String> own : Map.of(RANKED_FIRST, "85", earlyLead, "5", RANKED_FOURTH, "30").entrySet()) {
+            for (int[] size : RANKING_SIZES) {
+                for (Font font : List.of(ViewCanvas.FONT, MODERN_WIDTH, GAME_WIDTH)) {
+                    Host host = new Host(own.getKey(), size[0], size[1], font);
+                    for (int height : new int[] {host.stage.height(), size[1]}) {
+                        host.draw(height);
+                        ViewCanvas.Text points = host.canvas.text(own.getValue());
+                        assertTrue(host.canvas.texts.stream().allMatch(text -> text.scale() <= points.scale()), host.canvas.joined());
+                        assertTrue(pictures(host, FISH).stream().allMatch(fish -> fish.height() <= points.area().height()), "larger than the fish");
+                        assertTrue(host.canvas.shows("points"));
+                    }
+                }
+            }
+            Host owner = new Host(own.getKey(), WIDTH, HEIGHT);
+            owner.draw(HEIGHT);
+            assertEquals(9, owner.canvas.text(own.getValue()).scale());
+        }
+        assertTrue(new Host(ranking("\"score\":1,\"rank\":7"), WIDTH, HEIGHT).canvas.shows("point"));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "2 | 1 | 1 | 1 more point for 1st place",
+            "4 | 3 | 16 | 16 more points for 3rd place",
+            "12 | 11 | 1200 | 1,200 more points for 11th place"})
+    void theWayToThePlaceAboveIsWrittenOut(int rank, int place, int points, String expected) {
+        String own = "\"score\":30,\"rank\":%d,\"ahead\":{\"place\":%d,\"points\":%d}".formatted(rank, place, points);
+        Host host = new Host(ranking(own), WIDTH, HEIGHT);
+        assertTrue(host.canvas.shows(expected), host.canvas.joined());
+        assertFalse(host.canvas.shows("You are in the lead"));
+        assertFalse(host.canvas.joined().contains("first points"), "after the first points only the next place counts");
+    }
+
+    @Test
+    void onlyTheFirstPlaceIsInTheLead() {
+        for (int[] size : RANKING_SIZES) {
+            Host first = new Host(RANKED_FIRST, size[0], size[1]);
+            assertEquals(UiPalette.GOLD, first.canvas.color("You are in the lead"));
+            assertFalse(first.canvas.joined().contains("more point"));
+        }
+        for (String ahead : List.of("", ",\"ahead\":{}", ",\"ahead\":{\"place\":3}", ",\"ahead\":{\"points\":16}")) {
+            String shown = new Host(ranking("\"score\":30,\"rank\":4" + ahead), WIDTH, HEIGHT).canvas.joined();
+            assertFalse(shown.contains("lead") || shown.contains("more point"), "nothing is guessed in " + shown);
+        }
+    }
+
+    @Test
+    void theFirstPointsLeadToTheSmallReward() {
+        for (int[] size : RANKING_SIZES) {
+            for (Font font : List.of(ViewCanvas.FONT, MODERN_WIDTH, GAME_WIDTH)) {
+                Host host = new Host(UNRANKED, size[0], size[1], font);
+                for (int height : new int[] {host.stage.height(), size[1]}) {
+                    host.draw(height);
+                    List<Rect> lead = paragraph(host.canvas, FIRST_POINTS);
+                    assertFalse(lead.isEmpty(), host.canvas.joined());
+                    ViewCanvas.Text way = host.canvas.text("46 points for 3rd place right now");
+                    Rect reward = pictures(host, Set.of(Items.GOLDEN_CARROT)).getFirst();
+                    assertTrue(lead.getLast().bottom() < reward.y());
+                    assertTrue(reward.bottom() < way.area().y());
+                    assertEquals(UiPalette.MUTED, way.color());
+                    for (Rect line : List.of(lead.getFirst(), way.area())) {
+                        assertEquals(size[0] / 2F, line.x() + line.width() / 2F, 2, "in the middle");
+                    }
+                    assertFalse(host.canvas.shows("0"), "the first points say more than no points");
+                }
+            }
+        }
+        assertTrue(new Host(NOBODY_RANKED, WIDTH, HEIGHT).canvas.shows("1 point for 1st place right now"));
+    }
+
+    @Test
+    void theFirstRewardIsLargeWhereThereIsRoom() {
+        for (Font font : List.of(ViewCanvas.FONT, MODERN_WIDTH, GAME_WIDTH)) {
+            Host owner = new Host(UNRANKED, WIDTH, HEIGHT, font);
+            owner.draw(HEIGHT);
+            assertTrue(owner.canvas.text(FIRST_POINTS).scale() >= 1.5F);
+            assertEquals(32, pictures(owner, Set.of(Items.GOLDEN_CARROT)).getFirst().width());
+            Rect coins = owner.canvas.icons(ShopArt.Icon.COIN).getFirst();
+            assertEquals(WIDTH / 2F, (coins.x() + owner.canvas.text("x2").area().right()) / 2F, 2, "the whole reward is in the middle");
+            Host smaller = new Host(UNRANKED, 347, 271, font);
+            smaller.draw(271);
+            assertEquals(24, pictures(smaller, Set.of(Items.GOLDEN_CARROT)).getFirst().width());
+        }
+    }
+
+    @Test
+    void theSmallRewardHasItsRealPictures() {
+        Host host = new Host(UNRANKED, 364, 172);
+        assertEquals(List.of(Items.GOLDEN_CARROT), rewardItems(host));
+        assertEquals(1, host.canvas.icons(ShopArt.Icon.COIN).size());
+        assertEquals(1, host.canvas.icons(ShopArt.Icon.XP).size());
+        assertTrue(host.canvas.shows("x2"));
+        assertEquals(List.of(Items.BREAD), rewardItems(new Host(UNRANKED.replace("minecraft:golden_carrot", "minecraft:bread"), 364, 172)),
+                "the picture follows the item, not the words");
+        assertEquals(List.of(), rewardItems(new Host(RANKED_FOURTH, 364, 172)));
+    }
+
+    @Test
+    void aRewardThatWasNotSentIsNotPromised() {
+        String ofAnotherMode = UNRANKED.replace("\"mode\":\"ranking\",\"place\":0", "\"mode\":\"finish\",\"place\":0");
+        for (String events : List.of(ofAnotherMode, UNRANKED.replace(PRIZES, "\"types\":[]"))) {
+            for (int[] size : RANKING_SIZES) {
+                Host host = new Host(events, size[0], size[1]);
+                assertTrue(host.canvas.shows("No points yet"));
+                assertTrue(host.canvas.shows("46 points for 3rd place right now"));
+                assertFalse(host.canvas.joined().contains("earn"));
+                assertFalse(host.canvas.shows("x2"));
+            }
+        }
+    }
+
+    @Test
+    void aRankingHasNoGoalAndNothingToReachTogether() {
+        for (String events : RANKINGS) {
+            String more = """
+                    "goal":50,"goalUnit":"points","progress":15,"reached":true,"reward":"5 Emerald","community":{"points":60,"goal":100},""";
+            for (int[] size : SIZES) {
+                String shown = new Host("{" + more + events.substring(1).replace(PRIZES, "\"types\":[]"), size[0], size[1]).canvas.joined();
+                for (String goal : List.of("of 50", "rogress", "oal", "Together", "Everyone who", "Emerald")) {
+                    assertFalse(shown.contains(goal), goal + " in " + shown);
+                }
+            }
+        }
+    }
+
+    @Test
+    void aRankingWithoutAScoreClaimsNothingAboutThePlayer() {
+        for (int[] size : RANKING_SIZES) {
+            String shown = new Host(ranking("\"types\":[]"), size[0], size[1]).canvas.joined();
+            assertTrue(shown.contains("Most points when the time is up wins."), shown);
+            assertFalse(shown.contains("first points") || shown.contains("place") || shown.contains("No points"), shown);
+        }
+    }
+
+    @Test
+    void otherModesKeepTheirLayout() {
+        for (String events : List.of(HUNT, HUNT_DONE, LIST_TOGETHER, CRAFT, BOUNTY, WORD, WORD_WRONG, WORD_RIGHT, QUESTION)) {
+            String mode = events.contains("\"goalUnit\":\"answer\"") ? "answer" : "finish";
+            for (int[] size : SIZES) {
+                Host before = new Host(events, size[0], size[1]);
+                Host host = new Host("{\"mode\":\"" + mode + "\"," + events.substring(1), size[0], size[1]);
+                assertEquals(before.canvas.texts, host.canvas.texts);
+                assertEquals(before.labels(), host.labels());
+            }
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {WIDTH, 204})
     void betweenEventsOnlyTheTimeToTheNextOneIsShown(int width) {
@@ -257,7 +593,7 @@ class EventStageTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"416, 350, 6, 6, 6, 104", "346, 271, 4, 5, 5, 88", "364, 172, 4, 5, 5, 88", "308, 220, 5, 5, 5, 103", "244, 150, 5, 5, 5, 103",
+    @CsvSource({"416, 350, 6, 6, 6, 104", "346, 271, 4, 5, 5, 88", "364, 172, 5, 5, 5, 88", "308, 220, 5, 5, 5, 103", "244, 150, 5, 5, 5, 103",
             "204, 90, 4, 4, 4, 95"})
     void theCountdownIsTheLargestThing(int width, int viewport, float wide, float modern, float game, int height) {
         Map<Font, Float> scales = Map.of(ViewCanvas.FONT, wide, MODERN_WIDTH, modern, GAME_WIDTH, game);
@@ -284,14 +620,12 @@ class EventStageTest {
                     host.canvas.assertInside(host.area);
                     host.canvas.assertTextsApart();
                     Rect button = host.hit(EventStage.BAR).area();
-                    List<Rect> plates = host.canvas.fills.stream().filter(fill -> fill.color() == UiPalette.BACKDROP).map(ViewCanvas.Fill::area).toList();
-                    for (Rect plate : plates) {
-                        Rect shared = plate.intersect(button);
-                        assertTrue(shared.equals(plate) || shared.width() == 0 || shared.height() == 0, plate + " covers the button in " + events);
-                    }
                     for (ViewCanvas.Text text : host.canvas.texts) {
-                        assertTrue(plates.stream().anyMatch(plate -> text.area().equals(text.area().intersect(plate))), text + " is on the landscape");
+                        Rect shared = text.area().intersect(button);
+                        assertTrue(shared.equals(text.area()) || shared.width() == 0 || shared.height() == 0, text + " covers the button in " + events);
                     }
+                    assertTrue(host.canvas.fills.stream().filter(fill -> fill.color() == UiPalette.BACKDROP)
+                            .allMatch(fill -> fill.area().equals(fill.area().intersect(button))), "only the button has a dark box");
                 }
             }
         }
@@ -305,6 +639,42 @@ class EventStageTest {
             Rect button = host.hit(EventStage.BAR).area();
             assertEquals(18, button.height());
             assertEquals(button, button.intersect(new Rect(0, 0, 204, 90)));
+        }
+    }
+
+    @Test
+    void theGroundOfHomeStaysBelowEveryCountdown() {
+        ViewCanvas home = new ViewCanvas();
+        HomeView.eventLandscape(home, new Rect(0, 0, WIDTH, HEIGHT));
+        assertEquals(SKY, home.fills.getFirst().color());
+        Set<Integer> soil = home.fills.stream().map(ViewCanvas.Fill::color).filter(color -> color != SKY).collect(Collectors.toSet());
+        assertEquals(Set.of(GRASS, EARTH), soil);
+        for (int[] size : Stream.concat(SIZES.stream(), Stream.of(new int[] {308, 220}, new int[] {489, 220}, new int[] {204, HEIGHT})).toList()) {
+            for (Font font : List.of(ViewCanvas.FONT, MODERN_WIDTH, GAME_WIDTH)) {
+                for (int extra : new int[] {0, 37, 200}) {
+                    List<ViewCanvas.Fill> first = List.of();
+                    for (String events : List.of(IDLE, "{\"next\":0}", "{\"next\":35999}", "{\"next\":359999}", "{\"next\":864000}", "{}")) {
+                        Host host = new Host(events, size[0], size[1], font);
+                        host.draw(host.stage.height() + extra);
+                        List<ViewCanvas.Fill> ground = host.canvas.fills.stream().filter(fill -> soil.contains(fill.color())).toList();
+                        int top = ground.stream().mapToInt(fill -> fill.area().y()).min().orElseThrow();
+                        Rect inside = new Rect(1, 1, host.area.width() - 2, host.area.height() - 2);
+                        assertTrue(ground.stream().allMatch(fill -> fill.area().equals(fill.area().intersect(inside))));
+                        assertEquals(inside.bottom(), ground.stream().mapToInt(fill -> fill.area().bottom()).max().orElseThrow());
+                        Rect button = host.hit(EventStage.BAR).area();
+                        for (ViewCanvas.Text text : host.canvas.texts) {
+                            if (!text.area().equals(text.area().intersect(button))) {
+                                assertTrue(text.area().bottom() <= top, text + " stands in the ground at " + top);
+                                assertTrue(filled(host, SKY).stream().anyMatch(sky -> text.area().equals(text.area().intersect(sky))), text.toString());
+                            }
+                        }
+                        assertTrue(first.isEmpty() || first.equals(ground), "the ground does not move with the time");
+                        first = ground;
+                        assertEquals(List.of(), host.canvas.stacks);
+                        assertEquals(List.of(), host.canvas.quads());
+                    }
+                }
+            }
         }
     }
 
@@ -326,7 +696,7 @@ class EventStageTest {
     void withoutAPlannedEventThereIsNoCountdown(String events) {
         for (int[] size : SIZES) {
             Host host = new Host(events, size[0], size[1]);
-            assertEquals(UiPalette.MUTED, host.canvas.color("No event is running"));
+            assertEquals(UiPalette.TEXT, host.canvas.color("No event is running"));
             assertFalse(host.canvas.shows("Next event in"));
             assertEquals(1, host.canvas.icons(ShopArt.Icon.CLOCK).size());
             assertTrue(host.canvas.fills.stream().noneMatch(fill -> fill.color() == UiPalette.CYAN), "nothing is counting down");
@@ -505,7 +875,8 @@ class EventStageTest {
     @ParameterizedTest
     @CsvSource({"416, 350", "346, 271", "364, 172"})
     void theControlsOfEveryEventAreVisibleWithoutScrolling(int width, int viewport) {
-        for (String events : List.of(WORD, WORD_WRONG, WORD_RIGHT, QUESTION, LIST, LIST_DONE, LIST_TOGETHER, CRAFT, BOUNTY, FISHING, FISHING_TOGETHER)) {
+        for (String events : List.of(WORD, WORD_WRONG, WORD_RIGHT, QUESTION, LIST, LIST_DONE, LIST_TOGETHER, CRAFT, BOUNTY, FISHING, FISHING_TOGETHER,
+                RANKED_FIRST, RANKED_FOURTH, UNRANKED, NOBODY_RANKED)) {
             assertControlsVisible(new Host(events, width, viewport), viewport);
         }
     }
@@ -514,7 +885,7 @@ class EventStageTest {
     @CsvSource({"416, 350", "346, 271"})
     void aBoardHigherThanTheWindowOnlyStretchesTheBackground(int width, int viewport) {
         for (String events : List.of(WORD, WORD_RIGHT, QUESTION, LIST, LIST_DONE, LIST_TOGETHER, HUNT, CRAFT, BOUNTY, FISHING, FISHING_TOGETHER, OLD_LIST,
-                NEW_KIND, IDLE)) {
+                NEW_KIND, IDLE, RANKED_FIRST, RANKED_FOURTH, UNRANKED, NOBODY_RANKED)) {
             Host host = new Host(events, width, viewport);
             host.draw(Math.max(host.stage.height(), viewport));
             List<ViewCanvas.Text> inTheWindow = host.canvas.texts;
@@ -529,9 +900,10 @@ class EventStageTest {
 
     @Test
     void theSmallestWindowStillShowsTheQuizAndTheProgress() {
-        for (String events : List.of(WORD, WORD_WRONG, WORD_RIGHT, QUESTION, FISHING)) {
+        for (String events : List.of(WORD, WORD_WRONG, WORD_RIGHT, QUESTION, FISHING, RANKED_FIRST, RANKED_FOURTH, UNRANKED, NOBODY_RANKED)) {
             assertControlsVisible(new Host(events, 244, 150), 150);
         }
+        assertTrue(new Host(UNRANKED, 244, 150).canvas.shows("Your first points earn you this"));
     }
 
     @Test
@@ -679,12 +1051,12 @@ class EventStageTest {
         String reward = "Everyone who finishes the list wins 300 coins, 150 XP, 3x Allthemodium Nugget and a very long list of other things";
         String unlisted = LIST.replace(ROWS, "\"reward\":\"" + reward.substring("Everyone who finishes the list wins ".length()) + "\"");
         for (String events : List.of(HUNT, forScreen(HUNT, SCREEN_TASK, SCREEN_RULES), LIST, LIST_TOGETHER, unlisted, CRAFT, BOUNTY, FISHING,
-                FISHING_TOGETHER, WORD, WORD_WRONG, QUESTION, NEW_KIND)) {
+                FISHING_TOGETHER, WORD, WORD_WRONG, QUESTION, NEW_KIND, RANKED_FIRST, RANKED_FOURTH, UNRANKED, NOBODY_RANKED)) {
             for (Font font : List.of(ViewCanvas.FONT, GAME_WIDTH)) {
                 for (int viewport = 140; viewport <= 220; viewport++) {
                     Host host = new Host(events, 364, viewport, font);
                     host.draw(host.stage.height() + viewport % 3 * 50);
-                    for (String text : List.of(RULES, SCREEN_RULES, HOW, reward)) {
+                    for (String text : List.of(RULES, SCREEN_RULES, HOW, RANKING_RULES, reward)) {
                         for (Rect line : paragraph(host.canvas, text)) {
                             assertTrue(line.bottom() <= viewport || line.y() >= viewport, line + " is cut at " + viewport + " in " + events);
                         }
@@ -765,6 +1137,33 @@ class EventStageTest {
 
     private static String points(String id, String title, String task, int progress, int goal) {
         return event(id, title, task, "points", "\"goal\":" + goal + ",\"progress\":" + progress);
+    }
+
+    /** A running event where most points wins, with what the server says about this player. */
+    private static String ranking(String own) {
+        return """
+                {"id":"fishing_derby","round":"1","title":"Fishing Derby","mode":"ranking","remaining":312,"duration":600,
+                "task":"Catch fish. Most points when the time is up wins.","how":"%s","objective":"Old text",%s,"scorers":7,
+                "canAnswer":false,"canSubmit":false,"bossbar":true,%s}""".formatted(RANKING_RULES, own, PRIZES);
+    }
+
+    /** Without the picture of the event and what lives in its landscape. */
+    private static List<Item> rewardItems(Host host) {
+        return host.canvas.stacks.stream().map(stack -> stack.stack().getItem())
+                .filter(item -> item != Items.FISHING_ROD && !FISH.contains(item)).toList();
+    }
+
+    private static List<Rect> pictures(Host host, Set<Item> items) {
+        return host.canvas.stacks.stream().filter(stack -> items.contains(stack.stack().getItem())).map(ViewCanvas.Stack::area).toList();
+    }
+
+    private static List<Rect> filled(Host host, int color) {
+        return host.canvas.fills.stream().filter(fill -> fill.color() == color).map(ViewCanvas.Fill::area).toList();
+    }
+
+    private static boolean meets(Rect one, Rect other) {
+        Rect shared = one.intersect(other);
+        return shared.width() > 0 && shared.height() > 0;
     }
 
     private static String root(String events) {

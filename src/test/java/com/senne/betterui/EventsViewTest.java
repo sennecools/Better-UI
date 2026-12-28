@@ -15,6 +15,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.senne.betterui.EventsView.Layout;
 import com.senne.betterui.HubLayout.Rect;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -46,12 +47,16 @@ class EventsViewTest {
     private static final int MODERN_ADVANCE = 5;
     private static final int[] ADVANCES = {WIDE_ADVANCE, MODERN_ADVANCE};
     private static final Font MODERN = new Font(id -> new Glyphs(), false);
-    private static final List<int[]> SIZES = List.of(new int[] {660, 350}, new int[] {551, 271}, new int[] {490, 220}, new int[] {489, 220},
-            new int[] {364, 172}, new int[] {325, 150}, new int[] {264, 150}, new int[] {204, 90}, new int[] {660, 60});
+    private static final List<int[]> SIZES = List.of(new int[] {660, 350}, new int[] {551, 271}, new int[] {524, 238}, new int[] {490, 220},
+            new int[] {489, 220}, new int[] {364, 172}, new int[] {325, 150}, new int[] {264, 150}, new int[] {204, 90}, new int[] {660, 60});
+    private static final List<int[]> WINDOWS = List.of(new int[] {660, 350}, new int[] {551, 271}, new int[] {524, 238}, new int[] {364, 172});
 
     private static final int SILVER = 0xFFB9C4D6;
     private static final int BRONZE = 0xFFC98553;
     private static final int DONE = 0xFF17302A;
+    private static final int SKY = 0xFF142F3F;
+    private static final Set<Integer> GROUND = Set.of(0xFF304823, 0xFF503B2D);
+    private static final Set<Integer> WATER = Set.of(0xFF2A5F86, 0xFF0A1834);
     private static final Set<Integer> SURFACES = Set.of(UiPalette.BACKDROP, UiPalette.RAISED, UiPalette.HOVER, UiPalette.DISABLED, DONE);
     private static final Set<Integer> MARKS = Set.of(UiPalette.BORDER, UiPalette.MUTED, UiPalette.CYAN, UiPalette.GREEN, UiPalette.GOLD,
             UiPalette.RED, SILVER, BRONZE);
@@ -62,9 +67,9 @@ class EventsViewTest {
             UiPalette.BACKDROP, "Send|Hand in.*",
             UiPalette.RED, "LIVE|Not the word, try again\\.|Not right, try again\\.",
             UiPalette.GREEN, "in|[\\d,]+|Goal reached!.*|The answer was: .*",
-            UiPalette.GOLD, "[\\d,]+(?:(?:st|nd|rd|th) place)?",
-            SILVER, "2",
-            BRONZE, "3");
+            UiPalette.GOLD, "[\\d,]+(?:(?:st|nd|rd|th) place)?|1st|You are in the lead",
+            SILVER, "2|2nd",
+            BRONZE, "3|3rd");
 
     private static final String STANDINGS = """
             [{"name":"Alex","value":"42"},{"name":"LongPlayerName16","value":"30"},{"name":"Steve","value":"21"},
@@ -129,9 +134,62 @@ class EventsViewTest {
             {"id":"word_scramble","name":"Word Scramble","about":"Put the letters in the right order and type the word in chat."},
             {"id":"variety_mob_bounty","name":"Variety Mob Bounty","about":"Defeat every mob on a list once."},
             {"id":"precision_craft","name":"Precision Craft","about":"Craft the items on a list and brew a potion."}]}""".formatted(STANDINGS);
+
+    private static final String PLACES = String.join(",", prize("1st place", 500, 250, 5, "\"mode\":\"ranking\",\"place\":1"),
+            prize("2nd place", 300, 150, 3, "\"mode\":\"ranking\",\"place\":2"),
+            prize("3rd place", 150, 100, 1, "\"mode\":\"ranking\",\"place\":3"), prize("Take part", 25, 25, 1, "\"mode\":\"ranking\",\"place\":0"));
+    private static final String RANKED = """
+            {"id":"fishing_derby","round":"1","title":"Fishing Derby","mode":"ranking","remaining":312,"duration":600,
+            "task":"Catch fish. Most points when the time is up wins.","how":"5 points per catch, 15 for treasure. Move or look around between \
+            catches. Same score: whoever got there first is higher.","objective":"Old text","bossbar":true,"canAnswer":false,"canSubmit":false,
+            "partReward":"25 coins, 25 XP, 1x Diamond","rewards":[%s],%%s}""".formatted(PLACES);
+    private static final String RANKED_FIRST = RANKED.formatted("\"score\":42,\"rank\":1,\"scorers\":7,\"top\":" + STANDINGS);
+    private static final String RANKED_FOURTH = RANKED.formatted(
+            "\"score\":9,\"rank\":4,\"scorers\":7,\"ahead\":{\"place\":3,\"points\":13},\"top\":" + STANDINGS);
+    private static final String RANKED_UNSCORED = RANKED.formatted(
+            "\"score\":0,\"scorers\":7,\"ahead\":{\"place\":3,\"points\":22},\"top\":" + STANDINGS);
+    private static final String RANKED_EMPTY = RANKED.formatted("\"score\":0,\"scorers\":0,\"ahead\":{\"place\":1,\"points\":1},\"top\":[]");
+    private static final List<String> RANKINGS = List.of(RANKED_FIRST, RANKED_FOURTH, RANKED_UNSCORED, RANKED_EMPTY);
+    private static final String FINISH = mode("finish", LIST_1_3);
+    private static final String QUIZ = mode("answer", QUESTION);
+
+    private static final String NEXT = """
+            {"next":4210,"canSubmit":false,"bossbar":true,"rewards":[%s,%s],"types":[
+            {"name":"Scavenger Hunt","id":"scavenger_hunt","mode":"finish","about":"Find the items on a list and hand them in."},
+            {"name":"Fishing Derby","id":"fishing_derby","mode":"ranking","about":"Catch fish and treasure. Most points wins."},
+            {"name":"Trivia","id":"trivia","mode":"answer","about":"Type the answer to a question in chat."},
+            {"name":"Word Scramble","id":"word_scramble","mode":"answer","about":"Put the letters in the right order and type the word in chat."},
+            {"name":"Variety Mob Bounty","id":"variety_mob_bounty","mode":"finish","about":"Defeat every mob on a list once."},
+            {"name":"Precision Craft","id":"precision_craft","mode":"finish","about":"Craft the items on a list and brew a potion."}]}"""
+            .formatted(PLACES.replace("Take part", "take part").replace("\"name\":\"", "\"name\":\"Points events: "), String.join(",",
+                    prize("Lists: finish everything", 300, 150, 3, "\"mode\":\"finish\""),
+                    prize("Lists: take part", 25, 25, 1, "\"mode\":\"finish\",\"place\":0"),
+                    prize("Lists: community goal (100 points)", 100, 50, 2, "\"mode\":\"finish\""),
+                    prize("Quizzes: right answer", 150, 100, 1, "\"mode\":\"answer\""),
+                    prize("Quizzes: community goal (100 points)", 100, 50, 2, "\"mode\":\"answer\"")));
+    private static final String LAST_RANKING = """
+            {"lastTitle":"Battle Blitz","lastMode":"ranking","lastTop":[{"name":"Mira","value":"640","place":1},
+            {"name":"Otis","value":"333","place":2},{"name":"Jun","value":"222","place":3},
+            {"name":"Pia","value":"111","place":4}],"lastScorers":8,"lastRank":6,"lastScore":77,
+            "lastReward":{"coins":26,"xp":27,"items":[{"id":"minecraft:diamond","count":4}]}}""";
+    private static final String PRAISE = "Well done, you came 6th of 8!";
+    private static final String LAST_LIST = """
+            {"lastTitle":"Precision Craft","lastMode":"finish","lastWinners":2,"lastTop":[{"name":"Mira","value":"60","place":1,"won":true},
+            {"name":"Otis","value":"60","place":2,"won":true},{"name":"Jun","value":"40","place":3,"won":false}]}""";
+    private static final String LAST_QUIZ = """
+            {"lastTitle":"Trivia","lastMode":"answer","lastAnswer":"Obsidian","lastWinners":6,"lastTop":[
+            {"name":"Mira","value":"10","place":1,"won":true},{"name":"Otis","value":"10","place":2,"won":true},
+            {"name":"Jun","value":"10","place":3,"won":true},
+            {"name":"Pia","value":"10","place":4,"won":true},{"name":"Bo","value":"10","place":5,"won":true}]}""";
+    private static final String LAST_UNSOLVED = """
+            {"lastTitle":"Trivia","lastMode":"answer","lastAnswer":"Obsidian","lastWinners":0,"lastTop":[]}""";
+    private static final List<String> RESULTS = List.of(LAST_RANKING, LAST_LIST, LAST_QUIZ, LAST_UNSOLVED);
+
     private static final List<String> LIVE = List.of(OLD_HUNT, BARE_LIVE, WORD, WORD_WRONG, WORD_RIGHT, QUESTION, LIST, LIST_1_3, POINTS,
-            LONG_LEADER, POINTS_REACHED);
-    private static final List<String> BETWEEN = List.of(OLD_IDLE, IDLE, BARE_IDLE, "{}");
+            LONG_LEADER, POINTS_REACHED, RANKED_FIRST, RANKED_FOURTH, RANKED_UNSCORED, RANKED_EMPTY, FINISH, QUIZ);
+    private static final List<String> OLD_BETWEEN = List.of(OLD_IDLE, IDLE, BARE_IDLE, "{}");
+    private static final List<String> BETWEEN = Stream.of(OLD_BETWEEN.stream(), Stream.of(NEXT), RESULTS.stream().map(last -> with(NEXT, last)))
+            .flatMap(states -> states).toList();
 
     @BeforeAll
     static void startClient() throws Exception {
@@ -155,6 +213,10 @@ class EventsViewTest {
 
     static Stream<Arguments> sizes() {
         return SIZES.stream().flatMap(size -> Stream.of(WIDE_ADVANCE, MODERN_ADVANCE).map(advance -> Arguments.of(size[0], size[1], advance)));
+    }
+
+    static Stream<Arguments> windows() {
+        return WINDOWS.stream().flatMap(size -> Stream.of(WIDE_ADVANCE, MODERN_ADVANCE).map(advance -> Arguments.of(size[0], size[1], advance)));
     }
 
     @ParameterizedTest
@@ -193,6 +255,55 @@ class EventsViewTest {
         assertEquals(new Rect(0, 280, 489, 120), live.board());
         assertEquals(400, live.height());
         assertEquals(280, Layout.of(489, 220, 150, 120, 0).height());
+    }
+
+    @Test
+    void theTypesChangePlacesWithTheBoardOnlyWhereTheyAreStacked() {
+        Layout tight = Layout.of(489, 220, 150, 120, 90).typesFirst();
+        assertEquals(new Layout(new Rect(0, 0, 489, 150), new Rect(0, 260, 489, 120), new Rect(0, 160, 489, 90)), tight);
+        assertEquals(380, tight.height());
+        Layout roomy = Layout.of(489, 400, 150, 120, 90).typesFirst();
+        assertEquals(new Layout(new Rect(0, 0, 489, 150), new Rect(0, 280, 489, 120), new Rect(0, 160, 489, 110)), roomy);
+        assertEquals(400, roomy.height());
+        for (Layout same : List.of(Layout.of(489, 400, 150, 120, 0), Layout.of(490, 220, 100, 80, 90), Layout.of(660, 350, 100, 500, 90))) {
+            assertSame(same, same.typesFirst());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("sizes")
+    void whatComesNextGoesAboveAnEmptyLastEvent(int width, int height, int advance) throws ReflectiveOperationException {
+        boolean stacked = width < EventsView.SIDE_BY_SIDE;
+        String oldServer = without(OLD_IDLE, "lastTitle", "lastTop");
+        String nobody = with(NEXT, "{\"lastTitle\":\"Fishing Derby\",\"lastMode\":\"ranking\",\"lastTop\":[],\"lastScorers\":0}");
+        for (String events : List.of(NEXT, oldServer, nobody)) {
+            Layout layout = laidOut(view(page(events, width, height, advance))).layout();
+            assertEquals(layout.stage().bottom() + EventsView.GAP, layout.types().y(), events);
+            assertEquals(stacked ? layout.types().bottom() + EventsView.GAP : 0, layout.board().y(), events);
+        }
+        for (String events : Stream.concat(Stream.of(OLD_IDLE, IDLE), RESULTS.stream().map(last -> with(NEXT, last))).toList()) {
+            Layout layout = laidOut(view(page(events, width, height, advance))).layout();
+            assertEquals(stacked ? layout.stage().bottom() + EventsView.GAP : 0, layout.board().y(), events);
+            assertEquals((stacked ? layout.board() : layout.stage()).bottom() + EventsView.GAP, layout.types().y(), events);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "{\"next\":60} | true",
+            "{\"lastTitle\":\"Fishing Derby\",\"lastTop\":[]} | true",
+            "{\"lastTitle\":\"Fishing Derby\",\"lastScorers\":7} | false",
+            "{\"lastTitle\":\"Precision Craft\",\"lastMode\":\"finish\",\"lastWinners\":0} | true",
+            "{\"lastRank\":null,\"lastScore\":null,\"lastReward\":null,\"lastWinners\":null,\"lastTop\":null,\"lastAnswer\":null} | true",
+            "{\"lastTop\":[{\"name\":\"Alex\",\"value\":\"1\"}]} | false",
+            "{\"lastTitle\":\"Trivia\",\"lastAnswer\":\"Obsidian\",\"lastWinners\":0} | false",
+            "{\"lastTitle\":\"Trivia\",\"lastWinners\":2} | false",
+            "{\"lastRank\":6} | false",
+            "{\"lastScore\":3} | false",
+            "{\"lastReward\":{\"coins\":25}} | false",
+            "{\"title\":\"Trivia\"} | false"})
+    void onlyALastEventWithoutAnyResultIsEmpty(String events, boolean empty) {
+        assertEquals(empty, EventsView.emptyLast(json(events)));
     }
 
     @Test
@@ -257,18 +368,26 @@ class EventsViewTest {
     void everyColorKeepsItsMeaning(String events, int width, int height, int advance) throws ReflectiveOperationException {
         HubPage page = page(events, width, height, advance);
         ViewCanvas canvas = page.canvas();
+        JsonObject snapshot = json(events);
+        boolean live = EventsView.live(snapshot);
+        boolean scenic = !live || EventsView.ranking(snapshot);
+        Set<Integer> floor = live && HubData.string(snapshot, "id").equals("fishing_derby") ? WATER : GROUND;
+        List<ViewCanvas.Text> praise = sentence(canvas, PRAISE);
+        assertEquals(snapshot.has("lastRank"), !praise.isEmpty(), () -> canvas.joined());
+        assertTrue(praise.stream().allMatch(line -> line.color() == UiPalette.GOLD), () -> "The wrong color for " + praise);
         for (ViewCanvas.Text text : canvas.texts) {
-            assertTrue(text.value().matches(MEANINGS.getOrDefault(text.color(), "")), () -> "The wrong color for " + text);
+            assertTrue(praise.contains(text) || text.value().matches(MEANINGS.getOrDefault(text.color(), "")), () -> "The wrong color for " + text);
             int behind = canvas.fills.stream().filter(fill -> inside(fill.area(), text.area())).reduce((below, above) -> above).orElseThrow().color();
             boolean dark = text.color() == UiPalette.BACKDROP;
-            assertTrue(dark ? behind == UiPalette.CYAN : SURFACES.contains(behind), () -> "Hard to read: " + text);
+            boolean sky = scenic && behind == SKY;
+            assertTrue(dark ? behind == UiPalette.CYAN : sky || SURFACES.contains(behind), () -> "Hard to read: " + text);
         }
         Rect stage = laidOut(view(page)).layout().stage();
         for (ViewCanvas.Fill fill : canvas.fills) {
-            assertTrue(SURFACES.contains(fill.color()) || MARKS.contains(fill.color()), () -> "Not in the palette: " + fill);
+            boolean landscape = scenic && inside(stage, fill.area()) && (fill.color() == SKY || floor.contains(fill.color()));
+            assertTrue(landscape || SURFACES.contains(fill.color()) || MARKS.contains(fill.color()), () -> "Not in the palette: " + fill);
             assertTrue(fill.color() != UiPalette.CYAN || inside(stage, fill.area()), () -> "Only the stage has something to do: " + fill);
         }
-        boolean live = EventsView.live(json(events));
         assertEquals(live, canvas.shows("LIVE"));
         assertEquals(live, canvas.fills.stream().anyMatch(fill -> fill.color() == UiPalette.RED));
     }
@@ -310,7 +429,7 @@ class EventsViewTest {
 
     @Test
     void theOwnersSizeNeedsNoScrolling() {
-        for (String events : Stream.concat(LIVE.stream(), BETWEEN.stream()).toList()) {
+        for (String events : Stream.concat(LIVE.stream(), OLD_BETWEEN.stream()).toList()) {
             for (int advance : ADVANCES) {
                 assertEquals(350, page(events, 660, 350, advance).content().height(), events);
             }
@@ -342,6 +461,36 @@ class EventsViewTest {
     }
 
     @ParameterizedTest
+    @MethodSource("windows")
+    void everyStateOpensWithItsControlsInTheWindow(int width, int height, int advance) {
+        for (String events : Stream.concat(LIVE.stream(), BETWEEN.stream()).toList()) {
+            HubPage page = page(events, width, height, advance);
+            for (String label : controls(json(events))) {
+                Rect button = target(page, label).area();
+                assertTrue(inside(page.visible(), button), () -> label + " is at " + button + " and the window ends at " + height + " in " + events);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("windows")
+    void theArrowsReachTheBarInEveryWindow(int width, int height, int advance) {
+        List<String> states = new ArrayList<>(RANKINGS);
+        states.addAll(List.of(FINISH, NEXT));
+        RESULTS.forEach(last -> states.add(with(NEXT, last)));
+        for (String events : states) {
+            HubPage page = page(events.replace("\"bossbar\":false", "\"bossbar\":true"), width, height, advance);
+            for (int i = 0; i < 2 * page.targets().size() && !tip(page).contains("It is on now"); i++) {
+                page.press(i % 2 == 0 ? InputConstants.KEY_DOWN : InputConstants.KEY_RIGHT);
+            }
+            assertTrue(tip(page).contains("It is on now"), () -> "The arrows do not reach the button: " + page.targets());
+            assertTrue(inside(page.visible(), target(page, BAR).area()), events);
+            page.press(InputConstants.KEY_RETURN);
+            assertEquals(List.of("event_toggle_bossbar:"), page.actions(), events);
+        }
+    }
+
+    @ParameterizedTest
     @MethodSource("sizes")
     void anUnavailablePageOnlySaysSo(int width, int height, int advance) {
         HubPage page = open(width, height, advance).show("{}");
@@ -355,9 +504,64 @@ class EventsViewTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
+            "{\"title\":\"Fishing Derby\",\"mode\":\"ranking\"} | true | false",
+            "{\"title\":\"Fishing Derby\",\"mode\":\"ranking\",\"goalUnit\":\"answer\"} | true | false",
+            "{\"title\":\"Fishing Derby\",\"goalUnit\":\"points\"} | false | false",
+            "{\"title\":\"Fishing Derby\"} | false | false",
+            "{\"mode\":\"ranking\"} | false | false",
+            "{\"lastTitle\":\"Fishing Derby\",\"lastMode\":\"ranking\"} | false | false",
+            "{\"title\":\"Scavenger Hunt\",\"mode\":\"finish\",\"goalUnit\":\"items\"} | false | false",
+            "{\"title\":\"Trivia\",\"mode\":\"answer\",\"goalUnit\":\"answer\"} | false | true",
+            "{\"title\":\"Trivia\",\"goalUnit\":\"answer\"} | false | true",
+            "{\"title\":\"Trivia\",\"mode\":\"relay\",\"goalUnit\":\"answer\"} | false | true"})
+    void theServerSaysWhatKindOfEventRuns(String events, boolean ranking, boolean quiz) {
+        assertEquals(ranking, EventsView.ranking(json(events)));
+        assertEquals(quiz, EventsView.quiz(json(events)));
+    }
+
+    @Test
+    void aRankingHasNoGoalToReachAndNothingToHandIn() {
+        JsonObject events = json("{\"id\":\"scavenger_hunt\",\"title\":\"Fishing Derby\",\"mode\":\"ranking\",\"goal\":50,\"goalUnit\":\"points\"}");
+        assertFalse(EventsView.canSubmit(events), "only an old server leaves out what takes items");
+        events.addProperty("reached", true);
+        assertFalse(EventsView.reached(events));
+        events.addProperty("canSubmit", true);
+        assertTrue(EventsView.canSubmit(events), "the server knows best");
+    }
+
+    @ParameterizedTest
+    @MethodSource("windows")
+    void aRankingNeverSpeaksOfAGoal(int width, int height, int advance) {
+        for (String events : RANKINGS) {
+            HubPage page = page(events, width, height, advance);
+            String shown = page.canvas().joined() + page.targets();
+            for (String wrong : List.of("goal", "Goal", "Together", "reaches", "Your progress", "Old text")) {
+                assertFalse(shown.contains(wrong), () -> wrong + " in " + shown);
+            }
+            assertTrue(page.target(SUBMIT).isEmpty());
+            assertTrue(page.target(SEND).isEmpty());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("windows")
+    void theModeChangesNothingForAListOrAQuiz(int width, int height, int advance) {
+        at(1000);
+        for (String events : List.of(LIST, LIST_1_3, WORD, WORD_WRONG, WORD_RIGHT, QUESTION)) {
+            HubPage before = page(events, width, height, advance);
+            HubPage after = page(mode(EventsView.quiz(json(events)) ? "answer" : "finish", events), width, height, advance);
+            assertEquals(before.canvas().texts, after.canvas().texts, events);
+            assertEquals(before.targets(), after.targets(), events);
+            assertEquals(before.content(), after.content(), events);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
             "{\"title\":\"Scavenger Hunt\",\"canSubmit\":true} | true",
             "{\"title\":\"Trivia\",\"canSubmit\":false} | false",
             "{\"title\":\"Trivia\"} | true",
+            "{\"title\":\"Fishing Derby\",\"mode\":\"ranking\"} | false",
             "{\"canSubmit\":true} | false",
             "{\"next\":60} | false"})
     void submitIsOfferedOnlyWhenTheRunningEventTakesItems(String events, boolean offered) {
@@ -427,6 +631,11 @@ class EventsViewTest {
     @CsvSource(delimiter = '|', value = {
             "{\"title\":\"Trivia\",\"top\":[]} | No scores yet",
             "{\"title\":\"Trivia\",\"goalUnit\":\"answer\"} | Nobody yet",
+            "{\"title\":\"Fishing Derby\",\"mode\":\"ranking\",\"top\":[]} | No scores yet",
+            "{\"title\":\"Fishing Derby\",\"mode\":\"ranking\",\"scorers\":7} | Standings unavailable",
+            "{\"title\":\"Fishing Derby\",\"score\":2} | Standings unavailable",
+            "{\"lastTitle\":\"Fishing Derby\",\"lastScorers\":7} | Standings unavailable",
+            "{\"lastTitle\":\"Fishing Derby\",\"lastRank\":4,\"lastScore\":30} | Standings unavailable",
             "{\"title\":\"Trivia\",\"lastTitle\":\"Fishing Derby\",\"lastTop\":[{\"name\":\"Alex\",\"value\":\"1\"}]} | No scores yet",
             "{\"lastTitle\":\"Trivia\",\"lastTop\":[]} | Nobody scored",
             "{\"next\":60} | No results yet"})
@@ -456,6 +665,7 @@ class EventsViewTest {
             "{\"reward\":\"5 XP\"} | Everyone who reaches the goal wins 5 XP",
             "{\"goalUnit\":\"answer\",\"reached\":true,\"reward\":\"5 XP\"} | Your reward: 5 XP",
             "{\"goalUnit\":\"points\",\"reached\":true,\"reward\":\"5 XP\"} | Your reward when the event ends: 5 XP",
+            "{\"title\":\"Fishing Derby\",\"mode\":\"ranking\",\"reward\":\"5 XP\"} | ''",
             "{\"goalUnit\":\"answer\"} | ''"})
     void theRewardSaysWhoGetsIt(String events, String expected) {
         assertEquals(expected, EventsView.rewardLine(json(events)));
@@ -485,6 +695,30 @@ class EventsViewTest {
             HubPage page = page(secret, 660, 350);
             assertFalse(page.canvas().joined().contains("Diamond"), () -> page.canvas().joined());
             assertTrue(page.targets().stream().noneMatch(target -> target.toString().contains("Diamond")));
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("windows")
+    void aRunningEventSaysNothingAboutTheLastOne(int width, int height, int advance) {
+        at(1000);
+        for (String events : LIVE) {
+            HubPage alone = page(events, width, height, advance);
+            for (String last : RESULTS) {
+                HubPage both = page(with(events, last), width, height, advance);
+                assertEquals(alone.canvas().texts, both.canvas().texts, events);
+                assertEquals(alone.targets(), both.targets(), events);
+                assertEquals(alone.content(), both.content(), events);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("windows")
+    void theAnswerIsToldWhenTheRoundIsOver(int width, int height, int advance) {
+        for (String last : List.of(LAST_QUIZ, LAST_UNSOLVED)) {
+            HubPage page = page(with(NEXT, last), width, height, advance);
+            assertTrue(page.canvas().joined().contains("Obsidian"), () -> page.canvas().joined());
         }
     }
 
@@ -690,7 +924,7 @@ class EventsViewTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"right", "list", "points", "idle", "unavailable"})
+    @ValueSource(strings = {"right", "list", "points", "ranking", "idle", "result", "unavailable"})
     void theAnswerBoxGoesAwayWithItsQuiz(String next) throws ReflectiveOperationException {
         HubPage page = page(WORD, 660, 350);
         page.type("diamond");
@@ -699,7 +933,9 @@ class EventsViewTest {
             case "right" -> root(WORD_RIGHT);
             case "list" -> root(LIST);
             case "points" -> root(POINTS);
+            case "ranking" -> root(RANKED_UNSCORED);
             case "idle" -> root(IDLE);
+            case "result" -> root(with(NEXT, LAST_QUIZ));
             default -> "{}";
         });
         assertTrue(page.target(SEND).isEmpty());
@@ -723,6 +959,41 @@ class EventsViewTest {
 
     private static JsonObject json(String events) {
         return JsonParser.parseString(events).getAsJsonObject();
+    }
+
+    private static String with(String events, String more) {
+        JsonObject both = json(events);
+        json(more).entrySet().forEach(field -> both.add(field.getKey(), field.getValue()));
+        return both.toString();
+    }
+
+    private static String without(String events, String... fields) {
+        JsonObject rest = json(events);
+        List.of(fields).forEach(rest::remove);
+        return rest.toString();
+    }
+
+    private static String mode(String mode, String events) {
+        return with(events, "{\"mode\":\"" + mode + "\"}");
+    }
+
+    private static String prize(String name, int coins, int xp, int diamonds, String kind) {
+        return """
+                {"name":"%s","value":"%d coins, %d XP, %dx Diamond","parts":{"coins":%d,"xp":%d,"items":[
+                {"id":"minecraft:diamond","count":%d}]},%s}"""
+                .formatted(name, coins, xp, diamonds, coins, xp, diamonds, kind);
+    }
+
+    /** What the player can press in the stage. */
+    private static List<String> controls(JsonObject events) {
+        List<String> controls = new ArrayList<>(List.of(BAR));
+        if (EventsView.canSubmit(events)) {
+            controls.add(SUBMIT);
+        }
+        if (HubData.string(events, "canAnswer").equals("true")) {
+            controls.add(SEND);
+        }
+        return controls;
     }
 
     private static String root(String events) {
@@ -751,6 +1022,22 @@ class EventsViewTest {
         } catch (ReflectiveOperationException e) {
             throw new AssertionError(e);
         }
+    }
+
+    /** The lines that together read as this sentence; empty when it is not there. */
+    private static List<ViewCanvas.Text> sentence(ViewCanvas canvas, String value) {
+        for (int first = 0; first < canvas.texts.size(); first++) {
+            String read = canvas.texts.get(first).value();
+            int next = first + 1;
+            while (next < canvas.texts.size() && value.startsWith(read + " " + canvas.texts.get(next).value())) {
+                read += " " + canvas.texts.get(next).value();
+                next++;
+            }
+            if (read.equals(value)) {
+                return List.copyOf(canvas.texts.subList(first, next));
+            }
+        }
+        return List.of();
     }
 
     /** The lines of the tooltip, which are also what the narrator says after the label. */

@@ -87,6 +87,7 @@ final class HomeView {
     private static final int MIN_SLOT = 18;
     private static final int TIP_WIDTH = 220;
     private static final String MOB_LIST = "variety_mob_bounty";
+    private static final int PODIUM = 3;
 
     private static final int QUESTS = 3;
     private static final int QUEST_WIDTH = 84;
@@ -289,7 +290,7 @@ final class HomeView {
     }
 
     private record Page(JsonObject root, Font font, Layout layout, Banner banner, Scenery.Kind scenery, boolean ring, List<Slot> slots,
-                        ItemStack picture, String task, Caption taskText, boolean pictured, List<Quest> quests, List<Caption> questTitles,
+                        ItemStack picture, List<Note> standing, String told, Caption taskText, boolean pictured, List<Quest> quests, List<Caption> questTitles,
                         String goals, @Nullable Goal goal, List<Stop> road, List<Caption> stopTexts) {
     }
 
@@ -364,10 +365,18 @@ final class HomeView {
         List<Slot> slots = topic == Topic.LIVE ? steps(events) : topic == Topic.UPCOMING ? types(events) : List.of();
         String task = topic == Topic.LIVE && slots.isEmpty() ? HubData.string(events, "task") : "";
 
+        int room = banner.middle().width();
+        int besidePicture = room - pictureRoom(banner.middle());
+        List<Note> standing = topic == Topic.LIVE && slots.isEmpty() ? standing(font, events, room) : List.of();
         int taskRows = Math.max(1, (banner.middle().height() + ROW - GLYPH) / ROW);
-        Caption beside = caption(font, List.of(task), banner.middle().width() - pictureRoom(banner.middle()), taskRows);
-        // The whole question matters more than a picture next to it.
-        boolean pictured = ring && slots.isEmpty() && !beside.cut();
+        Caption beside = caption(font, List.of(task), besidePicture, taskRows);
+        // The whole question or standing matters more than a picture next to it.
+        boolean pictured = ring && slots.isEmpty()
+                && (standing.isEmpty() ? !beside.cut() : standing.equals(standing(font, events, besidePicture)));
+        Caption taskText = !standing.isEmpty() ? new Caption(List.of(), lines(font, task, TIP_WIDTH, Integer.MAX_VALUE))
+                : pictured ? beside : caption(font, List.of(task), room, taskRows);
+        String told = standing.isEmpty() ? task
+                : standing(font, events, Integer.MAX_VALUE).stream().map(Note::text).collect(Collectors.joining(", "));
 
         List<Quest> quests = quests(leveling);
         int questRoom = layout.today().width() / Math.max(1, questColumns(layout.today(), quests.size())) - 2 * PAD;
@@ -375,8 +384,7 @@ final class HomeView {
         Goal goal = goal(leveling);
         List<Stop> road = road(leveling, goal, (layout.road().width() - 2 * stopEdge(layout.road())) / STOP_WIDTH);
         int stopRoom = Math.min(2 * stopEdge(layout.road()), stopStep(layout.road(), road.size())) - PAD;
-        return new Page(root, font, layout, banner, scenery(root, topic), ring, slots, picture(topic, events), task,
-                pictured ? beside : caption(font, List.of(task), banner.middle().width(), taskRows), pictured,
+        return new Page(root, font, layout, banner, scenery(root, topic), ring, slots, picture(topic, events), standing, told, taskText, pictured,
                 quests, quests.stream().limit(QUESTS).map(quest -> caption(font, quest.titles(), questRoom, questRows)).toList(), goals(quests),
                 goal, road, road.stream().map(stop -> stopText(font, stop, stopRoom)).toList());
     }
@@ -479,6 +487,29 @@ final class HomeView {
         return HubData.number(events, "duration").orElse(0);
     }
 
+    /** The points and place of the player while most points wins, in words that fit; what the server did not send is left out. */
+    private static List<Note> standing(Font font, JsonObject events, int room) {
+        if (!EventsView.ranking(events)) {
+            return List.of();
+        }
+        List<Note> standing = new ArrayList<>();
+        HubData.number(events, "score").ifPresent(points -> {
+            String amount = HubData.amount(points);
+            List<String> texts = points > 0 ? List.of(amount + (points == 1 ? " point" : " points"), amount) : List.of("No points yet", "0 points");
+            standing.add(note(font, ShopArt.Icon.STAR, texts, UiPalette.TEXT, room));
+        });
+        int rank = (int) HubData.number(events, "rank").orElse(0);
+        if (rank > 0) {
+            String place = EventStage.ordinal(rank);
+            standing.add(note(font, ShopArt.Icon.CROWN, List.of(place + " place", place), rank <= PODIUM ? UiPalette.GOLD : UiPalette.TEXT, room));
+        }
+        return List.copyOf(standing);
+    }
+
+    private static Note note(Font font, ShopArt.Icon icon, List<String> longestFirst, int color, int room) {
+        return new Note(icon, ShopArt.fitting(font, longestFirst, room - ShopArt.chipWidth(font, icon, "")), color);
+    }
+
     private static List<Slot> steps(@Nullable JsonObject events) {
         boolean mobs = HubData.string(events, "id").equals(MOB_LIST);
         return HubData.objects(events, "steps").stream().map(step -> {
@@ -512,6 +543,10 @@ final class HomeView {
             ResourceLocation id = destination(root).map(destination -> ResourceLocation.tryParse(HubData.string(destination, "id"))).orElse(null);
             return id == null ? Scenery.Kind.OTHER : Scenery.Kind.of(id);
         }
+        return dimension();
+    }
+
+    private static Scenery.Kind dimension() {
         Minecraft client = Minecraft.getInstance();
         return client.level == null ? Scenery.Kind.OVERWORLD : Scenery.Kind.of(client.level.dimension().location());
     }
@@ -542,7 +577,7 @@ final class HomeView {
             }
         }
         if (shown.slots().isEmpty()) {
-            explain(s, shown, hero.notes(), at.middle());
+            explain(s, shown, shown.standing().isEmpty() ? hero.notes() : shown.standing(), at.middle());
         } else {
             slots(s, hero.topic(), shown.slots(), at.middle());
         }
@@ -551,6 +586,11 @@ final class HomeView {
     private static Title title(Font font, String title, Rect room) {
         float scale = room.height() >= 2 * GLYPH ? ShopArt.scaleFor(font, title, room.width(), 2, 1.5F, 1) : ShopArt.scaleFor(font, title, room.width(), 1.5F, 1);
         return scale > 0 ? new Title(title, scale) : new Title(lines(font, title, room.width(), 1).getFirst(), 1);
+    }
+
+    /** The landscape of Home for the events page, in the dimension of the player. */
+    static void eventLandscape(GuiGraphics g, Rect area) {
+        landscape(g, dimension(), area);
     }
 
     /** One even sky over the whole width, above the outline of the ground in the colors of its dimension. */
@@ -617,7 +657,7 @@ final class HomeView {
         return room >= 2 * ITEM ? 2 : room >= 1.5F * ITEM ? 1.5F : 1;
     }
 
-    /** What is known about the moment, above the task of an event. */
+    /** What is known about the moment, above the task of an event; the standing of the player takes the place of the task. */
     private static void explain(BetterUiScreen s, Page shown, List<Note> notes, Rect area) {
         GuiGraphics g = s.graphics();
         Font font = s.font();
@@ -633,13 +673,13 @@ final class HomeView {
                 y += ROW;
             }
         }
-        int top = y;
+        int top = shown.standing().isEmpty() ? y : area.y();
         for (String line : shown.taskText().lines()) {
             ShopArt.text(g, font, line, x, y, 1, UiPalette.TEXT);
             y += ROW;
         }
         if (y > top) {
-            s.hit(new Rect(x, top, area.right() - x, y - top), shown.task(), shown.taskText().tip(), () -> s.select(Tab.EVENTS));
+            s.hit(new Rect(x, top, area.right() - x, y - top), shown.told(), shown.taskText().tip(), () -> s.select(Tab.EVENTS));
         }
     }
 

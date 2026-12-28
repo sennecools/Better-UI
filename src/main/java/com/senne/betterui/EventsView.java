@@ -59,6 +59,15 @@ final class EventsView {
             return new Rect(0, height > 0 ? bottom + GAP : bottom, width, height);
         }
 
+        /** Changes only a page where the parts stand below each other. */
+        Layout typesFirst() {
+            if (types.height() == 0 || board.x() > 0) {
+                return this;
+            }
+            Rect next = new Rect(0, board.y(), types.width(), types.height());
+            return new Layout(stage, new Rect(0, next.bottom() + GAP, board.width(), board.height()), next);
+        }
+
         int height() {
             return Math.max(board.bottom(), types.bottom());
         }
@@ -70,8 +79,8 @@ final class EventsView {
             int stageWidth = Layout.stageWidth(width);
             EventStage stage = new EventStage(s, events, stageWidth, height, answer);
             EventBoard board = new EventBoard(s, events, Layout.boardWidth(width), height);
-            return new Page(events, width, height, s.font(), stage, board,
-                    Layout.of(width, height, stage.height(), board.height(), board.typesHeight(stageWidth)));
+            Layout layout = Layout.of(width, height, stage.height(), board.height(), board.typesHeight(stageWidth));
+            return new Page(events, width, height, s.font(), stage, board, emptyLast(events) ? layout.typesFirst() : layout);
         }
 
         boolean shows(JsonObject events, int width, int height, Font font) {
@@ -131,18 +140,29 @@ final class EventsView {
         return live(events) && !HubData.string(events, "task").isEmpty();
     }
 
+    /** Whether most points wins the running event. It has no goal, so nobody reaches or finishes anything. */
+    static boolean ranking(JsonObject events) {
+        return live(events) && HubData.string(events, "mode").equals("ranking");
+    }
+
+    // Older servers send no mode, so there the unit of the goal tells it.
     static boolean quiz(JsonObject events) {
-        return HubData.string(events, "goalUnit").equals("answer");
+        return switch (HubData.string(events, "mode")) {
+            case "answer" -> true;
+            case "ranking", "finish" -> false;
+            default -> HubData.string(events, "goalUnit").equals("answer");
+        };
     }
 
     static boolean reached(JsonObject events) {
-        return HubData.string(events, "reached").equals("true");
+        return !ranking(events) && HubData.string(events, "reached").equals("true");
     }
 
     // Older servers do not report which events take items, so they keep the button; newer ones also report it for a finished hunt.
     static boolean canSubmit(JsonObject events) {
         boolean finishedHunt = reached(events) && HubData.string(events, "id").equals("scavenger_hunt");
-        return live(events) && !finishedHunt && (!events.has("canSubmit") || HubData.string(events, "canSubmit").equals("true"));
+        boolean unknown = !events.has("canSubmit") && !ranking(events);
+        return live(events) && !finishedHunt && (unknown || HubData.string(events, "canSubmit").equals("true"));
     }
 
     static List<JsonObject> standings(JsonObject events) {
@@ -150,8 +170,22 @@ final class EventsView {
         return rows.subList(0, Math.min(TOP_SIZE, rows.size()));
     }
 
+    /** Whether there is no result of the last event to show, so what could come next matters more. */
+    static boolean emptyLast(JsonObject events) {
+        boolean own = HubData.number(events, "lastRank").isPresent() || HubData.number(events, "lastScore").isPresent()
+                || HubData.section(events, "lastReward") != null;
+        boolean played = HubExtras.whole(events, "lastWinners").orElse(0) > 0 || HubExtras.whole(events, "lastScorers").orElse(0) > 0;
+        return !live(events) && !own && !played && standings(events).isEmpty() && HubData.string(events, "lastAnswer").isEmpty();
+    }
+
     static String emptyPodium(JsonObject events) {
-        if (live(events)) {
+        boolean running = live(events);
+        if (HubExtras.whole(events, running ? "scorers" : "lastScorers").orElse(0) > 0
+                || HubExtras.whole(events, running ? "rank" : "lastRank").orElse(0) > 0
+                || HubExtras.whole(events, running ? "score" : "lastScore").orElse(0) > 0) {
+            return "Standings unavailable";
+        }
+        if (running) {
             return quiz(events) ? "Nobody yet" : "No scores yet";
         }
         return HubData.string(events, "lastTitle").isEmpty() ? "No results yet" : "Nobody scored";
@@ -172,7 +206,7 @@ final class EventsView {
     /** Says who gets the reward, because everyone who reaches the goal gets the same. */
     static String rewardLine(JsonObject events) {
         String reward = HubData.string(events, "reward");
-        if (reward.isEmpty()) {
+        if (reward.isEmpty() || ranking(events)) {
             return "";
         }
         if (reached(events)) {

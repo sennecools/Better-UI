@@ -355,7 +355,9 @@ class UiCommandTest {
     @CsvSource(delimiter = '|', value = {
             "{}|Event: none running ",
             "{'next':90}|Event: none running, next in 1m 30s ",
-            "{'title':'Mining','remaining':61,'score':1234.56,'rank':2}|Event: Mining, 1m 1s left, 1,234.6 points, rank #2 "
+            "{'title':'Mining','remaining':61,'score':1234.56,'rank':2}|Event: Mining, 1m 1s left, 1,234.6 points, rank #2 ",
+            "{'title':'Fishing Derby','mode':'ranking','remaining':312,'score':30,'rank':4,'ahead':{'place':3,'points':16},'lastRank':1,'lastScore':95}|Event: Fishing Derby, 5m 12s left, 30 points, rank #4 ",
+            "{'title':'Fishing Derby','mode':'ranking','remaining':312,'score':0,'lastRank':1,'lastScore':95}|Event: Fishing Derby, 5m 12s left, 0 points "
     }, quoteCharacter = '`', ignoreLeadingAndTrailingWhitespace = false)
     void describesEvents(String events, String expected) throws Exception {
         assertEquals(List.of(expected), body(Tab.EVENTS, "{'events':" + events + "}"));
