@@ -788,7 +788,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         int labelWidth = UiFonts.select(font).width(WIDEST_PAGE) + 8;
         int width = labelWidth + 2 * PAGER_BUTTON;
         HubLayout.Rect content = shell.content();
-        int left = Math.clamp(strip.x() + (strip.width() - width) / 2, content.x(), Math.max(content.x(), content.right() - width));
+        int left = Math.clamp(strip.right() - width, content.x(), Math.max(content.x(), content.right() - width));
         previous.setPosition(left, strip.y());
         next.setPosition(left + PAGER_BUTTON + labelWidth, strip.y());
         previous.active = page > 0;
