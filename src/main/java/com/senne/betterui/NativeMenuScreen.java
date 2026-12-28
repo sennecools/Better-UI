@@ -1122,7 +1122,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
 
         int tooltipX = byKeyboard ? pointed.x() + pointed.width() / 2 : mouseX;
         int tooltipY = byKeyboard ? pointed.y() + pointed.height() : mouseY;
-        boolean itemText = isSlot(target) && !(custom instanceof DailyView daily && daily.expiredTooltip(target));
+        boolean itemText = isSlot(target) && (custom == null || !custom.ownTooltip(target));
         List<String> description = pointed == null || itemText ? List.of() : description(target);
         ItemStack carried = pendingSlot < 0 ? menu.getCarried() : ItemStack.EMPTY;
         if (!carried.isEmpty()) {

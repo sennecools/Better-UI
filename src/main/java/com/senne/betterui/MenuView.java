@@ -50,6 +50,11 @@ interface MenuView {
         return -1;
     }
 
+    /** Whether the tooltip of this slot is {@link #describe}, because the item behind it does not say what the view shows. */
+    default boolean ownTooltip(int slot) {
+        return false;
+    }
+
     /** Whether the arrow keys stop at this cell. */
     default boolean focusable(int id) {
         return true;

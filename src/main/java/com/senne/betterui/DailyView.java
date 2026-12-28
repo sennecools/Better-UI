@@ -360,7 +360,8 @@ final class DailyView implements MenuView {
     }
 
     // The server does not redraw an open menu at midnight. Use the same message as the narrator.
-    boolean expiredTooltip(int slot) {
+    @Override
+    public boolean ownTooltip(int slot) {
         if (calendar == null || !late()) {
             return false;
         }

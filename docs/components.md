@@ -43,6 +43,7 @@ A small window uses every button one step smaller. The width follows from the te
 | `Ui.fitting`, `Ui.wrap`, `Ui.fit` | a shorter wording, more lines, or dots, in that order |
 | `Ui.pager` | the page number between two arrows; a view names the server's own page buttons with `MenuView.serverPage` |
 | `Ui.toggle` | on or off |
+| `MenuView.ownTooltip` | the tooltip of a slot is the view's `describe`, for when the item does not say what the card shows |
 | `ShopArt.cube` | the head of a player who is a side of a scene; `ShopArt.head` is for lists |
 
 ## Places
