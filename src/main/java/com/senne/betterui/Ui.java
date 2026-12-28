@@ -3,8 +3,11 @@ package com.senne.betterui;
 import com.senne.betterui.HubLayout.Rect;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.network.chat.FormattedText;
+import net.minecraft.network.chat.Style;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -24,6 +27,7 @@ final class Ui {
     static final int SWITCH_HEIGHT = 12;
     private static final int GLYPH = 8;
     private static final int CAPITAL = 7;
+    private static final String DOTS = "...";
 
     private Ui() {
     }
@@ -141,11 +145,39 @@ final class Ui {
         String shown = value;
         if (scale == 0) {
             scale = 1;
-            shown = font.plainSubstrByWidth(value, Math.max(0, box.width() - font.width("..."))) + "...";
+            shown = fit(font, value, box.width());
         }
         int free = box.width() - Math.round(font.width(shown) * scale);
         int x = box.x() + (align == Align.LEFT ? 0 : align == Align.CENTER ? free / 2 : free);
         ShopArt.text(g, font, shown, x, box.y() + (int) ((box.height() - CAPITAL * scale) / 2), scale, color);
+    }
+
+    /** The text, cut with dots when it is too wide; nothing when not even the dots fit. */
+    static String fit(Font font, String value, int room) {
+        if (font.width(value) <= room) {
+            return value;
+        }
+        int head = room - font.width(DOTS);
+        return head < 0 ? "" : font.plainSubstrByWidth(value, head).stripTrailing() + DOTS;
+    }
+
+    /** The first wording that fits, else nothing, so a number is never cut. */
+    static String fitting(Font font, List<String> longestFirst, int room) {
+        return ShopArt.fitting(font, longestFirst, room);
+    }
+
+    /** The text over at most so many lines; what is left goes on the last line, cut with dots. */
+    static List<String> wrap(Font font, String value, int room, int most) {
+        List<String> all = font.getSplitter().splitLines(value, Math.max(1, room), Style.EMPTY).stream().map(FormattedText::getString).toList();
+        if (all.size() <= most) {
+            return all;
+        }
+        if (most < 1) {
+            return List.of();
+        }
+        List<String> shown = new ArrayList<>(all.subList(0, most - 1));
+        shown.add(fit(font, String.join(" ", all.subList(most - 1, all.size())), room));
+        return shown;
     }
 
     /** Green with the knob at the right is on, grey with the knob at the left is off. */

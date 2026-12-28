@@ -37,6 +37,7 @@ A small window uses every button one step smaller. The width follows from the te
 | `Ui.back` | the way back |
 | `Ui.card` | a panel with a `State`: plain, chosen, done, gold, changed, stopped or a field to fill in |
 | `Ui.text` | one line of a `Type`, left, centred or right |
+| `Ui.fitting`, `Ui.wrap`, `Ui.fit` | a shorter wording, more lines, or dots, in that order |
 | `Ui.toggle` | on or off |
 | `ShopArt.cube` | the head of a player who is a side of a scene; `ShopArt.head` is for lists |
 
