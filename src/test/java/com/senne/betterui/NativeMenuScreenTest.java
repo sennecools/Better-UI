@@ -386,13 +386,48 @@ class NativeMenuScreenTest {
         openShop("Marketplace", 960, 540);
         click(0, 0);
         screen.keyPressed(InputConstants.KEY_DOWN, 0, 0);
-        moveTo(ShopView.ACTION, InputConstants.KEY_RIGHT);
+        moveTo(ShopView.ACTION, InputConstants.KEY_LEFT);
         screen.keyPressed(InputConstants.KEY_RETURN, 0, 0);
         screen.keyPressed(InputConstants.KEY_RETURN, 0, 0);
         assertEquals(List.of(), sent);
         screen.keyReleased(InputConstants.KEY_RETURN, 0, 0);
         tap(InputConstants.KEY_RETURN);
         assertSent(0, 0, ClickType.PICKUP);
+    }
+
+    @ParameterizedTest(name = "{0}x{1} more pages {2}")
+    @CsvSource({
+            "960, 540, false", "960, 540, true", "667, 393, false", "667, 393, true", "480, 270, false", "480, 270, true",
+            "427, 240, false", "427, 240, true", "320, 240, false", "320, 240, true"
+    })
+    void arrowsGoFromTheFirstListingToItsButtonAndReachTheRest(int width, int height, boolean more) throws Exception {
+        openShop("Marketplace", width, height);
+        for (int slot = 2; slot < 12; slot++) {
+            put(slot, "Item " + slot, "Price: $5.00 each", "Stock: 5", "Click to view");
+        }
+        if (more) {
+            put(53, "Next page");
+        }
+        screen.containerTick();
+        tap(InputConstants.KEY_DOWN);
+        assertEquals(0, get("selected"));
+        tap(InputConstants.KEY_LEFT);
+        assertEquals(ShopView.ACTION, get("selected"));
+        tap(InputConstants.KEY_RIGHT);
+        assertTrue((int) get("selected") < 12, "back to the listings");
+
+        set(NativeMenuScreen.class, screen, "selected", 0);
+        tap(InputConstants.KEY_RIGHT);
+        assertEquals(1, get("selected"));
+        tap(InputConstants.KEY_LEFT);
+        assertEquals(0, get("selected"));
+
+        MenuView shown = (MenuView) get("custom");
+        Set<Integer> expected = new HashSet<>();
+        ((MenuLayout) get("layout")).cells().stream().map(MenuLayout.Cell::slot).filter(shown::focusable).forEach(expected::add);
+        assertEquals(more && ((MenuLayout) get("layout")).pages() == 1, expected.contains(53));
+        assertEquals(expected, reachedByArrows());
+        assertEquals(List.of(), sent);
     }
 
     @ParameterizedTest(name = "{0} answers {1}")
@@ -1083,10 +1118,7 @@ class NativeMenuScreenTest {
     @CsvSource({
             "Full shop, 8, Manage listing, 25, 667, 393", "Full shop, 8, Manage listing, 1005, 960, 540",
             "Full shop, 8, Manage listing, 1005, 640, 360", "My shop, 0, Manage listing, 18, 480, 270",
-            "Manage listing, 27, My shop, 1000, 667, 393", "Manage listing, 27, Full shop, 1000, 427, 240",
-            "Manage listing, 34, Remove listing?, 15, 480, 270", "Remove listing?, 15, Manage listing, 34, 480, 270",
-            "Remove listing?, 11, My shop, 1000, 320, 240", "Feature listing?, 11, Manage listing, 27, 427, 240",
-            "My shop, 46, Sell an item, 13, 667, 393", "My shop, 46, Sell an item, 22, 960, 540", "Sell an item, 45, My shop, 1000, 667, 393"
+            "Manage listing, 27, My shop, 1000, 667, 393", "Manage listing, 27, Full shop, 1000, 427, 240"
     })
     void doubleClickActsOnTheFirstMenuOnly(String from, int slot, String to, int next, int width, int height) throws Exception {
         openByName(to, width, height);
@@ -1106,19 +1138,187 @@ class NativeMenuScreenTest {
         assertEquals(next == MenuView.FIRST_VIRTUAL, minecraft.screen instanceof BetterUiScreen);
     }
 
-    @ParameterizedTest(name = "{0} slot {1} opens {2}")
-    @CsvSource({"Manage listing, 34, Remove listing?", "Manage listing, 25, Feature listing?", "My shop, 48, Buy a slot?"})
-    void doubleClickNeverConfirmsWhateverTheDialogPutsBelowIt(String from, int slot, String to) throws Exception {
+    @ParameterizedTest(name = "{0} slot {1} opens {2} with {3} below it")
+    @CsvSource({
+            "Manage listing, 34, Remove listing?, 11, QUICK_MOVE", "Manage listing, 34, Remove listing?, 15, PICKUP",
+            "Manage listing, 25, Feature listing?, 11, QUICK_MOVE", "My shop, 48, Buy a slot?, 11, QUICK_MOVE",
+            "Buy orders, 0, Cancel buy order?, 11, QUICK_MOVE", "Listing, 10, Confirm purchase, 11, QUICK_MOVE",
+            "Economy Menu, 14, Daily Rewards, 4, PICKUP", "Remove listing?, 15, Manage listing, 34, PICKUP",
+            "Remove listing?, 11, My shop, 1000,", "Feature listing?, 11, Manage listing, 27, PICKUP",
+            "Buy a slot?, 15, My shop, 1000,", "Cancel buy order?, 15, Buy orders, 0, PICKUP",
+            "Confirm purchase, 15, Listing, 10, PICKUP", "My shop, 46, Sell an item, 13, PICKUP",
+            "My shop, 46, Sell an item, 22, PICKUP", "Sell an item, 45, My shop, 1000,", "Listing, 27, Marketplace, 46, PICKUP"
+    })
+    void doubleClickNeverReachesWhatTheNextMenuPutsBelowIt(String from, int slot, String to, int next, ClickType type) throws Exception {
         at(1000);
         openByName(from, 667, 393);
         HubLayout.Rect tile = box(cell(slot));
         clickMiddle(tile);
+        assertEquals(slot, sent.getFirst().slot());
+
         at(1100);
         openByName(to, 667, 393);
         set(NativeMenuScreen.class, screen, "layout", new MenuLayout(
-                List.of(new MenuLayout.Cell(11, tile.x(), tile.y(), tile.width(), tile.height())), 0, 1, null));
+                List.of(new MenuLayout.Cell(next, tile.x(), tile.y(), tile.width(), tile.height())), 0, 1, null));
         assertQuickClicksDropped(tile);
+        assertEquals(type == null ? List.of() : List.of(new Forward(containerId, next, 0, type)), sent);
+        assertEquals(type == null, minecraft.screen instanceof BetterUiScreen);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({
+            "Confirm purchase, Price: 20 coins each|Per purchase: 1 item|Stock: 64|Buying: 16 items|Total: 320 coins|Balance: 5000 coins, 320, 480",
+            "Confirm sale, Selling: 16|Unit price: 5 coins|You receive: 76 coins|Buyer: Alex, 76, 60"
+    })
+    void doubleClickNeverConfirmsTheNewPriceUnderTheSameTitle(String title, String lore, String before, String after) throws Exception {
+        at(1000);
+        openMarkedConfirmation(title, lore);
+        HubLayout.Rect confirm = box(cell(11));
+        click(11, 0);
         assertSent(11, 0, ClickType.QUICK_MOVE);
+
+        at(1100);
+        openMarkedConfirmation(title, lore.replace(before + " coins", after + " coins"));
+        set(NativeMenuScreen.class, screen, "layout", new MenuLayout(
+                List.of(new MenuLayout.Cell(11, confirm.x(), confirm.y(), confirm.width(), confirm.height())), 0, 1, null));
+        assertQuickClicksDropped(confirm);
+        assertSent(11, 0, ClickType.QUICK_MOVE);
+
+        at(1500);
+        openMarkedConfirmation(title, lore);
+        sent.clear();
+        click(15, 0);
+        assertSent(15, 0, ClickType.PICKUP);
+    }
+
+    @Test
+    void doubleClickOnViewListingDoesNotMakeItAFavorite() throws Exception {
+        at(1000);
+        openShop("Marketplace", 667, 393);
+        put(0, "Diamond", "Price: $5.00 each", "Stock: 0", "Click to view");
+        screen.containerTick();
+        HubLayout.Rect view = box(cell(ShopView.ACTION));
+        click(ShopView.ACTION, 0);
+        assertSent(0, 0, ClickType.PICKUP);
+
+        at(1100);
+        openByName("Listing", 667, 393);
+        put(31, "Add to favorites");
+        screen.containerTick();
+        set(NativeMenuScreen.class, screen, "layout", new MenuLayout(
+                List.of(new MenuLayout.Cell(31, view.x(), view.y(), view.width(), view.height())), 0, 1, null));
+        assertQuickClicksDropped(view);
+        assertSent(31, 0, ClickType.PICKUP);
+    }
+
+    private void openMarkedConfirmation(String title, String lore) throws Exception {
+        openConfirmation(title, 667, 393, lore.split("\\|"));
+        put(11, "Shift-click", "Shift-click to " + (title.equals("Confirm sale") ? "sell" : "buy"));
+        screen.containerTick();
+        sent.clear();
+    }
+
+    @Test
+    void dailyRewardsOpenedByAClickOnTodayIgnoreItsSecondHalf() throws Exception {
+        HubLayout.Rect collect = openDailyFromToday(0, 1000, 1100);
+        clickMiddle(collect);
+        assertEquals(List.of(), sent);
+        assertQuickClicksDropped(collect);
+        assertSent(4, 0, ClickType.PICKUP);
+    }
+
+    @Test
+    void clickElsewhereInDailyRewardsCountsAtOnce() throws Exception {
+        HubLayout.Rect collect = openDailyFromToday(5, 1000, 1100);
+        clickMiddle(collect);
+        assertSent(4, 0, ClickType.PICKUP);
+
+        openDailyFromToday(0, 1000, 1100);
+        sent.clear();
+        click(0, 0);
+        assertSent(0, 0, ClickType.PICKUP);
+
+        openDailyFromToday(0, 1000, 1100);
+        clickClose();
+        assertClosed(1);
+    }
+
+    @Test
+    void clickOnTodayTooLongAgoIsForgotten() throws Exception {
+        clickMiddle(openDailyFromToday(0, 1000, 3001));
+        assertSent(4, 0, ClickType.PICKUP);
+    }
+
+    // The keyboard and /daily hand over no click.
+    @ParameterizedTest(name = "slot {0}")
+    @ValueSource(ints = {0, 4})
+    void dailyRewardsThatNoClickOpenedTakeTheFirstClick(int slot) throws Exception {
+        at(1000);
+        NativeMenuScreen.openingBy(null);
+        openByName("Daily Rewards", 667, 393);
+        click(slot, 0);
+        assertSent(slot, 0, ClickType.PICKUP);
+    }
+
+    @Test
+    void dailyRewardsThatNoClickOpenedCanBeClosedAtOnce() throws Exception {
+        at(1000);
+        openByName("Daily Rewards", 667, 393);
+        clickClose();
+        assertEquals(List.of(), sent);
+        assertClosed(1);
+    }
+
+    /** Where Collect is, this far beside the click on Today that opened the menu. */
+    private HubLayout.Rect openDailyFromToday(int beside, long clicked, long opened) throws Exception {
+        at(clicked);
+        NativeMenuScreen.openingBy(null);
+        openByName("Daily Rewards", 667, 393);
+        HubLayout.Rect collect = box(cell(4));
+        NativeMenuScreen.openingBy(new NativeMenuScreen.MousePress("Today", collect.x() + collect.width() / 2.0 + beside,
+                collect.y() + collect.height() / 2.0, clicked));
+        at(opened);
+        openByName("Daily Rewards", 667, 393);
+        return collect;
+    }
+
+    private void clickClose() {
+        HubLayout.Rect close = ModalShell.of(667, 393).closeArea(UiFonts.select(minecraft.font)::width);
+        clickMiddle(close);
+    }
+
+    @Test
+    void doubleClickOnACategoryDoesNotPickTheItemBelowIt() throws Exception {
+        openByName("Sell an item", 667, 393);
+        List<HubLayout.Rect> items = dock().stream().map(NativeMenuScreenTest::box).toList();
+        at(1000);
+        open("Categories", 3, Map.of(0, "Food", 1, "Tools", 2, "Building", 3, "Ingredients", 4, "Combat", 5, "Magic", 6, "Redstone",
+                7, "Farming", 8, "Decoration", 22, "Back"), 667, 393);
+        HubLayout.Rect both = null;
+        int category = -1;
+        int item = -1;
+        for (int slot = 0; slot < 9 && both == null; slot++) {
+            for (int index = 0; index < items.size() && both == null; index++) {
+                HubLayout.Rect shared = box(cell(slot)).intersect(items.get(index));
+                if (shared.width() > 8 && shared.height() > 8) {
+                    both = shared;
+                    category = slot;
+                    item = 54 + index;
+                }
+            }
+        }
+        assertNotNull(both, "no category lies over the inventory");
+        clickMiddle(both);
+        assertSent(category, 0, ClickType.PICKUP);
+
+        at(1100);
+        openByName("Sell an item", 667, 393);
+        for (int slot = 0; slot < 36; slot++) {
+            carry(slot);
+        }
+        screen.containerTick();
+        assertQuickClicksDropped(both);
+        assertSent(item, 0, ClickType.PICKUP);
     }
 
     // The menu opened at 1100: nothing happens up to 1349, and the click at 1350 counts.
@@ -1292,12 +1492,30 @@ class NativeMenuScreenTest {
                 }
                 screen.containerTick();
             }
-            default -> {
-                open(name, 3, Map.of(15, "Cancel"), width, height);
-                put(11, "Shift-click", "Shift-click to " + name.toLowerCase(Locale.ROOT).replace("?", ""));
-                put(13, "Steak", MARKED_TERMS);
+            case "Buy orders" -> {
+                open(name, 6, Map.of(49, "Back", 51, "New buy order"), width, height);
+                put(0, "Steak", CANCEL_TERMS);
                 screen.containerTick();
             }
+            case "Listing" -> {
+                open(name, 4, Map.of(27, "Back"), width, height);
+                put(4, "Oak Log", "Price: 20 coins for 16 items, 1.25 coins each", "Per purchase: 16 items", "Stock: 64");
+                put(10, "Buy 16 items", "Total: 20 coins");
+                screen.containerTick();
+            }
+            case "Marketplace" -> openShop(name, width, height);
+            case "Economy Menu" -> open(name, 3, Map.of(14, "Daily Reward", 22, "Close"), width, height);
+            case "Daily Rewards" -> {
+                open(name, 3, Map.of(), width, height);
+                fillDaily("ready", 7);
+                screen.containerTick();
+            }
+            case "Confirm purchase" -> {
+                openConfirmation(name, width, height, MARKED_TERMS);
+                put(11, "Shift-click", "Shift-click to buy");
+                screen.containerTick();
+            }
+            default -> openDecision(name, true, width, height);
         }
     }
 
@@ -1324,7 +1542,7 @@ class NativeMenuScreenTest {
         assertEquals(inventory, call("inventoryShown"));
         assertEquals(chosen || width >= 640, cell(13) != null, "the steps need the room of the inventory");
         assertTrue(((FlatButton) get("inventoryButton")).visible);
-        assertHeadingFits("Sell an item");
+        assertNamedOnce("Sell an item");
         assertCellsInsideModal();
         assertCellsApart();
         assertDockApart(inventory);
@@ -1369,13 +1587,16 @@ class NativeMenuScreenTest {
         assertEquals(List.of(), sent);
     }
 
-    @Test
-    void smallSellMenuSwitchesBetweenTheInventoryAndTheSteps() throws Exception {
-        openSell(false, 480, 270);
+    @ParameterizedTest(name = "{0}x{1}")
+    @CsvSource({"480, 270", "427, 240", "320, 240"})
+    void smallSellMenuSwitchesBetweenTheInventoryAndTheSteps(int width, int height) throws Exception {
+        at(1000);
+        openSell(false, width, height);
         fillSell(true);
         screen.containerTick();
         assertEquals(false, call("inventoryShown"), "the chosen item opens the steps");
         assertNotNull(cell(13));
+        HubLayout.Rect submit = box(cell(49));
 
         press((FlatButton) get("inventoryButton"));
         assertEquals(true, call("inventoryShown"));
@@ -1389,10 +1610,100 @@ class NativeMenuScreenTest {
         sent.clear();
         menu.incrementStateId();
         screen.containerTick();
-        click(54, 0);
-        assertSent(54, 0, ClickType.PICKUP);
+        int item = hotbarOver(submit);
+        HubLayout.Rect both = box(cell(item)).intersect(submit);
+        clickMiddle(both);
+        assertSent(item, 0, ClickType.PICKUP);
         assertEquals(false, call("inventoryShown"));
         assertNotNull(cell(13));
+
+        // The new item keeps the price that was already set.
+        answered();
+        assertEquals(submit, box(cell(49)));
+        for (long time : new long[]{1100, 1249}) {
+            at(time);
+            clickMiddle(both);
+            screen.mouseClicked(both.x() + both.width() / 2.0 + 2, both.y() + both.height() / 2.0 - 2, 0);
+        }
+        assertEquals(List.of(), sent, "the second half of the pick must not list the item");
+        at(1250);
+        clickMiddle(both);
+        assertSent(49, 0, ClickType.PICKUP);
+    }
+
+    @Test
+    void inventoryThatClosesOnceTheServerAnswersAlsoIgnoresTheSecondClick() throws Exception {
+        openSell(true, 480, 270);
+        HubLayout.Rect submit = box(cell(49));
+        at(1000);
+        openSell(false, 480, 270);
+        int item = hotbarOver(submit);
+        HubLayout.Rect both = box(cell(item)).intersect(submit);
+        clickMiddle(both);
+        assertSent(item, 0, ClickType.PICKUP);
+        assertEquals(true, call("inventoryShown"));
+
+        at(1300);
+        fillSell(true);
+        answered();
+        assertEquals(false, call("inventoryShown"));
+        at(1549);
+        clickMiddle(both);
+        assertEquals(List.of(), sent);
+        at(1550);
+        clickMiddle(both);
+        assertSent(49, 0, ClickType.PICKUP);
+    }
+
+    @ParameterizedTest(name = "by keyboard {0}")
+    @ValueSource(booleans = {true, false})
+    void onlyTheClickThatClosedTheInventoryIsGuarded(boolean keyboard) throws Exception {
+        at(1000);
+        openSell(true, 480, 270);
+        HubLayout.Rect submit = box(cell(49));
+        press((FlatButton) get("inventoryButton"));
+        int item = hotbarOver(submit);
+        HubLayout.Rect both = box(cell(item)).intersect(submit);
+        if (keyboard) {
+            set(NativeMenuScreen.class, screen, "selected", item);
+            tap(InputConstants.KEY_RETURN);
+        } else {
+            clickMiddle(both);
+        }
+        assertSent(item, 0, ClickType.PICKUP);
+        answered();
+        assertEquals(false, call("inventoryShown"));
+        if (keyboard) {
+            clickMiddle(both);
+            assertSent(49, 0, ClickType.PICKUP);
+        } else {
+            click(45, 0);
+            assertSent(45, 0, ClickType.PICKUP);
+        }
+    }
+
+    @Test
+    void inventoryThatStaysOpenTakesEveryQuickClick() throws Exception {
+        at(1000);
+        openSell(true, 960, 540);
+        for (int count = 0; count < 3; count++) {
+            click(54, 0);
+            assertSent(54, 0, ClickType.PICKUP);
+            answered();
+        }
+    }
+
+    /** Puts something in the hotbar slot that lies over this button and returns its slot in the menu. */
+    private int hotbarOver(HubLayout.Rect button) throws ReflectiveOperationException {
+        for (int index = 0; index < 9; index++) {
+            HubLayout.Rect shared = box(dock().get(27 + index)).intersect(button);
+            if (shared.width() > 8 && shared.height() > 8) {
+                carry(index);
+                screen.containerTick();
+                return 81 + index;
+            }
+        }
+        throw new AssertionError("no hotbar slot lies over " + button);
     }
 
     @Test
@@ -1464,12 +1775,13 @@ class NativeMenuScreenTest {
             "Confirm sale, Price: $5.00 each|Stock: 64|Shop: Logs (Alex)|Sold: 0|Selling: 16|Unit price: $5.00|Total: $80.00|Balance: $500.00"
     })
     void confirmationOfEveryServerGetsItsOwnViewAndKeepsItsButtons(String title, String lore) throws Exception {
-        for (int[] size : new int[][]{{427, 240}, {480, 270}, {640, 360}, {960, 540}}) {
+        for (int[] size : SIZES) {
             for (int slot : List.of(11, 15)) {
+                NativeMenuScreen.openingBy(null);
                 openConfirmation(title, size[0], size[1], lore.replace(';', ',').split("\\|"));
                 assertSame(get("confirmView"), get("custom"));
                 assertFalse(((FlatButton) get("inventoryButton")).visible);
-                assertHeadingFits(title);
+                assertNamedOnce(title);
                 assertCellsInsideModal();
                 assertCellsApart();
                 sent.clear();
@@ -1481,9 +1793,7 @@ class NativeMenuScreenTest {
 
     @ParameterizedTest(name = "{0}: {1}")
     @CsvSource({
-            "Confirm purchase, Shop not found", "Confirm sale, Shop not found",
-            "Remove listing?, Price: $5.00 each|Stock: 64|Buying: 16|Total: $80.00",
-            "Cancel buy order?, Price: $5.00 each|Stock: 64|Selling: 16|Total: $80.00"
+            "Confirm purchase, Shop not found", "Confirm sale, Shop not found", "Accept Coinflip?, Stake: 100 coins|Balance: 500 coins"
     })
     void otherConfirmationsKeepTheOrdinaryLayoutAndItsButtons(String title, String lore) throws Exception {
         for (int slot : List.of(11, 15)) {
@@ -1539,6 +1849,7 @@ class NativeMenuScreenTest {
     })
     void markedButtonSettlesOnOneOrdinaryLeftClickOrEnter(String title, int rows, int slot, String label, String marker) throws Exception {
         for (String input : List.of("click", "shift click", "enter")) {
+            NativeMenuScreen.openingBy(null);
             sent.clear();
             HELD_KEYS.clear();
             openMarked(title, rows, slot, marker);
@@ -1634,8 +1945,12 @@ class NativeMenuScreenTest {
             fillSell(true);
         } else if (rows == 3) {
             put(11, "Confirm");
-            put(13, "Oak Log", title.equals("Confirm sale")
-                    ? new String[]{"Selling: 16", "Unit price: 5 coins", "You receive: 76 coins", "Buyer: Alex"} : MARKED_TERMS);
+            if (DECISIONS.contains(title)) {
+                putDecision(title);
+            } else {
+                put(13, "Oak Log", title.equals("Confirm sale")
+                        ? new String[]{"Selling: 16", "Unit price: 5 coins", "You receive: 76 coins", "Buyer: Alex"} : MARKED_TERMS);
+            }
             put(15, "Cancel");
         } else {
             put(4, "Oak Log");
@@ -1643,6 +1958,277 @@ class NativeMenuScreenTest {
         }
         put(slot, "Shift-click", marker, "Buyers pay 20 coins and get 16 items.", "Balance: 500 coins");
         screen.containerTick();
+    }
+
+    private static final int[][] SIZES = {{427, 240}, {480, 270}, {640, 360}, {667, 393}, {960, 540}};
+    private static final List<String> DECISIONS = List.of("Remove listing?", "Feature listing?", "Buy a slot?", "Cancel buy order?");
+    private static final String[] CANCEL_TERMS = {"Pays: 5 coins each", "Wanted: 48 of 64", "Buyer: Alex", "Click to cancel your order"};
+
+    // The items SimpleEconomy 2.3.0 asks its four questions about.
+    private void putDecision(String title) {
+        switch (title) {
+            case "Remove listing?" -> put(13, "Steak", "Price: 20 coins for 16 items, 1.25 coins each", "Per purchase: 16 items", "Stock: 64",
+                    "Sold: 0", "Remaining stock goes to /inbox");
+            case "Feature listing?" -> put(13, "Steak", "Price: 20 coins for 16 items, 1.25 coins each", "Per purchase: 16 items", "Stock: 64",
+                    "Sold: 0", "Feature for 24h 0m", "Cost: 500 coins", "Balance: 5000 coins");
+            case "Buy a slot?" -> put(13, "Extra shop slot", "Price: 1000 coins", "Balance: 5000 coins");
+            default -> put(13, "Steak", CANCEL_TERMS);
+        }
+    }
+
+    // Servers up to 2.1.0 send an unmarked Confirm.
+    private void openDecision(String title, boolean marked, int width, int height) throws Exception {
+        open(title, 3, Map.of(11, "Confirm", 15, "Cancel"), width, height);
+        if (marked) {
+            put(11, "Shift-click", "Shift-click to " + title.toLowerCase(Locale.ROOT).replace("?", ""));
+        }
+        putDecision(title);
+        screen.containerTick();
+    }
+
+    @ParameterizedTest(name = "{0} marked {1}")
+    @CsvSource({
+            "Remove listing?, true", "Feature listing?, true", "Buy a slot?, true", "Cancel buy order?, true",
+            "Remove listing?, false", "Feature listing?, false", "Buy a slot?, false", "Cancel buy order?, false"
+    })
+    void questionsGetTheirOwnViewAndKeepTheirButtons(String title, boolean marked) throws Exception {
+        for (int[] size : SIZES) {
+            for (int slot : List.of(11, 15)) {
+                openDecision(title, marked, size[0], size[1]);
+                assertSame(get("decisionView"), get("custom"));
+                assertFalse(((FlatButton) get("inventoryButton")).visible);
+                assertNamedOnce(title);
+                assertCellsInsideModal();
+                assertCellsApart();
+                assertEquals(List.of(), sent, "opening a question answers nothing");
+                ((RecordingGameMode) minecraft.gameMode).predictPickup = true;
+                click(slot, 0);
+                click(slot, 0);
+                assertSent(slot, 0, marked && slot == 11 ? ClickType.QUICK_MOVE : ClickType.PICKUP);
+                sent.clear();
+            }
+        }
+    }
+
+    @Test
+    void adminRemovalUsesTheViewOfItsQuestion() throws Exception {
+        open("Remove listing?", 3, Map.of(11, "Confirm", 13, "Remove Steak", 15, "Cancel"));
+        assertSame(get("decisionView"), get("custom"));
+        click(11, 0);
+        assertSent(11, 0, ClickType.PICKUP);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"Remove listing?", "Feature listing?", "Buy a slot?", "Cancel buy order?"})
+    void questionWithoutItsItemShowsWhatTheViewSupportsAndCanBeCancelled(String title) throws Exception {
+        open(title, 3, Map.of(11, "Confirm", 15, "Cancel"));
+        boolean supported = new DecisionView().supports(title, ordered());
+        assertSame(supported ? get("decisionView") : null, get("custom"));
+        click(15, 0);
+        assertSent(15, 0, ClickType.PICKUP);
+    }
+
+    @ParameterizedTest(name = "{0}, {1} rows")
+    @CsvSource({"Remove listing, 3", "remove listing?, 3", "Remove listing?, 4", "Buy a slot, 3", "Accept Coinflip?, 3"})
+    void onlyTheExactQuestionsUseTheDecisionView(String title, int rows) throws Exception {
+        open(title, rows, Map.of(11, "Confirm", 15, "Cancel"));
+        putDecision("Remove listing?");
+        screen.containerTick();
+        assertNull(get("custom"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"Remove listing?", "Feature listing?", "Buy a slot?", "Cancel buy order?"})
+    void questionWhoseTermsChangedOrThatIsOnItsWayIsNotConfirmed(String title) throws Exception {
+        openDecision(title, true, 960, 540);
+        put(13, "Steak", "Price: 30 coins for 16 items, 1.88 coins each", "Per purchase: 16 items", "Stock: 64", "Sold: 0");
+        click(11, 0);
+        assertEquals(List.of(), sent, "the player has not seen these terms");
+
+        putDecision(title);
+        put(11, "Processing...");
+        screen.containerTick();
+        for (int slot : new int[]{11, 15, 11, 15}) {
+            click(slot, 0);
+        }
+        assertEquals(List.of(), sent, "the server ignores both buttons until it is done");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"Remove listing?", "Feature listing?", "Buy a slot?", "Cancel buy order?", "Daily Rewards"})
+    void newViewsLeaveTheInventoryAndInheritedClicksAlone(String title) throws Exception {
+        at(1000);
+        openByName(title, 960, 540);
+        at(2000);
+        carry(0);
+        screen.containerTick();
+        assertEquals(List.of(), get("dock"));
+        for (int slot : new int[]{4, 11, 13, menu.slots.size() - 1}) {
+            for (ClickType type : ClickType.values()) {
+                screen.slotClicked(menu.getSlot(slot), slot, 0, type);
+            }
+        }
+        screen.mouseScrolled(480, 270, 0, 1);
+        screen.mouseScrolled(480, 270, 0, -1);
+        screen.mouseDragged(480, 270, 0, 5, 5);
+        screen.mouseReleased(480, 270, 0);
+        assertEquals(List.of(), sent);
+    }
+
+    // The items SimpleEconomy sends for Daily Rewards, on the third day of a cycle.
+    private void fillDaily(String state, int days) {
+        put(0, "Back");
+        switch (state) {
+            case "loading" -> put(4, "Loading...");
+            case "claiming" -> put(4, "Claiming...");
+            case "failed" -> put(4, "Could not load your streak", "Click to retry");
+            default -> fillCalendar(state, days);
+        }
+    }
+
+    private void fillCalendar(String state, int days) {
+        boolean claimed = state.equals("claimed");
+        String[] open = state.equals("capped") ? new String[]{"Reward: 350 coins", "Balance limit: this may pay no coins",
+                "Claiming still uses up today's reward", "Click to claim"} : new String[]{"Reward: 350 coins", "Click to claim"};
+        put(8, "Your streak", "Current: " + (claimed ? 3 : 2), "Best: 12", "Grace days: 1", "Time zone: Europe/Brussels",
+                "Next reset: 2026-12-29 00:00 (UTC+01:00)", "Your grace day covers one missed day");
+        if (claimed) {
+            put(4, "Claimed today", "Reward: 350 coins", "Come back tomorrow");
+        } else {
+            put(4, "Claim day 3", open);
+        }
+        for (int day = 1; day <= days; day++) {
+            int slot = 9 + (day - 1) / 7 * 9 + 1 + (day - 1) % 7;
+            if (day == 3 && !claimed) {
+                put(slot, "Day 3", open);
+            } else {
+                put(slot, "Day " + day, "Reward: " + (200 + 50 * day) + " coins",
+                        day <= 3 ? "Claimed" : claimed && day == 4 ? "Tomorrow" : "Upcoming");
+            }
+        }
+    }
+
+    // Opened long enough ago, so no click counts as the second half of a double-click.
+    private void openDaily(String state, int days, int width, int height) throws Exception {
+        at(1000);
+        open("Daily Rewards", Math.min(6, (days + 6) / 7 + 2), Map.of(), width, height);
+        fillDaily(state, days);
+        screen.containerTick();
+        at(2000);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({"ready, 4 12", "capped, 4 12", "claimed, ''", "loading, ''", "claiming, ''", "failed, 4"})
+    void dailyRewardsOnlySendTheButtonsOfTheServer(String state, String buttons) throws Exception {
+        List<Integer> allowed = new ArrayList<>(List.of(0));
+        Stream.of(buttons.split(" ")).filter(slot -> !slot.isEmpty()).map(Integer::valueOf).forEach(allowed::add);
+        for (int[] size : SIZES) {
+            for (int days : new int[]{7, 14, 30}) {
+                openDaily(state, days, size[0], size[1]);
+                assertSame(get("dailyView"), get("custom"));
+                assertFalse(((FlatButton) get("inventoryButton")).visible);
+                assertNamedOnce("Daily Rewards");
+                assertCellsApart();
+                screen.containerTick();
+                assertEquals(List.of(), sent, "nothing is collected by itself");
+
+                Set<Integer> answered = new HashSet<>();
+                for (MenuLayout.Cell cell : ((MenuLayout) get("layout")).cells()) {
+                    clickMiddle(box(cell));
+                    assertTrue(sent.stream().allMatch(click -> click.button() == 0 && click.type() == ClickType.PICKUP), sent::toString);
+                    sent.forEach(click -> answered.add(click.slot()));
+                    answered();
+                }
+                assertTrue(allowed.containsAll(answered), () -> state + " sent " + answered);
+                assertEquals(allowed.contains(4), answered.contains(4), () -> state + " sent " + answered);
+            }
+        }
+    }
+
+    @Test
+    void dailyRewardIsCollectedOncePerPress() throws Exception {
+        openDaily("ready", 14, 960, 540);
+        HELD_KEYS.add(InputConstants.KEY_LSHIFT);
+        click(4, 0);
+        assertTrue(sent.stream().noneMatch(forward -> forward.type() == ClickType.PICKUP), () -> "sent " + sent);
+        HELD_KEYS.clear();
+        answered();
+
+        set(NativeMenuScreen.class, screen, "selected", 4);
+        ((RecordingGameMode) minecraft.gameMode).predictPickup = true;
+        screen.keyPressed(InputConstants.KEY_RETURN, 0, 0);
+        screen.keyPressed(InputConstants.KEY_RETURN, 0, 0);
+        click(4, 0);
+        assertSent(4, 0, ClickType.PICKUP);
+    }
+
+    @Test
+    void dailyRewardThatWasJustCollectedElsewhereIsNotSentAgain() throws Exception {
+        openDaily("ready", 7, 960, 540);
+        HubLayout.Rect collect = box(cell(4));
+        fillDaily("claimed", 7);
+        clickMiddle(collect);
+        clickMiddle(collect);
+        assertEquals(List.of(), sent);
+    }
+
+    @Test
+    void unknownDailyItemsKeepTheOrdinaryLayout() throws Exception {
+        open("Daily Rewards", 3, Map.of(0, "Back", 10, "Something else"));
+        assertSame(DailyView.supports(ordered()) ? get("dailyView") : null, get("custom"));
+        assertEquals("Today", NativeMenuScreen.activeTab((MenuKind) get("kind"), (String) get("roleTitle")));
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @CsvSource({
+            "DAILY, Daily Rewards, Today", "LEVELING, Level, Today", "LEVELING, Daily Challenges, Today", "LEVELING, Today, Today",
+            "LEVELING, Wardrobe, Wardrobe", "SHOP, Marketplace, Shop", "SHOP, Sell an item, Shop", "SHOP, Remove listing?, Shop",
+            "ECONOMY, Economy Menu, Shop", "RTP, RTP Hub, RTP", "LIMITS, Block limits, Limits", "GENERIC, Unknown chest, ''"
+    })
+    void menusHighlightTheTabTheyBelongTo(MenuKind kind, String title, String tab) {
+        assertEquals(tab, NativeMenuScreen.activeTab(kind, title));
+    }
+
+    @ParameterizedTest(name = "{0}x{1}")
+    @CsvSource({"640, 360", "667, 393", "960, 540", "1920, 1080"})
+    void inventoryIsLeftOfTheSellViewOnly(int width, int height) throws Exception {
+        openSell(true, width, height);
+        HubLayout.Rect content = ((ModalShell) get("shell")).content();
+        assertEquals(content.x(), dock().getFirst().x());
+        int right = dock().get(8).x() + 18;
+        for (MenuLayout.Cell cell : ((MenuLayout) get("layout")).cells()) {
+            assertTrue(cell.x() >= right + MenuLayout.MARGIN, () -> cell + " starts before " + right);
+        }
+        assertEquals(new HubLayout.Rect(right + MenuLayout.MARGIN, content.y() + 20, content.right() - right - MenuLayout.MARGIN,
+                content.height() - 20), call("customArea"));
+        press((FlatButton) get("inventoryButton"));
+        assertEquals(new HubLayout.Rect(content.x(), content.y() + 20, content.width(), content.height() - 20), call("customArea"));
+
+        open("Sell an item", 4, Map.of(4, "Choose an item"), width, height);
+        put(4, "Choose an item", "Click an item in your inventory");
+        screen.containerTick();
+        assertEquals(content.right(), dock().get(8).x() + 18, "the older form keeps its inventory on the right");
+        open("Unknown chest", 3, Map.of(5, "Item"), width, height);
+        assertEquals(content.right(), dock().get(8).x() + 18);
+    }
+
+    @ParameterizedTest(name = "{0}x{1}")
+    @CsvSource({"427, 240", "480, 270"})
+    void inventoryStaysBelowASmallSellView(int width, int height) throws Exception {
+        openSell(false, width, height);
+        HubLayout.Rect content = ((ModalShell) get("shell")).content();
+        assertEquals(content.bottom(), dock().getLast().y() + 18);
+        assertEquals(content.x(), ((HubLayout.Rect) call("customArea")).x());
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<MenuLayout.Cell> dock() throws ReflectiveOperationException {
+        return (List<MenuLayout.Cell>) get("dock");
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<MenuEntry> ordered() throws ReflectiveOperationException {
+        return (List<MenuEntry>) call("ordered");
     }
 
     private String lore(int slot) throws ReflectiveOperationException {
@@ -2074,7 +2660,8 @@ class NativeMenuScreenTest {
             "RTP Hub, 6, 45, false",
             "RTP Hub, 6, 45, true",
             "Block limits, 6, 45, false",
-            "Listing, 4, 27, false"
+            "Listing, 4, 27, false",
+            "Daily Rewards, 3, 0, false"
     })
     void escapeInASubviewGoesBackOnce(String title, int rows, int back, boolean searching) throws Exception {
         open(title, rows, Map.of(back, "Back", 10, "Item"));
@@ -2334,10 +2921,12 @@ class NativeMenuScreenTest {
         }
         open(title, rows, names, width, height);
 
-        HubLayout.Rect area = assertHeadingFits(title);
+        assertNamedOnce(title);
+        HubLayout.Rect area = (HubLayout.Rect) get("headingArea");
+        int top = call("heading").equals("") ? area.y() : area.bottom();
         List<MenuLayout.Cell> cells = ((MenuLayout) get("layout")).cells();
         assertFalse(cells.isEmpty());
-        assertTrue(cells.stream().allMatch(cell -> cell.y() >= area.bottom()), "an item covers the title");
+        assertTrue(cells.stream().allMatch(cell -> cell.y() >= top), "an item covers the title");
     }
 
     @ParameterizedTest(name = "{0}")
@@ -2404,6 +2993,14 @@ class NativeMenuScreenTest {
         assertTrue(area.width() >= UiFonts.select(minecraft.font).width(title), () -> title + " is cut off in " + area);
         assertTrue(area.x() >= content.x() && area.y() >= content.y() && area.right() <= right, () -> area + " leaves " + content);
         return area;
+    }
+
+    private void assertNamedOnce(String title) throws ReflectiveOperationException {
+        if (get("custom") instanceof MenuView view && view.ownHeading()) {
+            assertEquals("", call("heading"));
+        } else {
+            assertHeadingFits(title);
+        }
     }
 
     private static Map<Integer, String> playerShop() {
@@ -3109,6 +3706,7 @@ class NativeMenuScreenTest {
 
     private static final class RecordingGameMode extends MultiPlayerGameMode {
         private final List<Forward> sent;
+        private boolean predictPickup;
 
         RecordingGameMode(List<Forward> sent) {
             super(null, null);
@@ -3117,6 +3715,10 @@ class NativeMenuScreenTest {
 
         @Override
         public void handleInventoryMouseClick(int containerId, int slot, int button, ClickType type, Player player) {
+            // The real client predicts a pickup before the host refreshes at the end of activate().
+            if (predictPickup && type == ClickType.PICKUP) {
+                player.containerMenu.setCarried(player.containerMenu.getSlot(slot).getItem().copy());
+            }
             Forward forward = new Forward(containerId, slot, button, type);
             sent.add(forward);
             ACTIONS.add(forward);

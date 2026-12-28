@@ -68,7 +68,13 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private static final int NOWHERE = -1;
     static final int DOUBLE_CLICK_MILLIS = 250;
     private static final int DOUBLE_CLICK_REACH = 4;
-    private static final Set<String> OWN_SHOP = Set.of(ManageListingView.TITLE, MyShopView.TITLE);
+    private static final String DAILY_TITLE = "Daily Rewards";
+    private static final Set<String> DECISIONS = Set.of("Remove listing?", "Feature listing?", "Buy a slot?", "Cancel buy order?");
+    // The server asks again under the same title when the price changed.
+    private static final Set<String> CONFIRMATIONS = Set.of(CONFIRM_BUY_TITLE, CONFIRM_SELL_TITLE);
+    // A double-click may neither open nor answer these by accident.
+    private static final Set<String> SETTLING = Stream.of(DECISIONS, CONFIRMATIONS, Set.of(ManageListingView.TITLE, MyShopView.TITLE,
+            SELL_TITLE, ListingView.TITLE, DAILY_TITLE)).flatMap(Set::stream).collect(Collectors.toUnmodifiableSet());
     private static final Set<Integer> TYPED_STOCK_SLOTS = Set.of(14, 23);
     // These open straight from the navigation, so their Back item leads somewhere the player never was.
     private static final Set<String> TOP_TABS = Set.of(TODAY_TITLE, WARDROBE_TITLE);
@@ -114,11 +120,13 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private final DressRoom dressRoom = new DressRoom();
     private final MenuView shopView = new ShopView();
     private final MenuView rtpView = new RtpView();
-    private final MenuView listingView = new ListingView();
+    private final ListingView listingView = new ListingView();
     private final SellView sellView = new SellView();
     private final MenuView confirmView = new ConfirmView();
     private final ManageListingView manageView = new ManageListingView();
     private final MenuView myShopView = new MyShopView();
+    private final MenuView dailyView = new DailyView();
+    private final DecisionView decisionView = new DecisionView();
     // Chosen again on every rebuild, because the items decide it as well as the title.
     @Nullable
     private MenuView custom;
@@ -139,6 +147,10 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private final MousePress openedBy;
     @Nullable
     private MousePress mousePress;
+    // The last click that picked an item from the inventory.
+    @Nullable
+    private MousePress pickedBy;
+    private long dockClosedAt;
     private int lastSent = -1;
     @Nullable
     private StockPrompt answered;
@@ -156,6 +168,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         this.answered = stockPrompt != null && menu.containerId == stockPrompt.containerId() % 100 + 1 ? stockPrompt : null;
         sentPress = null;
         stockPrompt = null;
+        listingView.opened(menu.containerId, roleTitle);
     }
 
     record MousePress(String title, double x, double y, long time) {
@@ -167,13 +180,25 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private record StockPrompt(int containerId, int page) {
     }
 
+    /** The click on another page that asks the server for a menu, or null when the keyboard did; it replaces any older click. */
+    static void openingBy(@Nullable MousePress press) {
+        sentPress = press;
+    }
+
     // The second half of a double-click must not act on the menu that the first half opened.
     private boolean finishesDoubleClick(double x, double y) {
-        return openedBy != null && !openedBy.title().equals(roleTitle)
-                && (OWN_SHOP.contains(openedBy.title()) || OWN_SHOP.contains(roleTitle))
+        return openedBy != null && (!openedBy.title().equals(roleTitle) || CONFIRMATIONS.contains(roleTitle))
+                && (SETTLING.contains(openedBy.title()) || SETTLING.contains(roleTitle))
                 && openedAt - openedBy.time() <= PENDING_TIMEOUT_TICKS * 50L
                 && Util.getMillis() - openedAt < DOUBLE_CLICK_MILLIS
                 && openedBy.near(x, y);
+    }
+
+    // In a small window the picked item makes the inventory give its place to the selling steps.
+    private boolean finishesPick(double x, double y) {
+        return pickedBy != null && dockClosedAt - pickedBy.time() <= PENDING_TIMEOUT_TICKS * 50L
+                && Util.getMillis() - dockClosedAt < DOUBLE_CLICK_MILLIS
+                && pickedBy.near(x, y);
     }
 
     @Override
@@ -248,7 +273,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         return switch (kind) {
             case SHOP -> shopCustomView();
             case RTP -> rtpView;
-            case ECONOMY, LEVELING, LIMITS, DAILY, GENERIC -> null;
+            case DAILY -> DailyView.supports(ordered()) ? dailyView : null;
+            case ECONOMY, LEVELING, LIMITS, GENERIC -> null;
         };
     }
 
@@ -262,7 +288,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             case CONFIRM_BUY_TITLE, CONFIRM_SELL_TITLE -> ConfirmView.supports(ordered()) ? confirmView : null;
             case ManageListingView.TITLE -> ManageListingView.supports(ordered()) ? manageView : null;
             case MyShopView.TITLE -> MyShopView.supports(ordered()) ? myShopView : null;
-            default -> null;
+            default -> DECISIONS.contains(roleTitle) && decisionView.supports(roleTitle, ordered()) ? decisionView : null;
         };
     }
 
@@ -548,7 +574,11 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             layout = absolute(MenuLayout.compute(roleTitle, kind, contentWidth(), contentHeight(), ordered(), query, page));
         }
         page = layout.page();
+        boolean docked = !dock.isEmpty();
         dock = inventoryShown() ? dock() : List.of();
+        if (docked && dock.isEmpty()) {
+            dockClosedAt = Util.getMillis();
+        }
         if (selected >= 0 && cell(selected) == null) {
             selected = -1;
         }
@@ -560,8 +590,17 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     // The content below the toolbar that the inventory leaves free.
     private HubLayout.Rect customArea() {
         HubLayout.Rect content = shell.content();
-        return new HubLayout.Rect(content.x(), content.y() + toolbarHeight(),
+        return new HubLayout.Rect(content.x() + leftOfContent(), content.y() + toolbarHeight(),
                 content.width() - (shell.width() - contentWidth()), content.height() - (shell.height() - contentHeight()));
+    }
+
+    // Selling starts at the inventory, so there it comes before the steps.
+    private boolean docksLeft() {
+        return custom == sellView && docksBeside();
+    }
+
+    private int leftOfContent() {
+        return docksLeft() ? shell.width() - contentWidth() : 0;
     }
 
     private void placeToolbar() {
@@ -631,7 +670,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private List<MenuLayout.Cell> dock() {
         boolean beside = docksBeside();
         HubLayout.Rect content = shell.content();
-        int left = beside ? content.right() - DOCK_WIDTH : shell.x() + (shell.width() - DOCK_WIDTH) / 2;
+        int left = docksLeft() ? content.x() : beside ? content.right() - DOCK_WIDTH : shell.x() + (shell.width() - DOCK_WIDTH) / 2;
         int top = beside ? content.y() + toolbarHeight() : content.bottom() - DOCK_HEIGHT;
         List<MenuLayout.Cell> cells = new ArrayList<>();
         for (int index = 0; index < INVENTORY_SLOTS; index++) {
@@ -668,6 +707,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
 
     private void toggleInventory() {
         inventoryChoice = !inventoryShown();
+        pickedBy = null;
         arrange();
     }
 
@@ -739,6 +779,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private void pickFromInventory(int slot, int button, boolean shift) {
         // The server ignores shift clicks, so those must not close an inventory the player opened.
         if (activate(slot, button, shift) && !shift) {
+            pickedBy = mousePress;
             inventoryChoice = null;
             arrange();
         }
@@ -832,7 +873,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
 
         int tooltipX = byKeyboard ? pointed.x() + pointed.width() / 2 : mouseX;
         int tooltipY = byKeyboard ? pointed.y() + pointed.height() : mouseY;
-        List<String> description = pointed == null || isSlot(target) ? List.of() : description(target);
+        boolean itemText = isSlot(target) && !(custom instanceof DailyView daily && daily.expiredTooltip(target));
+        List<String> description = pointed == null || itemText ? List.of() : description(target);
         ItemStack carried = pendingSlot < 0 ? menu.getCarried() : ItemStack.EMPTY;
         if (!carried.isEmpty()) {
             g.pose().pushPose();
@@ -840,7 +882,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             g.renderItem(carried, mouseX - 8, mouseY - 8);
             g.renderItemDecorations(font, carried, mouseX - 8, mouseY - 8);
             g.pose().popPose();
-        } else if (pointed != null && isSlot(target) && !stack(target).isEmpty()) {
+        } else if (pointed != null && itemText && !stack(target).isEmpty()) {
             ItemStack stack = stack(target);
             List<Component> lines = tooltip(target, stack);
             HubLayout.Rect question = asksAbout(target) ? teleportQuestion() : null;
@@ -1083,7 +1125,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         }
         Font font = UiFonts.select(this.font);
         int bottom = contentHeight() - MenuLayout.MARGIN;
-        g.drawString(font, notice, shell.x() + (contentWidth() - font.width(notice)) / 2,
+        g.drawString(font, notice, shell.x() + leftOfContent() + (contentWidth() - font.width(notice)) / 2,
                 shell.y() + toolbarHeight() + (MenuLayout.TOP + bottom - font.lineHeight) / 2, UiPalette.MUTED, false);
     }
 
@@ -1108,7 +1150,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     @Override
     public boolean mouseClicked(double x, double y, int button) {
         selected = -1;
-        if (finishesDoubleClick(x, y)) {
+        if (finishesDoubleClick(x, y) || finishesPick(x, y)) {
             return true;
         }
         if (!popup.isEmpty()) {
@@ -1300,7 +1342,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             case LEVELING -> title.equals(WARDROBE_TITLE) ? WARDROBE_TITLE : TODAY_TITLE;
             case RTP -> "RTP";
             case LIMITS -> "Limits";
-            case DAILY, GENERIC -> "";
+            case DAILY -> TODAY_TITLE;
+            case GENERIC -> "";
         };
     }
 
@@ -1394,6 +1437,12 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         return super.keyReleased(keyCode, scanCode, modifiers);
     }
 
+    // Between a card and the stall beside it, a button above or below the card can have its middle a little further that way.
+    private boolean inReach(MenuLayout.Cell from, MenuLayout.Cell cell, int stepX) {
+        return custom != shopView || stepX == 0
+                || (stepX < 0 ? cell.x() + cell.width() <= from.x() : cell.x() >= from.x() + from.width());
+    }
+
     private boolean select(int stepX, int stepY) {
         setFocused(null);
         MenuLayout.Cell from = selected < 0 ? null : cell(selected);
@@ -1403,7 +1452,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             best = stops.stream().filter(this::isCard).findFirst().orElse(stops.isEmpty() ? null : stops.getFirst());
         } else {
             int bestCost = Integer.MAX_VALUE;
-            for (MenuLayout.Cell cell : targets().stream().filter(this::focusable).toList()) {
+            for (MenuLayout.Cell cell : targets().stream().filter(this::focusable).filter(target -> inReach(from, target, stepX)).toList()) {
                 int dx = cell.x() + cell.width() / 2 - from.x() - from.width() / 2;
                 int dy = cell.y() + cell.height() / 2 - from.y() - from.height() / 2;
                 int forward = dx * stepX + dy * stepY;

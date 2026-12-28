@@ -69,6 +69,7 @@ final class TodayView {
     private static final int FACT_GAP = 8;
     private static final int CHIP_GAP = 3;
     private static final int BIG_TOP = 56;
+    private static final int BIG_WIDTH = (WIDE - 2 * GAP) / 3;
     private static final int INDENT = 4;
     private static final int COINS_WIDTH = 80;
     private static final int MENU_WIDTH = 130;
@@ -79,7 +80,10 @@ final class TodayView {
     private static final int BONUS_FILL = 0xFF2A2618;
     private static final String WARNING = "Loses progress";
     private static final String BONUS = "Bonus of the day";
+    private static final String COINS_TITLE = "Daily coins";
     private static final String COINS = "One reward every day";
+    private static final String OPEN_COINS = "Open daily coins";
+    private static final String COLLECT = "Collect";
     private static final String ON_SCREEN = "On screen";
     private static final String PINNED = "Pinned";
     private static final String BAR_OFF = "the Challenge bar is off";
@@ -95,6 +99,8 @@ final class TodayView {
 
     /** The least height that the content needs at a given width. */
     interface Measure {
+        int coins(int width);
+
         int xp(int width);
 
         /** The cards beside each other, from the first one. */
@@ -163,17 +169,18 @@ final class TodayView {
             int count = streak ? 3 : 2;
             if (width >= WIDE) {
                 List<Rect> cells = cells(count, width);
-                int least = Math.max(COINS_HEIGHT, measure.xp(cells.getLast().width()));
+                int least = Math.max(measure.coins(cells.get(count - 2).width()), measure.xp(cells.getLast().width()));
                 return List.of(new Row(Part.TOP, cells, least, Math.max(TOP, least), least));
             }
             List<Row> rows = new ArrayList<>();
             if (streak && width >= PAIRED) {
-                rows.add(fixed(cells(2, width), COINS_HEIGHT));
+                List<Rect> cells = cells(2, width);
+                rows.add(fixed(cells, measure.coins(cells.getLast().width())));
             } else {
                 if (streak) {
                     rows.add(fixed(cells(1, width), STREAK_HEIGHT));
                 }
-                rows.add(fixed(cells(1, width), COINS_HEIGHT));
+                rows.add(fixed(cells(1, width), measure.coins(width)));
             }
             rows.add(fixed(cells(1, width), measure.xp(width)));
             return rows;
@@ -519,6 +526,102 @@ final class TodayView {
         }
     }
 
+    /** The daily coins of a server that says how they stand; the reward already includes a bonus. */
+    private record Daily(boolean claimed, long day, long streak, String reward, boolean blocked) {
+        /** Null when the server does not send this or anything in it cannot be read. */
+        @Nullable
+        static Daily of(JsonObject root) {
+            JsonObject sent = HubData.section(HubData.section(root, "economy"), "daily");
+            if (sent == null || !(sent.get("claimed") instanceof JsonPrimitive claimed) || !claimed.isBoolean()
+                    || !(sent.get("reward") instanceof JsonPrimitive reward) || !reward.isString() || reward.getAsString().isBlank()) {
+                return null;
+            }
+            OptionalLong day = HubExtras.whole(sent, "day");
+            OptionalLong streak = HubExtras.whole(sent, "currentStreak");
+            if (day.orElse(0) < 1 || streak.isEmpty()) {
+                return null;
+            }
+            boolean blocked = sent.get("payoutMayBeBlocked") instanceof JsonPrimitive sure && sure.isBoolean() && sure.getAsBoolean();
+            return new Daily(claimed.getAsBoolean(), day.getAsLong(), streak.getAsLong(), reward.getAsString().strip(), blocked && !claimed.getAsBoolean());
+        }
+
+        String dayName() {
+            return "Day " + HubData.amount(day);
+        }
+
+        String streakText() {
+            return "Coin streak: " + HubData.amount(streak);
+        }
+
+        /** The button only opens the menu, where the coins are really collected. */
+        List<String> tip() {
+            return claimed ? List.of(dayName() + " is done", streakText(), "Opens the daily menu")
+                    : TodayView.tip(dayName() + " is ready, " + reward, streakText(),
+                    blocked ? "Your balance limit may stop the coins, the day still counts" : "", "Opens the daily menu to collect");
+        }
+    }
+
+    /** The text and button beside the picture of the daily coins, wrapped for one size. */
+    private record Coins(boolean ready, boolean big, List<Fact> lines, String label, List<String> tip) {
+        static Coins of(Font font, Daily daily, int width, boolean big, boolean titled) {
+            int room = width - indent(big) - PAD;
+            List<Fact> lines = new ArrayList<>();
+            if (titled) {
+                lines.add(new Fact(null, COINS_TITLE, UiPalette.TEXT));
+            }
+            String day = daily.dayName();
+            if (daily.claimed()) {
+                lines.add(new Fact(Icon.CHECK, ShopArt.fitting(font, List.of(day + " is done", day + " done", "Done"),
+                        room - ShopArt.chipWidth(font, Icon.CHECK, "")), UiPalette.GREEN));
+            } else {
+                lines.add(new Fact(null, ShopArt.fitting(font, List.of(day + " is ready", day + " ready", "Ready"), room), UiPalette.GOLD));
+            }
+            String streak = ShopArt.fitting(font, List.of(daily.streakText(), "Streak: " + HubData.amount(daily.streak())), room);
+            (streak.isEmpty() ? split(font, daily.streakText(), room) : List.of(streak)).forEach(line -> lines.add(new Fact(null, line, UiPalette.MUTED)));
+            if (daily.claimed()) {
+                return new Coins(false, big, List.copyOf(lines), "Open", daily.tip());
+            }
+            String label = ShopArt.fitting(font, List.of(COLLECT + " " + daily.reward(), COLLECT + " " + ShopFacts.Money.of(daily.reward()).amount(), COLLECT),
+                    Math.min(MAX_BUTTON, room) - LABEL_PAD);
+            if (label.equals(COLLECT)) {
+                split(font, daily.reward(), room).forEach(line -> lines.add(new Fact(null, line, UiPalette.GOLD)));
+            }
+            if (daily.blocked()) {
+                split(font, "Coins may not fit", room).forEach(line -> lines.add(new Fact(null, line, UiPalette.ORANGE)));
+            }
+            return new Coins(true, big, List.copyOf(lines), label, daily.tip());
+        }
+
+        static int least(Font font, Daily daily, int width) {
+            return Math.max(COINS_HEIGHT, of(font, daily, width, false, false).height());
+        }
+
+        /** The title and then the big picture give way to what the server says about today. */
+        static Coins fitting(Font font, Daily daily, Rect area) {
+            for (boolean titled : new boolean[] {true, false}) {
+                for (boolean big : new boolean[] {true, false}) {
+                    Coins coins = of(font, daily, area.width(), big, titled);
+                    if ((!big || isBig(area)) && coins.height() <= area.height()) {
+                        return coins;
+                    }
+                }
+            }
+            return of(font, daily, area.width(), false, false);
+        }
+
+        static int indent(boolean big) {
+            return PAD + (big ? ITEM * 5 / 2 + PAD : ITEM * 2 + EDGE);
+        }
+
+        private int textHeight() {
+            return blockHeight(lines.size());
+        }
+
+        int height() {
+            return 2 * EDGE + textHeight() + BUTTON_GAP + BUTTON;
+        }
+    }
+
     /** Something above the challenges that keeps them from counting or from being seen. */
     private record Hint(Icon icon, String text, int color, List<String> lines) {
         static Hint of(Font font, Icon icon, String text, int color, int width) {
@@ -539,8 +642,8 @@ final class TodayView {
 
     /** All texts and places for one snapshot at one size, so that a frame only draws. */
     private record Page(JsonObject root, int width, int height, Font font, boolean modern, boolean barOff, @Nullable JsonObject leveling,
-                        boolean listed, boolean paid, boolean finished, Experience experience, List<String> note, List<Hint> hints, String reset, String noSwaps, Layout layout,
-                        List<Card> cards) {
+                        boolean listed, boolean paid, boolean finished, @Nullable Coins coins, Experience experience, List<String> note, List<Hint> hints,
+                        String reset, String noSwaps, Layout layout, List<Card> cards) {
         boolean shows(JsonObject current, int currentWidth, int currentHeight, Font currentFont, boolean currentBarOff) {
             return root == current && width == currentWidth && height == currentHeight && font == currentFont && modern == ChatConfig.modern()
                     && barOff == currentBarOff;
@@ -557,6 +660,7 @@ final class TodayView {
             boolean headed = bonus.size() == 1 && width >= ROW_WIDTH;
             int actions = actions(font, Stream.concat(regular.stream(), bonus.stream()), width);
 
+            Daily daily = Daily.of(root);
             Experience experience = Experience.of(leveling);
             String reset = ShopArt.fitting(font, TodayView.reset(HubExtras.whole(leveling, "resetIn")),
                     width - INDENT - ShopArt.chipWidth(font, Icon.CLOCK, ""));
@@ -568,6 +672,11 @@ final class TodayView {
             boolean streak = HubData.number(leveling, "streak").isPresent() || !HubData.string(leveling, "claimed").isEmpty();
             Layout layout = Layout.of(width, height, streak, regular.size(), bonus.size(),
                     blockHeight(hints.stream().mapToInt(hint -> hint.lines().size()).sum()), blockHeight(footLines(font, reset, noSwaps, width)), new Measure() {
+                @Override
+                public int coins(int area) {
+                    return daily == null ? COINS_HEIGHT : Coins.least(font, daily, area);
+                }
+
                 @Override
                 public int xp(int area) {
                     return experience.least(font, area);
@@ -582,8 +691,9 @@ final class TodayView {
             List<Card> cards = Stream.concat(cards(font, regular, false, false, actions, layout.regular(), width),
                     cards(font, bonus, true, headed, actions, layout.bonus(), width)).toList();
             List<String> note = split(font, experience.note(), Experience.textWidth(layout.xp().width()));
+            Coins coins = daily == null ? null : Coins.fitting(font, daily, layout.coins());
             boolean listed = leveling != null && leveling.get("challenges") instanceof JsonArray;
-            return new Page(root, width, height, font, ChatConfig.modern(), barOff, leveling, listed, paid, finished, experience, note, hints,
+            return new Page(root, width, height, font, ChatConfig.modern(), barOff, leveling, listed, paid, finished, coins, experience, note, hints,
                     reset, noSwaps, layout, cards);
         }
 
@@ -631,7 +741,11 @@ final class TodayView {
         if (layout.streak().height() > 0) {
             streak(s, page.leveling(), layout.streak());
         }
-        coins(s, page.listed(), layout.coins());
+        if (page.coins() != null && canOpen(Actions.Menu.DAILY_REWARD)) {
+            coins(s, page.coins(), layout.coins());
+        } else {
+            coins(s, page.listed(), layout.coins());
+        }
         xp(s, page.experience(), page.note(), layout.xp());
         hints(s, page.hints(), layout.hints());
         if (page.cards().isEmpty()) {
@@ -785,7 +899,7 @@ final class TodayView {
         ShopArt.panel(g, area, UiPalette.RAISED, 0);
         OptionalDouble days = HubData.number(leveling, "streak");
         boolean burning = days.orElse(0) > 0;
-        boolean big = area.height() >= BIG_TOP;
+        boolean big = isBig(area);
         int scale = big ? 4 : 3;
         int flameX = area.x() + (big ? WIDE_PAD : PAD);
         int flameY = area.y() + (area.height() - Icon.FLAME.height() * scale) / 2;
@@ -830,7 +944,32 @@ final class TodayView {
         detail(s, area, burning ? count + " in a row" : title, login);
     }
 
-    /** The server does not say whether the coins are ready, so this only opens their menu. */
+    private static boolean isBig(Rect card) {
+        return card.height() >= BIG_TOP && card.width() >= BIG_WIDTH;
+    }
+
+    private static void coins(BetterUiScreen s, Coins coins, Rect area) {
+        GuiGraphics g = s.graphics();
+        Font font = s.font();
+        ShopArt.panel(g, area, UiPalette.RAISED, coins.ready() ? UiPalette.GOLD : 0);
+        picture(s, GOLD_INGOT, area.x() + PAD + (coins.big() ? 20 : ITEM), area, coins.big());
+        int x = area.x() + Coins.indent(coins.big());
+        int gap = Math.clamp(area.height() - 2 * EDGE - coins.textHeight() - BUTTON, BUTTON_GAP, 5);
+        int y = area.y() + (area.height() - coins.textHeight() - gap - BUTTON) / 2;
+        for (int i = 0; i < coins.lines().size(); i++) {
+            Fact line = coins.lines().get(i);
+            if (line.icon() == null) {
+                ShopArt.text(g, font, line.text(), x, y + i * LINE, 1, line.color());
+            } else {
+                ShopArt.chip(g, font, line.icon(), line.text(), x, y + i * LINE, line.color());
+            }
+        }
+        int width = Math.min(area.right() - PAD - x, Math.max(COINS_WIDTH, font.width(coins.label()) + LABEL_PAD));
+        button(s, new Rect(x, y + coins.textHeight() + gap, width, BUTTON), null, List.of(coins.label()), coins.ready() ? Look.GOLD : Look.QUIET,
+                OPEN_COINS, coins.tip(), () -> s.action("today_claim", ""));
+    }
+
+    /** An older server does not say whether the coins are ready, so this only opens their menu. */
     private static void coins(BetterUiScreen s, boolean listed, Rect area) {
         GuiGraphics g = s.graphics();
         boolean offered = canOpen(Actions.Menu.DAILY_REWARD);
@@ -842,12 +981,12 @@ final class TodayView {
         List<String> state = big ? split(s.font(), offered ? COINS : "Not on this server", room) : List.of();
         int height = GLYPH + (state.isEmpty() ? 0 : 5 + blockHeight(state.size())) + 5 + BUTTON;
         int y = area.y() + (area.height() - height) / 2;
-        ShopArt.text(g, s.font(), "Daily coins", x, y, 1, UiPalette.TEXT);
+        ShopArt.text(g, s.font(), COINS_TITLE, x, y, 1, UiPalette.TEXT);
         for (int i = 0; i < state.size(); i++) {
             ShopArt.text(g, s.font(), state.get(i), x, y + GLYPH + 5 + i * LINE, 1, UiPalette.MUTED);
         }
         Rect button = new Rect(x, y + height - BUTTON, Math.min(COINS_WIDTH, room), BUTTON);
-        button(s, button, null, List.of("Open"), offered ? Look.GOLD : Look.OFF, "Open daily coins", List.of(COINS), () -> {
+        button(s, button, null, List.of("Open"), offered ? Look.GOLD : Look.OFF, OPEN_COINS, List.of(COINS), () -> {
             // An older server only knows the menu action.
             if (listed) {
                 s.action("today_claim", "");
@@ -856,7 +995,7 @@ final class TodayView {
             }
         });
         if (!offered) {
-            detail(s, area, "Daily coins", "Not on this server");
+            detail(s, area, COINS_TITLE, "Not on this server");
         }
     }
 

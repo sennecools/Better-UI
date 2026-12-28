@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonParser;
+import com.mojang.blaze3d.font.GlyphInfo;
+import com.mojang.blaze3d.font.SheetGlyphInfo;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.HubPage.Target;
@@ -20,13 +22,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import net.minecraft.Util;
 import net.minecraft.client.GameNarrator;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.font.FontSet;
+import net.minecraft.client.gui.font.glyphs.BakedGlyph;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Style;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -82,6 +89,15 @@ class TodayViewTest {
             .replace("\"id\":\"2026-12-27:2:0\"", "\"id\":\"2026-12-27:2:0\",\"subjects\":[{\"kind\":\"block\",\"id\":\"minecraft:deepslate\"},{\"kind\":\"block\",\"id\":\"minecraft:tuff\"}]");
     private static final String RESET = ",\"resetIn\":15600";
 
+    private static final String READY = """
+            {"claimed":false,"currentStreak":12,"day":13,"cycleDay":6,"cycleLength":7,"reward":"570 coins","bonus":"500 coins","zone":"Europe/Brussels",\
+            "nextResetAt":1798498800000,"nextClaimAt":1798498800000,"resetOnMissedDay":true,"effectiveGrace":1,"usesGrace":false,"payoutMayBeBlocked":false}""";
+    private static final String BLOCKED = READY.replace("\"payoutMayBeBlocked\":false", "\"payoutMayBeBlocked\":true");
+    private static final String COLLECTED = READY.replace("\"claimed\":false,\"currentStreak\":12", "\"claimed\":true,\"currentStreak\":13")
+            .replace(",\"payoutMayBeBlocked\":false", "");
+    private static final String RICH = BLOCKED.replace("570 coins", "$1,234,567,890.00").replace("\"currentStreak\":12,\"day\":13", "\"currentStreak\":1233,\"day\":1234");
+
+    private static final Font MODERN = ViewCanvas.font(new Glyphs());
     private static final List<String> SPOKEN = new ArrayList<>();
 
     @BeforeAll
@@ -142,6 +158,7 @@ class TodayViewTest {
                                     layout.regular(), layout.bonus()).flatMap(List::stream).filter(rect -> rect.height() > 0).toList();
                             Rect content = new Rect(0, 0, width, layout.height());
 
+                            assertTrue(layout.coins().height() >= UNEVEN.coins(layout.coins().width()), name);
                             assertEquals(regular, layout.regular().size(), name);
                             assertEquals(bonus, layout.bonus().size(), name);
                             assertEquals(streak, layout.streak().height() > 0, name);
@@ -629,6 +646,152 @@ class TodayViewTest {
     }
 
     @Test
+    void readyCoinsShowTheirAmountAndOwnStreak() {
+        HubPage page = show(day(REGULAR), READY, 660, 350);
+
+        for (String text : List.of("Daily coins", "Day 13 is ready", "Coin streak: 12", "Collect 570 coins", "4 days", "Login XP is in")) {
+            assertTrue(page.canvas().shows(text), () -> text + " is missing from " + page.canvas().joined());
+        }
+        assertFalse(page.canvas().shows("One reward every day"));
+        assertEquals("", joined(page, UiPalette.ORANGE));
+        assertEquals(List.of(), page.actions());
+    }
+
+    @Test
+    void collectOnlyOpensTheDailyMenuAndSaysSo() {
+        HubPage page = show(day(CRAFT), READY, 660, 350);
+        page.click("Open daily coins");
+
+        assertEquals(List.of("today_claim:"), page.actions());
+        assertEquals(List.of("Day 13 is ready, 570 coins", "Coin streak: 12", "Opens the daily menu to collect"), page.canvas().tips.getFirst().lines());
+
+        HubPage alone = page(660, 350).show("{\"economy\":{\"daily\":" + READY + "}}");
+        alone.click("Open daily coins");
+        assertEquals(List.of("today_claim:"), alone.actions());
+    }
+
+    @Test
+    void collectedCoinsPromiseNoAmount() {
+        for (String daily : List.of(COLLECTED, COLLECTED.replace("\"usesGrace\":false", "\"usesGrace\":false,\"payoutMayBeBlocked\":true"))) {
+            HubPage page = show(day(CRAFT), daily, 660, 350);
+            page.point(page.target("Open daily coins").orElseThrow().area());
+
+            assertEquals(UiPalette.GREEN, page.canvas().color("Day 13 is done"));
+            assertEquals(1, page.canvas().icons(Icon.CHECK).size());
+            assertTrue(page.canvas().shows("Coin streak: 13"));
+            assertTrue(page.canvas().shows("Open"));
+            assertFalse(page.canvas().joined().contains("Collect") || page.canvas().joined().contains("570"), () -> page.canvas().joined());
+            assertEquals(List.of("Day 13 is done", "Coin streak: 13", "Opens the daily menu"), page.canvas().tips.getFirst().lines());
+            assertEquals("", joined(page, UiPalette.ORANGE));
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"660, 350", "551, 271", "480, 200", "364, 172", "304, 194", "244, 150", "204, 90"})
+    void theBalanceLimitIsReadInFullOnlyWhenTheServerSaysSo(int width, int height) throws ReflectiveOperationException {
+        for (boolean modern : new boolean[] {false, true}) {
+            HubPage page = open(width, height, modern).show(root(day(REGULAR), BLOCKED));
+            assertEquals("Coins may not fit", joined(page, UiPalette.ORANGE));
+            assertTrue(page.target("Open daily coins").orElseThrow().tip().contains("Your balance limit may stop the coins, the day still counts"));
+
+            for (String silent : List.of(READY, READY.replace(",\"payoutMayBeBlocked\":false", ""), BLOCKED.replace("Blocked\":true", "Blocked\":\"true\""))) {
+                HubPage other = open(width, height, modern).show(root(day(REGULAR), silent));
+                assertEquals("", joined(other, UiPalette.ORANGE), silent);
+                assertTrue(other.target("Open daily coins").orElseThrow().tip().stream().noneMatch(line -> line.contains("limit")), silent);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"null", "{}", "[]", "7", "\"ready\"", "{\"claimed\":false}"})
+    void coinsStayNeutralWithoutTheDailyData(String daily) {
+        assertNeutral(daily);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"\"claimed\":false|\"claimed\":\"false\"", "\"claimed\":false|\"claimed\":null", "\"day\":13|\"day\":0", "\"day\":13|\"day\":1.5",
+            "\"day\":13|\"day\":\"13\"", "\"currentStreak\":12|\"currentStreak\":-1", "\"currentStreak\":12|\"streak\":12", "\"reward\":\"570 coins\"|\"reward\":570",
+            "\"reward\":\"570 coins\"|\"reward\":\" \""})
+    void coinsStayNeutralWhenAnythingNeededIsUnreadable(String sent, String wrong) {
+        assertTrue(READY.contains(sent), sent);
+        assertNeutral(READY.replace(sent, wrong));
+    }
+
+    @Test
+    void theDailyDataDoesNotReplaceThePermission() {
+        HubPage page = show(day(REGULAR), READY, 660, 350).offer(Actions.Menu.TODAY);
+
+        assertTrue(page.canvas().shows("Not on this server"));
+        assertFalse(page.canvas().joined().contains("Collect"));
+        assertTrue(page.target("Open daily coins").isEmpty());
+        assertTidy(page, "no permission");
+    }
+
+    @Test
+    void aStreakThatStartsAgainIsShownAsZero() {
+        HubPage page = show(day(REGULAR), READY.replace("\"currentStreak\":12,\"day\":13", "\"currentStreak\":0,\"day\":1"), 660, 350);
+
+        assertTrue(page.canvas().shows("Day 1 is ready"));
+        assertTrue(page.canvas().shows("Coin streak: 0"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"660, 350", "551, 271", "524, 238", "480, 200", "479, 200", "364, 172", "325, 150", "320, 160", "319, 160", "304, 194", "299, 160", "244, 150", "204, 90"})
+    void dailyCoinsFitAtEverySizeInBothFonts(int width, int height) throws ReflectiveOperationException {
+        for (boolean modern : new boolean[] {false, true}) {
+            for (String daily : List.of(READY, BLOCKED, COLLECTED, RICH)) {
+                for (String day : List.of(day(REGULAR + "," + OPEN_BONUS), day(REGULAR).replace("\"claimed\":true,\"streak\":4,", ""), day(""))) {
+                    assertCoins(open(width, height, modern).show(root(day, daily)), daily, width + " modern " + modern + " with " + daily);
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"960, 540", "667, 393", "480, 270", "427, 240", "320, 240"})
+    void dailyCoinsFitInEveryWindow(int width, int height) {
+        for (String daily : List.of(READY, BLOCKED, COLLECTED, RICH)) {
+            assertCoins(HubPage.window(Tab.TODAY, width, height).show(root(day(REGULAR + "," + BONUS_A), daily)), daily, width + " with " + daily);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"660, 350", "551, 271", "544, 238", "524, 238"})
+    void dailyCoinsLeaveANormalDayWithoutScrolling(int width, int height) {
+        for (String daily : List.of(READY, COLLECTED)) {
+            HubPage page = show(day(REGULAR + "," + OPEN_BONUS), daily, width, height);
+
+            assertTrue(page.content().height() <= height, () -> page.content() + " with " + daily);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"524, 238", "364, 172", "325, 150", "304, 194"})
+    void theFirstChallengeIsStillReadAtOnceBelowDailyCoins(int width, int height) {
+        HubPage page = show(day(HARD + "," + MEDIUM), READY, width, height);
+
+        for (String text : List.of("Mine 2,500 Deepslate", "Hard", "0 of 2,500", "+120 XP", "2,500")) {
+            Rect area = page.canvas().text(text).area();
+            assertEquals(area, area.intersect(page.visible()), text);
+        }
+    }
+
+    @Test
+    void theKeyboardOpensDailyCoinsBeforeAndAfterCollecting() {
+        for (int width : new int[] {660, 364, 204}) {
+            SPOKEN.clear();
+            HubPage page = show(day(CRAFT), READY, width, 172);
+            walk(page, "Open daily coins");
+            assertEquals("Open daily coins. Day 13 is ready, 570 coins. Coin streak: 12. Opens the daily menu to collect", SPOKEN.getLast());
+            press(page, InputConstants.KEY_RETURN);
+            page.show(root(day(CRAFT), COLLECTED));
+            press(page, InputConstants.KEY_RETURN);
+
+            assertEquals(List.of("today_claim:", "today_claim:"), page.actions(), "at " + width);
+        }
+    }
+
+    @Test
     void coinsAreOffWithoutTheCommand() {
         HubPage page = show(day(REGULAR), 660, 350).offer(Actions.Menu.TODAY, Actions.Menu.DAILIES);
 
@@ -866,7 +1029,42 @@ class TodayViewTest {
         assertTrue(page.canvas().shows("2 of 8"));
     }
 
+    private static void assertNeutral(String daily) {
+        for (int width : new int[] {660, 364, 204}) {
+            HubPage plain = show(day(REGULAR), width, 172);
+            HubPage page = show(day(REGULAR), daily, width, 172);
+
+            assertEquals(plain.targets(), page.targets(), daily);
+            assertEquals(plain.canvas().texts, page.canvas().texts, daily);
+            assertEquals(plain.content(), page.content(), daily);
+        }
+    }
+
+    private static void assertCoins(HubPage page, String daily, String name) {
+        assertTidy(page, name);
+        boolean ready = !daily.equals(COLLECTED);
+        Rect button = page.target("Open daily coins").orElseThrow().area();
+        Rect ingot = stack(page, "minecraft:gold_ingot").area();
+        String label = String.join("", on(page, button));
+        String beside = page.canvas().texts.stream().filter(text -> text.area().x() >= button.x() && text.area().right() <= page.content().width()
+                        && text.area().y() >= ingot.y() - 40 && text.area().bottom() <= button.y())
+                .map(Text::value).collect(Collectors.joining(" "));
+
+        assertTrue(ready ? label.startsWith("Collect") : label.equals("Open"), () -> label + " in " + name);
+        assertTrue(beside.contains(ready ? "eady" : "Done") || beside.contains(" done"), () -> beside + " in " + name);
+        assertTrue(beside.contains("treak: "), () -> beside + " in " + name);
+        if (ready) {
+            String amount = daily.equals(RICH) ? "$1,234,567,890.00" : "570";
+            assertTrue((label + beside.replace(" ", "")).contains(amount), () -> label + " and " + beside + " in " + name);
+        }
+    }
+
     private static final Measure UNEVEN = new Measure() {
+        @Override
+        public int coins(int width) {
+            return width < 180 ? 70 : 50;
+        }
+
         @Override
         public int xp(int width) {
             return width < 260 ? 66 : 44;
@@ -916,6 +1114,27 @@ class TodayViewTest {
 
     private static HubPage show(String leveling, int width, int height) {
         return page(width, height).show(root(leveling));
+    }
+
+    private static HubPage show(String leveling, String daily, int width, int height) {
+        return page(width, height).show(root(leveling, daily));
+    }
+
+    /** A screen takes its font from the game when it opens and keeps it, so the game has the narrow one only that long. */
+    private static HubPage open(int width, int height, boolean modern) throws ReflectiveOperationException {
+        Field font = field(Minecraft.class, "font");
+        font.set(Minecraft.getInstance(), modern ? MODERN : ViewCanvas.FONT);
+        try {
+            return page(width, height);
+        } finally {
+            font.set(Minecraft.getInstance(), ViewCanvas.FONT);
+        }
+    }
+
+    private static String root(String leveling, String daily) {
+        String root = "{\"leveling\":{" + leveling + "},\"economy\":{\"balance\":\"883 coins\",\"daily\":" + daily + "}}";
+        JsonParser.parseString(root);
+        return root;
     }
 
     private static String root(String leveling) {
@@ -1028,6 +1247,29 @@ class TodayViewTest {
         @Override
         public void sayNow(String message) {
             SPOKEN.add(message);
+        }
+    }
+
+    private static final class Glyphs extends FontSet {
+        private Glyphs() {
+            super(null, Style.DEFAULT_FONT);
+        }
+
+        @Override
+        public GlyphInfo getGlyphInfo(int character, boolean filterFishyGlyphs) {
+            return new Glyph(5);
+        }
+    }
+
+    private record Glyph(float advance) implements GlyphInfo {
+        @Override
+        public float getAdvance() {
+            return advance;
+        }
+
+        @Override
+        public BakedGlyph bake(Function<SheetGlyphInfo, BakedGlyph> stitcher) {
+            throw new UnsupportedOperationException();
         }
     }
 }

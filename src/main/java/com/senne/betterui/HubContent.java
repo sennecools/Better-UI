@@ -47,7 +47,7 @@ final class HubContent {
         ClientPacketListener connection = Minecraft.getInstance().getConnection();
         RootCommandNode<?> commands = connection == null ? new RootCommandNode<>() : connection.getCommands().getRoot();
         y = buttons(s, heading(s, "Leveling menus", y, width), width, levelingLinks(s, leveling, commands));
-        y = buttons(s, heading(s, "Economy menus", y, width), width, ECONOMY_MENUS.stream().map(menu -> open(commands, menu)).toList());
+        y = buttons(s, heading(s, "Economy menus", y, width), width, ECONOMY_MENUS.stream().map(menu -> open(s, commands, menu)).toList());
 
         int w = columnWidth(width, 2);
         boolean stacked = w < 140;
@@ -63,15 +63,20 @@ final class HubContent {
     private static List<Action> levelingLinks(BetterUiScreen s, @Nullable JsonObject leveling, RootCommandNode<?> commands) {
         boolean listed = HubData.objects(leveling, "challenges").stream().anyMatch(challenge -> !HubData.string(challenge, "title").isEmpty());
         if (!listed || !canOpen(commands, Actions.Menu.TODAY) && !canOpen(commands, Actions.Menu.DAILIES)) {
-            return LEVELING_MENUS.stream().map(menu -> open(commands, menu)).toList();
+            return LEVELING_MENUS.stream().map(menu -> open(s, commands, menu)).toList();
         }
         return LEVELING_MENUS.stream().filter(menu -> menu != Actions.Menu.DAILIES)
-            .map(menu -> menu == Actions.Menu.TODAY ? new Action(menu.label(), true, () -> s.select(Tab.TODAY)) : open(commands, menu))
+            .map(menu -> menu == Actions.Menu.TODAY ? new Action(menu.label(), true, () -> s.select(Tab.TODAY)) : open(s, commands, menu))
             .toList();
     }
 
-    private static Action open(RootCommandNode<?> commands, Actions.Menu menu) {
-        return new Action(menu.label(), canOpen(commands, menu), () -> Network.action("menu", menu.id()));
+    private static Action open(BetterUiScreen s, RootCommandNode<?> commands, Actions.Menu menu) {
+        return new Action(menu.label(), canOpen(commands, menu), opener(s, menu));
+    }
+
+    // The screen hands the click over to Daily Rewards, so its second half collects nothing there.
+    static Runnable opener(BetterUiScreen s, Actions.Menu menu) {
+        return menu == Actions.Menu.DAILY_REWARD ? () -> s.action("menu", menu.id()) : () -> Network.action("menu", menu.id());
     }
 
     // The server only sends commands this player may use, so a missing node means no mod or no permission.

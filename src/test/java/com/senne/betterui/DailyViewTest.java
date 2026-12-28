@@ -1,0 +1,515 @@
+package com.senne.betterui;
+
+import static com.senne.betterui.DailyCalendarTest.COVERED;
+import static com.senne.betterui.DailyCalendarTest.IN_USE;
+import static com.senne.betterui.DailyCalendarTest.KEEPS;
+import static com.senne.betterui.DailyCalendarTest.LOST;
+import static com.senne.betterui.DailyCalendarTest.OLD;
+import static com.senne.betterui.DailyCalendarTest.RESETS;
+import static com.senne.betterui.DailyCalendarTest.menu;
+import static com.senne.betterui.DailyCalendarTest.message;
+import static com.senne.betterui.DailyCalendarTest.without;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.mojang.blaze3d.font.GlyphInfo;
+import com.senne.betterui.HubLayout.Rect;
+import com.senne.betterui.MenuLayout.Cell;
+import com.senne.betterui.ShopArt.Icon;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.TreeSet;
+import java.util.stream.IntStream;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.font.FontSet;
+import net.minecraft.network.chat.Style;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class DailyViewTest {
+    private static final Rect LARGE = new Rect(13, 48, 660, 350);
+    private static final Font NARROW = ViewCanvas.font(new Narrow());
+    private static final List<Rect> AREAS = List.of(content(960, 540), content(667, 393), content(480, 270), content(427, 240),
+            content(320, 240), new Rect(13, 48, 244, 130), new Rect(13, 48, 228, 130));
+
+    private Instant now = Instant.parse("2026-12-28T13:48:00Z");
+    private final DailyView view = new DailyView(() -> now);
+    private MenuLayout layout;
+    private Rect area;
+    private List<MenuEntry> entries;
+
+    @BeforeAll
+    static void startClient() throws Exception {
+        NativeMenuScreenTest.startClient();
+    }
+
+    @AfterAll
+    static void stopClient() throws Exception {
+        NativeMenuScreenTest.stopClient();
+    }
+
+    @Test
+    void theOwnersWindowShowsTheSketchOfAReadyDay() {
+        arrange(LARGE, menu(COVERED, 7, 13, "ready"));
+        ViewCanvas canvas = draw(-1);
+        assertShows(canvas, "12", "days in a row", "You can miss one day and keep your streak", "Day 13 is ready", "Collect 350 coins",
+                "Day 8", "Day 9", "Day 10", "Day 11", "Day 12", "Day 13", "Day 14", "Today", "Big reward", "100", "150", "200", "250",
+                "300", "350", "1,900", "Back");
+        assertEquals(7, canvas.text("12").scale());
+        assertEquals(2, canvas.text("days in a row").scale());
+        assertEquals(1.5F, canvas.text("350").scale());
+        assertEquals(2, canvas.text("1,900").scale());
+        assertEquals(UiPalette.MUTED, canvas.color("300"));
+        assertEquals(UiPalette.GOLD, canvas.color("350"));
+        assertEquals(5, canvas.icons(Icon.CHECK).size());
+        assertEquals(List.of(46, 46, 46, 46, 46, 62, 84), IntStream.rangeClosed(10, 16).map(slot -> cell(slot).width()).boxed().toList());
+        assertTrue(view.ownHeading());
+        assertNull(view.searchFrame());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {OLD, COVERED})
+    void aCollectedDayCountsDownToTheNext(String rule) {
+        arrange(LARGE, menu(rule, 7, 13, "claimed"));
+        ViewCanvas canvas = draw(-1);
+        assertShows(canvas, "13", "Day 13 is done", "Big reward in", "9 h 12 min", "Today", "Big reward");
+        assertEquals(2, canvas.text("9 h 12 min").scale());
+        assertEquals(UiPalette.GREEN, canvas.color("Day 13 is done"));
+        assertFalse(canvas.joined().contains("Collect"), canvas.joined());
+
+        now = now.plus(Duration.ofMinutes(552).minusSeconds(1));
+        assertShows(draw(-1), "1 min");
+    }
+
+    @Test
+    void anOrdinaryDayIsNotCalledABigReward() {
+        arrange(LARGE, menu(COVERED, 7, 3, "claimed"));
+        assertShows(draw(-1), "Next reward in", "9 h 12 min");
+        arrange(LARGE, menu(COVERED, 7, 7, "claimed"));
+        assertShows(draw(-1), "Next reward in", "9 h 12 min");
+    }
+
+    @Test
+    void aClaimAheadWaitsForTheMomentThatWasSent() {
+        arrange(LARGE, menu(COVERED, 7, 3, "ahead"));
+        assertShows(draw(-1), "Day 3 is done", "Next reward in", "1 day 9 h");
+        assertEquals(-1, view.press(4, 0, false));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {OLD, COVERED})
+    void afterMidnightAnOldAnswerIsNoLongerCalledToday(String rule) {
+        List<MenuEntry> claimed = menu(rule, 7, 13, "claimed");
+        arrange(LARGE, claimed);
+        now = Instant.parse("2026-12-28T23:00:00Z");
+        arrange(LARGE, List.copyOf(claimed));
+        ViewCanvas canvas = draw(-1);
+        assertShows(canvas, "The next day is here", "Open this menu again");
+        assertFalse(canvas.joined().contains(" min") || canvas.shows("Today"), canvas.joined());
+        assertEquals(-1, view.press(4, 0, false));
+    }
+
+    @Test
+    void afterMidnightTheButtonNoLongerPromisesAnAmount() {
+        arrange(LARGE, menu(COVERED, 7, 13, "ready"));
+        now = Instant.parse("2026-12-28T23:00:00Z");
+        ViewCanvas canvas = draw(-1);
+        assertShows(canvas, "A new day has started", "Collect today's reward");
+        assertFalse(canvas.shows("Collect 350 coins"));
+        assertEquals(4, view.press(4, 0, false));
+    }
+
+    @Test
+    void aWrongClockOrAMissingTimeShowsNoNumber() {
+        List<MenuEntry> claimed = menu(COVERED, 7, 13, "claimed");
+        now = Instant.parse("2025-12-28T13:48:00Z");
+        arrange(LARGE, claimed);
+        assertShows(draw(-1), "Come back tomorrow");
+        arrange(LARGE, without(claimed, 8));
+        ViewCanvas canvas = draw(-1);
+        assertShows(canvas, "Come back tomorrow", "Daily Rewards", "Day 13 is done");
+        assertFalse(canvas.joined().contains("in a row") || canvas.joined().contains(" min"), canvas.joined());
+    }
+
+    @Test
+    void missedDaysAreOnlyExplainedByAServerThatSendsTheRule() {
+        assertRule(OLD, "Grace days: 1", UiPalette.MUTED, "day streak");
+        assertRule(COVERED, "You can miss one day and keep your streak", UiPalette.MUTED, "days in a row");
+        assertRule(IN_USE, "Collect today to keep your streak", UiPalette.ORANGE, "days in a row");
+        assertRule(LOST, "Streak lost, you start at day 1 again", UiPalette.RED, "days in a row");
+        assertRule(RESETS, "Missing a day resets your streak", UiPalette.MUTED, "days in a row");
+        assertRule(KEEPS, "Missed days do not reset your streak", UiPalette.MUTED, "day streak");
+        assertRule("Some other rule", "Some other rule", UiPalette.MUTED, "day streak");
+        arrange(LARGE, menu(OLD, 7, 13, "ready"));
+        assertFalse(draw(-1).joined().toLowerCase().contains("miss"));
+    }
+
+    @Test
+    void aRewardOverTheLimitWarnsInEveryWindowAndPromisesNothing() {
+        for (Rect area : AREAS) {
+            for (Font font : List.of(ViewCanvas.FONT, NARROW)) {
+                arrange(area, menu(COVERED, 7, 13, "capped"));
+                ViewCanvas canvas = draw(font, -1);
+                assertTrue(canvas.texts.stream().anyMatch(text -> text.value().contains("ay pay no coins") && text.color() == UiPalette.RED),
+                        area + " " + canvas.joined());
+                assertFalse(canvas.joined().contains("Collect 350"), canvas.joined());
+                assertEquals(4, view.press(4, 0, false));
+            }
+        }
+        arrange(LARGE, menu(COVERED, 7, 13, "capped"));
+        assertShows(draw(-1), "Collect day 13", "Balance limit: this may pay no coins", "It still uses up today's reward");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"ready, true", "capped, true", "claimed, false", "ahead, false"})
+    void onlyTheButtonsOfTheServerAnswer(String state, boolean open) {
+        arrange(LARGE, menu(COVERED, 14, 9, state));
+        for (int slot = 0; slot < 54; slot++) {
+            boolean answers = slot == 0 || open && (slot == 4 || slot == 20);
+            assertEquals(answers ? slot : -1, view.press(slot, 0, false), state + " " + slot);
+            assertEquals(-1, view.press(slot, 0, true), "The server ignores shift clicks");
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"Loading..., Loading..., -1", "Claiming..., Collecting..., -1", "Could not load your streak, Try again, 4",
+            "Economy unavailable, Try again later, -1"})
+    void anAnswerWithoutDaysHasItsOwnText(String name, String shown, int sent) {
+        for (Rect area : AREAS) {
+            DailyView fresh = new DailyView(() -> now);
+            MenuLayout layout = fresh.arrange(area, message(name), "", 0);
+            assertEquals(List.of(4, 0), layout.cells().stream().map(Cell::slot).toList());
+            assertEquals(sent, fresh.press(4, 0, false));
+            assertEquals(0, fresh.press(0, 0, false));
+            ViewCanvas canvas = new ViewCanvas();
+            fresh.draw(canvas, ViewCanvas.FONT, slot -> {
+                throw new AssertionError("No item is needed");
+            }, -1);
+            canvas.assertInside(area);
+            canvas.assertTextsApart();
+            assertTrue(canvas.joined().contains("Rewards"), canvas.joined());
+        }
+        arrange(LARGE, message(name));
+        assertShows(draw(-1), shown);
+    }
+
+    @Test
+    void theDaysStayWhileTheServerWorksOnAClaim() {
+        arrange(LARGE, menu(COVERED, 7, 13, "ready"));
+        for (String name : List.of("Claiming...", "Loading...")) {
+            view.reset();
+            MenuLayout layout = arrange(LARGE, message(name));
+            assertShows(draw(-1), "12", "Day 13", "Day 14");
+            assertEquals(List.of(4, 0), layout.cells().stream().map(Cell::slot).toList());
+            assertEquals(-1, view.press(4, 0, false));
+            assertEquals(-1, view.press(15, 0, false));
+        }
+        view.reset();
+        arrange(LARGE, menu(COVERED, 7, 13, "claimed"));
+        assertShows(draw(-1), "13", "Day 13 is done");
+        view.reset();
+        arrange(LARGE, message("Could not load your streak", "Click to retry"));
+        assertFalse(draw(-1).shows("Day 13"), "Old days do not stand beside an error");
+    }
+
+    @Test
+    void aLongCycleOpensAtTodayAndTurnsPerWeek() {
+        arrange(LARGE, menu(COVERED, 30, 9, "ready"));
+        assertEquals(8, firstDay());
+        List<Integer> seen = new ArrayList<>();
+        while (has(DailyView.LATER)) {
+            turn(DailyView.LATER);
+            seen.add(firstDay());
+        }
+        assertEquals(List.of(15, 22, 24), seen);
+        seen.clear();
+        while (has(DailyView.EARLIER)) {
+            turn(DailyView.EARLIER);
+            seen.add(firstDay());
+        }
+        assertEquals(List.of(22, 15, 8, 1), seen);
+        view.reset();
+        arrange(LARGE, menu(COVERED, 30, 30, "claimed"));
+        assertEquals(24, firstDay());
+        arrange(LARGE, menu(COVERED, 7, 3, "ready"));
+        assertFalse(has(DailyView.EARLIER) || has(DailyView.LATER));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {7, 14, 30})
+    void everythingFitsAtEverySizeInBothFontsAndEveryDayCanBeReached(int cycle) {
+        for (Rect area : AREAS) {
+            for (Font font : List.of(ViewCanvas.FONT, NARROW)) {
+                for (String rule : List.of(OLD, COVERED, IN_USE, LOST, "A rule that this version of the menu has never seen before")) {
+                    for (String state : List.of("ready", "capped", "claimed", "ahead")) {
+                        for (int focus : new int[]{1, cycle, cycle * 40 + 5}) {
+                            view.reset();
+                            arrange(area, menu(rule, cycle, focus, state));
+                            assertEveryDay(area, font, cycle, area + " " + state + " day " + focus);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void theNarratorSaysWhatEveryPartDoes() {
+        arrange(LARGE, menu(COVERED, 14, 13, "ready"));
+        assertEquals(List.of("Day 13 is ready", "Collect 350 coins"), describe(4));
+        assertEquals(List.of("Daily reward streak", "12 days in a row", "Best: 21", "You can miss one day and keep your streak"), describe(8));
+        assertEquals(List.of("Day 12", "300 coins", "Collected"), describe(23));
+        assertEquals(List.of("Day 13, today", "350 coins", "Ready to collect"), describe(24));
+        assertEquals(List.of("Day 14", "1,900 coins", "Big reward", "Later"), describe(25));
+        assertEquals(List.of("Earlier days", "Day 1 to 7"), describe(DailyView.EARLIER));
+        assertEquals(List.of(), describe(0));
+
+        arrange(LARGE, menu(COVERED, 14, 13, "claimed"));
+        assertEquals(List.of("Day 13 is done", "Big reward in 9 h 12 min"), describe(4));
+        arrange(LARGE, menu(COVERED, 14, 13, "capped"));
+        assertEquals(List.of("Day 13 is ready", "Collect day 13", "Balance limit: this may pay no coins", "It still uses up today's reward"),
+                describe(4));
+    }
+
+    @Test
+    void theArrowsNameTheDaysTheyLeadTo() {
+        arrange(LARGE, menu(COVERED, 30, 39, "ready"));
+        assertEquals(List.of("Earlier days", "Day 31 to 37"), describe(DailyView.EARLIER));
+        assertEquals(List.of("Later days", "Day 45 to 51"), describe(DailyView.LATER));
+        turn(DailyView.LATER);
+        turn(DailyView.LATER);
+        assertEquals(List.of("Later days", "Day 54 to 60"), describe(DailyView.LATER));
+    }
+
+    @Test
+    void theReadyDayWarnsAboutTheLimitLikeTheButton() {
+        arrange(LARGE, menu(COVERED, 7, 13, "capped"));
+        assertEquals(List.of("Day 13, today", "350 coins", "Ready to collect", "Balance limit: this may pay no coins",
+                "It still uses up today's reward"), describe(15));
+        assertEquals(List.of("Day 14", "1,900 coins", "Big reward", "Later"), describe(16));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {OLD, COVERED, IN_USE, RESETS, LOST})
+    void afterMidnightNothingOldIsSaidOrDrawn(String rule) {
+        for (Rect window : AREAS) {
+            for (String state : List.of("ready", "capped", "claimed")) {
+                now = Instant.parse("2026-12-28T13:48:00Z");
+                DailyView fresh = new DailyView(() -> now);
+                fresh.arrange(window, menu(rule, 7, 13, state), "", 0);
+                int changing = state.equals("claimed") ? 16 : 15;
+                assertFalse(fresh.expiredTooltip(changing));
+                assertFalse(fresh.expiredTooltip(4));
+                assertFalse(fresh.expiredTooltip(8));
+                now = Instant.parse("2026-12-28T23:00:00Z");
+                assertTrue(fresh.expiredTooltip(changing));
+                assertTrue(fresh.expiredTooltip(4));
+                assertTrue(fresh.expiredTooltip(8));
+                assertFalse(fresh.expiredTooltip(14));
+                assertFalse(fresh.expiredTooltip(0));
+                ViewCanvas canvas = new ViewCanvas();
+                fresh.draw(canvas, ViewCanvas.FONT, slot -> null, -1);
+                canvas.assertInside(window);
+                canvas.assertTextsApart();
+                String gone = state.equals("claimed") ? "1,900" : "350";
+                String streak = state.equals("claimed") ? "13" : "12";
+                assertFalse(canvas.texts.stream().anyMatch(drawn -> drawn.value().equals(streak) && drawn.scale() > 1), canvas.joined());
+                for (String text : List.of("in a row", "day streak", "Grace", "grace", "miss", "Missing", "lost", "keep", "Today", gone)) {
+                    assertFalse(canvas.texts.stream().anyMatch(drawn -> drawn.value().contains(text)), state + " still shows " + text + " in " + canvas.joined());
+                }
+                assertEquals(List.of("Daily reward streak", "Best: 21", "A new day has started"), fresh.describe(8, slot -> null));
+            }
+        }
+    }
+
+    @Test
+    void afterMidnightTheOldDaysSayWhatToDo() {
+        arrange(LARGE, menu(COVERED, 7, 13, "ready"));
+        now = Instant.parse("2026-12-28T23:00:00Z");
+        assertEquals(List.of("Day 13", "A new day has started", "Collect today's reward"), describe(15));
+        assertEquals(List.of("Day 12", "300 coins", "Collected"), describe(14));
+        for (String state : List.of("claimed", "ahead")) {
+            now = Instant.parse("2026-12-28T13:48:00Z");
+            arrange(LARGE, menu(COVERED, 7, 13, state));
+            now = Instant.parse("2026-12-29T23:00:00Z");
+            assertEquals(List.of("Day 14", "A new day has started", "Open this menu again"), describe(16));
+            assertEquals(List.of("Day 13", "350 coins", "Collected"), describe(15));
+        }
+    }
+
+    @Test
+    void theSecondClickOfARetryDoesNotCollect() {
+        List<MenuEntry> failed = message("Could not load your streak", "Click to retry");
+        arrange(LARGE, failed);
+        assertEquals(4, view.press(4, 0, false));
+        view.reset();
+        arrange(LARGE, message("Loading..."));
+        now = now.plusMillis(100);
+        assertEquals(-1, view.press(4, 0, false));
+        view.reset();
+        arrange(LARGE, menu(COVERED, 14, 9, "ready"));
+        now = now.plusMillis(149);
+        assertEquals(-1, view.press(4, 0, false));
+        assertEquals(20, view.press(20, 0, false), "Another button is not a second click");
+        assertEquals(0, view.press(0, 0, false));
+        turn(DailyView.EARLIER);
+        assertEquals(1, firstDay());
+        now = now.plusMillis(1);
+        assertEquals(4, view.press(4, 0, false));
+    }
+
+    @Test
+    void aRetryWorksAgainAndAClockThatIsSetBackDoesNotBlock() {
+        arrange(LARGE, message("Could not load your streak", "Click to retry"));
+        assertEquals(-1, view.press(4, 0, true));
+        assertEquals(4, view.press(4, 0, false), "A shift click is no retry");
+        assertEquals(-1, view.press(4, 0, false));
+        now = now.plusMillis(250);
+        assertEquals(4, view.press(4, 0, false));
+        now = now.minusSeconds(3600);
+        assertEquals(4, view.press(4, 0, false));
+    }
+
+    @Test
+    void onlyAPressableDayLightsUp() {
+        arrange(LARGE, menu(COVERED, 7, 13, "ready"));
+        assertEquals(draw(-1).fills, draw(10).fills);
+        assertFalse(draw(-1).fills.equals(draw(15).fills));
+        assertFalse(draw(-1).fills.equals(draw(4).fills));
+        arrange(LARGE, menu(COVERED, 7, 13, "claimed"));
+        assertEquals(draw(-1).fills, draw(15).fills);
+        assertEquals(draw(-1).fills, draw(4).fills);
+    }
+
+    @Test
+    void unknownItemsKeepTheOrdinaryLayout() {
+        assertFalse(DailyView.supports(message("Something else")));
+        assertTrue(DailyView.supports(message("Loading...")));
+        assertTrue(DailyView.supports(menu(OLD, 30, 3, "ready")));
+        assertEquals(List.of(), arrange(LARGE, message("Something else")).cells());
+        assertEquals(List.of(), draw(-1).all());
+    }
+
+    private void assertEveryDay(Rect area, Font font, int cycle, String what) {
+        TreeSet<Integer> reached = new TreeSet<>();
+        while (has(DailyView.EARLIER)) {
+            turn(DailyView.EARLIER);
+        }
+        while (true) {
+            ViewCanvas canvas = draw(font, -1);
+            canvas.assertInside(area);
+            // The large number stands on its own shadow.
+            canvas.texts.removeIf(text -> text.color() == UiPalette.BORDER);
+            canvas.assertTextsApart();
+            assertCells(area, what);
+            assertTrue(canvas.shows("Back"), what);
+            layout.cells().stream().map(Cell::slot).filter(slot -> slot > 8 && slot < 54).forEach(reached::add);
+            if (!has(DailyView.LATER)) {
+                break;
+            }
+            turn(DailyView.LATER);
+        }
+        assertEquals(cycle, reached.size(), what);
+    }
+
+    private void assertCells(Rect area, String what) {
+        List<Cell> cells = layout.cells();
+        assertEquals(4, cells.getFirst().slot(), "The arrow keys start at the reward");
+        for (int i = 0; i < cells.size(); i++) {
+            Rect cell = rect(cells.get(i));
+            assertEquals(cell, cell.intersect(area), what);
+            assertTrue(cell.width() >= 10 && cell.height() >= 10, what + " " + cells.get(i));
+            for (Cell other : cells.subList(i + 1, cells.size())) {
+                Rect overlap = cell.intersect(rect(other));
+                assertTrue(overlap.width() == 0 || overlap.height() == 0, what + " " + cells.get(i) + " covers " + other);
+            }
+        }
+    }
+
+    private void assertRule(String rule, String shown, int color, String caption) {
+        arrange(LARGE, menu(rule, 7, 13, "ready"));
+        ViewCanvas canvas = draw(-1);
+        assertShows(canvas, caption);
+        assertEquals(color, canvas.color(shown));
+    }
+
+    private static void assertShows(ViewCanvas canvas, String... texts) {
+        for (String text : texts) {
+            assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
+        }
+    }
+
+    private MenuLayout arrange(Rect area, List<MenuEntry> entries) {
+        this.area = area;
+        this.entries = entries;
+        layout = view.arrange(area, entries, "", 0);
+        return layout;
+    }
+
+    // The host arranges the view again after every press.
+    private void turn(int arrow) {
+        assertEquals(-1, view.press(arrow, 0, false));
+        arrange(area, entries);
+    }
+
+    private boolean has(int id) {
+        return layout.cells().stream().anyMatch(cell -> cell.slot() == id);
+    }
+
+    private Cell cell(int id) {
+        return layout.cells().stream().filter(cell -> cell.slot() == id).findFirst().orElseThrow();
+    }
+
+    /** The slots of the days follow their place in the cycle. */
+    private int firstDay() {
+        int slot = layout.cells().stream().mapToInt(Cell::slot).filter(id -> id > 8 && id < 54).min().orElseThrow();
+        return (slot / 9 - 1) * 7 + slot % 9;
+    }
+
+    private List<String> describe(int id) {
+        return view.describe(id, slot -> {
+            throw new AssertionError("No item is needed");
+        });
+    }
+
+    private ViewCanvas draw(int pointed) {
+        return draw(ViewCanvas.FONT, pointed);
+    }
+
+    // A stack count is a place in the cycle, so nothing may read it.
+    private ViewCanvas draw(Font font, int pointed) {
+        ViewCanvas canvas = new ViewCanvas();
+        view.draw(canvas, font, slot -> {
+            throw new AssertionError("No item is needed");
+        }, pointed);
+        return canvas;
+    }
+
+    private static Rect rect(Cell cell) {
+        return new Rect(cell.x(), cell.y(), cell.width(), cell.height());
+    }
+
+    private static Rect content(int width, int height) {
+        return ModalShell.of(width, height).content();
+    }
+
+    /** One pixel narrower than the characters of {@link ViewCanvas#FONT}, as in the modern style. */
+    private static final class Narrow extends FontSet {
+        private Narrow() {
+            super(null, Style.DEFAULT_FONT);
+        }
+
+        @Override
+        public GlyphInfo getGlyphInfo(int character, boolean filterFishyGlyphs) {
+            return (GlyphInfo.SpaceGlyphInfo) () -> 5;
+        }
+    }
+}

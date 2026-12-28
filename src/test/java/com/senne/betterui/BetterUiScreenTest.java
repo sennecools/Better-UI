@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.mojang.blaze3d.platform.InputConstants;
@@ -51,6 +52,7 @@ class BetterUiScreenTest {
     private static final Rect WHOLE_PAGE = new Rect(0, 0, 660, 350);
     private static final String CHALLENGES = """
             {"leveling":{"level":3,"challenges":[{"id":"craft","title":"Craft 8 chests","icon":"minecraft:chest","progress":2,"target":8,"xp":50}]}}""";
+    private static final String LEVEL_ONLY = "{\"leveling\":{\"level\":63,\"xp\":120,\"needed\":480}}";
     private static final List<String> SPOKEN = new ArrayList<>();
     private static int sounds;
     // The keys that the fake keyboard of the client reports as down.
@@ -81,6 +83,7 @@ class BetterUiScreenTest {
         SPOKEN.clear();
         down.clear();
         sounds = 0;
+        NativeMenuScreen.openingBy(null);
         Minecraft.getInstance().setScreen(null);
         // The latest page plays the server for every screen.
         server = HubPage.of(Tab.PROGRESS, 660, 350);
@@ -174,6 +177,108 @@ class BetterUiScreenTest {
         Rect today = ModalShell.of(667, 393).hubArea(Tab.TODAY, UiFonts.select(ViewCanvas.FONT)::width);
         assertTrue(home.screen.mouseClicked(today.x() + today.width() / 2.0, today.y() + today.height() / 2.0, LEFT));
         assertEquals(Tab.TODAY, value(home.screen, "tab"));
+    }
+
+    // Something else was clicked before, also in the menu of the coins itself.
+    @ParameterizedTest(name = "{0} {1} after {2}")
+    @CsvSource({
+            "today_claim, '', Daily Rewards", "today_claim, '', My shop", "today_claim, '',",
+            "menu, daily_reward, Daily Rewards", "menu, daily_reward,"
+    })
+    void aClickThatOpensDailyRewardsIsHandedOver(String action, String arg, String before) throws Exception {
+        at(1000);
+        BetterUiScreen today = todayWith(action, arg);
+        NativeMenuScreen.openingBy(before == null ? null : new NativeMenuScreen.MousePress(before, 300, 200, 900));
+        assertTrue(today.mouseClicked(300, 200, LEFT));
+        assertEquals(new NativeMenuScreen.MousePress("Today", 300, 200, 1000), handedOver());
+        assertEquals(List.of(action + ":" + arg), server.actions());
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @CsvSource({"today_claim, ''", "menu, daily_reward"})
+    void theKeyboardHandsOverNoClick(String action, String arg) throws Exception {
+        at(1000);
+        BetterUiScreen today = todayWith(action, arg);
+        assertTrue(today.mouseClicked(300, 200, LEFT));
+        assertNotNull(handedOver());
+        assertTrue(today.keyPressed(InputConstants.KEY_DOWN, 0, 0));
+        assertTrue(today.keyPressed(InputConstants.KEY_RETURN, 0, 0));
+        assertNull(handedOver());
+        assertEquals(2, server.actions().size());
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @CsvSource({"menu, inbox", "event_submit, ''", "today_track, 1"})
+    void otherClicksHandOverNothing(String action, String arg) throws Exception {
+        NativeMenuScreen.MousePress before = new NativeMenuScreen.MousePress("My shop", 1, 2, 3);
+        BetterUiScreen today = todayWith(action, arg);
+        NativeMenuScreen.openingBy(before);
+        assertTrue(today.mouseClicked(300, 200, LEFT));
+        assertEquals(before, handedOver());
+        assertEquals(List.of(action + ":" + arg), server.actions());
+    }
+
+    @Test
+    void aFailedClickIsNotHandedOverLater() throws Exception {
+        BetterUiScreen today = todayWith("today_claim", "");
+        today.hit(WHOLE_PAGE, "Broken", List.of(), () -> {
+            throw new IllegalStateException();
+        });
+        assertThrows(IllegalStateException.class, () -> today.mouseClicked(300, 200, LEFT));
+        today.action("today_claim", "");
+        assertNull(handedOver());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({"OVERVIEW, Home", "PROGRESS, ''"})
+    void theDailyRewardButtonOfAPageHandsOverItsClick(Tab tab, String title) throws Exception {
+        at(1000);
+        HubPage page = HubPage.of(tab, 660, 350).show(LEVEL_ONLY);
+        NativeMenuScreen.openingBy(new NativeMenuScreen.MousePress("Daily Rewards", 1, 2, 900));
+        page.click("Daily Reward");
+        int x = field(HubPage.class, "mouseX").getInt(page);
+        int y = field(HubPage.class, "mouseY").getInt(page);
+        assertEquals(new NativeMenuScreen.MousePress(title, x, y, 1000), handedOver());
+        assertEquals(List.of("menu:daily_reward"), page.actions());
+
+        chooseByLabel(page, "Daily Reward");
+        assertTrue(page.press(InputConstants.KEY_RETURN));
+        assertNull(handedOver());
+        assertEquals(List.of("menu:daily_reward", "menu:daily_reward"), page.actions());
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @CsvSource({"OVERVIEW, Daily Challenges, dailies", "PROGRESS, Inbox, inbox", "PROGRESS, Dailies, dailies"})
+    void otherMenuButtonsOfAPageStayAsTheyWere(Tab tab, String label, String menu) throws Exception {
+        HubPage page = HubPage.of(tab, 660, 350).show(LEVEL_ONLY);
+        NativeMenuScreen.MousePress before = new NativeMenuScreen.MousePress("My shop", 1, 2, 3);
+        NativeMenuScreen.openingBy(before);
+        Object refresh = value(page, "refreshTicks");
+        page.click(label);
+        chooseByLabel(page, label);
+        assertTrue(page.press(InputConstants.KEY_RETURN));
+        assertEquals(before, handedOver());
+        assertEquals(refresh, value(page, "refreshTicks"), "only Daily Rewards goes through the screen");
+        assertEquals(List.of("menu:" + menu, "menu:" + menu), page.actions());
+    }
+
+    // Reaches the button without depending on where the page puts it.
+    private static void chooseByLabel(HubPage page, String label) throws ReflectiveOperationException {
+        Object target = ((List<?>) value(page, "hits")).stream().filter(hit -> ((BetterUiScreen.Hit) hit).label().equals(label)).findFirst().orElseThrow();
+        Method choose = BetterUiScreen.class.getDeclaredMethod("choose", BetterUiScreen.Hit.class);
+        choose.setAccessible(true);
+        choose.invoke(page, target);
+    }
+
+    private static BetterUiScreen todayWith(String action, String arg) {
+        BetterUiScreen today = new BetterUiScreen(Tab.TODAY);
+        today.init(Minecraft.getInstance(), 667, 393);
+        today.hit(WHOLE_PAGE, "Action", List.of(), () -> today.action(action, arg));
+        return today;
+    }
+
+    private static Object handedOver() throws ReflectiveOperationException {
+        return field(NativeMenuScreen.class, "sentPress").get(null);
     }
 
     @Test

@@ -69,6 +69,9 @@ public class BetterUiScreen extends Screen {
     @Nullable
     private NativeMenuScreen.MousePress openedBy;
     private long openedBySettles;
+    // Only while the click runs its hit.
+    @Nullable
+    private NativeMenuScreen.MousePress clicking;
 
     /** The area is the visible part on the screen; content is the whole part of the page, also when scrolled out of view. */
     record Hit(HubLayout.Rect area, HubLayout.Rect content, String label, List<String> tip, @Nullable Runnable action) {
@@ -191,9 +194,17 @@ public class BetterUiScreen extends Screen {
     }
 
     void action(String action, String arg) {
+        if (opensDailyRewards(action, arg)) {
+            NativeMenuScreen.openingBy(clicking);
+        }
         Network.action(action, arg);
         // The server answers right away, which can be before a scan or teleport has a result.
         refreshTicks = Math.min(refreshTicks, ACTION_REFRESH_TICKS);
+    }
+
+    // Older servers open the same menu by its name.
+    private static boolean opensDailyRewards(String action, String arg) {
+        return action.equals("today_claim") || action.equals("menu") && arg.equals(Actions.Menu.DAILY_REWARD.id());
     }
 
     private void requestSnapshot() {
@@ -421,7 +432,12 @@ public class BetterUiScreen extends Screen {
             }
             Optional<Hit> hit = hitAt(hits, x, y);
             if (hit.isPresent()) {
-                press(hit.get());
+                clicking = new NativeMenuScreen.MousePress(shellLabel(tab), x, y, Util.getMillis());
+                try {
+                    press(hit.get());
+                } finally {
+                    clicking = null;
+                }
                 return true;
             }
         }

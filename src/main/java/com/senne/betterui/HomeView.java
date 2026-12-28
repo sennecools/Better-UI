@@ -411,7 +411,7 @@ final class HomeView {
         if (goal != null) {
             level(s, goal, new Rect(stage.x() + pad, stage.bottom() - PlayerStage.RESERVED, inner, BADGE));
         }
-        button(s, menu("Wardrobe", Actions.Menu.WARDROBE), stage.x() + pad, stage.bottom() - PAD - BUTTON, inner);
+        button(s, menu(s, "Wardrobe", Actions.Menu.WARDROBE), stage.x() + pad, stage.bottom() - PAD - BUTTON, inner);
     }
 
     private static void level(BetterUiScreen s, Goal goal, Rect area) {
@@ -885,8 +885,9 @@ final class HomeView {
     /** Without daily values the card only leads to the menus that this server has. */
     private static void dailies(BetterUiScreen s, Rect area) {
         List<Daily> ways = Stream.of(new Daily("Today", "minecraft:clock", new Action("Today's overview", true, () -> s.select(Tab.TODAY))),
-                new Daily("Challenges", "minecraft:writable_book", menu("Daily Challenges", Actions.Menu.DAILIES)),
-                new Daily("Reward", "minecraft:chest", menu("Daily Reward", Actions.Menu.DAILY_REWARD))).filter(way -> way.action().enabled()).toList();
+                new Daily("Challenges", "minecraft:writable_book", menu(s, "Daily Challenges", Actions.Menu.DAILIES)),
+                new Daily("Reward", "minecraft:chest", menu(s, "Daily Reward", Actions.Menu.DAILY_REWARD)))
+                .filter(way -> way.action().enabled()).toList();
         GuiGraphics g = s.graphics();
         Font font = s.font();
         int cellWidth = (area.width() - PAD) / ways.size();
@@ -1153,17 +1154,17 @@ final class HomeView {
         if (bar.level() == null || known.level().isEmpty()) {
             links.add(new Action("Progress", true, () -> s.select(Tab.PROGRESS)));
         }
-        Action economy = menu("Economy", Actions.Menu.ECONOMY_HUB);
+        Action economy = menu(s, "Economy", Actions.Menu.ECONOMY_HUB);
         if (economy.enabled() && (bar.coins() == null || known.coins().isEmpty())) {
             links.add(economy);
         }
         return links;
     }
 
-    private static Action menu(String label, Actions.Menu menu) {
+    private static Action menu(BetterUiScreen s, String label, Actions.Menu menu) {
         ClientPacketListener connection = Minecraft.getInstance().getConnection();
         return new Action(label, connection != null && HubContent.canOpen(connection.getCommands().getRoot(), menu),
-                () -> Network.action("menu", menu.id()));
+                HubContent.opener(s, menu));
     }
 
     private static void press(BetterUiScreen s, Rect area, ShopArt.Look look, Action action, List<String> tip) {
