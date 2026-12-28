@@ -2,6 +2,24 @@
 
 Notes for older versions are on the [releases page](https://github.com/sennecools/Better-UI/releases).
 
+## 3.9.0
+
+- **Trade with other players.** Type `/trade <player>`. They accept in chat, and only then the trade opens. You both see
+  what you give and what you get, and nothing moves until you both confirm.
+- **Two new games.** Back a pig in the race, or play Connect four against a friend for coins or for free. Coinflip has
+  its own table now, and you find all three under Games.
+- **The whole economy in pictures.** The market, buying and selling, buy orders, your inbox, transactions and admin shops
+  all have a new look. You see what you pay, what you get and what is left before you confirm.
+- **Every screen works the same way.** Back is always at the bottom left and pages turn at the bottom right. Titles, buttons
+  and prices have the same size and colour everywhere, and an amount is never cut off.
+- **Your coins stay up to date.** The amount at the top changes about two seconds after you pay or get paid in a menu.
+- **Your daily reward.** `/daily` shows your streak, what you get today and what comes next.
+- **Level and settings.** Your level shows what you unlock next, and the settings are easier to read.
+- **More notification switches.** Trade requests and game invites can be turned off under Notifications.
+
+Trading and the new games need SimpleEconomy 2.4.0 on the server. Without Better-UI they work in a chest menu. Older
+servers keep their own menus.
+
 ## 3.8.0
 
 - **Straight to your quests.** `/dailies` and `/today` open the same quest page as Home. It also tells you when progress
