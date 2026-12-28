@@ -432,6 +432,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     }
 
     private static final int HEADER_REFRESH_TICKS = 100;
+    private static final int HEADER_AFTER_CHANGE_TICKS = 40;
     private int headerTicks;
 
     @Override
@@ -509,6 +510,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         String selectedLabel = before == null || !isSlot(selected) ? null : label(selected);
         drawn = new ItemStack[menu.slots.size()];
         boolean changed = before == null;
+        boolean filled = !entries.isEmpty();
         entries.clear();
         asksForInventory = false;
         classify();
@@ -524,6 +526,10 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         }
         custom = customView();
         acceptSent &= asksToAccept();
+        if (changed && filled) {
+            // A payment often shows in the menu first; a menu that keeps changing still asks no more than every two seconds.
+            headerTicks = Math.max(headerTicks, HEADER_REFRESH_TICKS - HEADER_AFTER_CHANGE_TICKS);
+        }
         hideCoins(flipIsOpen());
         if (custom == manageView && answered != null) {
             page = answered.page();

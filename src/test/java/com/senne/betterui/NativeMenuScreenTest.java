@@ -2893,6 +2893,25 @@ class NativeMenuScreenTest {
     }
 
     @Test
+    void balanceIsAskedSoonAfterAnOpenMenuChanged() throws Exception {
+        open("Coinflip", 3, Map.of());
+        fillFlip(true);
+        set(LocalPlayer.class, minecraft.player, "connection", allocate(RecordingConnection.class));
+        screen.init(minecraft, 960, 540);
+        screen.containerTick();
+        int opened = sentPackets;
+        for (int tick = 0; tick < 41; tick++) {
+            screen.containerTick();
+        }
+        assertEquals(opened, sentPackets, "nothing changed yet");
+        put(6, "Winner", "Paid");
+        for (int tick = 0; tick < 41; tick++) {
+            screen.containerTick();
+        }
+        assertEquals(opened + 1, sentPackets);
+    }
+
+    @Test
     void escapeDuringAFlipDoesNotShowTheBalanceOnHome() throws Exception {
         open("Coinflip", 3, Map.of());
         fillFlip(false);
