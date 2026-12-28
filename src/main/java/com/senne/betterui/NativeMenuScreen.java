@@ -50,6 +50,12 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private static final int SELL_ROWS = 6;
     private static final String CONFIRM_BUY_TITLE = "Confirm purchase";
     private static final String CONFIRM_SELL_TITLE = "Confirm sale";
+    private static final String CREATE_ORDER_TITLE = "New buy order";
+    private static final String FILL_ORDER_TITLE = "Sell to buy order";
+    private static final String INBOX_TITLE = "Inbox";
+    // Every form keeps its item here, or asks for one.
+    private static final int FORM_ITEM_SLOT = 4;
+    private static final String FORM_NEEDS_ITEM = "Click one in your inventory";
     private static final String TODAY_TITLE = "Today";
     private static final String WARDROBE_TITLE = "Wardrobe";
     private static final String WIDEST_PAGE = "88 / 88";
@@ -74,7 +80,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private static final Set<String> CONFIRMATIONS = Set.of(CONFIRM_BUY_TITLE, CONFIRM_SELL_TITLE);
     // A double-click may neither open nor answer these by accident.
     private static final Set<String> SETTLING = Stream.of(DECISIONS, CONFIRMATIONS, Set.of(ManageListingView.TITLE, MyShopView.TITLE,
-            SELL_TITLE, ListingView.TITLE, DAILY_TITLE)).flatMap(Set::stream).collect(Collectors.toUnmodifiableSet());
+            SELL_TITLE, ListingView.TITLE, DAILY_TITLE, CREATE_ORDER_TITLE, FILL_ORDER_TITLE, INBOX_TITLE))
+            .flatMap(Set::stream).collect(Collectors.toUnmodifiableSet());
     private static final Set<Integer> TYPED_STOCK_SLOTS = Set.of(14, 23);
     // These open straight from the navigation, so their Back item leads somewhere the player never was.
     private static final Set<String> TOP_TABS = Set.of(TODAY_TITLE, WARDROBE_TITLE);
@@ -127,6 +134,13 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private final MenuView myShopView = new MyShopView();
     private final MenuView dailyView = new DailyView();
     private final DecisionView decisionView = new DecisionView();
+    private final MenuView economyView = new EconomyView();
+    private final MenuView inboxView = new InboxView();
+    private final MenuView categoriesView = new CategoriesView();
+    private final MenuView shopsView = new ShopsView();
+    private final MenuView ordersView = new OrdersView();
+    private final MenuView createOrderView = new OrderCreateView();
+    private final MenuView fillOrderView = new OrderFillView();
     // Chosen again on every rebuild, because the items decide it as well as the title.
     @Nullable
     private MenuView custom;
@@ -274,7 +288,17 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             case SHOP -> shopCustomView();
             case RTP -> rtpView;
             case DAILY -> DailyView.supports(ordered()) ? dailyView : null;
-            case ECONOMY, LEVELING, LIMITS, GENERIC -> null;
+            case ECONOMY -> economyCustomView();
+            case LEVELING, LIMITS, GENERIC -> null;
+        };
+    }
+
+    @Nullable
+    private MenuView economyCustomView() {
+        return switch (roleTitle) {
+            case "Economy Menu" -> EconomyView.supports(ordered()) ? economyView : null;
+            case INBOX_TITLE -> InboxView.supports(ordered()) ? inboxView : null;
+            default -> null;
         };
     }
 
@@ -288,6 +312,11 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             case CONFIRM_BUY_TITLE, CONFIRM_SELL_TITLE -> ConfirmView.supports(ordered()) ? confirmView : null;
             case ManageListingView.TITLE -> ManageListingView.supports(ordered()) ? manageView : null;
             case MyShopView.TITLE -> MyShopView.supports(ordered()) ? myShopView : null;
+            case "Categories" -> CategoriesView.supports(ordered()) ? categoriesView : null;
+            case "Shops" -> ShopsView.supports(ordered()) ? shopsView : null;
+            case "Buy orders" -> OrdersView.supports(ordered()) ? ordersView : null;
+            case CREATE_ORDER_TITLE -> OrderCreateView.supports(ordered()) ? createOrderView : null;
+            case FILL_ORDER_TITLE -> OrderFillView.supports(ordered()) ? fillOrderView : null;
             default -> DECISIONS.contains(roleTitle) && decisionView.supports(roleTitle, ordered()) ? decisionView : null;
         };
     }
@@ -545,7 +574,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
 
     private boolean inventoryOffered() {
         if (custom != null) {
-            return custom == sellView;
+            return picksItem();
         }
         return !wardrobe() && (kind == MenuKind.GENERIC || asksForInventory);
     }
@@ -554,9 +583,27 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         return inventoryOffered() && (inventoryChoice == null ? inventoryShownByDefault() : inventoryChoice);
     }
 
-    // Below a small window the inventory leaves no room for the selling steps, so it makes way once an item is chosen.
+    // Below a small window the inventory leaves no room for the steps of a form, so it makes way once an item is chosen.
     private boolean inventoryShownByDefault() {
-        return custom != sellView || docksBeside() || sellView.needsItem();
+        return !picksItem() || docksBeside() || needsItem();
+    }
+
+    /** Whether the shown view is a form that starts with an item of the player. */
+    private boolean picksItem() {
+        return custom == sellView || custom == createOrderView;
+    }
+
+    private boolean needsItem() {
+        if (custom == sellView) {
+            return sellView.needsItem();
+        }
+        MenuEntry item = entries.get(FORM_ITEM_SLOT);
+        if (item == null) {
+            return true;
+        }
+        // An item's own lore can contain the prompt. Only the server's last line describes the form.
+        String lore = item.lore().stripTrailing();
+        return MenuPainter.clean(lore.substring(lore.lastIndexOf('\n') + 1)).equals(FORM_NEEDS_ITEM);
     }
 
     private void arrange() {
@@ -594,9 +641,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
                 content.width() - (shell.width() - contentWidth()), content.height() - (shell.height() - contentHeight()));
     }
 
-    // Selling starts at the inventory, so there it comes before the steps.
+    // A form starts at the inventory, so there it comes before the steps.
     private boolean docksLeft() {
-        return custom == sellView && docksBeside();
+        return picksItem() && docksBeside();
     }
 
     private int leftOfContent() {
@@ -764,9 +811,10 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             leave();
             return;
         }
+        int sentButton = custom.sentButton(id, button);
         arrange();
         int kept = isSlot(id) ? -1 : selected;
-        boolean sent = entries.containsKey(slot) && activate(slot, button, shift);
+        boolean sent = entries.containsKey(slot) && activate(slot, sentButton, shift);
         // A button of the view does the same after a click, unlike an item that another one can replace.
         if (cell(kept) != null) {
             selected = kept;

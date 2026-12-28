@@ -459,6 +459,44 @@ class NativeMenuScreenTest {
         assertSent(0, button, type);
     }
 
+    @ParameterizedTest(name = "by keyboard {0}")
+    @ValueSource(booleans = {false, true})
+    void partOfACustomViewCanStandForARightClick(boolean keyboard) throws Exception {
+        RecordingView custom = openCustom("Marketplace");
+        custom.answer = 0;
+        custom.sends = 1;
+        if (keyboard) {
+            set(NativeMenuScreen.class, screen, "selected", MenuView.FIRST_VIRTUAL);
+            screen.keyPressed(InputConstants.KEY_RETURN, 0, 0);
+            screen.keyPressed(InputConstants.KEY_RETURN, 0, 0);
+        } else {
+            click(MenuView.FIRST_VIRTUAL, 0);
+        }
+        assertEquals("press 1000 0 false", custom.calls.getFirst());
+        assertSent(0, 1, ClickType.PICKUP);
+    }
+
+    @Test
+    void rightClickOfAPartKeepsEveryCheck() throws Exception {
+        RecordingView custom = openCustom("Marketplace");
+        custom.answer = 0;
+        custom.sends = 1;
+        click(MenuView.FIRST_VIRTUAL, 2);
+        assertEquals(List.of(), sent, "the middle button stays without effect");
+        put(0, "Emerald");
+        click(MenuView.FIRST_VIRTUAL, 0);
+        assertEquals(List.of(), sent, "the player has not seen this item");
+        custom.answer = -1;
+        HELD_KEYS.add(InputConstants.KEY_LSHIFT);
+        click(MenuView.FIRST_VIRTUAL, 0);
+        assertEquals("press 1000 0 true", custom.calls.stream().filter(call -> call.startsWith("press")).toList().getLast());
+        assertEquals(List.of(), sent, "the view decides about shift");
+        HELD_KEYS.clear();
+        custom.answer = 0;
+        click(0, 0);
+        assertSent(0, 0, ClickType.PICKUP);
+    }
+
     @Test
     void customViewsNeverSeeAClickOnAnOutdatedMenuOrWithAnotherButton() throws Exception {
         RecordingView custom = openCustom("Marketplace");
@@ -604,7 +642,7 @@ class NativeMenuScreenTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"My shop", "Manage listing"})
+    @ValueSource(strings = {"My shop", "Manage listing", "Shops", "Buy orders", "Inbox"})
     void playerShopNamedAfterAnotherMenuStaysAShop(String title) throws Exception {
         openShop(title, 960, 540);
         assertSame(get("shopView"), get("custom"));
@@ -1191,6 +1229,35 @@ class NativeMenuScreenTest {
         assertSent(15, 0, ClickType.PICKUP);
     }
 
+    // Both tiles are placed by hand, so the guard is tested whatever the views look like.
+    @ParameterizedTest(name = "{0} slot {1} opens {2} with {3} below it")
+    @CsvSource({
+            "Buy orders, 51, New buy order, 31, QUICK_MOVE", "Categories, 3, New buy order, 31, QUICK_MOVE",
+            "New buy order, 24, Categories, 3, PICKUP", "New buy order, 27, Buy orders, 0, PICKUP",
+            "Buy orders, 0, Sell to buy order, 13, PICKUP", "Sell to buy order, 13, Confirm purchase, 11, QUICK_MOVE",
+            "Sell to buy order, 22, Buy orders, 0, PICKUP", "Economy Menu, 14, Inbox, 0, PICKUP"
+    })
+    void secondClickNeverActsOnAFormOrTheInbox(String from, int slot, String to, int next, ClickType type) throws Exception {
+        HubLayout.Rect tile = new HubLayout.Rect(300, 200, 60, 20);
+        at(1000);
+        openByName(from, 667, 393);
+        showOnly(slot, tile);
+        clickMiddle(tile);
+        assertEquals(slot, sent.getFirst().slot());
+
+        at(1100);
+        openByName(to, 667, 393);
+        showOnly(next, tile);
+        assertQuickClicksDropped(tile);
+        assertEquals(List.of(new Forward(containerId, next, 0, type)), sent);
+    }
+
+    private void showOnly(int slot, HubLayout.Rect tile) throws ReflectiveOperationException {
+        set(NativeMenuScreen.class, screen, "custom", null);
+        set(NativeMenuScreen.class, screen, "layout", new MenuLayout(
+                List.of(new MenuLayout.Cell(slot, tile.x(), tile.y(), tile.width(), tile.height())), 0, 1, null));
+    }
+
     @Test
     void doubleClickOnViewListingDoesNotMakeItAFavorite() throws Exception {
         at(1000);
@@ -1504,6 +1571,7 @@ class NativeMenuScreenTest {
                 screen.containerTick();
             }
             case "Marketplace" -> openShop(name, width, height);
+            case "New buy order", "Sell to buy order", "Inbox", "Categories", "Shops" -> openFilled(name, width, height);
             case "Economy Menu" -> open(name, 3, Map.of(14, "Daily Reward", 22, "Close"), width, height);
             case "Daily Rewards" -> {
                 open(name, 3, Map.of(), width, height);
@@ -2055,7 +2123,8 @@ class NativeMenuScreenTest {
     }
 
     @ParameterizedTest(name = "{0}")
-    @ValueSource(strings = {"Remove listing?", "Feature listing?", "Buy a slot?", "Cancel buy order?", "Daily Rewards"})
+    @ValueSource(strings = {"Remove listing?", "Feature listing?", "Buy a slot?", "Cancel buy order?", "Daily Rewards",
+            "Sell to buy order", "Inbox", "Categories", "Shops"})
     void newViewsLeaveTheInventoryAndInheritedClicksAlone(String title) throws Exception {
         at(1000);
         openByName(title, 960, 540);
@@ -2238,6 +2307,201 @@ class NativeMenuScreenTest {
     private void openConfirmation(String title, int width, int height, String... lore) throws Exception {
         open(title, 3, Map.of(11, "Confirm", 15, "Cancel"), width, height);
         put(13, "Oak Log", lore);
+        screen.containerTick();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({
+            "Economy Menu, economyView", "Inbox, inboxView", "Categories, categoriesView", "Shops, shopsView",
+            "Buy orders, ordersView", "New buy order, createOrderView", "Sell to buy order, fillOrderView"
+    })
+    void menuOfTheServerGetsItsOwnView(String title, String view) throws Exception {
+        for (int[] size : SIZES) {
+            openFilled(title, size[0], size[1]);
+            assertSame(get(view), get("custom"));
+            assertNamedOnce(title);
+            assertCellsInsideModal();
+        }
+    }
+
+    @ParameterizedTest(name = "{0}, {1} rows")
+    @CsvSource({
+            "Economy Menu, 3", "Inbox, 6", "Categories, 3", "Shops, 6", "Buy orders, 6", "New buy order, 4", "Sell to buy order, 3",
+            "Economy Menu, 6", "Inbox, 5", "Shops, 5", "New buy order, 3"
+    })
+    void unknownItemsUnderAMenuTitleKeepTheOrdinaryLayoutAndItsClicks(String title, int rows) throws Exception {
+        open(title, rows, Map.of(10, "Unknown item"));
+        assertNull(get("custom"));
+        click(10, 0);
+        assertSent(10, 0, ClickType.PICKUP);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({"Categories, 22", "Shops, 49", "Buy orders, 49", "New buy order, 27", "Sell to buy order, 22"})
+    void escapeInAShopMenuGoesBackOnce(String title, int back) throws Exception {
+        openFilled(title, 960, 540);
+        screen.keyPressed(InputConstants.KEY_ESCAPE, 0, 0);
+        screen.keyPressed(InputConstants.KEY_ESCAPE, 0, 0);
+        assertSent(back, 0, ClickType.PICKUP);
+        assertClosed(0);
+    }
+
+    @ParameterizedTest(name = "{0} on {1}x{2} item chosen {3} inventory {4}")
+    @CsvSource({
+            "New buy order, 480, 270, false, true", "New buy order, 480, 270, true, false",
+            "New buy order, 427, 240, false, true", "New buy order, 427, 240, true, false",
+            "New buy order, 667, 393, false, true", "New buy order, 667, 393, true, true",
+            "New buy order, 960, 540, false, true", "New buy order, 960, 540, true, true"
+    })
+    void formMakesRoomForTheInventoryAndForItsSteps(String title, int width, int height, boolean chosen, boolean inventory)
+            throws Exception {
+        openForm(title, chosen, width, height);
+        HubLayout.Rect content = ((ModalShell) get("shell")).content();
+        HubLayout.Rect area = (HubLayout.Rect) call("customArea");
+        assertTrue(((FlatButton) get("inventoryButton")).visible);
+        assertEquals(inventory, call("inventoryShown"));
+        assertDockApart(inventory);
+        assertEquals(content.right(), area.right());
+        if (inventory && width >= 640) {
+            assertEquals(content.x(), dock().getFirst().x());
+            assertEquals(dock().get(8).x() + 18 + MenuLayout.MARGIN, area.x());
+        } else {
+            assertEquals(content.x(), area.x());
+        }
+    }
+
+    @ParameterizedTest(name = "{0} button {1} shift {2}")
+    @CsvSource({"New buy order, 0, false, PICKUP", "New buy order, 1, false, PICKUP", "New buy order, 0, true, QUICK_MOVE"})
+    void itemOfAFormIsPickedFromTheInventory(String title, int button, boolean shift, ClickType type) throws Exception {
+        for (int[] size : SIZES) {
+            sent.clear();
+            HELD_KEYS.clear();
+            openForm(title, false, size[0], size[1]);
+            int item = menu.slots.size() - 36;
+            if (shift) {
+                HELD_KEYS.add(InputConstants.KEY_LSHIFT);
+            }
+            click(item + 1, button);
+            assertEquals(List.of(), sent, "an empty place picks nothing");
+            click(item, button);
+            assertSent(item, button, type);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"New buy order"})
+    void pickThatOpensTheStepsOfAFormIgnoresItsSecondHalf(String title) throws Exception {
+        at(1000);
+        openForm(title, false, 480, 270);
+        HubLayout.Rect item = box(cell(menu.slots.size() - 36));
+        clickMiddle(item);
+        assertSent(menu.slots.size() - 36, 0, ClickType.PICKUP);
+        fillForm(title, true);
+        answered();
+        assertEquals(false, call("inventoryShown"));
+        at(1249);
+        clickMiddle(item);
+        assertEquals(List.of(), sent);
+    }
+
+    @Test
+    void arrowKeysReachTheInventoryOfAForm() throws Exception {
+        openForm("New buy order", true, 667, 393);
+        assertTrue(reachedByArrows().containsAll(dock().stream().map(MenuLayout.Cell::slot).toList()));
+    }
+
+    // The items the server sends under each title.
+    private void fillMenu(String title) {
+        switch (title) {
+            case "Economy Menu" -> {
+                put(4, "Alex", "Balance: 5000 coins");
+                put(10, "Market", "Browse player and server shops");
+                put(11, "My Shop", "Manage your listings");
+                put(12, "Inbox", "Claim waiting items");
+                put(14, "Daily Reward", "Claim and view your streak");
+                put(16, "Coinflip", "Wager against other players");
+                put(22, "Close");
+            }
+            case "Inbox" -> {
+                put(0, "Oak Log", "Quantity: 16", "From: Market purchase", "Received: 2026-12-01 12:00 UTC", "Click to claim");
+                put(46, "Marketplace");
+                put(49, "Claim all");
+                put(51, "Refresh");
+            }
+            case "Categories" -> {
+                List<String> names = List.of("All categories", "Building", "Nature", "Redstone", "Tools", "Combat", "Food",
+                        "Brewing", "Enchanting", "Ingredients", "Misc");
+                for (int slot = 0; slot < names.size(); slot++) {
+                    put(slot, names.get(slot));
+                }
+                put(22, "Back");
+            }
+            case "Shops" -> {
+                put(0, "Alex's Shop", "Owner: Alex", "Listings: 3", "Left click to open", "Right click to favorite");
+                put(1, "Server Shop", "Owner: Server", "Listings: 12", "Left click to open", "Right click to unfavorite");
+                put(49, "Back");
+            }
+            case "Buy orders" -> {
+                put(0, "Steak", "Pays: 5 coins each", "Wanted: 48 of 64", "Buyer: Alex", "Click to sell to this order");
+                put(1, "Steak", CANCEL_TERMS);
+                put(47, "My orders only: off");
+                put(49, "Back");
+                put(51, "New buy order");
+            }
+            case "Sell to buy order" -> {
+                put(4, "Oak Log", "Pays: 5 coins each", "Wanted: 64", "You have: 40", "Buyer: Alex");
+                put(10, "Sell 1");
+                put(11, "Sell 16");
+                put(12, "Cannot sell 64");
+                put(13, "Sell 40");
+                put(14, "Sell custom amount");
+                put(22, "Back");
+            }
+            default -> fillForm(title, true);
+        }
+    }
+
+    private void fillForm(String title, boolean chosen) {
+        if (chosen) {
+            put(4, "Oak Log", "Click one in your inventory", "Click another inventory item to change");
+        } else {
+            put(4, "Choose an item", "Click one in your inventory");
+        }
+        switch (title) {
+            case "New buy order" -> {
+                put(10, "Quantity 1");
+                put(11, "Quantity 16");
+                put(12, "Quantity 64");
+                put(14, "Quantity: 16", "Click to type an amount");
+                put(20, chosen ? "Price per item: 5 coins" : "Price per item: not set", "Click to type a price");
+                put(24, "Category: Building", "Click to change");
+                put(27, "Back");
+                if (chosen) {
+                    put(31, "Shift-click", "Shift-click to place buy order: 16 items for 80 coins", "16x Oak Log",
+                            "Held in escrow: 80 coins", "Balance: 500 coins");
+                } else {
+                    put(31, "Choose an item and price");
+                }
+            }
+            default -> throw new IllegalArgumentException(title);
+        }
+    }
+
+    private void openFilled(String title, int width, int height) throws Exception {
+        int rows = switch (title) {
+            case "New buy order" -> 4;
+            case "Inbox", "Shops", "Buy orders" -> 6;
+            default -> 3;
+        };
+        open(title, rows, Map.of(), width, height);
+        fillMenu(title);
+        screen.containerTick();
+    }
+
+    private void openForm(String title, boolean chosen, int width, int height) throws Exception {
+        openFilled(title, width, height);
+        fillForm(title, chosen);
+        carry(9);
         screen.containerTick();
     }
 
@@ -3461,6 +3725,8 @@ class NativeMenuScreenTest {
         private int answer = -1;
         private boolean virtual = true;
         private boolean frame = true;
+        // The button for the server when its own part is pressed; it only holds until the next layout.
+        private Integer sends;
         private HubLayout.Rect area;
 
         @Override
@@ -3485,6 +3751,11 @@ class NativeMenuScreenTest {
         public int press(int slot, int button, boolean shift) {
             calls.add("press " + slot + " " + button + " " + shift);
             return answer;
+        }
+
+        @Override
+        public int sentButton(int id, int button) {
+            return sends != null && id == FIRST_VIRTUAL && calls.getLast().startsWith("press") ? sends : button;
         }
 
         @Override
@@ -3574,6 +3845,11 @@ class NativeMenuScreenTest {
         @Override
         public int press(int slot, int button, boolean shift) {
             return view.press(slot, button, shift);
+        }
+
+        @Override
+        public int sentButton(int id, int button) {
+            return view.sentButton(id, button);
         }
 
         @Override

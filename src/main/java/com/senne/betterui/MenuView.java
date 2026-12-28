@@ -22,6 +22,11 @@ interface MenuView {
 
     int press(int slot, int button, boolean shift);
 
+    /** The mouse button that the server gets for the slot {@link #press} just answered; a view-local id can stand for a right click. */
+    default int sentButton(int id, int button) {
+        return button;
+    }
+
     void reset();
 
     /** Whether the view draws its own title, so the menu leaves out the usual heading. */
