@@ -14,10 +14,11 @@ import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractButton;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Renderable;
-import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.AnvilScreen;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -72,8 +73,6 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private static final String FORM_NEEDS_ITEM = "Click one in your inventory";
     private static final String TODAY_TITLE = "Today";
     private static final String WARDROBE_TITLE = "Wardrobe";
-    private static final String WIDEST_PAGE = "88 / 88";
-    private static final int PAGER_BUTTON = 20;
     private static final String TRADE_TITLE = "Trade";
     private static final Set<String> TRADE_TITLES = Set.of(TRADE_TITLE, "Confirm trade");
     private static final String CLASSIC = "Classic view";
@@ -186,8 +185,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     @Nullable
     private ServerSearch serverSearch;
     private FlatButton inventoryButton;
-    private FlatButton previous;
-    private FlatButton next;
+    private PageArrow previous;
+    private PageArrow next;
     private FlatButton settingsButton;
     // Empty while the settings popup is closed.
     private List<FlatButton> popup = List.of();
@@ -227,6 +226,34 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     }
 
     private record StockPrompt(int containerId, int page) {
+    }
+
+    /** One arrow of {@link Ui#pager}, which draws it; this makes it work with the mouse, Tab and the narrator. */
+    private static final class PageArrow extends AbstractButton {
+        private final Runnable action;
+
+        private PageArrow(String narration, Runnable action) {
+            super(0, 0, 0, 0, Component.literal(narration));
+            this.action = action;
+        }
+
+        private void place(HubLayout.Rect area) {
+            setRectangle(area.width(), area.height(), area.x(), area.y());
+        }
+
+        @Override
+        public void onPress() {
+            action.run();
+        }
+
+        @Override
+        protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        }
+
+        @Override
+        protected void updateWidgetNarration(NarrationElementOutput output) {
+            defaultButtonNarrationText(output);
+        }
     }
 
     /** The click on another page that asks the server for a menu, or null when the keyboard did; it replaces any older click. */
@@ -272,10 +299,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         addRenderableWidget(search);
         inventoryButton = addRenderableWidget(new FlatButton(content.x(), content.y(), buttonWidth("Inventory"),
                 "Inventory", "Inventory", this::toggleInventory));
-        previous = addRenderableWidget(new FlatButton(content.x(), content.y(), PAGER_BUTTON,
-                "\u2039", "Previous page", () -> turn(-1)));
-        next = addRenderableWidget(new FlatButton(content.x(), content.y(), PAGER_BUTTON,
-                "\u203a", "Next page", () -> turn(1)));
+        previous = addRenderableWidget(new PageArrow("Previous page", () -> turnOrAskServer(-1)));
+        next = addRenderableWidget(new PageArrow("Next page", () -> turnOrAskServer(1)));
         // The shell draws and clicks this button; the widget only makes it reachable with Tab.
         HubLayout.Rect settings = shell.settingsArea(font::width);
         settingsButton = addWidget(new FlatButton(settings.x(), settings.y(), settings.width(), "", "Settings", this::openSettings));
@@ -785,14 +810,30 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         if (strip == null) {
             return;
         }
-        int labelWidth = UiFonts.select(font).width(WIDEST_PAGE) + 8;
-        int width = labelWidth + 2 * PAGER_BUTTON;
-        HubLayout.Rect content = shell.content();
-        int left = Math.clamp(strip.right() - width, content.x(), Math.max(content.x(), content.right() - width));
-        previous.setPosition(left, strip.y());
-        next.setPosition(left + PAGER_BUTTON + labelWidth, strip.y());
-        previous.active = page > 0;
-        next.active = page < layout.pages() - 1;
+        HubLayout.Rect pages = pagerStrip(strip);
+        previous.place(PageFrame.previous(pages));
+        next.place(PageFrame.next(pages));
+        previous.active = page > 0 || serverPage(false) >= 0;
+        next.active = page < layout.pages() - 1 || serverPage(true) >= 0;
+    }
+
+    // Some layouts leave a whole row, but the pages always stand at its right end.
+    private static HubLayout.Rect pagerStrip(HubLayout.Rect strip) {
+        int width = Math.min(PageFrame.PAGER, strip.width());
+        return new HubLayout.Rect(strip.right() - width, strip.y(), width, strip.height());
+    }
+
+    private int serverPage(boolean next) {
+        int slot = custom == null ? -1 : custom.serverPage(next);
+        return entries.containsKey(slot) ? slot : -1;
+    }
+
+    /** What stands between the arrows; without a known total it is empty or says that the server has more. */
+    static String pageLabel(int page, int pages, boolean serverPrevious, boolean serverNext) {
+        if (serverNext && pages > 1) {
+            return page + 1 + " / " + pages + "+";
+        }
+        return serverPrevious || serverNext ? "" : page + 1 + " / " + pages;
     }
 
     // The dressing room can open or close its drawer on any input, which moves or covers the search field.
@@ -882,11 +923,21 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         showPage(0);
     }
 
-    private void turn(int step) {
+    private boolean turn(int step) {
         selected = -1;
-        int target = Math.clamp(page + step, 0, layout.pages() - 1);
-        if (target != page) {
-            showPage(target);
+        int target = page + step;
+        if (target < 0 || target >= layout.pages()) {
+            return false;
+        }
+        showPage(target);
+        return true;
+    }
+
+    // The scroll wheel only turns the pages that are here, so one swipe never asks the server for the next ones.
+    private void turnOrAskServer(int step) {
+        int slot = turn(step) ? -1 : serverPage(step > 0);
+        if (slot >= 0) {
+            press(slot, 0, false);
         }
     }
 
@@ -1042,13 +1093,13 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
                 dressRoom.draw(g, font, mouseX, mouseY, ClientUi.header());
             }
         }
-        renderPageLabel(g, font);
         if (search.isFocused() && searchFrame != null) {
             outline(g, searchFrame);
         }
         for (Renderable renderable : renderables) {
             renderable.render(g, mouseX, mouseY, partialTick);
         }
+        renderPager(g, font);
         if (custom == null) {
             renderCells(g, font, pointed, mouseX, mouseY);
         }
@@ -1185,11 +1236,10 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         }
     }
 
-    private void renderPageLabel(GuiGraphics g, Font font) {
+    private void renderPager(GuiGraphics g, Font font) {
         if (layout.pager() != null) {
-            String label = page + 1 + " / " + layout.pages();
-            g.drawString(font, label, (previous.getRight() + next.getX() - font.width(label)) / 2, previous.getY() + 4,
-                    UiPalette.MUTED, false);
+            Ui.pager(g, font, pagerStrip(layout.pager()), pageLabel(page, layout.pages(), serverPage(false) >= 0, serverPage(true) >= 0),
+                    previous.active, next.active, previous.isHoveredOrFocused(), next.isHoveredOrFocused());
         }
     }
 
@@ -1385,10 +1435,12 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             return true;
         }
         setFocused(null);
-        for (GuiEventListener child : List.copyOf(children())) {
-            if (child.mouseClicked(x, y, button)) {
-                return true;
-            }
+        MousePress press = new MousePress(roleTitle, x, y, Util.getMillis());
+        mousePress = press;
+        boolean onWidget = List.copyOf(children()).stream().anyMatch(child -> child.mouseClicked(x, y, button));
+        mousePress = null;
+        if (onWidget) {
+            return true;
         }
         if (wardrobe()) {
             if (!entries.isEmpty()) {
@@ -1398,7 +1450,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         }
         MenuLayout.Cell cell = cellAt(x, y);
         if (cell != null) {
-            mousePress = new MousePress(roleTitle, x, y, Util.getMillis());
+            mousePress = press;
             press(slotAt(cell, x, y), button, hasShiftDown());
             mousePress = null;
         }
@@ -1469,11 +1521,11 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
                 }
             }
             case InputConstants.KEY_PAGEUP -> {
-                turn(-1);
+                turnOrAskServer(-1);
                 return true;
             }
             case InputConstants.KEY_PAGEDOWN -> {
-                turn(1);
+                turnOrAskServer(1);
                 return true;
             }
             case InputConstants.KEY_LEFT -> {

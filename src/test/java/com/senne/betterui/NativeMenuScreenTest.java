@@ -25,11 +25,14 @@ import net.minecraft.Util;
 import net.minecraft.client.GameNarrator;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
+import net.minecraft.client.gui.ComponentPath;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.font.FontSet;
 import net.minecraft.client.gui.font.glyphs.BakedGlyph;
+import net.minecraft.client.gui.components.AbstractButton;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.navigation.FocusNavigationEvent;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AnvilScreen;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
@@ -3802,21 +3805,151 @@ class NativeMenuScreenTest {
     @Test
     void pageButtonsAppearOnlyWithSeveralPages() throws Exception {
         open("Block limits", 6, 0);
-        assertFalse(((FlatButton) get("previous")).visible);
-        assertFalse(((FlatButton) get("next")).visible);
+        assertFalse(arrow("previous").visible);
+        assertFalse(arrow("next").visible);
 
         openSearchedList("Block limits", null, "Block limits");
         HubLayout.Rect content = ((ModalShell) get("shell")).content();
         for (String name : List.of("previous", "next")) {
-            FlatButton button = (FlatButton) get(name);
+            AbstractButton button = arrow(name);
             assertTrue(button.visible);
             assertTrue(button.getX() >= content.x() && button.getRight() <= content.right()
                     && button.getY() >= content.y() && button.getBottom() <= content.bottom(), () -> name + " leaves " + content);
         }
         int page = (int) get("page");
-        press((FlatButton) get("previous"));
+        press(arrow("previous"));
         assertEquals(page - 1, get("page"));
         assertEquals(List.of(), sent);
+    }
+
+    @ParameterizedTest(name = "page {0} of {1}, server before {2} after {3}: {4}")
+    @CsvSource({
+            "1, 3, false, false, 2 / 3", "1, 3, false, true, 2 / 3+", "1, 3, true, true, 2 / 3+", "1, 3, true, false, ''",
+            "0, 1, false, false, 1 / 1", "0, 1, false, true, ''", "0, 1, true, false, ''"
+    })
+    void pageLabelNeverMakesUpATotal(int page, int pages, boolean before, boolean after, String label) {
+        assertEquals(label, NativeMenuScreen.pageLabel(page, pages, before, after));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"mouse", "tab", "page keys"})
+    void arrowsTurnThePagesHereAndThenPressTheOnesOfTheServer(String how) throws Exception {
+        RecordingView custom = openPaged(3);
+        assertTrue(arrow("previous").active, "the server has a page before the first one here");
+        turnPage(how, true);
+        turnPage(how, true);
+        assertEquals(2, get("page"));
+        assertTrue(render(0, 0).texts.contains("3 / 3+"));
+        assertEquals(List.of(), sent);
+        turnPage(how, true);
+        assertSent(53, 0, ClickType.PICKUP);
+
+        answered();
+        set(NativeMenuScreen.class, screen, "page", 1);
+        turnPage(how, false);
+        assertEquals(0, get("page"));
+        assertEquals(List.of(), sent);
+        turnPage(how, false);
+        assertSent(45, 0, ClickType.PICKUP);
+        assertEquals(List.of("press 53 0 false", "press 45 0 false"), custom.calls.stream().filter(call -> call.startsWith("press")).toList());
+    }
+
+    @ParameterizedTest(name = "the view answers {0}")
+    @ValueSource(ints = {-1, 46})
+    void theViewDecidesWhichServerSlotTheArrowPresses(int answer) throws Exception {
+        RecordingView custom = openPaged(1);
+        custom.answersTheSlot = false;
+        custom.answer = answer;
+        press(arrow("next"));
+        assertEquals(answer < 0 ? List.of() : List.of(answer), sent.stream().map(Forward::slot).toList());
+    }
+
+    @Test
+    void oneServerClickIsSentUntilTheAnswer() throws Exception {
+        openPaged(1);
+        ((RecordingGameMode) minecraft.gameMode).predictPickup = true;
+        press(arrow("next"));
+        press(arrow("next"));
+        press(arrow("previous"));
+        assertSent(53, 0, ClickType.PICKUP);
+    }
+
+    @Test
+    void oneLocalPageKeepsTheArrowsOfTheServer() throws Exception {
+        openPaged(1);
+        put(45, null);
+        screen.containerTick();
+        assertTrue(arrow("next").visible && arrow("next").active);
+        assertTrue(arrow("previous").visible);
+        assertFalse(arrow("previous").active, "the server has no page before this one");
+        assertTrue(render(0, 0).texts.stream().noneMatch(text -> text.contains(" / ")));
+        turnPage("page keys", false);
+        assertEquals(List.of(), sent);
+    }
+
+    @Test
+    void scrollingAndAnOutdatedPageButtonAskTheServerNothing() throws Exception {
+        openPaged(1);
+        screen.mouseScrolled(0, 0, 0, -1);
+        screen.mouseScrolled(0, 0, 0, 1);
+        put(53, null);
+        press(arrow("next"));
+        assertFalse(arrow("next").active);
+        assertEquals(List.of(), sent);
+    }
+
+    @ParameterizedTest(name = "strip of {0}")
+    @ValueSource(ints = {600, 90, 60})
+    void pagesStandAtTheRightEndOfTheirRow(int width) throws Exception {
+        RecordingView custom = openPaged(3);
+        custom.pagerWidth = width;
+        put(10, "Emerald");
+        screen.containerTick();
+        HubLayout.Rect strip = ((MenuLayout) get("layout")).pager();
+        AbstractButton previous = arrow("previous");
+        AbstractButton next = arrow("next");
+        assertEquals(strip.right(), next.getRight());
+        assertEquals(strip.right() - Math.min(PageFrame.PAGER, width), previous.getX());
+        assertTrue(previous.getRight() < next.getX());
+        assertEquals(List.of(strip.y(), strip.y()), List.of(previous.getY(), next.getY()));
+    }
+
+    private RecordingView openPaged(int pages) throws Exception {
+        RecordingView custom = openCustom("Marketplace");
+        custom.pages = pages;
+        custom.pagerWidth = PageFrame.PAGER;
+        custom.answersTheSlot = true;
+        put(45, "Previous page");
+        put(53, "Next page");
+        screen.containerTick();
+        custom.calls.clear();
+        return custom;
+    }
+
+    private void turnPage(String how, boolean forward) throws ReflectiveOperationException {
+        AbstractButton arrow = arrow(forward ? "next" : "previous");
+        switch (how) {
+            case "mouse" -> press(arrow);
+            case "tab" -> {
+                for (int step = 0; step < 10 && screen.getFocused() != arrow; step++) {
+                    // The step that Tab makes, without the key settings a real client has.
+                    ComponentPath path = screen.nextFocusPath(new FocusNavigationEvent.TabNavigation(true));
+                    if (path == null) {
+                        screen.setFocused(null);
+                    } else {
+                        path.applyFocus(true);
+                    }
+                }
+                assertSame(arrow, screen.getFocused(), "Tab must reach the arrow");
+                assertEquals(forward ? "Next page" : "Previous page", arrow.getMessage().getString());
+                tap(InputConstants.KEY_RETURN);
+            }
+            default -> tap(forward ? InputConstants.KEY_PAGEDOWN : InputConstants.KEY_PAGEUP);
+        }
+    }
+
+    private AbstractButton arrow(String name) throws ReflectiveOperationException {
+        return (AbstractButton) get(name);
     }
 
     @ParameterizedTest(name = "{0} slot {2} {3}")
@@ -3987,7 +4120,7 @@ class NativeMenuScreenTest {
         return (List<FlatButton>) get("popup");
     }
 
-    private void press(FlatButton button) {
+    private void press(AbstractButton button) {
         screen.mouseClicked(button.getX() + 2, button.getY() + 2, 0);
     }
 
@@ -4368,10 +4501,14 @@ class NativeMenuScreenTest {
     private static final class RecordingView implements MenuView {
         private final List<String> calls = new ArrayList<>();
         private int answer = -1;
+        private boolean answersTheSlot;
         private boolean virtual = true;
         private boolean frame = true;
         // The button for the server when its own part is pressed; it only holds until the next layout.
         private Integer sends;
+        private int pages = 3;
+        // Without a width there is no strip for the pages, and with one the server has pages too.
+        private int pagerWidth;
         private HubLayout.Rect area;
 
         @Override
@@ -4380,7 +4517,13 @@ class NativeMenuScreenTest {
             this.area = area;
             MenuLayout.Cell item = new MenuLayout.Cell(0, area.x(), area.y() + 40, 20, 20);
             MenuLayout.Cell own = new MenuLayout.Cell(FIRST_VIRTUAL, area.x() + 40, area.y() + 40, 20, 20);
-            return new MenuLayout(virtual ? List.of(item, own) : List.of(item), page, 3, null);
+            return new MenuLayout(virtual ? List.of(item, own) : List.of(item), Math.min(page, pages - 1), pages, pagerWidth == 0 ? null
+                    : new HubLayout.Rect(area.right() - pagerWidth, area.bottom() - FlatButton.HEIGHT, pagerWidth, FlatButton.HEIGHT));
+        }
+
+        @Override
+        public int serverPage(boolean next) {
+            return pagerWidth == 0 ? -1 : next ? 53 : 45;
         }
 
         @Override
@@ -4395,7 +4538,7 @@ class NativeMenuScreenTest {
         @Override
         public int press(int slot, int button, boolean shift) {
             calls.add("press " + slot + " " + button + " " + shift);
-            return answer;
+            return answersTheSlot ? slot : answer;
         }
 
         @Override
