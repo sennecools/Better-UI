@@ -70,6 +70,17 @@ record PageFrame(Rect area, Size size) {
         return new Rect(foot.right() - width, foot.y() + (foot.height() - FlatButton.HEIGHT) / 2, width, FlatButton.HEIGHT);
     }
 
+    /** The arrow to the previous page, at the left end of the strip for the pages. */
+    static Rect previous(Rect pager) {
+        return new Rect(pager.x(), pager.y(), Math.min(pager.height(), pager.width() / 2), pager.height());
+    }
+
+    /** The arrow to the next page, at the right end of the strip for the pages. */
+    static Rect next(Rect pager) {
+        int width = previous(pager).width();
+        return new Rect(pager.right() - width, pager.y(), width, pager.height());
+    }
+
     /** The one main button of a form: at the bottom right, ending on the line of the way back. */
     Rect main(int width) {
         int fitting = Math.min(width, area.width());

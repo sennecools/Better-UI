@@ -180,6 +180,15 @@ final class Ui {
         return shown;
     }
 
+    /** The strip of {@link PageFrame#pager}: two arrows and what stands between them, which is empty when the count is not known. */
+    static void pager(GuiGraphics g, Font font, Rect strip, String label, boolean hasPrevious, boolean hasNext, boolean overPrevious, boolean overNext) {
+        Rect previous = PageFrame.previous(strip);
+        Rect next = PageFrame.next(strip);
+        button(g, font, previous, ShopArt.Icon.LEFT, List.of(""), hasPrevious ? ShopArt.Look.QUIET : ShopArt.Look.OFF, hasPrevious && overPrevious);
+        button(g, font, next, ShopArt.Icon.RIGHT, List.of(""), hasNext ? ShopArt.Look.QUIET : ShopArt.Look.OFF, hasNext && overNext);
+        text(g, font, label, new Rect(previous.right(), strip.y(), next.x() - previous.right(), strip.height()), Type.BODY, Align.CENTER, UiPalette.TEXT);
+    }
+
     /** Green with the knob at the right is on, grey with the knob at the left is off. */
     static void toggle(GuiGraphics g, Rect box, boolean on, boolean active, boolean hovered) {
         boolean lit = on && active;

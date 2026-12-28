@@ -23,6 +23,9 @@ class PageFrameTest {
         assertEquals(area.x(), frame.back().x());
         assertEquals(area.bottom(), frame.back().bottom());
         assertEquals(area.right(), frame.pager().right());
+        assertEquals(frame.pager().x(), PageFrame.previous(frame.pager()).x());
+        assertEquals(frame.pager().right(), PageFrame.next(frame.pager()).right());
+        assertTrue(PageFrame.previous(frame.pager()).right() <= PageFrame.next(frame.pager()).x());
         assertTrue(frame.back().right() <= frame.pager().x());
         assertTrue(frame.body().bottom() < frame.back().y());
         assertTrue(answers.yes().right() < answers.no().x());

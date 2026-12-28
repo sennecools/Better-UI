@@ -45,6 +45,11 @@ interface MenuView {
         return null;
     }
 
+    /** The container slot that opens the server's next or previous page, for when the last or first page shown here is reached; -1 is none. */
+    default int serverPage(boolean next) {
+        return -1;
+    }
+
     /** Whether the arrow keys stop at this cell. */
     default boolean focusable(int id) {
         return true;
