@@ -11,6 +11,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.PlayerFaceRenderer;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FastColor;
@@ -58,13 +59,20 @@ final class ShopArt {
     private static final int BUTTON_PAD = 4;
     private static final float BUTTON_LINE = 16;
     private static final float[] BUTTON_SCALES = {2, 1.5F, 1};
+    private static final int COIN_RIM = 0xFFF7BF45;
+    private static final ResourceLocation ORB = ResourceLocation.withDefaultNamespace("textures/entity/experience_orb.png");
+    /** The orb texture is grey; the game itself tints it between green and yellow. */
+    private static final int ORB_TINT = 0xFFC8FF3C;
+    /** The smallest orb of the texture is 8 pixels in the middle of the first of its 4 by 4 cells. */
+    private static final float ORB_FROM = 4 / 64F;
+    private static final float ORB_TO = 12 / 64F;
 
     private ShopArt() {
     }
 
     enum Icon {
         PEN("......##.", ".....#.##", "....#.#.#", "...#.#.#.", "..#.#.#..", ".#.#.#...", "##.#.....", "###......"),
-        COIN("..####..", ".######.", "###..###", "##.##.##", "##.##.##", "###..###", ".######.", "..####.."),
+        COIN("..aaaa..", ".abbeea.", "abebdeec", "abebdeec", "aeebdeec", "aeebdedc", ".ceeddc.", "..cccc.."),
         STAR("....#....", "....#....", "...###...", "#########", ".#######.", "..#####..", "..#####..", ".##...##.", ".#.....#."),
         RIGHT("..#....", "..##...", "#####..", "######.", "#####..", "..##...", "..#...."),
         LEFT("....#..", "...##..", "..#####", ".######", "..#####", "...##..", "....#.."),
@@ -78,7 +86,7 @@ final class ShopArt {
         CLOCK("..####..", ".#....#.", "#..#...#", "#..#...#", "#..###.#", "#......#", ".#....#.", "..####.."),
         PIN("..###..", "..###..", "..###..", ".#####.", "#######", "...#...", "...#..."),
         DICE("########", "#......#", "#.#..#.#", "#......#", "#.#..#.#", "#......#", "########"),
-        XP("...##...", "..####..", ".##..##.", "##....##", ".##..##.", "..####..", "...##..."),
+        XP(".######.", "########", "########", "########", "########", "########", "########", ".######."),
         FLAME("...#....", "...##...", "..###...", ".####.#.", ".######.", "########", "###..###", "##....##", ".#....#."),
         CROWN("#...#...#", "##.###.##", "#########", "#########", ".#######."),
         FIND(".####...", "#....#..", "#....#..", "#....#..", ".####...", "....##..", ".....##.", "......##"),
@@ -93,11 +101,13 @@ final class ShopArt {
         private final int width;
         private final int height;
         private final List<Rect> runs;
+        private final List<Shade> shades;
 
         Icon(String... rows) {
             width = rows[0].length();
             height = rows.length;
             runs = runs(rows);
+            shades = shades(rows);
         }
 
         int width() {
@@ -108,7 +118,7 @@ final class ShopArt {
             return height;
         }
 
-        /** The horizontal lines of the icon at scale 1, each one pixel high. */
+        /** The horizontal lines of the whole shape at scale 1, each one pixel high. */
         List<Rect> runs() {
             return runs;
         }
@@ -116,7 +126,7 @@ final class ShopArt {
         private static List<Rect> runs(String[] rows) {
             List<Rect> runs = new ArrayList<>();
             for (int y = 0; y < rows.length; y++) {
-                String row = rows[y];
+                String row = rows[y].replaceAll("[^.]", "#");
                 for (int start = row.indexOf('#'); start >= 0; ) {
                     int gap = row.indexOf('.', start);
                     int end = gap < 0 ? row.length() : gap;
@@ -126,6 +136,39 @@ final class ShopArt {
             }
             return List.copyOf(runs);
         }
+
+        private static List<Shade> shades(String[] rows) {
+            List<Shade> shades = new ArrayList<>();
+            for (int y = 0; y < rows.length; y++) {
+                String row = rows[y];
+                for (int x = 0; x < row.length(); ) {
+                    char ink = row.charAt(x);
+                    int start = x;
+                    while (x < row.length() && row.charAt(x) == ink) {
+                        x++;
+                    }
+                    if (ink >= 'b' && ink <= 'e') {
+                        shades.add(new Shade(new Rect(start, y, x - start, 1), ink(ink)));
+                    }
+                }
+            }
+            return List.copyOf(shades);
+        }
+
+        // The inks of the large coin in FlipArt; its rim, a, is the base under the others.
+        private static int ink(char ink) {
+            return switch (ink) {
+                case 'b' -> 0xFFFFF0A6;
+                case 'c' -> 0xFF8A4F14;
+                case 'd' -> 0xFFC97F22;
+                case 'e' -> 0xFFE9A733;
+                default -> throw new IllegalArgumentException("Unknown ink: " + ink);
+            };
+        }
+    }
+
+    /** One line of a picture in its own color, over the shape of the icon. */
+    private record Shade(Rect run, int color) {
     }
 
     enum Look {
@@ -174,8 +217,9 @@ final class ShopArt {
         }
     }
 
+    /** The coin and the orb keep their own colors, and only turn grey for {@link UiPalette#MUTED} and {@link UiPalette#DISABLED}. */
     static void icon(GuiGraphics g, Icon icon, int x, int y, int scale, int color) {
-        together(g, () -> runs(g, icon, x, y, scale, color));
+        together(g, () -> paint(g, icon, x, y, scale, color));
     }
 
     /** Has cut corners; a color of 0 leaves that part out. */
@@ -290,7 +334,7 @@ final class ShopArt {
             for (int row = 0; row < rows; row++) {
                 int left = r.x() + (r.width() - (rows * COIN_STEP - gapX)) / 2 + (rows - 1 - row) * COIN_STEP / 2;
                 for (int i = 0; i <= row; i++) {
-                    runs(g, Icon.COIN, left + i * COIN_STEP, top + row * COIN_ROW, 1, UiPalette.GOLD);
+                    paint(g, Icon.COIN, left + i * COIN_STEP, top + row * COIN_ROW, 1, UiPalette.GOLD);
                 }
             }
         });
@@ -518,8 +562,10 @@ final class ShopArt {
             }
             if (caption != null && caption.icon() != null) {
                 int scale = caption.iconScale();
-                int color = hovered && look == Look.QUIET ? UiPalette.CYAN : look.icon;
-                runs(g, caption.icon(), left, r.y() + (r.height() - caption.icon().height() * scale) / 2, scale, color);
+                // A quiet button has a muted icon, but a grey coin would say that it is off.
+                boolean picture = caption.icon() == Icon.COIN || caption.icon() == Icon.XP;
+                int color = picture ? look.text : hovered && look == Look.QUIET ? UiPalette.CYAN : look.icon;
+                paint(g, caption.icon(), left, r.y() + (r.height() - caption.icon().height() * scale) / 2, scale, color);
             }
         });
         if (caption != null && !caption.label().isEmpty()) {
@@ -577,10 +623,43 @@ final class ShopArt {
         box(g, r.right() - 1, r.y() + 1, 1, r.height() - 2, outline);
     }
 
-    private static void runs(GuiGraphics g, Icon icon, int x, int y, int scale, int color) {
-        for (Rect run : icon.runs()) {
-            box(g, x + run.x() * scale, y + run.y() * scale, run.width() * scale, scale, color);
+    /** Only inside {@link #together}. */
+    private static void paint(GuiGraphics g, Icon icon, int x, int y, int scale, int color) {
+        boolean grey = color == UiPalette.MUTED || color == UiPalette.DISABLED;
+        if (icon == Icon.XP) {
+            orb(g, x, y, icon.width() * scale, grey ? color : ORB_TINT);
+            return;
         }
+        int base = icon != Icon.COIN ? color : grey ? grey(COIN_RIM, color) : COIN_RIM;
+        for (Rect run : icon.runs()) {
+            line(g, run, x, y, scale, base);
+        }
+        for (Shade shade : icon.shades) {
+            line(g, shade.run(), x, y, scale, grey ? grey(shade.color(), color) : shade.color());
+        }
+    }
+
+    private static void line(GuiGraphics g, Rect run, int x, int y, int scale, int color) {
+        box(g, x + run.x() * scale, y + run.y() * scale, run.width() * scale, scale, color);
+    }
+
+    private static int grey(int ink, int tint) {
+        int light = (30 * FastColor.ARGB32.red(ink) + 59 * FastColor.ARGB32.green(ink) + 11 * FastColor.ARGB32.blue(ink)) / 100;
+        return FastColor.ARGB32.multiply(FastColor.ARGB32.color(255, light, light, light), tint);
+    }
+
+    // From the running game, so a resource pack changes it too.
+    private static void orb(GuiGraphics g, int x, int y, int size, int tint) {
+        VertexConsumer out = g.bufferSource().getBuffer(RenderType.text(ORB));
+        Matrix4f pose = g.pose().last().pose();
+        orb(out, pose, x, y, ORB_FROM, ORB_FROM, tint);
+        orb(out, pose, x, y + size, ORB_FROM, ORB_TO, tint);
+        orb(out, pose, x + size, y + size, ORB_TO, ORB_TO, tint);
+        orb(out, pose, x + size, y, ORB_TO, ORB_FROM, tint);
+    }
+
+    private static void orb(VertexConsumer out, Matrix4f pose, int x, int y, float u, float v, int tint) {
+        out.addVertex(pose, x, y, 0).setColor(tint).setUv(u, v).setLight(LightTexture.FULL_BRIGHT);
     }
 
     private static void box(GuiGraphics g, int x, int y, int width, int height, int color) {

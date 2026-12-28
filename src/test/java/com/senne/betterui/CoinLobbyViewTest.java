@@ -58,12 +58,30 @@ class CoinLobbyViewTest {
     void theLobbyShowsTheSketchWithTheValuesOfTheServer() {
         view.arrange(LARGE, sketch(), "", 0);
         ViewCanvas canvas = draw(-1);
-        for (String text : List.of("Coinflip", "Jade invites you", "200", "total pot", "Jade", "You", "Heads", "Tails", "Stake 100",
-                "Play for 100", "Open for 96 seconds", "More coinflips", "New coinflip", "10 to 100,000 coins", "Yours", "71 s",
-                "You picked tails", "50 each", "Cancel, 50 back", "Kai picked heads", "10 each", "Play", "5,000 each", "2,500 short",
+        for (String text : List.of("Coinflip", "Jade invites you", "200 coins", "total pot", "Jade", "You", "Heads", "Tails", "100 coins",
+                "Play for 100 coins", "Open for 96 seconds", "More coinflips", "New coinflip", "10 to 100,000 coins", "Yours", "71 s",
+                "You picked tails", "50 coins each", "Cancel, 50 back", "Kai picked heads", "10 coins each", "Play", "5,000 coins each",
+                "2,500 coins short",
                 "Back", "Refresh")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
+        assertEquals(2, canvas.texts.stream().filter(text -> text.value().equals("100 coins")).count(), "the stake of both players");
+        assertEquals(UiPalette.GOLD, canvas.color("200 coins"));
+        assertEquals(UiPalette.TEXT, canvas.color("total pot"));
+        assertEquals(UiPalette.ORANGE, canvas.color("5,000 coins each"));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"1 coin|0 coins|2 coins|1 coin", "100|60|200 coins|40 coins", "4 gems|1 gems|8 gems|3 gems",
+            "$1,250.50|$1,000.00|$2,501.00|$250.50"})
+    void thePotAndTheShortfallKeepTheCurrencyOfTheStake(String stake, String owned, String pot, String shortfall) {
+        balance = owned;
+        view.arrange(LARGE, lobby(game(0, "Jade", stake, "Heads", "Steve", 96)), "", 0);
+        ViewCanvas canvas = draw(-1);
+
+        assertTrue(canvas.shows(pot), canvas.joined());
+        assertTrue(canvas.shows(shortfall + " short"), canvas.joined());
+        assertTrue(describe(0).contains("You are " + shortfall + " short"), describe(0).toString());
     }
 
     // The content of a window of 960x540, 667x393 and 480x270.
@@ -153,12 +171,12 @@ class CoinLobbyViewTest {
     void theShortfallFollowsTheBalanceAndNeverBlocksTheServer() {
         view.arrange(LARGE, sketch(), "", 0);
         balance = "60 coins";
-        assertTrue(draw(-1).shows("40 short"));
-        assertTrue(describe(0).contains("You are 40 short"));
+        assertEquals(UiPalette.ORANGE, draw(-1).color("40 coins short"));
+        assertTrue(describe(0).contains("You are 40 coins short"));
         assertEquals(0, view.press(0, 0, false));
         balance = "";
         assertFalse(draw(-1).joined().contains("short"));
-        assertTrue(draw(-1).shows("Play for 100"));
+        assertTrue(draw(-1).shows("Play for 100 coins"));
     }
 
     @ParameterizedTest

@@ -80,6 +80,8 @@ final class TradeView implements MenuView {
     private static final int ROOMY_FROM = 230;
     private static final int LOW_BELOW = 80;
     private static final int STRIP = 14;
+    private static final int LETTER = 6;
+    private static final int LONGEST_STATE = "Not ready".length();
     private static final int MAX_LOW_PLACE = 28;
     private static final int MAX_PLACE = 48;
     private static final int WIDE_PANEL = 200;
@@ -378,7 +380,7 @@ final class TradeView implements MenuView {
         int head = full ? 19 : STRIP;
         List<Integer> shown = new ArrayList<>(deal.side(own).places().stream().map(Place::slot).toList());
         boolean pays = !deal.side(own).paysNothing();
-        boolean entry = (shown.size() + 1) * ENTRY_WIDTH <= band.width() - 2 * GAP && amountWidth(deal.side(own)) <= ENTRY_WIDTH;
+        boolean entry = (shown.size() + 1) * ENTRY_WIDTH <= band.width() - 2 * GAP && amountWidth(number(deal.side(own).coins())) <= ENTRY_WIDTH;
         if (pays && entry) {
             shown.add(own ? YOUR_COINS : THEIR_COINS);
         }
@@ -428,13 +430,18 @@ final class TradeView implements MenuView {
     }
 
     // The font is not known while arranging; six pixels is the widest ordinary character.
-    private static int amountWidth(Side side) {
-        return ShopArt.Icon.COIN.width() + GAP + 6 * number(side.coins()).length();
+    private static int amountWidth(String amount) {
+        return ShopArt.Icon.COIN.width() + GAP + LETTER * amount.length();
     }
 
     private Spot strip(int x, int y, int width, boolean own) {
         int longest = Math.max(0, width - 2 * STRIP - GAP);
-        int coins = Math.min(longest, Math.max(62, amountWidth(deal.side(own)) + 2 * GAP));
+        Side side = deal.side(own);
+        int coins = Math.min(longest, Math.max(62, amountWidth(number(side.coins())) + 2 * GAP));
+        // The currency only takes room that the name and the state never need, so nothing moves when the state changes.
+        int free = width - Ui.TIGHT - STRIP - 2 * GAP - LETTER * (side.name().length() + LONGEST_STATE);
+        int named = amountWidth(side.coins()) + 2 * GAP;
+        coins = named <= free ? Math.max(coins, named) : coins;
         int person = width - coins - Ui.TIGHT;
         return own ? new Spot(NOWHERE, new Rect(x, y, person, STRIP), false, NOWHERE, new Rect(x + person + Ui.TIGHT, y, coins, STRIP))
                 : new Spot(NOWHERE, new Rect(x + coins + Ui.TIGHT, y, person, STRIP), false, NOWHERE, new Rect(x, y, coins, STRIP));
@@ -690,7 +697,7 @@ final class TradeView implements MenuView {
                 if (plan.board()) {
                     bar(plan.middle());
                     if (full(area)) {
-                        marked(ShopArt.Icon.SHIELD, "Nothing moves until you both confirm", plan.page().answers().note(), UiPalette.MUTED);
+                        marked(ShopArt.Icon.SHIELD, "Nothing moves until you both confirm", plan.page().answers().note(), UiPalette.TEXT);
                     }
                 } else {
                     bell();
@@ -800,17 +807,23 @@ final class TradeView implements MenuView {
             }
             line("Your coins", box, box.y(), Ui.Type.BODY, UiPalette.MUTED);
             Rect row = new Rect(box.x(), box.y() + Ui.WIDE, box.width(), GLYPH);
-            List<Piece> pieces = List.of(new Piece(number(coins.group(1)), UiPalette.MUTED, false), new Piece("", UiPalette.MUTED, true),
-                    new Piece(number(coins.group(2)), UiPalette.GOLD, false));
             int coin = ShopArt.Icon.COIN.width() + GAP;
-            int x = row.x() + (row.width() - width(pieces, 1) - coin) / 2;
-            if (x < row.x()) {
-                Ui.amount(g, font, List.of(number(coins.group(2))), row, Ui.Type.BODY, Ui.Align.CENTER, UiPalette.GOLD);
-            } else {
-                ShopArt.icon(g, ShopArt.Icon.COIN, x, row.y(), 1, UiPalette.GOLD);
-                pieces(pieces, x + coin, row.y(), 1);
+            String now = coins.group(1);
+            String after = coins.group(2);
+            for (List<Piece> pieces : List.of(becomes(now, after), becomes(number(now), after), becomes(number(now), number(after)))) {
+                int free = row.width() - width(pieces, 1) - coin;
+                if (free >= 0) {
+                    ShopArt.icon(g, ShopArt.Icon.COIN, row.x() + free / 2, row.y(), 1, UiPalette.GOLD);
+                    pieces(pieces, row.x() + free / 2 + coin, row.y(), 1);
+                    return true;
+                }
             }
+            DecisionView.price(g, font, after, row, Ui.Type.BODY, Ui.Align.CENTER, UiPalette.GOLD);
             return true;
+        }
+
+        private static List<Piece> becomes(String now, String after) {
+            return List.of(new Piece(now, UiPalette.MUTED, false), new Piece("", UiPalette.MUTED, true), new Piece(after, UiPalette.GOLD, false));
         }
 
         private int width(List<Piece> pieces, float scale) {
@@ -880,27 +893,32 @@ final class TradeView implements MenuView {
             }
             Ui.Align align = deal.confirming() ? Ui.Align.RIGHT : Ui.Align.CENTER;
             Rect inner = new Rect(box.x() + GAP, box.y(), box.width() - 2 * GAP, box.height());
-            String amount = number(side.coins());
+            int coin = ShopArt.Icon.COIN.width() + GAP;
+            // The pen goes before the currency does.
+            String amount = coin + font.width(side.coins()) <= inner.width() ? side.coins() : number(side.coins());
             ShopArt.Icon pen = ShopArt.Icon.PEN;
             int beside = inner.width() - pen.width() - GAP;
-            if (editable && beside >= ShopArt.Icon.COIN.width() + GAP + font.width(side.paysNothing() ? ADD_COINS : amount)) {
+            if (editable && beside >= coin + font.width(side.paysNothing() ? ADD_COINS : amount)) {
                 ShopArt.icon(g, pen, inner.right() - pen.width(), box.y() + (box.height() - pen.height()) / 2, 1, UiPalette.GOLD);
                 inner = new Rect(inner.x(), inner.y(), beside, inner.height());
             }
             if (side.paysNothing()) {
                 Ui.text(g, font, editable ? ADD_COINS : "No coins", inner, Ui.Type.BODY, align, hovered ? UiPalette.CYAN : UiPalette.MUTED);
             } else {
-                money(amount, inner, align);
+                money(side.coins(), inner, align);
             }
         }
 
         // The tooltip has an amount that does not fit, and Confirm waits for a window that shows it.
-        private void money(String amount, Rect box, Ui.Align align) {
+        private String money(String amount, Rect box, Ui.Align align) {
             Ui.Type type = box.height() <= Ui.Type.TITLE.height() ? Ui.Type.HEADING : Ui.Type.TITLE;
-            if (!Ui.amount(g, font, List.of(amount), box, type, align, UiPalette.GOLD)) {
+            boolean fits = ShopArt.Icon.COIN.width() + GAP + font.width(number(amount)) <= box.width();
+            String shown = fits ? DecisionView.price(g, font, amount, box, type, align, UiPalette.GOLD) : "";
+            if (shown.isEmpty()) {
                 amountHidden = true;
                 Ui.text(g, font, "Coins", box, Ui.Type.BODY, align, UiPalette.GOLD);
             }
+            return shown;
         }
 
         private void bar(Rect box) {
@@ -911,7 +929,7 @@ final class TradeView implements MenuView {
                 String news = deal.name(BELL);
                 boolean start = deal.you().empty() && deal.them().empty();
                 Ui.text(g, font, !news.isEmpty() ? news : start ? "Click an item or add coins to start" : "Check both sides, then press Ready",
-                        box, large ? Ui.Type.HEADING : Ui.Type.BODY, Ui.Align.CENTER, UiPalette.MUTED);
+                        box, large ? Ui.Type.HEADING : Ui.Type.BODY, Ui.Align.CENTER, UiPalette.TEXT);
                 return;
             }
             Side changer = deal.name(BELL).equals("You" + CHANGED_OFFER) ? deal.you() : deal.them();
@@ -928,7 +946,7 @@ final class TradeView implements MenuView {
             int room = box.right() - Ui.NORMAL - left;
             headline(changer.name(), left, box.y() + (large ? 8 : GAP), room, large ? 1.5F : 1);
             Ui.text(g, font, "Ready is off for both of you. Look at the offer again.", new Rect(left, box.y() + (large ? 26 : 14), room, GLYPH),
-                    Ui.Type.BODY, Ui.Align.LEFT, UiPalette.MUTED);
+                    Ui.Type.BODY, Ui.Align.LEFT, UiPalette.TEXT);
         }
 
         private void headline(String who, int x, int y, int room, float largest) {
@@ -998,7 +1016,7 @@ final class TradeView implements MenuView {
             Rect coins = spot.coins();
             boolean inHead = coins.width() > 0 && coins.y() == head.y();
             if (inHead) {
-                money(number(side.coins()), coins, Ui.Align.RIGHT);
+                money(side.coins(), coins, Ui.Align.RIGHT);
             } else {
                 trail(head.right() - 63, head, side.own(), color(side));
             }
@@ -1009,8 +1027,10 @@ final class TradeView implements MenuView {
             if (coins.width() > 0 && !inHead) {
                 int icon = icon(coins);
                 int top = coins.y() + above(coins, icon);
-                money(number(side.coins()), new Rect(coins.x(), top, coins.width(), icon), Ui.Align.CENTER);
-                line(unit(side.coins()), coins, top + icon + gap(coins), Ui.Type.BODY, UiPalette.GOLD);
+                String shown = money(side.coins(), new Rect(coins.x(), top, coins.width(), icon), Ui.Align.CENTER);
+                if (!shown.equals(side.coins())) {
+                    line(unit(side.coins()), coins, top + icon + gap(coins), Ui.Type.BODY, UiPalette.GOLD);
+                }
             }
         }
 
@@ -1164,7 +1184,7 @@ final class TradeView implements MenuView {
             if (!alert) {
                 String news = deal.name(BELL);
                 notes(news.isEmpty() ? deal.you().empty() ? List.of("Click an item in your inventory to offer it", "Click items to offer", "Offer")
-                        : List.of("Nothing moves until you both confirm", "Not final yet", "Open") : List.of(news), inner, UiPalette.MUTED);
+                        : List.of("Nothing moves until you both confirm", "Not final yet", "Open") : List.of(news), inner, UiPalette.TEXT);
                 return;
             }
             List<Line> lines = new ArrayList<>();
@@ -1174,7 +1194,7 @@ final class TradeView implements MenuView {
             List<String> changes = flat && !deal.changes().isEmpty() ? List.of(String.join(", ", deal.changes())) : deal.changes();
             changes.forEach(change -> lines.add(new Line(change, UiPalette.ORANGE)));
             if (box.width() >= WIDE_NOTE) {
-                deal.lore(BELL).stream().filter(line -> line.startsWith(READY_OFF)).forEach(line -> lines.add(new Line(line, UiPalette.MUTED)));
+                deal.lore(BELL).stream().filter(line -> line.startsWith(READY_OFF)).forEach(line -> lines.add(new Line(line, UiPalette.TEXT)));
             }
             lines(lines, inner);
         }
@@ -1188,7 +1208,7 @@ final class TradeView implements MenuView {
             String note = Ui.fitting(font, amountHidden ? List.of("Make the window larger to see the amount", "Window too small")
                     : warning ? List.of(NOTHING_BACK)
                     : tax.isEmpty() ? List.of(CHECK_AGAIN, "Check it well") : List.of(tax + ". " + CHECK_AGAIN, tax), box.width());
-            Ui.text(g, font, note, box, Ui.Type.BODY, Ui.Align.LEFT, warning || amountHidden ? UiPalette.RED : UiPalette.MUTED);
+            Ui.text(g, font, note, box, Ui.Type.BODY, Ui.Align.LEFT, warning || amountHidden ? UiPalette.RED : UiPalette.TEXT);
         }
 
         private void button(int slot, Rect box) {

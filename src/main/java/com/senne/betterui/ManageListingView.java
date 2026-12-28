@@ -473,12 +473,12 @@ final class ManageListingView implements MenuView {
         }
 
         private void price(Rect box, boolean framed) {
-            Money price = Money.of(item.terms().price());
             if (framed) {
+                Money price = Money.of(item.terms().price());
                 int width = Math.min(box.width(), art.moneyWidth(price, box));
                 art.money(new Rect(box.x() + (box.width() - width) / 2, box.y(), width, box.height()), price, UiPalette.GOLD, UiPalette.GOLD);
             } else {
-                Ui.amount(g, font, List.of(item.terms().price(), price.amount()), box, Type.BODY, Align.LEFT, UiPalette.GOLD);
+                ShopView.cost(g, font, item.terms().price(), box, Type.BODY, Align.LEFT, UiPalette.GOLD);
             }
         }
 
@@ -585,24 +585,17 @@ final class ManageListingView implements MenuView {
             }
         }
 
-        // The number is what counts here: first its unit makes way for a larger size, then the picture makes way for the number.
+        // First the size gets smaller, then the unit makes way, and then the picture makes way for the number.
         private void number(Box box, int pictureWidth, String value, String unit, int color, Consumer<Rect> picture) {
             Rect pile = box.pile();
             int right = box.value().right();
             int start = pile.x() + pictureWidth + box.value().x() - pile.right();
             int after = unit.isEmpty() ? 0 : font.width(unit) + UNIT_GAP;
             float tallest = Math.clamp(box.value().height() / GLYPH, 1, 3);
-            float[] large = {tallest, Math.min(tallest, 2)};
-            float scale = ShopArt.scaleFor(font, value, right - start - after, large);
+            float[] sizes = {tallest, Math.min(tallest, 2), 1};
+            float scale = ShopArt.scaleFor(font, value, right - start - after, sizes);
             if (scale == 0) {
-                scale = ShopArt.scaleFor(font, value, right - start, large);
-                after = scale > 0 ? 0 : after;
-            }
-            if (scale == 0) {
-                scale = ShopArt.scaleFor(font, value, right - start - after, 1);
-            }
-            if (scale == 0) {
-                scale = ShopArt.scaleFor(font, value, right - start, 1);
+                scale = ShopArt.scaleFor(font, value, right - start, sizes);
                 after = scale > 0 ? 0 : after;
             }
             if (scale > 0) {
@@ -610,7 +603,7 @@ final class ManageListingView implements MenuView {
             } else {
                 start = pile.x();
                 after = font.width(value) <= right - start - after ? after : 0;
-                scale = ShopArt.scaleFor(font, value, right - start - after, tallest, Math.min(tallest, 2), 1);
+                scale = ShopArt.scaleFor(font, value, right - start - after, sizes);
             }
             if (scale == 0) {
                 return;

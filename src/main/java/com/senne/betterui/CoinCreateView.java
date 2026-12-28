@@ -53,12 +53,36 @@ final class CoinCreateView implements MenuView {
     private static final Rect NOWHERE = new Rect(0, 0, 0, 0);
     private static final MenuLayout EMPTY = new MenuLayout(List.of(), 0, 1, null);
 
-    /** An amount as the server wrote it; one in an unknown form has no unit. */
-    private record Amount(String text, String number, String unit, @Nullable DailyCalendar.Money money) {
+    /** An amount of the server with its unit, and the number for where the unit does not fit; one in an unknown form stays whole. */
+    record Amount(String text, String number, String unit, @Nullable DailyCalendar.Money money) {
         static Amount of(String text) {
             DailyCalendar.Money money = DailyCalendar.Money.of(text);
-            return money == null ? new Amount(text, text, "", null)
-                    : new Amount(text, money.before() + money.number(), money.after().strip(), money);
+            boolean apart = money != null && money.after().startsWith(" ");
+            return new Amount(Ui.units(Icon.COIN, text), apart ? money.before() + money.number() : text,
+                    apart ? money.after().strip() : "", money);
+        }
+
+        /** Another number in the same currency. */
+        Amount with(String other) {
+            boolean coins = unit.isEmpty() || unit.equals("coin") || unit.equals("coins");
+            return new Amount(Ui.units(Icon.COIN, coins ? other : other + " " + unit), other, unit, null);
+        }
+
+        /** The wordings of a line around it, from long to short. */
+        List<String> in(String before, String after) {
+            return List.of(before + text + after, before + number + after);
+        }
+
+        String fitting(Font font, int room) {
+            return font.width(text) <= room ? text : number;
+        }
+
+        /** With a coin when that fits; false when not even the number does. */
+        boolean draw(GuiGraphics g, Font font, Rect box, Ui.Type type, Ui.Align align, int color) {
+            // Ui.amount would call the bare number of any other currency coins.
+            boolean coins = text.equals(Ui.units(Icon.COIN, number));
+            return Ui.amount(g, font, coins ? List.of(text, number) : List.of(text), box, type, align, color)
+                    || Ui.number(g, font, List.of(number), box, type, align, color);
         }
 
         private boolean lessThan(Amount other) {
@@ -381,7 +405,7 @@ final class CoinCreateView implements MenuView {
             Rect row = new Rect(stakeBox.x(), stakeBox.y() - Ui.SMALL - GLYPH, stakeBox.width(), GLYPH);
             int label = font.width("Stake") + Ui.NORMAL;
             line(List.of("Stake"), row, Ui.Align.LEFT, UiPalette.TEXT);
-            line(offer.range(), new Rect(row.x() + label, row.y(), row.width() - label, GLYPH), Ui.Align.RIGHT, UiPalette.MUTED);
+            line(offer.range(), new Rect(row.x() + label, row.y(), row.width() - label, GLYPH), Ui.Align.RIGHT, UiPalette.TEXT);
             if (terms == null) {
                 line(List.of(CREATING), stakeBox, Ui.Align.CENTER, UiPalette.MUTED);
                 return;
@@ -402,16 +426,21 @@ final class CoinCreateView implements MenuView {
 
         private void chips() {
             boolean other = terms != null;
+            int room = chips.stream().mapToInt(Rect::width).min().orElse(0) - 2 * Ui.SMALL;
+            int beside = room - Icon.COIN.width() - Ui.SMALL;
+            int widest = offer.presets().stream().mapToInt(amount -> font.width(amount.text())).max().orElse(0);
+            // One look for the whole row: the word matters more than the coin.
+            boolean words = widest > beside && widest <= room;
             for (int i = 0; i < offer.presets().size(); i++) {
                 Amount amount = offer.presets().get(i);
                 boolean chosen = terms != null && amount.text().equals(terms.stake().text());
                 other &= !chosen;
-                chip(i, Icon.COIN, amount.number(), chosen);
+                chip(i, words ? null : Icon.COIN, amount.fitting(font, words ? room : beside), chosen);
             }
             chip(chips.size() - 1, Icon.PEN, "Other", other);
         }
 
-        private void chip(int index, Icon icon, String label, boolean chosen) {
+        private void chip(int index, @Nullable Icon icon, String label, boolean chosen) {
             Ui.button(g, font, chips.get(index), icon, List.of(label), chosen ? Look.OUTLINED : Look.QUIET, pointed == CoinCreateView.this.chip(index));
         }
 
@@ -448,7 +477,7 @@ final class CoinCreateView implements MenuView {
             if (stakes) {
                 int pile = middle + inwards * 116;
                 stack(pile, floor, Math.max(1, size / 24));
-                line(List.of(terms.stake().number()), new Rect(pile - 29, y, 58, GLYPH), Ui.Align.CENTER, UiPalette.GOLD);
+                line(terms.stake().in("", ""), new Rect(pile - 29, y, 58, GLYPH), Ui.Align.CENTER, UiPalette.GOLD);
             }
         }
 
@@ -479,21 +508,23 @@ final class CoinCreateView implements MenuView {
             if (terms == null) {
                 line(List.of(CREATING), area, Ui.Align.CENTER, UiPalette.MUTED);
             } else if (area.height() < 26) {
-                line(List.of("Winner gets " + terms.winner().text(), "Winner gets " + terms.winner().number(), "Wins " + terms.winner().number()),
+                line(List.of("Winner gets " + terms.winner().text(), "Wins " + terms.winner().text(),
+                                "Winner gets " + terms.winner().number(), "Wins " + terms.winner().number()),
                         area, Ui.Align.CENTER, UiPalette.GOLD);
             } else {
                 int above = area.height() >= 46 ? 16 : GLYPH + Ui.TIGHT;
                 line(List.of("Winner gets"), new Rect(area.x(), area.y() + above - GLYPH - Ui.TIGHT, area.width(), GLYPH), Ui.Align.CENTER,
-                        UiPalette.MUTED);
+                        UiPalette.TEXT);
                 Rect room = new Rect(area.x(), area.y() + above, area.width(), area.height() - above);
-                Ui.amount(g, font, List.of(terms.winner().number()), room, numbers(room.height()), Ui.Align.CENTER, UiPalette.GOLD);
+                terms.winner().draw(g, font, room, numbers(room.height()), Ui.Align.CENTER, UiPalette.GOLD);
             }
         }
 
         private void note() {
             boolean poor = terms != null && offer.balance().lessThan(terms.stake());
-            String owned = offer.balance().number();
-            List<String> balance = List.of("You only have " + offer.balance().text(), "You have " + owned, "Only " + owned);
+            Amount owned = offer.balance();
+            List<String> balance = List.of("You only have " + owned.text(), "You have " + owned.text(), "Only " + owned.text(),
+                    "You have " + owned.number(), "Only " + owned.number());
             List<String> refund = terms == null ? List.of(CREATING) : List.of(refund(), "Open for " + terms.time(), terms.seconds() + " s");
             int scale = large ? 2 : 1;
             int icon = Icon.CLOCK.width() * scale + Ui.NORMAL;
@@ -502,9 +533,9 @@ final class CoinCreateView implements MenuView {
             if (terms != null && large) {
                 line(poor ? balance : List.of("You set aside " + terms.stake().text() + " until the flip.", "Set aside until the flip."),
                         new Rect(text.x(), text.y(), text.width(), text.height() / 2), Ui.Align.LEFT, poor ? UiPalette.ORANGE : UiPalette.TEXT);
-                line(refund, new Rect(text.x(), text.y() + text.height() / 2, text.width(), text.height() / 2), Ui.Align.LEFT, UiPalette.MUTED);
+                line(refund, new Rect(text.x(), text.y() + text.height() / 2, text.width(), text.height() / 2), Ui.Align.LEFT, UiPalette.TEXT);
             } else {
-                line(poor ? balance : refund, text, Ui.Align.LEFT, poor ? UiPalette.ORANGE : UiPalette.MUTED);
+                line(poor ? balance : refund, text, Ui.Align.LEFT, poor ? UiPalette.ORANGE : UiPalette.TEXT);
             }
         }
 

@@ -97,13 +97,26 @@ class TradeViewTest {
                 "Nothing moves until you both confirm")) {
             assertTrue(canvas.shows(text), "Missing " + text);
         }
+        assertEquals(UiPalette.TEXT, canvas.color("Nothing moves until you both confirm"));
         confirming();
         assertEquals(PageFrame.of(area).back(), box(arrange(960, 540), 45));
         canvas = draw(-1);
-        for (String text : List.of("Make this trade?", "Back", "Oak Log", "x64", "Diamond", "Your coins", "500", "250")) {
+        for (String text : List.of("Make this trade?", "Back", "Oak Log", "x64", "Diamond", "Your coins", "500 coins", "250 coins")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
         assertEquals(null, view.inventory());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"300 coins", "4 gems", "1 coin", "$4.00"})
+    void paymentKeepsTheCurrencyOfTheServer(String amount) {
+        confirming();
+        put(1, "You give " + amount, "");
+        arrange(960, 540);
+        ViewCanvas canvas = draw(-1);
+        assertEquals(UiPalette.GOLD, canvas.color(amount));
+        assertFalse(canvas.shows("4 coins") || canvas.shows("1 coins"), canvas.joined());
+        assertEquals(49, view.press(49, 0, false));
     }
 
     @Test

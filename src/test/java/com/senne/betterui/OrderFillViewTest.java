@@ -67,14 +67,15 @@ class OrderFillViewTest {
     @Test
     void showsTheOrderAndTheValueOfEveryAmount() {
         ViewCanvas canvas = draw(LARGE, open(), -1);
-        for (String text : List.of("Kai wants", "x128", "Oak Log", "0.50", "each", "You have 96", "Enough for 96 of the 128",
-                "How many do you sell?", "1", "item", "Sell 1", "16", "items", "8", "Sell 16", "64", "32", "Sell 64", "96", "48", "Sell all 96",
-                "Another amount", "Up to 96 items", "Type amount", "Back",
+        for (String text : List.of("Kai wants", "x128", "Oak Log", "0.50 coins", "each", "You have 96", "Enough for 96 of the 128",
+                "How many do you sell?", "1", "item", "Sell 1", "16", "items", "8 coins", "Sell 16", "64", "32 coins", "Sell 64",
+                "96", "48 coins", "Sell all 96", "Another amount", "Up to 96 items", "Type amount", "Back",
                 "Prices are before tax. You confirm before you sell")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
         assertEquals(UiPalette.GREEN, canvas.color("You have 96"));
-        assertEquals(UiPalette.GOLD, canvas.color("48"));
+        assertEquals(UiPalette.GOLD, canvas.color("48 coins"));
+        assertEquals(UiPalette.TEXT, canvas.color("Prices are before tax. You confirm before you sell"));
         assertTrue(canvas.text("x128").z() > 200, "over the item");
         assertFalse(canvas.icons(Icon.COIN).isEmpty());
         assertTrue(view.ownHeading());
@@ -90,7 +91,7 @@ class OrderFillViewTest {
         assertFalse(canvas.shows("Sell 64"));
         assertFalse(canvas.fills.stream().anyMatch(fill -> fill.color() == UiPalette.CYAN && !inButton(fill.area(), limited(), 13)),
                 "only the main button is cyan without a pointer");
-        assertEquals(UiPalette.MUTED, canvas.color("80"), "the value of what cannot be sold");
+        assertEquals(UiPalette.MUTED, canvas.color("80 coins"), "the value of what cannot be sold");
         assertTrue(canvas.shows("Sell all 10"));
     }
 
@@ -113,6 +114,52 @@ class OrderFillViewTest {
             "900000000000000000 coins, 64,", "5 coins, 0,"})
     void valueIsExactlyThePriceTimesTheAmountOrUnknown(String price, long amount, String value) {
         assertEquals(value, OrderFillView.Price.of(price).times(amount));
+    }
+
+    @Test
+    void everyTotalHasItsCoinAndLosesOnlyItsUnitWithoutRoom() {
+        List<String> totals = List.of("0.50", "8", "32", "48");
+        for (UiStyle style : List.of(UiStyle.MINECRAFT_PLUS, UiStyle.MODERN)) {
+            use(style);
+            for (Rect area : WINDOWS) {
+                ViewCanvas canvas = draw(area, open(), -1);
+                MenuLayout layout = view.arrange(area, open(), "", 0);
+                for (int i = 0; i < totals.size(); i++) {
+                    String total = totals.get(i);
+                    Rect card = rect(cell(layout, 10 + i));
+                    List<String> shown = canvas.texts.stream().filter(text -> inside(text.area(), card)).map(ViewCanvas.Text::value)
+                            .filter(text -> text.equals(total) || text.equals(total + " coins")).toList();
+                    assertEquals(1, shown.size(), total + " in " + area + ": " + canvas.joined());
+                    assertEquals(1, canvas.icons(Icon.COIN).stream().distinct().filter(coin -> inside(coin, card)).count(), total + " in " + area);
+                }
+            }
+        }
+    }
+
+    @Test
+    void aTotalOfOneCoinIsSingular() {
+        ViewCanvas canvas = draw(LARGE, order("1 coin", 128, 96, "Sell 1", "Sell 16", "Sell 64", "Sell 96"), -1);
+        for (String text : List.of("1 coin", "16 coins", "64 coins", "96 coins")) {
+            assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
+        }
+        assertFalse(canvas.shows("1 coins"), canvas.joined());
+        canvas = draw(LARGE, order("0.50 coins", 128, 2, "Sell 1", "Cannot sell 16", "Cannot sell 64", "Sell 2"), -1);
+        assertTrue(canvas.shows("1 coin"), canvas.joined());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"5 €, 5 €, 80 €", "4 gems, 4 gems, 64 gems", "$5.00, $5.00, $80.00"})
+    void anotherCurrencyKeepsItsOwnUnit(String price, String each, String total) {
+        List<MenuEntry> entries = order(price, 128, 96, "Sell 1", "Sell 16", "Sell 64", "Sell 96");
+        for (UiStyle style : List.of(UiStyle.MINECRAFT_PLUS, UiStyle.MODERN)) {
+            use(style);
+            ViewCanvas canvas = draw(LARGE, entries, -1);
+            assertTrue(canvas.shows(each), "Missing " + each + " in " + canvas.joined());
+            assertTrue(canvas.shows(total), "Missing " + total + " in " + canvas.joined());
+            for (Rect area : WINDOWS) {
+                assertFalse(draw(area, entries, -1).joined().contains("coin"), "another currency is never called coins");
+            }
+        }
     }
 
     @Test
@@ -294,7 +341,11 @@ class OrderFillViewTest {
     }
 
     private boolean inButton(Rect part, List<MenuEntry> entries, int slot) {
-        return part.equals(part.intersect(rect(cell(view.arrange(LARGE, entries, "", 0), slot))));
+        return inside(part, rect(cell(view.arrange(LARGE, entries, "", 0), slot)));
+    }
+
+    private static boolean inside(Rect part, Rect whole) {
+        return part.equals(part.intersect(whole));
     }
 
     private static List<MenuEntry> open() {

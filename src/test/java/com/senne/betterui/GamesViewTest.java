@@ -258,15 +258,15 @@ class GamesViewTest {
         picker(2);
         arrange(960, 540);
         assertEquals(UiPalette.CYAN, draw(-1).color("Free game"));
-        assertEquals(UiPalette.TEXT, draw(-1).color("100"));
+        assertEquals(UiPalette.TEXT, draw(-1).color("100 coins"));
         info("stake:10000L,page:0,pages:1", "Pick a player");
         arrange(960, 540);
-        assertEquals(UiPalette.CYAN, draw(-1).color("100"));
+        assertEquals(UiPalette.CYAN, draw(-1).color("100 coins"));
         assertEquals(39, view.press(39, 0, false));
         info("stake:7700L,page:0,pages:1", "Pick a player");
         menu.put(42, stack(Items.NAME_TAG, act("other"), "Other amount", "Chosen: 77 coins"));
         arrange(960, 540);
-        assertEquals(UiPalette.CYAN, draw(-1).color("77"));
+        assertEquals(UiPalette.CYAN, draw(-1).color("77 coins"));
     }
 
     @ParameterizedTest

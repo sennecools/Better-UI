@@ -73,8 +73,8 @@ class AdminListingViewTest {
         view.arrange(LARGE, edit(), "", 0);
         ViewCanvas canvas = draw(-1);
         for (String text : List.of("Iron Ingot", "Edit listing", "Your inventory",
-                "Ingredients", "Players buy", "16", "160", "640", "in stock", "40 purchases",
-                "The server buys back", "1", "4", "Turn off", "2,000", "budget", "Up to 500 items", "Safe price", "Pays 4 each",
+                "Ingredients", "Players buy", "16", "160 coins", "640", "in stock", "40 purchases",
+                "The server buys back", "1", "4 coins", "Turn off", "2,000", "budget", "Up to 500 items", "Safe price", "Pays 4 each",
                 "Sells at 10 each", "6 between", "Only a copy: you keep yours", "Remove listing",
                 "Nothing changes until you save", "Save listing")) {
             assertTrue(canvas.shows(text), "Missing: " + text + " in: " + canvas.joined());

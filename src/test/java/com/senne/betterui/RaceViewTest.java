@@ -80,11 +80,13 @@ class RaceViewTest {
         arrange(LARGE);
         ViewCanvas canvas = draw(-1);
         for (String text : List.of("Pick your pig", "Players in", "11", "Race starts in", "24 s", "Truffle", "Biscuit", "Hamlet", "Turbo",
-                "Your pick", "+5 more", "Total", "700", "Kai", "Mila", "Finn", "Nobody yet", "In the pot", "1,100", "Your stake",
-                "10", "50", "100", "250", "Other", "Put 100 on Biscuit", "Back", "150", "600", "300", "1,200")) {
+                "Your pick", "+5 more", "Total", "700 coins", "Kai", "Mila", "Finn", "Nobody yet", "In the pot", "1,100 coins", "Your stake",
+                "10", "50", "100", "250", "Other", "Put 100 coins on Biscuit", "Back", "150 coins", "600 coins", "300 coins",
+                "1,200 coins")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
         assertEquals(3, canvas.text("Pick your pig").scale());
+        assertEquals(UiPalette.MUTED, canvas.color("Nobody yet"));
         assertEquals(3, count(canvas, "Pick"));
         assertEquals(4, count(canvas, "You would get"));
         assertFalse(canvas.joined().contains("..."), canvas.joined());
@@ -99,7 +101,7 @@ class RaceViewTest {
         running(500, 640, 390, 560);
         arrange(LARGE);
         ViewCanvas canvas = draw(-1);
-        for (String text : List.of("And they're off!", "7 s", "Your pig", "Lane 1", "Lane 3", "Lane 4", "Jade", "You", "Kai", "Noor", "Efe", "600",
+        for (String text : List.of("And they're off!", "7 s", "Your pig", "Lane 1", "Lane 3", "Lane 4", "Jade", "You", "Kai", "Noor", "Efe", "600 coins",
                 "If Biscuit wins, you get 400 coins", "You put in 100 coins of the 150 coins on Biscuit.", "Back")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
@@ -115,8 +117,8 @@ class RaceViewTest {
         finish("won", 2);
         arrange(LARGE);
         ViewCanvas canvas = draw(-1);
-        for (String text : List.of("Biscuit wins!", "1st, yours", "2nd", "3rd", "4th", "Lost 150", "Lost 200", "Lost 100", "get", "400", "gets",
-                "200", "You got 400 coins", "New race", "Back to lobby")) {
+        for (String text : List.of("Biscuit wins!", "1st, yours", "2nd", "3rd", "4th", "Lost 150 coins", "Lost 200 coins", "Lost 100 coins", "get",
+                "400 coins", "gets", "200 coins", "You got 400 coins", "New race", "Back to lobby")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
         assertEquals(UiPalette.GREEN, canvas.color("Biscuit wins!"));
@@ -139,7 +141,7 @@ class RaceViewTest {
         ViewCanvas canvas = draw(-1);
         assertTrue(canvas.shows("1st"));
         assertFalse(canvas.joined().contains("Lost") || canvas.joined().contains("yet"), canvas.joined());
-        assertTrue(canvas.shows("Nobody"));
+        assertEquals(UiPalette.MUTED, canvas.color("Nobody"));
         assertEquals(UiPalette.GOLD, canvas.color("Nobody backed Turbo."));
     }
 
@@ -341,7 +343,7 @@ class RaceViewTest {
             assertEquals(-1, view.press(slot, 0, false), "Slot " + slot + " has no act");
         }
         ViewCanvas canvas = draw(-1);
-        assertTrue(canvas.shows("Take back your 100 coins") && canvas.shows("Add 100 to Biscuit") && canvas.shows("Add to your stake"), canvas.joined());
+        assertTrue(canvas.shows("Take back your 100 coins") && canvas.shows("Add 100 coins to Biscuit") && canvas.shows("Add to your stake"), canvas.joined());
         assertEquals(UiPalette.RED, canvas.color("Take back your 100 coins"));
     }
 
@@ -392,14 +394,74 @@ class RaceViewTest {
         String info = "v:1,game:'race',phase:'JOINING',round:'r',pot:123456L";
         tag(36, info + ",decimals:2");
         arrange(LARGE);
-        assertTrue(draw(-1).shows("1,234.56"));
+        ViewCanvas cents = draw(-1);
+        assertEquals(UiPalette.GOLD, cents.color("1,234.56"), "Whole, without the unit that has no room");
+        assertFalse(cents.shows("1,234.56 coins"), cents.joined());
         tag(36, info + ",decimals:0");
         arrange(LARGE);
-        assertTrue(draw(-1).shows("123,456"));
+        assertTrue(draw(-1).shows("123,456 coins"));
         tag(36, info + ",decimals:-1");
         arrange(LARGE);
         String shown = draw(-1).joined();
         assertFalse(shown.contains("456"), "A wrong amount is worse than none: " + shown);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"480, 270", "667, 393", "960, 540"})
+    void allLanesNameTheUnitOrNoneDoes(int width, int height) {
+        joining(2, false);
+        arrange(ModalShell.of(width, height).content());
+        ViewCanvas canvas = draw(-1);
+        List<String> amounts = List.of("150", "600", "300", "1,200");
+        long named = amounts.stream().filter(amount -> canvas.shows(amount + " coins")).count();
+        long bare = amounts.stream().filter(canvas::shows).count();
+        assertEquals(4, named + bare, "Every amount is there once and whole: " + canvas.joined());
+        assertTrue(named == 0 || bare == 0, canvas.joined());
+    }
+
+    @Test
+    void aUnitNeverCostsAPartOfANameAndBothBackersAreAlike() {
+        joining(2, false);
+        backers(backer("Mila", 213) + "," + backer("Finn", 1));
+        arrange(LARGE);
+        ViewCanvas roomy = draw(-1);
+        assertTrue(roomy.shows("213 coins") && roomy.shows("1 coin"), roomy.joined());
+
+        String name = "Bartholomew1";
+        backers(backer(name, 213) + "," + backer("Finn", 107));
+        arrange(LARGE);
+        ViewCanvas full = draw(-1);
+        assertTrue(full.shows(name) && full.shows("213") && full.shows("107"), full.joined());
+        assertFalse(full.shows("213 coins") || full.shows("107 coins"), full.joined());
+    }
+
+    @Test
+    void anOwnAmountNamesItsUnitOnlyWhenItFits() {
+        joining(2, false);
+        set(51, Items.NAME_TAG, "Other amount", "Now: 75 coins", "act:'other'");
+        arrange(LARGE);
+        assertTrue(draw(-1).shows("75 coins"), draw(-1).joined());
+        set(51, Items.NAME_TAG, "Other amount", "Now: 4,999 coins", "act:'other'");
+        arrange(LARGE);
+        assertTrue(draw(-1).shows("4,999"), draw(-1).joined());
+    }
+
+    @Test
+    void anotherCurrencyIsNeverCalledCoins() {
+        for (String format : List.of("%s gems", "$%s")) {
+            joining(2, false);
+            set(36, Items.GOLD_INGOT, format.formatted("1,100") + " in the pot", "", "v:1,decimals:2,game:'race',phase:'JOINING',round:'r',pot:110000L");
+            for (Rect area : List.of(ModalShell.of(480, 270).content(), LARGE)) {
+                arrange(area);
+                ViewCanvas canvas = draw(-1);
+                assertTrue(canvas.texts.stream().noneMatch(text -> text.value().matches(".*\\d coins?\\b.*")), canvas.joined());
+            }
+            ViewCanvas canvas = draw(-1);
+            for (String amount : List.of("1,100", "700", "1,200", "200")) {
+                assertTrue(canvas.shows(format.formatted(amount)), "Missing " + format.formatted(amount) + " in " + canvas.joined());
+            }
+            assertTrue(canvas.shows("Put " + format.formatted("100") + " on Biscuit"), canvas.joined());
+        }
     }
 
     @Test
@@ -469,6 +531,10 @@ class RaceViewTest {
         } else {
             set(53, Items.LIME_CONCRETE, in ? "Add 100 to Biscuit" : "Put 100 on Biscuit", "What you get can still change.", "act:'enter'");
         }
+    }
+
+    private void backers(String top) {
+        pig(2, 18, 0, "Total", false, "act:'pick:3',pig:3,total:30000L,count:2,top:[" + top + "],would:30000L");
     }
 
     private void running(int... positions) {

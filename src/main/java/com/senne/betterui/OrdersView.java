@@ -483,13 +483,14 @@ final class OrdersView implements MenuView {
                 int width = Math.round(font.width(left) * scale);
                 ShopArt.text(g, font, left, room.x() + (room.width() - width) / 2, top, scale, UiPalette.TEXT);
             }
-            price(Money.of(note.order().price()).amount(), new Rect(room.x(), top + number + gap, room.width(), plate), note.roomy());
+            price(Money.of(note.order().price()), new Rect(room.x(), top + number + gap, room.width(), plate), note.roomy());
         }
 
         // It always says "each": next to the number of items a bare amount would read as the total. Without room the tooltip says it.
-        private void price(String amount, Rect plate, boolean framed) {
+        private void price(Money price, Rect plate, boolean framed) {
             int inset = framed ? 3 : 0;
             int room = plate.width() - 2 * inset;
+            String amount = FormFrame.wording(font, price, room - font.width(" each"));
             int width = font.width(amount + " each");
             if (width > room) {
                 return;

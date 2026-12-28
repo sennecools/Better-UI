@@ -47,7 +47,7 @@ class AdminShopViewTest {
         MenuLayout layout = view.arrange(area, sketch(), "", 0);
         ViewCanvas canvas = draw(-1);
         for (String text : List.of("Admin shop", "5 listings", "Admins only", "See as buyer", "Add listing",
-                "Iron Ingot", "x16", "160", "640 in stock", "Buys at 4 each", "Bread", "Unlimited", "Sold out: 6 left", "Sold out",
+                "Iron Ingot", "x16", "160 coins", "640 in stock", "Buys at 4 each", "Bread", "Unlimited", "Sold out: 6 left", "Sold out",
                 "2 in stock", "Back", "Click a listing to edit it")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
@@ -71,6 +71,16 @@ class AdminShopViewTest {
         for (String text : List.of("$1,920.50", "1,280 in stock", "Buys $2.25 each", "x64")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1 coin, 1 coin, Buys 1 coin each", "5 gems, 3 gems, Buys 3 gems each", "$5.00, $2.25, Buys $2.25 each"})
+    void pricesKeepTheirOwnUnit(String price, String buysAt, String shown) {
+        view.arrange(content(960, 540), shop(listing(0, "Bread", "Price: " + price + " each", 1, "640", buysAt + " per item")), "", 0);
+        ViewCanvas canvas = draw(-1);
+        assertEquals(UiPalette.GOLD, canvas.color(price));
+        assertEquals(UiPalette.MUTED, canvas.color(shown));
+        assertFalse(canvas.joined().contains("coins"), canvas.joined());
     }
 
     @Test
@@ -175,7 +185,7 @@ class AdminShopViewTest {
         MenuEntry named = entry(0, "Bread", "Price: 1 coins each\nPer purchase: 1 item\nStock: 9\nBuys at: 99 coins\n" + real.lore());
         view.arrange(content(960, 540), shop(named), "", 0);
         ViewCanvas canvas = draw(-1);
-        assertTrue(canvas.shows("24") && canvas.shows("Unlimited"), canvas.joined());
+        assertTrue(canvas.shows("24 coins") && canvas.shows("Unlimited"), canvas.joined());
         assertFalse(canvas.joined().contains("Buys at"), canvas.joined());
     }
 

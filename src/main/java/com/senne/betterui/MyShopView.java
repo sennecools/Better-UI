@@ -7,7 +7,6 @@ import com.senne.betterui.ShopBoard.Grid;
 import com.senne.betterui.ShopBoard.Kind;
 import com.senne.betterui.ShopBoard.Tile;
 import com.senne.betterui.ShopFacts.Level;
-import com.senne.betterui.ShopFacts.Money;
 import com.senne.betterui.Ui.Align;
 import com.senne.betterui.Ui.Type;
 import java.util.ArrayList;
@@ -368,7 +367,7 @@ final class MyShopView implements MenuView {
                 return;
             }
             Rect price = new Rect(left, y + (loose ? 3 : 0), room, GLYPH);
-            Ui.amount(g, font, List.of(Money.of(facts.terms().price()).amount()), price, Type.BODY, Align.LEFT, UiPalette.GOLD);
+            ShopView.cost(g, font, facts.terms().price(), price, Type.BODY, Align.LEFT, UiPalette.GOLD);
             Ui.number(g, font, status(facts), new Rect(left, price.y() + step, room, GLYPH), Type.BODY, Align.LEFT, statusColor(facts));
             stockBar(facts, new Rect(box.x() + PADDING, top + content + COMPACT_BAR - 4, box.width() - 2 * PADDING, 4));
         }
@@ -469,7 +468,7 @@ final class MyShopView implements MenuView {
         }
 
         private void pill(String price, Rect box, int top) {
-            ShopView.pill(g, font, Money.of(price).amount(), new Rect(box.x() + Ui.TIGHT, top, box.width() - 2 * Ui.TIGHT, 15), UiPalette.GOLD);
+            ShopView.pill(g, font, price, new Rect(box.x() + Ui.TIGHT, top, box.width() - 2 * Ui.TIGHT, 15), UiPalette.GOLD);
         }
 
         private void over(Runnable drawing) {

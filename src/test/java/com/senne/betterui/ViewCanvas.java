@@ -36,6 +36,7 @@ final class ViewCanvas extends GuiGraphics {
     private static final int GLYPH_HEIGHT = 8;
     private static final int ITEM = 16;
     private static final int ITEM_Z = 150;
+    private static final ResourceLocation ORB = ResourceLocation.withDefaultNamespace("textures/entity/experience_orb.png");
 
     final List<Text> texts = new ArrayList<>();
     final List<Fill> fills = new ArrayList<>();
@@ -61,7 +62,12 @@ final class ViewCanvas extends GuiGraphics {
     record Vertex(float x, float y, float z, int color) {
     }
 
-    record Quad(RenderType type, List<Vertex> corners) {
+    /** The place of a corner in the texture, from 0 to 1. */
+    record Uv(float u, float v) {
+    }
+
+    /** Without a texture there are no uvs, else one per corner. */
+    record Quad(RenderType type, List<Vertex> corners, List<Uv> uvs) {
         Rect area() {
             return span(corners.stream().map(corner -> new Vector3f(corner.x(), corner.y(), corner.z())).toList());
         }
@@ -111,6 +117,9 @@ final class ViewCanvas extends GuiGraphics {
 
     /** Where an icon was drawn by {@link ShopArt#icon}, in any color and at any whole scale. */
     List<Rect> icons(ShopArt.Icon icon) {
+        if (icon == ShopArt.Icon.XP) {
+            return orbs().stream().map(Quad::area).toList();
+        }
         Rect first = icon.runs().getFirst();
         List<Rect> found = new ArrayList<>();
         for (Fill fill : fills) {
@@ -123,6 +132,11 @@ final class ViewCanvas extends GuiGraphics {
             }
         }
         return found;
+    }
+
+    /** The XP icon is not made of fills, but one quad with the orb of the game. */
+    List<Quad> orbs() {
+        return quads().stream().filter(quad -> quad.type() == RenderType.text(ORB)).toList();
     }
 
     /** What went straight to the buffer source, such as a glow, and gradients. */
@@ -310,6 +324,7 @@ final class ViewCanvas extends GuiGraphics {
     private static final class Mesh implements VertexConsumer {
         private final RenderType type;
         private final List<Vertex> vertices = new ArrayList<>();
+        private final List<Uv> uvs = new ArrayList<>();
         @Nullable
         private Vector3f uncolored;
 
@@ -319,9 +334,11 @@ final class ViewCanvas extends GuiGraphics {
 
         private List<Quad> quads() {
             assertTrue(uncolored == null && vertices.size() % 4 == 0, "Unfinished quad after " + vertices.size() + " vertices");
+            assertTrue(uvs.isEmpty() || uvs.size() == vertices.size(), uvs.size() + " uvs for " + vertices.size() + " vertices");
             List<Quad> quads = new ArrayList<>();
             for (int i = 0; i < vertices.size(); i += 4) {
-                quads.add(new Quad(type, List.copyOf(vertices.subList(i, i + 4))));
+                quads.add(new Quad(type, List.copyOf(vertices.subList(i, i + 4)),
+                        uvs.isEmpty() ? List.of() : List.copyOf(uvs.subList(i, i + 4))));
             }
             return quads;
         }
@@ -342,6 +359,7 @@ final class ViewCanvas extends GuiGraphics {
 
         @Override
         public VertexConsumer setUv(float u, float v) {
+            uvs.add(new Uv(u, v));
             return this;
         }
 

@@ -111,6 +111,25 @@ final class DecisionView implements MenuView {
             return new Purse(now, Money.of(balance).unit().isEmpty() ? have.group(1) + after + have.group(3) : after, true);
         }
 
+        /** What is left with its currency, in the form that the balance or the cost has; without it when neither has that form. */
+        private String afterNamed(String balance, String cost) {
+            Money owned = Money.of(balance);
+            if (after.isEmpty() || owned.unit().isEmpty()) {
+                return after;
+            }
+            boolean one = one(after);
+            for (Money known : List.of(owned, Money.of(cost))) {
+                if (!known.unit().isEmpty() && one(known.amount()) == one) {
+                    return after + " " + known.unit();
+                }
+            }
+            return owned.unit().matches("coins?") ? after + (one ? " coin" : " coins") : after;
+        }
+
+        private static boolean one(String value) {
+            return number(value).compareTo(BigDecimal.ONE) == 0;
+        }
+
         // Only an amount of one has another word, such as "1 coin" beside "500 coins".
         private static boolean singular(BigDecimal amount, String unit, String plural) {
             return amount.compareTo(BigDecimal.ONE) == 0 && !unit.isBlank() && plural.startsWith(unit);
@@ -486,19 +505,33 @@ final class DecisionView implements MenuView {
         ShopArt.cube(g, font, player, center(box) - width / 2, box.y(), width, faceRight);
     }
 
-    /** Your coins now and afterwards, or only now when both do not fit. */
-    static void purse(GuiGraphics g, Font font, Purse purse, Rect row) {
-        int coin = Icon.COIN.width() + 3;
-        int now = font.width(purse.now());
-        int change = coin + now + Ui.NORMAL + TIP + font.width(purse.after());
-        if (!purse.after().isEmpty() && change <= row.width()) {
-            int arrow = ShopArt.chip(g, font, Icon.COIN, purse.now(), center(row) - change / 2, row.y(), UiPalette.MUTED) + Ui.SMALL;
-            ShopArt.icon(g, Icon.RIGHT, arrow, row.y(), 1, UiPalette.MUTED);
-            ShopArt.text(g, font, purse.after(), arrow + TIP + Ui.SMALL, row.y(), 1, UiPalette.GOLD);
-            return;
+    /** Your coins now and afterwards, or only now when both do not fit. The first amount gives up its currency before the last one. */
+    static void purse(GuiGraphics g, Font font, Purse purse, String balance, String cost, Rect row) {
+        String named = purse.afterNamed(balance, cost);
+        List<Purse> wordings = purse.after().isEmpty() ? List.of()
+                : List.of(new Purse(balance, named, true), new Purse(purse.now(), named, true), purse);
+        for (Purse shown : wordings) {
+            int change = ShopArt.chipWidth(font, Icon.COIN, shown.now()) + Ui.NORMAL + TIP + font.width(shown.after());
+            if (change <= row.width()) {
+                int arrow = ShopArt.chip(g, font, Icon.COIN, shown.now(), center(row) - change / 2, row.y(), UiPalette.MUTED) + Ui.SMALL;
+                ShopArt.icon(g, Icon.RIGHT, arrow, row.y(), 1, UiPalette.MUTED);
+                ShopArt.text(g, font, shown.after(), arrow + TIP + Ui.SMALL, row.y(), 1, UiPalette.GOLD);
+                return;
+            }
         }
-        int color = purse.enough() ? UiPalette.GOLD : UiPalette.RED;
-        coins(g, font, List.of(purse.now()), row, Type.BODY, color);
+        price(g, font, balance, row, Type.BODY, Align.CENTER, purse.enough() ? UiPalette.GOLD : UiPalette.RED);
+    }
+
+    /** One amount as the server wrote it, in any currency, or its bare number when that does not fit. Returns what it drew, or nothing. */
+    static String price(GuiGraphics g, Font font, String price, Rect box, Type type, Align align, int color) {
+        String bare = Money.of(price).amount();
+        // Ui.amount calls every bare number coins, so another currency never goes there without its name.
+        boolean coins = Ui.units(Icon.COIN, bare).equals(price);
+        if (Ui.amount(g, font, List.of(price), box, type, align, color) || !coins && Ui.number(g, font, List.of(price), box, type, align, color)) {
+            return price;
+        }
+        return coins && Ui.amount(g, font, List.of(bare), box, type, align, color) || Ui.number(g, font, List.of(bare), box, type, align, color)
+                ? bare : "";
     }
 
     /** An amount gives up its coin before it is left out; false when it is. */
@@ -594,7 +627,7 @@ final class DecisionView implements MenuView {
             } else if (mark > 0) {
                 shield(g, left, places.note());
             }
-            ShopArt.text(g, font, text, left + mark, places.note(), 1, poor ? UiPalette.RED : unsure ? UiPalette.ORANGE : UiPalette.MUTED);
+            ShopArt.text(g, font, text, left + mark, places.note(), 1, poor ? UiPalette.RED : unsure ? UiPalette.ORANGE : UiPalette.TEXT);
         }
 
         private void list() {
@@ -691,7 +724,7 @@ final class DecisionView implements MenuView {
             int y = stock.y() + (stock.height() - 2 * step - GLYPH) / 2;
             beside(List.of("Remaining stock", "Stock"), left, y, room, scale, UiPalette.TEXT);
             beside(List.of("is cleared"), left, y + step, room, scale, UiPalette.ORANGE);
-            beside(List.of("You do not get it back", "It is gone"), left, y + 2 * step, room, 1, UiPalette.MUTED);
+            beside(List.of("You do not get it back", "It is gone"), left, y + 2 * step, room, 1, UiPalette.TEXT);
 
             int half = (all.bottom() - stock.bottom()) / 2;
             int mark = stock.x() + Ui.NORMAL + (size - Icon.MAIL.width()) / 2;
@@ -723,7 +756,8 @@ final class DecisionView implements MenuView {
             Column column = column(payer, "You", 2);
             cube(g, font, "", column.picture(), true);
             line(List.of("Your coins"), payer, column.row(0), UiPalette.MUTED);
-            purse(g, font, question.purse(), new Rect(payer.x() + Ui.SMALL, column.row(1), payer.width() - Ui.NORMAL, GLYPH));
+            purse(g, font, question.purse(), question.balance(), question.cost(),
+                    new Rect(payer.x() + Ui.SMALL, column.row(1), payer.width() - Ui.NORMAL, GLYPH));
             price(places.middle());
             if (question.kind() == Kind.FEATURE && question.listing() != null) {
                 stall(places.right(), question.listing());
@@ -738,9 +772,14 @@ final class DecisionView implements MenuView {
             float scale = priceScale(money.amount(), room);
             priced = scale > 0;
             int coin = coin(scale);
-            int width = Icon.COIN.width() * coin + Ui.SMALL + Math.round(font.width(money.amount()) * scale);
+            // The currency stands behind the number while the arrows keep their room, else below it.
+            String full = Ui.units(Icon.COIN, question.cost());
+            int beside = box.width() - 2 * (Ui.SMALL + TIP + Ui.NORMAL) - Icon.COIN.width() * coin - Ui.SMALL;
+            boolean named = priced && Math.round(font.width(full) * scale) <= beside;
+            String shown = named ? full : money.amount();
+            int width = Icon.COIN.width() * coin + Ui.SMALL + Math.round(font.width(shown) * scale);
             int amount = Math.max(Icon.COIN.height() * coin, Math.round(GLYPH * scale));
-            int unit = money.unit().isEmpty() ? 0 : Ui.SMALL + GLYPH;
+            int unit = named || money.unit().isEmpty() ? 0 : Ui.SMALL + GLYPH;
             boolean timed = !question.time().isEmpty();
             float timeScale = Math.max(1, (box.height() >= ROOMY ? Type.TITLE : Type.BODY).in(font, question.time(), room - 2 * SPRITE));
             int clock = coin(timeScale);
@@ -753,7 +792,7 @@ final class DecisionView implements MenuView {
             glow(new Rect(left, y, width, amount), box, UiPalette.GOLD);
             if (priced) {
                 ShopArt.icon(g, Icon.COIN, left, y + (amount - Icon.COIN.height() * coin) / 2, coin, UiPalette.GOLD);
-                ShopArt.text(g, font, money.amount(), left + Icon.COIN.width() * coin + Ui.SMALL, y + (amount - Math.round(GLYPH * scale)) / 2,
+                ShopArt.text(g, font, shown, left + Icon.COIN.width() * coin + Ui.SMALL, y + (amount - Math.round(GLYPH * scale)) / 2,
                         scale, UiPalette.GOLD);
             }
             lanes(box, left, left + width, y + amount / 2, UiPalette.GOLD);
@@ -887,7 +926,7 @@ final class DecisionView implements MenuView {
             }
 
             y += size + between;
-            line(List.of("Unused coins go back", "Unused coins back"), box, y, UiPalette.MUTED);
+            line(List.of("Unused coins go back", "Unused coins back"), box, y, UiPalette.TEXT);
             Rect coins = new Rect(center(box) - size / 2, y + CAPTION, size, size);
             glow(coins, box, UiPalette.GOLD);
             CounterArt.coins(g, coins, COIN_PILE);

@@ -86,7 +86,7 @@ class OrderCreateViewTest {
         assertEquals(List.of(4, 24, 27), view.arrange(area, empty(), "", 0).cells().stream().map(Cell::slot).toList());
         assertTrue(draw(-1).shows(MISSING));
         assertEquals(List.of(4, 24, 27), view.arrange(area, ready(), "", 0).cells().stream().map(Cell::slot).toList());
-        assertTrue(draw(-1).shows("Close the inventory to set your price"));
+        assertEquals(UiPalette.TEXT, draw(-1).color("Close the inventory to set your price"));
         assertEquals(-1, view.press(31, 0, false), "terms that are not on the screen");
     }
 
@@ -95,12 +95,13 @@ class OrderCreateViewTest {
         view.arrange(LARGE, ready(), "", 0);
         ViewCanvas canvas = draw(-1);
         for (String text : List.of("What do you want to buy?", "Your inventory",
-                "Spruce Log", "Category: Building", "How many", "64", "1", "16", "x", "You pay for each", "0.50",
-                "Click to type a price", "=", "Total", "32", "Coins set aside", "Players bring items", "Items in your inbox",
-                "Cancel: unused coins back", "Your coins", "2,500", "2,468", "Back", "Place order for 32 coins")) {
+                "Spruce Log", "Category: Building", "How many", "64", "1", "16", "x", "You pay for each", "0.50 coins",
+                "Click to type a price", "=", "Total", "32 coins", "Coins set aside", "Players bring items", "Items in your inbox",
+                "Cancel: unused coins back", "Your coins", "2,500 coins", "2,468 coins", "Back", "Place order for 32 coins")) {
             assertTrue(canvas.shows(text), "Missing: " + text + " in: " + canvas.joined());
         }
         assertFalse(canvas.joined().contains("..."), canvas.joined());
+        assertEquals(2, canvas.text("32 coins").scale(), "the total is large");
         assertEquals(2, count(canvas, Items.SPRUCE_LOG), "the heading and the amount");
         assertEquals(3, count(canvas, Items.PLAYER_HEAD));
         assertEquals(1, count(canvas, Items.BARREL));
@@ -110,11 +111,11 @@ class OrderCreateViewTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"551, 271", "524, 238", "500, 230"})
-    void smallerWindowsKeepTheSumAndTheCoins(int width, int height) {
+    @CsvSource({"551, 271, 0.50 coins", "524, 238, 0.50", "500, 230, 0.50"})
+    void smallerWindowsKeepTheSumAndTheCoins(int width, int height, String price) {
         view.arrange(new Rect(0, 0, width, height), ready(), "", 0);
         ViewCanvas canvas = draw(-1);
-        for (String text : List.of("64", "0.50", "32", "Coins set aside", "Cancel: unused coins back", "2,500", "2,468",
+        for (String text : List.of("64", price, "32 coins", "Coins set aside", "Cancel: unused coins back", "2,500 coins", "2,468 coins",
                 "Place order for 32 coins")) {
             assertTrue(canvas.shows(text), "Missing: " + text + " in: " + canvas.joined());
         }
@@ -155,6 +156,17 @@ class OrderCreateViewTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({"660, 350, true", "551, 271, true", "500, 230, false"})
+    void bothBalancesHaveTheirUnitOrNeitherHas(int width, int height, boolean units) {
+        view.arrange(new Rect(0, 0, width, height), expensive(), "", 0);
+        ViewCanvas canvas = draw(-1);
+        for (String amount : List.of("99,999,999,999.99", "87,654,321,099.99")) {
+            assertEquals(units, canvas.shows(amount + " coins"), canvas.joined());
+            assertEquals(!units, canvas.shows(amount), canvas.joined());
+        }
+    }
+
     @Test
     void anAmountWithoutRoomIsNeverCutAndCannotBeOrdered() {
         for (Rect area : List.of(LARGE, SKETCH, ROWS)) {
@@ -167,12 +179,14 @@ class OrderCreateViewTest {
 
     @Test
     void whatIsLeftFollowsTheNumbersOfTheServer() {
-        assertAfter("2,500 coins", "0.50 coins", "2,499.50");
-        assertAfter("2,499.50 coins", "0.50 coins", "2,499");
-        assertAfter("1000 coins", "1 coin", "999");
-        assertAfter("12500 coins", "1 coin", "12499");
+        assertAfter("2,500 coins", "0.50 coins", "2,499.50 coins");
+        assertAfter("2,499.50 coins", "0.50 coins", "2,499 coins");
+        assertAfter("1000 coins", "1 coin", "999 coins");
+        assertAfter("12500 coins", "1 coin", "12499 coins");
         assertAfter("$500.00", "$80.00", "$420.00");
-        assertAfter("32 coins", "32 coins", "0");
+        assertAfter("32 coins", "32 coins", "0 coins");
+        assertAfter("33 coins", "32 coins", "1 coin");
+        assertAfter("10 gems", "1 gem", "9 gems");
     }
 
     @Test
@@ -192,9 +206,16 @@ class OrderCreateViewTest {
     void tooFewCoinsAreNamedWhileTheServerDecides() {
         for (Rect area : List.of(LARGE, SKETCH, ROWS)) {
             view.arrange(area, poor(), "", 0);
-            assertEquals(UiPalette.RED, draw(-1).color("You need 12 more"));
+            assertEquals(UiPalette.RED, draw(-1).color("You need 12 more coins"));
             assertEquals(31, view.press(31, 0, false));
         }
+    }
+
+    @Test
+    void whatIsMissingHasTheUnitOfTheServer() {
+        assertLack(LARGE, "32 coins", "31 coins", "You need 1 more coin");
+        assertLack(LARGE, "$32.00", "$20.00", "You need $12.00 more");
+        assertLack(new Rect(0, 0, 500, 230), "1,032 coins", "20 coins", "You need 1,012 more");
     }
 
     @Test
@@ -288,6 +309,11 @@ class OrderCreateViewTest {
         ViewCanvas canvas = draw(-1);
         assertTrue(canvas.texts.stream().anyMatch(text -> text.value().equals(after) && text.color() == UiPalette.GOLD && text.scale() == 1),
                 after + " in: " + canvas.joined());
+    }
+
+    private void assertLack(Rect area, String cost, String balance, String lack) {
+        view.arrange(area, with(ready(), order(cost, balance)), "", 0);
+        assertEquals(UiPalette.RED, draw(-1).color(lack));
     }
 
     private ViewCanvas draw(int pointed) {

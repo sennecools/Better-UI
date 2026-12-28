@@ -529,7 +529,7 @@ final class GamesView implements MenuView {
                     .filter(text -> text.startsWith("Min: ") || text.startsWith("Max: ")).toList());
             int left = Math.min(line.right(), line.x() + font.width(label) + Ui.NORMAL);
             Rect rest = new Rect(left, line.y(), line.right() - left, line.height());
-            Ui.text(g, font, Ui.fitting(font, List.of(limits), rest.width()), rest, Ui.Type.BODY, Ui.Align.RIGHT, UiPalette.MUTED);
+            Ui.text(g, font, Ui.fitting(font, List.of(limits), rest.width()), rest, Ui.Type.BODY, Ui.Align.RIGHT, UiPalette.TEXT);
         }
 
         private void toggle(boolean hovered) {
@@ -645,7 +645,8 @@ final class GamesView implements MenuView {
             boolean other = stake.amount().isEmpty();
             long units = stake.amount().orElse(stake.chosen() ? GameData.number(info.tag(), "stake") : 0);
             // An amount that does not fit leaves only its coin: the tooltip has it.
-            List<String> labels = units > 0 ? List.of(GameData.amount(units, GameData.decimals(info.tag())))
+            String amount = units > 0 ? GameData.amount(units, GameData.decimals(info.tag())) : "";
+            List<String> labels = units > 0 ? List.of(Ui.units(Icon.COIN, amount), amount)
                     : other ? List.of("Other amount", "Other") : List.of("Free game", "Free");
             Ui.button(g, font, choice.area(), other ? Icon.PEN : units > 0 ? Icon.COIN : null, labels,
                     stake.chosen() ? Look.OUTLINED : Look.QUIET, hovered(stake.item()));

@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.function.IntFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.world.item.ItemStack;
@@ -74,7 +75,7 @@ final class OrderCreateView implements MenuView {
 
     /** The form as the server sent it, read once per change. Amounts the server does not send are empty. */
     private record Form(Map<Integer, Button> buttons, String item, boolean missing, Money count, @Nullable Money price, State state,
-                        String cost, Money total, String before, String after, String lack, List<String> problems, List<String> order) {
+                        String cost, Money total, Money before, Money after, List<String> lack, List<String> problems, List<String> order) {
         @Nullable
         static Form of(List<MenuEntry> entries) {
             Map<Integer, MenuEntry> slots = new HashMap<>();
@@ -119,8 +120,8 @@ final class OrderCreateView implements MenuView {
             boolean enough = rest != null && rest.signum() >= 0;
             return new Form(buttons(slots, state), MenuPainter.clean(item.name()), missing,
                     new Money(count.group(1), count.group(1).equals("1") ? "item" : "items"), unpriced ? null : Money.of(each.group(1)), state,
-                    cost, Money.of(cost), balance.isEmpty() ? "" : Money.of(balance).amount(), enough ? like(rest, balance, cost) : "",
-                    rest != null && !enough ? "You need " + like(rest.negate(), cost, balance) + " more" : "", List.copyOf(problems),
+                    cost, Money.of(cost), Money.of(balance), enough ? like(rest, balance, cost) : Money.of(""),
+                    rest != null && !enough ? lack(like(rest.negate(), cost, balance)) : List.of(), List.copyOf(problems),
                     state == State.READY ? List.of("Place order for " + cost, "Order for " + cost, "Place order")
                             : state == State.BUSY ? List.of(name(submit)) : List.of("Place order"));
         }
@@ -169,11 +170,32 @@ final class OrderCreateView implements MenuView {
         }
 
         /** Written like the larger of the two amounts it comes from. */
-        private static String like(BigDecimal value, String larger, String other) {
+        private static Money like(BigDecimal value, String larger, String other) {
             Matcher money = MONEY.matcher(larger);
             boolean whole = value.stripTrailingZeros().scale() <= 0 && !zeroFraction(larger) && !zeroFraction(other);
             String format = (larger.contains(",") ? "%,." : "%.") + (whole ? 0 : value.scale()) + "f";
-            return (money.matches() ? money.group(1) : "") + String.format(Locale.ROOT, format, value);
+            return new Money((money.matches() ? money.group(1) : "") + String.format(Locale.ROOT, format, value), unit(value, larger, other));
+        }
+
+        /** Empty when the server did not send its word for one, or for more than one. */
+        private static String unit(BigDecimal value, String... sent) {
+            boolean one = value.compareTo(BigDecimal.ONE) == 0;
+            for (String amount : sent) {
+                String unit = Money.of(amount).unit();
+                if (unit.equals("coin") || unit.equals("coins")) {
+                    return one ? "coin" : "coins";
+                }
+                Matcher money = MONEY.matcher(amount);
+                if (money.matches() && one == (number(money).compareTo(BigDecimal.ONE) == 0)) {
+                    return unit;
+                }
+            }
+            return "";
+        }
+
+        private static List<String> lack(Money missing) {
+            String need = "You need " + missing.amount() + " more";
+            return missing.unit().isEmpty() ? List.of(need) : List.of(need + " " + missing.unit(), need);
         }
 
         private static boolean zeroFraction(String amount) {
@@ -356,7 +378,7 @@ final class OrderCreateView implements MenuView {
                 label(List.of("You pay for each", "Price for each", "Price each", "For each"), each);
             }
             if (!complete) {
-                sentences(List.of(shown.missing() ? NO_ITEM : "Close the inventory to set your price"), summary, UiPalette.MUTED);
+                sentences(List.of(shown.missing() ? NO_ITEM : "Close the inventory to set your price"), summary, UiPalette.TEXT);
             } else if (shown.state() == State.WAITING) {
                 sentences(shown.problems(), summary, UiPalette.RED);
             } else if (frame != null) {
@@ -486,26 +508,32 @@ final class OrderCreateView implements MenuView {
         }
 
         private void coins() {
-            if (shown.before().isEmpty()) {
+            if (shown.before().amount().isEmpty()) {
                 return;
             }
             int y = summary.y() + (summary.height() - COINS) / 2;
             text(Ui.fit(font, "Your coins", summary.width()), summary.x(), y, UiPalette.MUTED);
             if (!shown.lack().isEmpty()) {
-                chip(shown.before(), y + Ui.LINE, UiPalette.MUTED);
-                text(Ui.fitting(font, List.of(shown.lack(), "Not enough coins", "Not enough"), summary.width()), summary.x(), y + 2 * Ui.LINE,
-                        UiPalette.RED);
+                chip(FormFrame.wording(font, shown.before(), summary.width() - ShopArt.chipWidth(font, Icon.COIN, "")), y + Ui.LINE, UiPalette.MUTED);
+                text(lack(summary.width()), summary.x(), y + 2 * Ui.LINE, UiPalette.RED);
                 return;
             }
-            int arrow = summary.x() + ShopArt.chipWidth(font, Icon.COIN, shown.before()) + Ui.SMALL;
-            boolean beside = arrow + Icon.RIGHT.width() + Ui.SMALL + font.width(shown.after()) <= summary.right();
+            String before = FormFrame.words(shown.before()).getFirst();
+            String rest = FormFrame.words(shown.after()).getFirst();
+            // Both amounts have their unit or neither has, so they read as one sum.
+            if (Math.max(ShopArt.chipWidth(font, Icon.COIN, before), Icon.RIGHT.width() + Ui.SMALL + font.width(rest)) > summary.width()) {
+                before = shown.before().amount();
+                rest = shown.after().amount();
+            }
+            int arrow = summary.x() + ShopArt.chipWidth(font, Icon.COIN, before) + Ui.SMALL;
+            boolean beside = arrow + Icon.RIGHT.width() + Ui.SMALL + font.width(rest) <= summary.right();
             int line = beside ? y + Ui.WIDE + Ui.SMALL : y + Ui.LINE;
-            chip(shown.before(), line, shown.after().isEmpty() ? UiPalette.GOLD : UiPalette.MUTED);
+            chip(before, line, rest.isEmpty() ? UiPalette.GOLD : UiPalette.MUTED);
             int left = beside ? arrow : summary.x();
             int after = left + Icon.RIGHT.width() + Ui.SMALL;
-            if (!shown.after().isEmpty() && after + font.width(shown.after()) <= summary.right()) {
+            if (!rest.isEmpty() && after + font.width(rest) <= summary.right()) {
                 ShopArt.icon(g, Icon.RIGHT, left, beside ? line : line + Ui.LINE, 1, UiPalette.MUTED);
-                text(shown.after(), after, beside ? line : line + Ui.LINE, UiPalette.GOLD);
+                text(rest, after, beside ? line : line + Ui.LINE, UiPalette.GOLD);
             }
         }
 
@@ -519,21 +547,26 @@ final class OrderCreateView implements MenuView {
             if (shown.cost().isEmpty()) {
                 return;
             }
-            int y = pair("Total, set aside", shown.cost(), summary.y(), UiPalette.GOLD);
+            int y = pair("Total, set aside", new Money(shown.cost(), ""), summary.y(), UiPalette.GOLD);
             readable = y > summary.y();
             if (!shown.lack().isEmpty()) {
-                int room = summary.width() - font.width(shown.before()) - Ui.SMALL;
-                y = pair(Ui.fitting(font, List.of(shown.lack(), "Not enough coins", "Not enough"), room), shown.before(), y, UiPalette.RED);
-            } else if (!shown.before().isEmpty()) {
+                String have = FormFrame.wording(font, shown.before(), summary.width() - font.width(shown.lack().getLast()) - Ui.SMALL);
+                y = pair(lack(summary.width() - font.width(have) - Ui.SMALL), new Money(have, ""), y, UiPalette.RED);
+            } else if (!shown.before().amount().isEmpty()) {
                 y = pair("Your coins", shown.before(), y, UiPalette.MUTED);
-                y = shown.after().isEmpty() ? y : pair("After this order", shown.after(), y, UiPalette.GOLD);
+                y = shown.after().amount().isEmpty() ? y : pair("After this order", shown.after(), y, UiPalette.GOLD);
             }
             sentences(List.of("Items go to your inbox", CANCEL),
                     new Rect(summary.x(), y, summary.width(), summary.bottom() - y), UiPalette.MUTED);
         }
 
+        private String lack(int room) {
+            return Ui.fitting(font, Stream.concat(shown.lack().stream(), Stream.of("Not enough coins", "Not enough")).toList(), room);
+        }
+
         // The amount on the right stays whole, so the words on the left give way. Without room for it the line stays away.
-        private int pair(String label, String value, int y, int color) {
+        private int pair(String label, Money amount, int y, int color) {
+            String value = FormFrame.wording(font, amount, summary.width() - font.width(label) - Ui.SMALL);
             int width = font.width(value);
             if (y + FormFrame.GLYPH > summary.bottom() || width > summary.width()) {
                 return y;

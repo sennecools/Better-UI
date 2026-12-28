@@ -110,10 +110,12 @@ class ConfirmViewTest {
     void purchaseIsThePictureOfTheSketch() {
         for (Rect area : List.of(LARGE, MEDIUM)) {
             ViewCanvas canvas = draw(area, BUY);
-            assertShows(canvas, "Buy 32x Oak Log?", "You get", "x32", "2 purchases", "You pay", "40", "coins", "Ally's Wares", "by Ally", "40 in stock",
-                    area == LARGE ? "20 coins for 16 items" : "20 for 16", "You", "Your coins", "915", "875", TIP, "Confirm for 40 coins", "Cancel");
+            assertShows(canvas, "Buy 32x Oak Log?", "You get", "x32", "2 purchases", "You pay", "40 coins", "Ally's Wares", "by Ally", "40 in stock",
+                    area == LARGE ? "20 coins for 16 items" : "20 coins for 16", "You", "Your coins",
+                    area == LARGE ? "915 coins" : "915", "875 coins", TIP, "Confirm for 40 coins", "Cancel");
             assertEquals(3, canvas.text("Buy 32x Oak Log?").scale());
-            assertTrue(canvas.texts.stream().anyMatch(text -> text.value().equals("40") && text.scale() == 3));
+            assertEquals(3, canvas.text("40 coins").scale());
+            assertEquals(UiPalette.TEXT, canvas.color(TIP), "a sentence to read is not grey");
             assertEquals(UiPalette.GREEN, canvas.color("40 in stock"));
             assertTrue(canvas.stacks.stream().anyMatch(stack -> stack.stack().is(Items.BARREL)));
             assertTrue(canvas.text("Ally's Wares").area().right() < canvas.text("You").area().x(), "the buyer is on the right");
@@ -126,8 +128,10 @@ class ConfirmViewTest {
         for (Rect area : PICTURES) {
             ViewCanvas canvas = draw(area, BUY);
             Rect label = canvas.text("You pay").area();
-            Rect amount = canvas.texts.stream().filter(text -> text.value().equals("40")).findFirst().orElseThrow().area();
-            assertTrue(amount.y() - label.bottom() >= (area == LARGE || area == MEDIUM ? 8 : 4), label + " is too close to " + amount);
+            boolean named = area == LARGE || area == MEDIUM;
+            Rect amount = canvas.text(named ? "40 coins" : "40").area();
+            assertTrue(named || canvas.text("coins").area().y() >= amount.bottom(), "the currency goes below the number");
+            assertTrue(amount.y() - label.bottom() >= (named ? 8 : 4), label + " is too close to " + amount);
             assertTrue(label.y() > canvas.text("2 purchases").area().bottom());
         }
     }
@@ -139,17 +143,47 @@ class ConfirmViewTest {
             assertShows(canvas, "Sell 200x Oak Log?", "You sell", "x200", "You receive", "950", "coins", "You", "200 x 5 coins", "Tax", "-50",
                     "Sam", "Buyer", "5 coins each", "Sell for 950 coins", "Cancel");
             assertEquals(UiPalette.ORANGE, canvas.color("-50"));
+            assertEquals(canvas.text("-50").area().right(), canvas.text("950").area().right(), "the digits of the sum stand below each other");
+            assertTrue(canvas.texts.stream().filter(text -> text.value().equals("coins")).count() >= 2, "both lines of the sum have their currency");
             assertTrue(canvas.text("You").area().right() < canvas.text("Sam").area().x(), "the seller is on the left");
             assertFalse(canvas.stacks.stream().anyMatch(stack -> stack.stack().is(Items.BARREL)));
             assertFalse(canvas.shows(TIP));
             assertLanes(canvas);
         }
+        assertEquals(3, draw(LARGE, ORDER_TERMS).text("950 coins").scale());
+    }
+
+    @Test
+    void theCoinArrowsComeAndGoTogetherAtEveryWidth() {
+        for (int width = 320; width <= LARGE.width(); width++) {
+            for (String lore : List.of(BUY, ORDER_TERMS)) {
+                ViewCanvas canvas = draw(new Rect(37, 21, width, LARGE.height()), lore);
+                long arrows = canvas.icons(Icon.LEFT).stream().filter(arrow -> arrow.width() > Icon.LEFT.width()).count();
+                assertTrue(arrows == 0 || arrows == 2, arrows + " coin arrows at a width of " + width);
+            }
+        }
+    }
+
+    @Test
+    void theCurrencyIsTheOneOfTheServer() {
+        String gems = BUY.replace("Total: 40 coins", "Total: 40 gems").replace("Balance: 915 coins", "Balance: 915 gems");
+        ViewCanvas canvas = draw(LARGE, gems);
+        assertShows(canvas, "40 gems", "915 gems", "875 gems", "Confirm for 40 gems");
+        assertFalse(canvas.shows("40 coins") || canvas.shows("915 coins") || canvas.shows("875 coins"), canvas.joined());
+    }
+
+    @Test
+    void oneCoinIsNotPlural() {
+        ViewCanvas canvas = draw(LARGE, BUY.replace("Total: 40 coins", "Total: 1 coin").replace("Balance: 915 coins", "Balance: 2 coins"));
+        assertShows(canvas, "2 coins", "Confirm for 1 coin");
+        assertEquals(2, canvas.texts.stream().filter(text -> text.value().equals("1 coin")).count(), "the price and what is left");
+        assertFalse(canvas.shows("1 coins"), canvas.joined());
     }
 
     @Test
     void saleToAShopShowsTheShopAndItsBudget() {
         ViewCanvas canvas = draw(LARGE, SELL);
-        assertShows(canvas, "Sell 200x Oak Log?", "You receive", "600", "915", "1515", "Ally's Wares", "by Ally", "Budget 5000 coins", "3 coins per item",
+        assertShows(canvas, "Sell 200x Oak Log?", "You receive", "600 coins", "915 coins", "1515 coins", "Ally's Wares", "by Ally", "Budget 5000 coins", "3 coins per item",
                 "Sell for 600 coins");
         assertFalse(canvas.shows("40 in stock"), "the stock says nothing about a sale");
         assertFalse(canvas.shows("Tax"), "the server sent no tax");
@@ -167,11 +201,12 @@ class ConfirmViewTest {
     @Test
     void theCoinsAfterwardsAreShownOnlyWhenTheyAreCertain() {
         for (Rect area : PICTURES) {
-            assertEquals(UiPalette.GOLD, draw(area, BUY).color("875"));
-            assertEquals(UiPalette.GOLD, draw(area, SELL).color("1515"));
-            assertEquals(UiPalette.RED, draw(area, BUY_CHANGED).color("15"));
+            String unit = area == LARGE || area == MEDIUM ? " coins" : "";
+            assertEquals(UiPalette.GOLD, draw(area, BUY).color("875" + unit));
+            assertEquals(UiPalette.GOLD, draw(area, SELL).color("1515" + unit));
+            assertEquals(UiPalette.RED, draw(area, BUY_CHANGED).color("15 coins"));
         }
-        assertFalse(draw(LARGE, BUY.replace("Total: 40 coins", "Total: 40 tokens")).shows("875"));
+        assertFalse(draw(LARGE, BUY.replace("Total: 40 coins", "Total: 40 tokens")).joined().contains("875"));
     }
 
     @Test
@@ -223,8 +258,8 @@ class ConfirmViewTest {
     void theNewTotalReplacesTheOldOne() {
         draw(LARGE, BUY);
         ViewCanvas canvas = draw(LARGE, BUY_AGAIN.replace("Total: 40 coins", "Total: 58 coins"));
-        assertShows(canvas, "58", "Confirm for 58 coins");
-        assertFalse(canvas.shows("40") || canvas.shows("Confirm for 40 coins"));
+        assertShows(canvas, "58 coins", "Confirm for 58 coins");
+        assertFalse(canvas.shows("40") || canvas.shows("40 coins") || canvas.shows("Confirm for 40 coins"));
         assertEquals(List.of("Confirm for 58 coins", "Buy 32x Oak Log?"), view.describe(11, slot -> ItemStack.EMPTY));
     }
 

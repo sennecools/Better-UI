@@ -43,10 +43,13 @@ class CoinAcceptViewTest {
     void theQuestionShowsWhatTheServerSent() {
         for (Rect area : SIZES) {
             ViewCanvas canvas = draw(area, open("Alex", TERMS), -1);
-            for (String text : List.of("Flip a coin against Alex?", "Alex", "You", "Heads", "Tails", "100", "Winner gets", "190", "coins",
+            for (String text : List.of("Flip a coin against Alex?", "Alex", "You", "Heads", "Tails", "100 coins", "Winner gets", "190 coins",
                     "Already in", "Accept for 100 coins", "Cancel")) {
                 assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
             }
+            assertEquals(2, canvas.texts.stream().filter(text -> text.value().equals("100 coins")).count(), "the stake of both players");
+            assertEquals(UiPalette.TEXT, canvas.color("Winner gets"));
+            assertEquals(UiPalette.GOLD, canvas.color("190 coins"));
             assertFalse(canvas.joined().contains("200"), "the server keeps a fee, so the prize is not twice the stake");
             assertFalse(canvas.joined().contains("..."), canvas.joined());
         }
@@ -82,7 +85,7 @@ class CoinAcceptViewTest {
         draw(LARGE, open("Alex", TERMS), -1);
         view.reset();
         ViewCanvas canvas = draw(LARGE, List.of(entry(13, "Flipping...", "")), -1);
-        assertTrue(canvas.shows("Flipping...") && canvas.shows("Alex") && canvas.shows("190"), canvas.joined());
+        assertTrue(canvas.shows("Flipping...") && canvas.shows("Alex") && canvas.shows("190 coins"), canvas.joined());
         assertFalse(canvas.joined().contains("won") || canvas.joined().contains("Accept for"), canvas.joined());
         assertEquals(-1, view.press(11, 0, false));
 
@@ -98,7 +101,7 @@ class CoinAcceptViewTest {
             ViewCanvas canvas = draw(area, List.of(entry(13, GONE, ""), entry(15, "Back", "")), -1);
             assertEquals(UiPalette.RED, canvas.color(GONE));
             assertTrue(canvas.shows("Back to lobby") || canvas.shows("Back"), canvas.joined());
-            assertFalse(canvas.shows("Alex") || canvas.shows("190"), canvas.joined());
+            assertFalse(canvas.shows("Alex") || canvas.joined().contains("190"), canvas.joined());
             assertEquals(List.of(-1, 15), Stream.of(11, 15).map(slot -> view.press(slot, 0, false)).toList());
             canvas.assertInside(area);
         }
@@ -132,12 +135,25 @@ class CoinAcceptViewTest {
                     ViewCanvas canvas = draw(area, open(name, lore), 11);
                     canvas.assertInside(area);
                     canvas.assertTextsApart();
-                    assertFalse(lore.contains(large) && canvas.joined().contains("9,223") && !canvas.shows(large), canvas.joined());
+                    assertTrue(canvas.texts.stream().map(ViewCanvas.Text::value).filter(text -> text.contains("9,223"))
+                            .allMatch(text -> text.contains(large)), canvas.joined());
                     assertEquals(lore.contains(large) && area != LARGE ? -1 : 11, view.press(11, 0, false));
-                    assertTrue(!lore.contains("House fee") || canvas.shows("House fee: 5%"), canvas.joined());
+                    assertTrue(!lore.contains("House fee") || canvas.color("House fee: 5%") == UiPalette.TEXT, canvas.joined());
                 }
             }
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"coins", "gems"})
+    void thePrizeGetsSmallerBeforeItLosesItsUnit(String unit) {
+        ViewCanvas smaller = draw(SMALL, open("Alex", TERMS.replace("190 coins", "1,250,000 " + unit)), -1);
+        assertEquals(1.5F, smaller.text("1,250,000 " + unit).scale());
+        assertFalse(smaller.shows(unit), "the unit is not said twice");
+
+        String large = "9,223,372,036,854,775,807";
+        ViewCanvas apart = draw(SMALL, open("Alex", TERMS.replace("190 coins", large + " " + unit)), -1);
+        assertTrue(apart.text(large).area().bottom() <= apart.text(unit).area().y(), "the unit has its own line below the number");
     }
 
     private ViewCanvas draw(Rect area, List<MenuEntry> entries, int pointed) {

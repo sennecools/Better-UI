@@ -316,7 +316,8 @@ final class TodayView {
 
     /** The content of one card, wrapped for its width. The chip line is the line of text that has the rewards at its right, or -1. */
     private record Body(Quest quest, Shape shape, boolean headed, int pad, float scale, int art, List<String> title, boolean large, String corner,
-                        List<String> details, int textWidth, int actionsWidth, int barWidth, List<List<Fact>> calm, List<List<Fact>> warning, int chipLine) {
+                        List<String> details, int textWidth, int actionsWidth, int barWidth, List<List<Fact>> calm, List<List<Fact>> warning,
+                        List<Fact> rewards, int chipLine) {
         static Body of(Font font, Quest quest, Shape shape, boolean headed, int actions, int width, float scale, boolean large) {
             int pad = shape == Shape.ROW && width >= WIDE || shape == Shape.POSTER && width >= ROOMY ? WIDE_PAD : PAD;
             int inner = width - 2 * pad;
@@ -333,30 +334,36 @@ final class TodayView {
             int label = Math.max(font.width(quest.progress()), quest.offer() == null ? 0 : font.width(WARNING));
             boolean labelled = shape == Shape.ROW && quest.fraction() >= 0 && textWidth - label - FACT_GAP >= LEAST_BAR;
             boolean free = labelled || quest.progress().isEmpty() && quest.offer() == null;
-            int chipLine = shape == Shape.ROW && free ? chipLine(font, quest, title, large, details, textWidth) : -1;
+            List<Fact> bare = chips(quest, false);
+            List<Fact> worded = chips(quest, true);
+            int chipLine = shape == Shape.ROW && free ? chipLine(font, bare, title, large, details, textWidth) : -1;
             int factWidth = shape == Shape.ROW ? textWidth : inner;
+            // The unit of the coins never moves another part of the card.
+            boolean roomy = chipLine >= 0 ? chipLine(font, worded, title, large, details, textWidth) == chipLine
+                    : Stream.of(false, true).allMatch(warn -> facts(font, quest, warn, !labelled, worded, factWidth).size()
+                            == facts(font, quest, warn, !labelled, bare, factWidth).size());
+            List<Fact> rewards = roomy ? worded : bare;
+            List<Fact> below = chipLine < 0 ? rewards : List.of();
             return new Body(quest, shape, headed, pad, scale, art, title, large, cornered ? quest.difficulty() : "", details, textWidth, actionsWidth,
-                    labelled ? textWidth - label - FACT_GAP : factWidth, facts(font, quest, false, !labelled, chipLine < 0, factWidth),
-                    facts(font, quest, true, !labelled, chipLine < 0, factWidth), chipLine);
+                    labelled ? textWidth - label - FACT_GAP : factWidth, facts(font, quest, false, !labelled, below, factWidth),
+                    facts(font, quest, true, !labelled, below, factWidth), rewards, chipLine);
         }
 
         /** Beside a title of one line, else beside the last line of the text. */
-        private static int chipLine(Font font, Quest quest, List<String> title, boolean large, List<String> details, int width) {
-            int room = width - chips(quest).stream().mapToInt(chip -> chip.width(font) + FACT_GAP).sum();
+        private static int chipLine(Font font, List<Fact> chips, List<String> title, boolean large, List<String> details, int width) {
+            int room = width - chips.stream().mapToInt(chip -> chip.width(font) + FACT_GAP).sum();
             if (title.size() == 1 && font.width(title.getFirst()) * (large ? LARGE : 1) <= room) {
                 return 0;
             }
             return !details.isEmpty() && font.width(details.getLast()) <= room ? title.size() + details.size() - 1 : -1;
         }
 
-        private static List<List<Fact>> facts(Font font, Quest quest, boolean warn, boolean progress, boolean chips, int width) {
+        private static List<List<Fact>> facts(Font font, Quest quest, boolean warn, boolean progress, List<Fact> chips, int width) {
             List<Fact> facts = new ArrayList<>();
             if (progress) {
                 facts.add(progress(quest, warn && quest.offer() != null));
             }
-            if (chips) {
-                facts.addAll(chips(quest));
-            }
+            facts.addAll(chips);
             return wrap(font, facts, width);
         }
 
@@ -512,6 +519,10 @@ final class TodayView {
             return sent.isEmpty() ? "" : sent.startsWith("Level ") && sent.contains(": ") ? "At l" + sent.substring(1) : "Next unlock: " + sent;
         }
 
+        String worded() {
+            return !daily || value.endsWith(" XP") ? value : value + " XP";
+        }
+
         static int textWidth(int cardWidth) {
             return cardWidth - 2 * PAD - 2 * ITEM - EDGE;
         }
@@ -541,7 +552,8 @@ final class TodayView {
                 return null;
             }
             boolean blocked = sent.get("payoutMayBeBlocked") instanceof JsonPrimitive sure && sure.isBoolean() && sure.getAsBoolean();
-            return new Daily(claimed.getAsBoolean(), day.getAsLong(), streak.getAsLong(), reward.getAsString().strip(), blocked && !claimed.getAsBoolean());
+            return new Daily(claimed.getAsBoolean(), day.getAsLong(), streak.getAsLong(), Ui.units(Icon.COIN, reward.getAsString().strip()),
+                    blocked && !claimed.getAsBoolean());
         }
 
         String dayName() {
@@ -595,17 +607,21 @@ final class TodayView {
             return Math.max(COINS_HEIGHT, of(font, daily, width, false, false).height());
         }
 
-        /** The title and then the big picture give way to what the server says about today. */
+        /** The title and then the big picture give way to what the server says about today; the big picture also to the unit of the reward. */
         static Coins fitting(Font font, Daily daily, Rect area) {
             for (boolean titled : new boolean[] {true, false}) {
-                for (boolean big : new boolean[] {true, false}) {
-                    Coins coins = of(font, daily, area.width(), big, titled);
-                    if ((!big || isBig(area)) && coins.height() <= area.height()) {
-                        return coins;
-                    }
+                List<Coins> sizes = Stream.of(true, false).map(big -> of(font, daily, area.width(), big, titled))
+                        .filter(coins -> (!coins.big() || isBig(area)) && coins.height() <= area.height()).toList();
+                if (!sizes.isEmpty()) {
+                    return sizes.stream().filter(coins -> coins.whole(daily)).findFirst().orElse(sizes.getFirst());
                 }
             }
             return of(font, daily, area.width(), false, false);
+        }
+
+        /** Without room for any amount on the button, the whole reward has its own line. */
+        private boolean whole(Daily daily) {
+            return !ready || label.equals(COLLECT) || label.equals(COLLECT + " " + daily.reward());
         }
 
         static int indent(boolean big) {
@@ -775,7 +791,7 @@ final class TodayView {
         return new Quest(id, title, HubData.string(challenge, "difficulty"), lines.stream().skip(1).toList(), pictures(challenge, title),
                 known ? grouped(reached) + " of " + grouped(target.getAsDouble()) : "",
                 known ? reached / target.getAsDouble() : -1, known ? (int) Math.clamp(target.getAsDouble(), 1, PIECES) : 0,
-                xp.isPresent() ? "+" + grouped(xp.getAsDouble()) + " XP" : "", HubData.string(challenge, "coins"),
+                xp.isPresent() ? "+" + grouped(xp.getAsDouble()) + " XP" : "", Ui.units(Icon.COIN, HubData.string(challenge, "coins")),
                 switch (HubData.string(challenge, "tracked")) {
                     case "true" -> Boolean.TRUE;
                     case "false" -> Boolean.FALSE;
@@ -935,7 +951,7 @@ final class TodayView {
             y += 5 + GLYPH;
         }
         if (!login.isEmpty()) {
-            ShopArt.text(g, font, login, x, y + 4, 1, claimed.equals("true") ? UiPalette.GREEN : UiPalette.MUTED);
+            ShopArt.text(g, font, login, x, y + 4, 1, claimed.equals("true") ? UiPalette.GREEN : UiPalette.TEXT);
         }
         detail(s, area, burning ? count + " in a row" : title, login);
     }
@@ -1018,7 +1034,11 @@ final class TodayView {
         int valueWidth = font.width(experience.value());
         String title = ShopArt.fitting(font, experience.daily() ? List.of(experience.title(), "XP") : List.of(experience.title()), width - valueWidth - EDGE);
         ShopArt.text(g, font, title, x, y, 1, UiPalette.TEXT);
-        ShopArt.text(g, font, experience.value(), x + width - valueWidth, y, 1, experience.full() ? UiPalette.GREEN : UiPalette.MUTED);
+        String value = experience.worded();
+        if (font.width(title) + EDGE + font.width(value) > width) {
+            value = experience.value();
+        }
+        ShopArt.text(g, font, value, x + width - font.width(value), y, 1, experience.full() ? UiPalette.GREEN : UiPalette.TEXT);
         y += GLYPH;
         if (experience.fraction() >= 0) {
             int color = experience.daily() ? UiPalette.GREEN : UiPalette.CYAN;
@@ -1098,12 +1118,13 @@ final class TodayView {
     }
 
     private static Fact progress(Quest quest, boolean warn) {
-        return warn ? new Fact(null, WARNING, UiPalette.RED) : new Fact(null, quest.progress(), UiPalette.MUTED);
+        return warn ? new Fact(null, WARNING, UiPalette.RED) : new Fact(null, quest.progress(), quest.closed() ? UiPalette.MUTED : UiPalette.TEXT);
     }
 
-    private static List<Fact> chips(Quest quest) {
+    private static List<Fact> chips(Quest quest, boolean worded) {
         return Stream.of(new Fact(Icon.XP, quest.xp(), quest.closed() ? UiPalette.MUTED : UiPalette.GREEN),
-                        new Fact(Icon.COIN, ShopFacts.Money.of(quest.coins()).amount(), quest.closed() ? UiPalette.MUTED : UiPalette.GOLD))
+                        new Fact(Icon.COIN, worded ? quest.coins() : ShopFacts.Money.of(quest.coins()).amount(),
+                                quest.closed() ? UiPalette.MUTED : UiPalette.GOLD))
                 .filter(chip -> !chip.text().isEmpty()).toList();
     }
 
@@ -1160,7 +1181,7 @@ final class TodayView {
         }
         if (body.chipLine() >= 0) {
             boolean lower = body.large() && body.chipLine() < body.title().size();
-            facts(g, font, chips(quest), at.textX(), at.textY() + body.lineY(body.chipLine()) + (lower ? LINE_GAP : 0), body.textWidth());
+            facts(g, font, body.rewards(), at.textX(), at.textY() + body.lineY(body.chipLine()) + (lower ? LINE_GAP : 0), body.textWidth());
         }
         int lineY = at.facts().y();
         for (List<Fact> line : warn ? body.warning() : body.calm()) {

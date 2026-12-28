@@ -33,6 +33,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class OrdersViewTest {
     private static final Rect LARGE = new Rect(150, 95, 660, 350);
@@ -63,7 +64,7 @@ class OrdersViewTest {
         order(2, Items.BLAZE_ROD, "Blaze Rod", "6 coins", 24, 64, "Steve", true);
         ViewCanvas canvas = show(LARGE);
         for (String text : List.of("Players want these", "Kai wants", "128", "0.50", "each", "Oak Log", "Got 64 of 192", "Noor wants",
-                "Nothing yet", "You want", "24", "6", "Got 40 of 64", "Cancel", "Back", "New buy order", "My orders only",
+                "3 coins", "Nothing yet", "You want", "24", "6 coins", "Got 40 of 64", "Cancel", "Back", "New buy order", "My orders only",
                 "Click an order to sell to it")) {
             assertTrue(canvas.shows(text), "Missing: " + text + " in: " + canvas.joined());
         }
@@ -71,6 +72,17 @@ class OrdersViewTest {
         for (Item item : List.of(Items.OAK_LOG, Items.GOLDEN_CARROT, Items.BLAZE_ROD, Items.SPYGLASS)) {
             assertTrue(canvas.stacks.stream().anyMatch(stack -> stack.stack().is(item)), "Missing: " + item);
         }
+        assertFalse(canvas.icons(ShopArt.Icon.COIN).isEmpty(), "a price without room for its unit still has its coin");
+        assertTrue(view.describe(0, this::stack).contains("Pays 0.50 coins each"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1 coin", "3 coins", "5 gems", "$4.50"})
+    void aPriceKeepsTheUnitOfTheServer(String price) {
+        order(0, Items.STONE, "Stone", price, 64, 64, "Zuri", false);
+        ViewCanvas canvas = show(LARGE);
+        assertEquals(UiPalette.GOLD, canvas.color(price));
+        assertEquals(UiPalette.MUTED, canvas.color("each"));
     }
 
     @Test

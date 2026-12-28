@@ -1,11 +1,11 @@
 package com.senne.betterui;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.senne.betterui.CoinCreateView.Amount;
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.MenuLayout.Cell;
 import com.senne.betterui.ShopArt.Icon;
 import com.senne.betterui.ShopArt.Look;
-import com.senne.betterui.ShopFacts.Money;
 import com.senne.betterui.Ui.Align;
 import com.senne.betterui.Ui.State;
 import com.senne.betterui.Ui.Type;
@@ -47,7 +47,7 @@ final class CoinAcceptView implements MenuView {
     private static final int MIN_LANE = 22;
 
     /** What the server says about one open challenge; the other player has the other side of the coin. */
-    record Terms(String creator, String stake, boolean heads, String prize, List<String> notes) {
+    record Terms(String creator, Amount stake, boolean heads, Amount prize, List<String> notes) {
         private static final String STAKE = "Stake: ";
         private static final String YOUR_SIDE = "Your side: ";
         private static final String PRIZE = "Winner receives: ";
@@ -72,7 +72,7 @@ final class CoinAcceptView implements MenuView {
             String creator = MenuPainter.clean(entry.name());
             boolean heads = side.equals("Heads");
             boolean complete = !creator.isEmpty() && !stake.isEmpty() && !prize.isEmpty() && (heads || side.equals("Tails"));
-            return complete ? new Terms(creator, stake, heads, prize, List.copyOf(notes)) : null;
+            return complete ? new Terms(creator, Amount.of(stake), heads, Amount.of(prize), List.copyOf(notes)) : null;
         }
 
         static String side(boolean heads) {
@@ -166,9 +166,10 @@ final class CoinAcceptView implements MenuView {
             return List.of(CANCEL);
         }
         if (!priced) {
-            return List.of("Accept for " + terms.stake(), DecisionView.HIDDEN);
+            return List.of("Accept for " + terms.stake().text(), DecisionView.HIDDEN);
         }
-        return List.of("Accept for " + terms.stake(), title(), "You win on " + Terms.side(terms.heads()), "Winner gets " + terms.prize());
+        return List.of("Accept for " + terms.stake().text(), title(), "You win on " + Terms.side(terms.heads()),
+                "Winner gets " + terms.prize().text());
     }
 
     @Override
@@ -257,7 +258,7 @@ final class CoinAcceptView implements MenuView {
                 player(at.right(), "", "You", List.of("You win on", "Wins on"), terms.heads(), terms.stake());
                 int y = at.notes().y();
                 for (int i = 0; i < terms.notes().size() && i < MOST_NOTES; i++) {
-                    line(terms.notes().get(i), at.notes().x(), y, at.notes().width(), Type.BODY, UiPalette.MUTED);
+                    line(terms.notes().get(i), at.notes().x(), y, at.notes().width(), Type.BODY, UiPalette.TEXT);
                     y += Ui.LINE;
                 }
             }
@@ -287,13 +288,13 @@ final class CoinAcceptView implements MenuView {
 
             Type amount = wall.height() >= 85 ? Type.HERO : Type.TITLE;
             int y = wall.y() + (wall.height() >= 140 ? 2 * Ui.NORMAL : wall.height() >= 100 ? Ui.NORMAL : 2);
-            line("Winner gets", stage.x() + 2, y, stage.width() - 4, Type.BODY, UiPalette.MUTED);
+            line("Winner gets", stage.x() + 2, y, stage.width() - 4, Type.BODY, UiPalette.TEXT);
             y += Ui.LINE;
-            Money prize = Money.of(shown.prize());
-            DecisionView.coins(g, font, List.of(prize.amount()), new Rect(stage.x() + Ui.SMALL, y, stage.width() - Ui.NORMAL, amount.height()),
-                    amount, UiPalette.GOLD);
+            Amount prize = shown.prize();
+            Rect line = new Rect(stage.x() + Ui.SMALL, y, stage.width() - Ui.NORMAL, amount.height());
+            boolean whole = Ui.amount(g, font, List.of(prize.text()), line, amount, Align.CENTER, UiPalette.GOLD);
             y += amount.height() + 2;
-            if (!prize.unit().isEmpty()) {
+            if (!whole && prize.draw(g, font, line, amount, Align.CENTER, UiPalette.GOLD) && !prize.unit().isEmpty()) {
                 line(prize.unit(), stage.x() + 2, y, stage.width() - 4, Type.BODY, UiPalette.GOLD);
                 y += Ui.LINE;
             }
@@ -348,7 +349,7 @@ final class CoinAcceptView implements MenuView {
             ShopArt.text(g, font, text, x + (width - font.width(text)) / 2, y, 1, color);
         }
 
-        private void player(Rect area, String profile, String name, List<String> winsOn, boolean heads, String stake) {
+        private void player(Rect area, String profile, String name, List<String> winsOn, boolean heads, Amount stake) {
             Column column = at.column();
             Ui.card(g, area, State.PLAIN, false);
             int left = area.x() + column.padding() / 2;
@@ -390,12 +391,12 @@ final class CoinAcceptView implements MenuView {
             ShopArt.text(g, font, side, x, top, scale, UiPalette.TEXT);
         }
 
-        private void stake(String stake, int left, int y, int width) {
-            String amount = Money.of(stake).amount();
+        private void stake(Amount stake, int left, int y, int width) {
+            String amount = stake.fitting(font, width - ShopArt.chipWidth(font, Icon.COIN, ""));
             int label = font.width("Stake") + Ui.NORMAL;
             int value = ShopArt.chipWidth(font, Icon.COIN, amount);
             if (label + value > width) {
-                priced = DecisionView.coins(g, font, List.of(amount), new Rect(left, y, width, GLYPH), Type.BODY, UiPalette.GOLD);
+                priced = stake.draw(g, font, new Rect(left, y, width, GLYPH), Type.BODY, Align.CENTER, UiPalette.GOLD);
                 return;
             }
             int from = left + (width - label - value) / 2;
@@ -410,7 +411,7 @@ final class CoinAcceptView implements MenuView {
         private void action(MenuEntry action, Cell cell) {
             boolean accept = accepts(action);
             List<String> labels = !accept ? terms == null ? List.of("Back to lobby", "Back") : List.of(CANCEL) : !priced ? List.of(ACCEPT)
-                    : List.of("Accept for " + terms.stake(), "Accept for " + Money.of(terms.stake()).amount(), ACCEPT);
+                    : List.of("Accept for " + terms.stake().text(), "Accept for " + terms.stake().number(), ACCEPT);
             Look look = accept && !priced ? Look.OFF : accept || terms == null ? Look.PRIMARY : Look.QUIET;
             Ui.button(g, font, new Rect(cell.x(), cell.y(), cell.width(), cell.height()), null, labels, look, cell.slot() == pointed);
         }

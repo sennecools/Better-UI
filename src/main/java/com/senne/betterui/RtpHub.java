@@ -84,7 +84,7 @@ final class RtpHub {
     private record Offer(String name, String note, String price, String cooldown, boolean teleports) {
         static Offer of(MenuEntry entry) {
             Details details = Details.parse(entry.lore());
-            return new Offer(MenuPainter.clean(entry.name()), String.join(" ", details.notes()), details.price(), details.cooldown(),
+            return new Offer(MenuPainter.clean(entry.name()), String.join(" ", details.notes()), worded(details.price()), details.cooldown(),
                     details.action().equals("Teleport"));
         }
 
@@ -92,7 +92,7 @@ final class RtpHub {
             return teleports && !price.equals(FREE);
         }
 
-        /** From long to short; the amount alone still reads as a price beside a coin. */
+        /** From long to short; the amount alone, without its currency, is only for where the whole price has no room. */
         List<String> prices() {
             if (price.isEmpty()) {
                 return List.of(teleports ? UNKNOWN_PRICE : "");
@@ -194,7 +194,7 @@ final class RtpHub {
                 case RANDOM, BIOMES, STRUCTURES, SEARCH -> offers.put(entry.slot(), Offer.of(entry));
                 case STATUS -> {
                     Details details = Details.parse(entry.lore());
-                    balance = details.price();
+                    balance = worded(details.price());
                     status = details.status();
                 }
                 default -> {
@@ -273,6 +273,12 @@ final class RtpHub {
     // The pearl rests at its goal and flies there once each time the button is pointed at.
     private double flown() {
         return aimed && ChatConfig.chatAnimations() ? Math.clamp((clock.getAsLong() - takeOff) / (double) FLIGHT_MILLIS, 0, 1) : 1;
+    }
+
+    /** A bare number counts coins; a price with its own currency stays as the server sent it. */
+    private static String worded(String price) {
+        String from = price.startsWith(FROM) ? FROM : "";
+        return from + Ui.units(Icon.COIN, price.substring(from.length()));
     }
 
     /** Only when both are an amount in the same currency; "loading" or a price in words says nothing. */
@@ -592,7 +598,7 @@ final class RtpHub {
                 labels.add("Don't move");
             }
             String label = Ui.fitting(font, labels, strip.width());
-            Ui.text(g, font, label, strip, Ui.Type.BODY, Ui.Align.RIGHT, shortage.isEmpty() ? UiPalette.MUTED : UiPalette.ORANGE);
+            Ui.text(g, font, label, strip, Ui.Type.BODY, Ui.Align.RIGHT, shortage.isEmpty() ? UiPalette.TEXT : UiPalette.ORANGE);
         }
 
         @Nullable

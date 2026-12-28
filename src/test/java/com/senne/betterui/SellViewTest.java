@@ -71,7 +71,7 @@ class SellViewTest {
         assertTrue(draw(-1).shows("Click one in your inventory"));
 
         view.arrange(area, ready(), "", 0);
-        assertTrue(draw(-1).shows("Close the inventory to set your price"));
+        assertEquals(UiPalette.TEXT, draw(-1).color("Close the inventory to set your price"));
         assertFalse(draw(-1).shows("List for sale"));
     }
 
@@ -80,20 +80,43 @@ class SellViewTest {
         view.arrange(OWNER, ready(), "", 0);
         ViewCanvas canvas = draw(-1);
         for (String text : List.of("Oak Log", "Category: Building", "Sell an item", "Your inventory", "A buyer gets", "16", "-16", "-1", "+1", "+16",
-                "and pays", "20", "-1 coin", "+1 coin", "Put in your shop", "70", "-10", "+10", "All (128)",
-                "Your shop", "4 purchases of 16", "6 items left over", "You earn if all sells", "76", "80 coins", "-4 tax (5%)",
+                "and pays", "20 coins", "-1 coin", "+1 coin", "Put in your shop", "70", "-10", "+10", "All (128)",
+                "Your shop", "4 purchases of 16", "6 items left over", "You earn if all sells", "76 coins", "80 coins", "-4 tax (5%)",
                 "Back", "List for sale")) {
             assertTrue(canvas.shows(text), "Missing: " + text + " in: " + canvas.joined());
         }
         assertFalse(canvas.joined().contains("..."), canvas.joined());
-        for (String amount : List.of("16", "20", "70")) {
+        for (String amount : List.of("16", "20 coins", "70")) {
             assertTrue(canvas.texts.stream().anyMatch(text -> text.value().equals(amount) && text.scale() >= 2), amount + " is large");
         }
-        assertEquals(2, canvas.text("76").scale());
+        assertEquals(2, canvas.text("76 coins").scale());
         assertEquals(3, canvas.icons(Icon.PEN).size(), "every typed amount has its pen");
         // The heading, both amounts and four purchases.
         assertEquals(7, canvas.stacks.stream().filter(stack -> stack.stack().is(Items.OAK_LOG)).count());
         assertEquals(1, canvas.stacks.stream().filter(stack -> stack.stack().is(Items.BARREL)).count());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"551, 271, 1.5", "524, 238, 1.5", "500, 230, 1"})
+    void smallerWindowsKeepThePayoutBesideItsBreakdown(int width, int height, float scale) {
+        view.arrange(new Rect(0, 0, width, height), ready(), "", 0);
+        ViewCanvas canvas = draw(-1);
+        assertTrue(canvas.shows("80 coins") && canvas.shows("-4 tax (5%)"), canvas.joined());
+        assertEquals(scale, canvas.text("76 coins").scale());
+    }
+
+    @Test
+    void aWideWindowAlsoGivesTheTaxItsUnit() {
+        Rect wide = new Rect(0, 0, 900, 350);
+        view.arrange(wide, ready(), "", 0);
+        ViewCanvas canvas = draw(-1);
+        assertTrue(canvas.shows("-4 coins tax (5%)"), canvas.joined());
+        assertEquals(2, canvas.text("76 coins").scale());
+        view.arrange(wide, with(ready(), entry(49, "List for sale", OFFER + "\nYou put in 16 items = 1 purchase."
+                + "\nGross: 2 coins\nTax: 1 coin (50.00%)\nNet payout: 1 coin")), "", 0);
+        canvas = draw(-1);
+        assertTrue(canvas.shows("-1 coin tax (50%)"), canvas.joined());
+        assertEquals(UiPalette.GOLD, canvas.color("1 coin"));
     }
 
     @Test
@@ -174,7 +197,7 @@ class SellViewTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"2 coins, 0 coins (0.00%), 8 coins, 8", "$2.00, $0.00 (0.00%), $8.00, $8.00", "2 coins, 0 coins (5.00%), 8 coins, 8"})
+    @CsvSource({"2 coins, 0 coins (0.00%), 8 coins, 8 coins", "$2.00, $0.00 (0.00%), $8.00, $8.00", "2 coins, 0 coins (5.00%), 8 coins, 8 coins"})
     void aZeroDeductionDoesNotShowNegativeZero(String price, String tax, String payout, String amount) {
         view.arrange(OWNER, with(ready(), entry(22, "Price per purchase: " + price, "Click to type a price"),
                 entry(31, "Put in stock: 64 items", "Click to type an amount"),
@@ -213,7 +236,7 @@ class SellViewTest {
         ViewCanvas canvas = draw(-1);
         assertTrue(outlined(canvas, rect(cell(layout, 4)), UiPalette.CYAN));
         assertEquals(UiPalette.TEXT, canvas.color("Choose an item"));
-        assertTrue(canvas.shows("Choose an item first"), "the stock gives its reason");
+        assertEquals(UiPalette.TEXT, canvas.color("Choose an item first"), "the stock gives its reason");
         assertEquals(UiPalette.CYAN, canvas.color("Type a price"));
         for (String problem : List.of("Choose an item in your inventory", "Set a price per purchase")) {
             assertTrue(canvas.texts.stream().anyMatch(text -> text.value().equals(problem) && text.color() == UiPalette.RED), problem);
@@ -317,8 +340,8 @@ class SellViewTest {
     @Test
     void goldIsKeptForCoinAmounts() {
         view.arrange(OWNER, ready(), "", 0);
-        List<String> gold = draw(-1).texts.stream().filter(text -> text.color() == UiPalette.GOLD).map(ViewCanvas.Text::value).distinct().toList();
-        assertEquals(List.of("20", "76"), gold.stream().sorted().toList());
+        List<String> gold = draw(-1).texts.stream().filter(text -> text.color() == UiPalette.GOLD).map(ViewCanvas.Text::value).sorted().toList();
+        assertEquals(List.of("20", "20", "20", "20", "20 coins", "76 coins"), gold, "the price on all four purchases, the price field and the payout");
     }
 
     @ParameterizedTest

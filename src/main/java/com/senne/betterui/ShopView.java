@@ -347,7 +347,7 @@ final class ShopView implements MenuView {
         String buysAt = offer.terms().fact("Buys at: ");
         return said(offer.name(), price(offer),
                 stock.isEmpty() ? "" : offer.soldOut() ? stockForms(offer).getFirst() : stock + " in stock",
-                offer.missing().isEmpty() ? "" : offer.missing() + " short", seller(offer).getFirst(),
+                offer.missing().isEmpty() ? "" : shortForms(offer).getFirst(), seller(offer).getFirst(),
                 buysAt.isEmpty() ? "" : "Shop buys at " + buysAt, offer.own() ? "Yours" : "", offer.featured() ? "Featured" : "");
     }
 
@@ -373,6 +373,14 @@ final class ShopView implements MenuView {
                     : List.of(stock + " left, needs " + offer.terms().bundleSize(), "Only " + stock + " left", "Sold out");
         }
         return stock.isEmpty() || stock.equals("Unlimited") ? List.of(stock) : List.of(stock + " in stock", stock + " left", stock);
+    }
+
+    /** What is missing, with the unit of the price first. */
+    private static List<String> shortForms(Offer offer) {
+        String missing = offer.missing();
+        String unit = Money.of(offer.terms().price()).unit();
+        String whole = List.of("", "coin", "coins").contains(unit) ? Ui.units(Icon.COIN, missing) : missing + " " + unit;
+        return Stream.of(whole, missing).distinct().map(value -> value + " short").toList();
     }
 
     private static String number(String money) {
@@ -574,15 +582,25 @@ final class ShopView implements MenuView {
         }
     }
 
+    /** The price with its unit, then the number alone. */
+    static List<String> forms(String price) {
+        return Stream.of(Ui.units(Icon.COIN, price), Money.of(price).amount()).distinct().toList();
+    }
+
+    /** A price with a coin before it, and with its own unit when that fits. */
+    static boolean cost(GuiGraphics g, Font font, String price, Rect box, Type type, Align align, int color) {
+        return Ui.amountExact(g, font, forms(price), box, type, align, color);
+    }
+
     /** The price of a card on a dark plate, or nothing when the whole price does not fit. */
     static void pill(GuiGraphics g, Font font, String price, Rect box, int color) {
         int extra = Icon.COIN.width() + 3 * Ui.SMALL;
-        String value = Ui.fitting(font, List.of(price), box.width() - extra);
+        String value = Ui.fitting(font, forms(price), box.width() - extra);
         if (!value.isEmpty()) {
             int width = font.width(value) + extra;
             Rect pill = new Rect(box.x() + (box.width() - width) / 2, box.y(), width, box.height());
             ShopArt.panel(g, pill, UiPalette.BACKDROP, 0);
-            Ui.amount(g, font, List.of(value), pill, Type.BODY, Align.CENTER, color);
+            Ui.amountExact(g, font, List.of(value), pill, Type.BODY, Align.CENTER, color);
         }
     }
 
@@ -646,7 +664,7 @@ final class ShopView implements MenuView {
                 return;
             }
             if (wide) {
-                String lack = lackBelow() ? Ui.fitting(font, List.of(lack()), box.width() - font.width(balance) - Ui.NORMAL) : "";
+                String lack = lackBelow() ? Ui.fitting(font, lack(), box.width() - font.width(balance) - Ui.NORMAL) : "";
                 line(lack, box.x(), box.y(), box.width(), Align.LEFT, UiPalette.ORANGE);
                 pair(new Fact(lack.isEmpty() ? "Balance" : "", balance, UiPalette.GOLD, number(balance)), box.x(), box.y(), box.width());
                 return;
@@ -654,8 +672,8 @@ final class ShopView implements MenuView {
             Ui.number(g, font, List.of(balance, number(balance)), box, Type.BODY, Align.RIGHT, UiPalette.GOLD);
         }
 
-        private String lack() {
-            return selected.missing().isEmpty() || selected.soldOut() ? "" : selected.missing() + " short";
+        private List<String> lack() {
+            return selected.missing().isEmpty() || selected.soldOut() ? List.of() : shortForms(selected);
         }
 
         // What the shop pays keeps its place beside the shop, so what is missing moves to the line above the button.
@@ -694,15 +712,16 @@ final class ShopView implements MenuView {
             if (out && named && font.width("Sold out") <= inside.width()) {
                 line("Sold out", inside.x(), priceTop + (full ? 3 : 0), inside.width(), Align.CENTER, UiPalette.RED);
             } else if (full) {
-                pill(g, font, offer.amount(), new Rect(inside.x(), priceTop, inside.width(), 14), color);
+                pill(g, font, offer.terms().price(), new Rect(inside.x(), priceTop, inside.width(), 14), color);
             } else {
-                Ui.number(g, font, List.of(offer.amount()), inside, Type.BODY, Align.CENTER, color);
+                Ui.number(g, font, forms(offer.terms().price()), inside, Type.BODY, Align.CENTER, color);
             }
         }
 
         private void marks(Offer offer, Rect box, String state, boolean current, int iconBottom) {
             if (!state.isEmpty()) {
-                String label = Ui.fitting(font, offer.own() ? List.of(state) : List.of(state, "Short"), box.width() - 30);
+                String label = Ui.fitting(font, offer.own() ? List.of(state)
+                        : Stream.concat(shortForms(offer).stream(), Stream.of("Short")).toList(), box.width() - 30);
                 line(label, box.x() + 6, box.y() + 5, box.width() - 30, Align.LEFT, offer.own() ? UiPalette.CYAN : UiPalette.ORANGE);
             }
             if (current) {
@@ -726,7 +745,7 @@ final class ShopView implements MenuView {
             if (selected == null) {
                 int padding = padding();
                 Ui.text(g, font, "No listing selected", new Rect(detail.x() + padding, detail.y(), detail.width() - 2 * padding, detail.height()),
-                        Type.BODY, Align.CENTER, UiPalette.MUTED);
+                        Type.BODY, Align.CENTER, UiPalette.TEXT);
             } else if (stall) {
                 stand(largeStall());
             } else {
@@ -750,8 +769,8 @@ final class ShopView implements MenuView {
             terms(left, y + (large ? 54 : 37), room, large);
             if ((lackBelow() || confirming()) && !(wide && showsBalance())) {
                 int line = detail.bottom() - padding() - actionHeight() - Ui.LINE - Ui.TIGHT;
-                line(lackBelow() ? lack() : longest(NEXT_STEP, room), left, line, room, Align.CENTER,
-                        lackBelow() ? UiPalette.ORANGE : UiPalette.MUTED);
+                line(longest(lackBelow() ? lack() : NEXT_STEP, room), left, line, room, Align.CENTER,
+                        lackBelow() ? UiPalette.ORANGE : UiPalette.TEXT);
             }
         }
 
@@ -848,26 +867,51 @@ final class ShopView implements MenuView {
         }
 
         private void shop(int left, int y, int room) {
-            String buysAt = number(selected.terms().fact("Buys at: ").replace(" per item", ""));
-            List<String> forms = buysAt.isEmpty() ? List.of(lack()) : List.of("Buys at " + buysAt + " each", "Buys " + buysAt + " each");
-            String right = Ui.fitting(font, forms, room * 2 / 3);
+            String buysAt = selected.terms().fact("Buys at: ").replace(" per item", "");
+            List<String> bare = buysAt.isEmpty() ? lack() : buying(number(buysAt));
+            List<String> whole = buysAt.isEmpty() ? bare.stream().limit(1).toList() : buying(Ui.units(Icon.COIN, buysAt));
+            int most = room * 2 / 3;
+            // The unit never takes the room of the name of the shop.
+            String right = Ui.fitting(font, whole, Math.min(most, room - Ui.NORMAL - font.width(seller(selected).getLast())));
+            if (right.isEmpty()) {
+                right = Ui.fitting(font, bare, most);
+            }
             line(right, left, y, room, Align.RIGHT, buysAt.isEmpty() ? UiPalette.ORANGE : UiPalette.GOLD);
             int rest = room - (right.isEmpty() ? 0 : font.width(right) + Ui.NORMAL);
             line(longest(seller(selected), rest), left, y, rest, Align.LEFT, UiPalette.MUTED);
         }
 
+        private static List<String> buying(String price) {
+            return List.of("Buys at " + price + " each", "Buys " + price + " each");
+        }
+
+        // The unit of the price may shorten what stands beside it, but not push it out.
+        private int beside(int room, List<String> each, List<String> stock) {
+            int most = room - Icon.COIN.width() - Ui.SMALL - Ui.NORMAL;
+            int whole = Math.min(room / 2, most - font.width(forms(selected.terms().price()).getFirst()));
+            int bare = Math.min(room / 2, most - font.width(selected.amount()));
+            boolean kept = Stream.of(each, stock)
+                    .allMatch(forms -> Ui.fitting(font, forms, whole).isEmpty() == Ui.fitting(font, forms, bare).isEmpty());
+            return kept ? whole : bare;
+        }
+
         // The price comes first; what stands beside it gets a shorter wording or goes.
         private void terms(int left, int y, int room, boolean large) {
-            int beside = Math.min(room / 2, room - Icon.COIN.width() - Ui.SMALL - font.width(selected.amount()) - Ui.NORMAL);
-            String each = number(selected.terms().perItem()) + " each";
-            String shown = selected.terms().perItem().isEmpty() ? ""
-                    : Ui.fitting(font, List.of(each, each.replace("about ", "~").replace("under ", "<")), beside);
+            Type type = large ? Type.TITLE : Type.HEADING;
+            String price = selected.terms().price();
+            String perItem = selected.terms().perItem();
+            String each = number(perItem) + " each";
+            List<String> eachForms = perItem.isEmpty() ? List.of() : List.of(each, each.replace("about ", "~").replace("under ", "<"));
+            int beside = beside(room, eachForms, stockForms(selected));
+            int largest = (Icon.COIN.width() + Ui.SMALL) * (int) type.largest() + Math.round(font.width(forms(price).getFirst()) * type.largest());
+            String whole = perItem.isEmpty() ? "" : Ui.fitting(font, List.of(perItem + " each"), room - largest - Ui.NORMAL);
+            String shown = whole.isEmpty() ? Ui.fitting(font, eachForms, beside) : whole;
             String stock = Ui.fitting(font, stockForms(selected), beside);
             line(shown, left, y, room, Align.RIGHT, UiPalette.MUTED);
             line(stock, left, y + Ui.LINE + 1, room, Align.RIGHT, selected.soldOut() ? UiPalette.RED : UiPalette.GREEN);
             int free = room - Math.max(font.width(shown), font.width(stock)) - Ui.NORMAL;
-            Ui.amount(g, font, List.of(selected.amount()), new Rect(left, y + 1, free, Type.TITLE.height()), large ? Type.TITLE : Type.HEADING,
-                    Align.LEFT, selected.missing().isEmpty() || selected.soldOut() ? UiPalette.GOLD : UiPalette.ORANGE);
+            cost(g, font, price, new Rect(left, y + 1, free, Type.TITLE.height()), type, Align.LEFT,
+                    selected.missing().isEmpty() || selected.soldOut() ? UiPalette.GOLD : UiPalette.ORANGE);
         }
 
         private void brief() {
@@ -903,7 +947,7 @@ final class ShopView implements MenuView {
             }
             if (confirming() && y + GLYPH <= bottom) {
                 bottom -= Ui.LINE;
-                line(longest(NEXT_STEP, room), left, bottom + Ui.LINE - GLYPH, room, Align.CENTER, UiPalette.MUTED);
+                line(longest(NEXT_STEP, room), left, bottom + Ui.LINE - GLYPH, room, Align.CENTER, UiPalette.TEXT);
             }
             for (String line : selected.terms().itemLore()) {
                 for (String part : Ui.wrap(font, line, room, MAX_NAME_LINES)) {
@@ -927,7 +971,7 @@ final class ShopView implements MenuView {
             List<Fact> facts = new ArrayList<>();
             facts.add(new Fact("You get", amount, UiPalette.TEXT, "Get " + amount, amount));
             boolean affordable = selected.missing().isEmpty() || selected.soldOut();
-            facts.add(new Fact("Price", terms.price(), affordable ? UiPalette.GOLD : UiPalette.ORANGE, terms.price(), number(terms.price())));
+            facts.add(new Fact("Price", forms(terms.price()).getFirst(), affordable ? UiPalette.GOLD : UiPalette.ORANGE, forms(terms.price())));
             String perItem = number(terms.perItem()) + " each";
             String brief = perItem.replace("about ", "~").replace("under ", "<");
             // Half a price per item would look like a second price.
@@ -939,7 +983,7 @@ final class ShopView implements MenuView {
             String buysAt = terms.fact("Buys at: ").replace(" per item", " each");
             facts.add(new Fact("Buys at", buysAt, UiPalette.GOLD, "Buys " + buysAt, "Buys " + number(buysAt) + " each"));
             if (!affordable) {
-                facts.add(new Fact("Short", selected.missing(), UiPalette.ORANGE, lack()));
+                facts.add(new Fact("Short", lack().getFirst().replace(" short", ""), UiPalette.ORANGE, lack()));
             }
             facts.add(new Fact("Seller", selected.seller(), UiPalette.TEXT));
             facts.add(new Fact("Shop", selected.shop(), UiPalette.TEXT));
@@ -951,7 +995,7 @@ final class ShopView implements MenuView {
             List<String> lines = Ui.wrap(font, value, grid.width() - 2 * Ui.SMALL, MAX_NAME_LINES);
             int y = grid.y() + (grid.height() - lines.size() * Ui.LINE) / 2;
             for (String line : lines) {
-                line(line, grid.x() + Ui.SMALL, y, grid.width() - 2 * Ui.SMALL, Align.CENTER, UiPalette.MUTED);
+                line(line, grid.x() + Ui.SMALL, y, grid.width() - 2 * Ui.SMALL, Align.CENTER, UiPalette.TEXT);
                 y += Ui.LINE;
             }
         }

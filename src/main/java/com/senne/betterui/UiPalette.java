@@ -10,7 +10,8 @@ final class UiPalette {
     static final int BORDER = 0xFF2C364E;
     static final int HOVER = 0xFF283149;
     static final int TEXT = 0xFFE8ECF5;
-    static final int MUTED = 0xFF919CB4;
+    /** Secondary text, at least 7:1 on RAISED. */
+    static final int MUTED = 0xFFA6B1C8;
     static final int DISABLED = 0xFF576179;
     static final int GOLD = 0xFFF2B84B;
     static final int CYAN = 0xFF4CC9F0;

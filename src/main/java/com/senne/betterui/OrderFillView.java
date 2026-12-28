@@ -46,18 +46,19 @@ final class OrderFillView implements MenuView {
     private static final int OVERLAY_Z = 210;
 
     /** The price of one item. The server only sends this one, so every larger value is this price times the amount, before tax. */
-    record Price(String text, String amount, String prefix, @Nullable BigDecimal value, boolean grouped) {
+    record Price(String text, String amount, String unit, String prefix, @Nullable BigDecimal value, boolean grouped) {
         private static final Pattern NUMBER = Pattern.compile("([^\\d.,-]*)(\\d{1,3}(?:,\\d{3})+|\\d{1,18})(?:\\.(\\d{1,9}))?(\\D*)");
 
         static Price of(String text) {
             Matcher number = NUMBER.matcher(text);
             if (!number.matches()) {
-                return new Price(text, Money.of(text).amount(), "", null, false);
+                Money money = Money.of(text);
+                return new Price(text, money.amount(), money.unit(), "", null, false);
             }
             String fraction = number.group(3) == null ? "" : "." + number.group(3);
             String whole = number.group(2).replace(",", "");
-            return new Price(text, number.group(1) + number.group(2) + fraction, number.group(1), new BigDecimal(whole + fraction),
-                    whole.length() <= 3 || number.group(2).contains(","));
+            return new Price(text, number.group(1) + number.group(2) + fraction, number.group(4).strip(), number.group(1),
+                    new BigDecimal(whole + fraction), whole.length() <= 3 || number.group(2).contains(","));
         }
 
         /** Null when this price cannot be read, or when the server would call the total too large. */
@@ -74,6 +75,11 @@ final class OrderFillView implements MenuView {
             String[] parts = (hidesZeros ? total.setScale(0, RoundingMode.UNNECESSARY) : total).toPlainString().split("\\.");
             String shown = grouped ? parts[0].replaceAll("(?<=\\d)(?=(\\d{3})+$)", ",") : parts[0];
             return prefix + shown + (parts.length > 1 ? "." + parts[1] : "");
+        }
+
+        /** The unit of a total. Only that of coins has a known other form, which is written when the unit is empty. */
+        String totalUnit() {
+            return unit.equals("coin") || unit.equals("coins") ? "" : unit;
         }
 
         private static boolean whole(BigDecimal value) {
@@ -418,11 +424,11 @@ final class OrderFillView implements MenuView {
                     new Rect(left, back.y(), page.frame().area().right() - left, back.height()));
         }
 
-        private static Words words(Option option) {
+        private Words words(Option option) {
             long amount = option.amount();
             String sell = "Sell " + amount;
             return new Words(amount > 0 ? Long.toString(amount) : "All", amount == 0 ? List.of() : List.of(amount == 1 ? "item" : "items"),
-                    option.value() == null ? null : new Money(option.value(), ""),
+                    option.value() == null ? null : new Money(option.value(), order.price().totalUnit()),
                     option.slot() == ALL ? List.of("Sell all " + amount, "Sell all", "Sell") : List.of(sell, "Sell"), option.reasons());
         }
 
@@ -463,7 +469,7 @@ final class OrderFillView implements MenuView {
 
         // Always with "each": beside the wanted number a bare amount would read as the total. Without room the tooltip says it.
         private void price(Rect box) {
-            Money price = new Money(order.price().amount(), "");
+            Money price = new Money(order.price().amount(), order.price().unit());
             int each = font.width("each") + Ui.SMALL;
             int amount = Math.min(art.moneyWidth(price, box), box.width() - each - Ui.SMALL);
             if (font.width(price.amount()) + 2 * Ui.SMALL > amount) {

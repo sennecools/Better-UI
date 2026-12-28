@@ -139,11 +139,11 @@ final class DailyView implements MenuView {
         private static List<String> collect(DailyCalendar calendar) {
             Money reward = calendar.reward();
             return reward == null || calendar.mayPayNothing() ? List.of("Collect day " + calendar.today(), "Collect")
-                    : List.of("Collect " + reward.text(), "Collect " + reward.number(), "Collect");
+                    : List.of("Collect " + Ui.units(Icon.COIN, reward.text()), "Collect " + reward.number(), "Collect");
         }
     }
 
-    private record Tile(Day day, String name, String number, Rect box, int left, int right) {
+    private record Tile(Day day, String name, Rect box, int left, int right) {
         int center() {
             return box.x() + box.width() / 2;
         }
@@ -452,8 +452,7 @@ final class DailyView implements MenuView {
             int left = road.x() + before + i * space / shown.size();
             before += size;
             int right = road.x() + before + (i + 1) * space / shown.size();
-            placed.add(new Tile(day, "Day " + day.number(), day.total() == null ? "" : day.total().number(),
-                    new Rect(left + (right - left - size) / 2, line - size / 2, size, size), left, right));
+            placed.add(new Tile(day, "Day " + day.number(), new Rect(left + (right - left - size) / 2, line - size / 2, size, size), left, right));
         }
         tiles = List.copyOf(placed);
     }
@@ -647,7 +646,7 @@ final class DailyView implements MenuView {
                 ShopArt.text(g, font, Ui.fitting(font, LIMIT, side.width()), side.x(), action.bottom() + Ui.SMALL, 1, UiPalette.RED);
             }
             if (warnings > 1) {
-                ShopArt.text(g, font, Ui.fitting(font, USED_UP, side.width()), side.x(), action.bottom() + Ui.SMALL + Ui.LINE, 1, UiPalette.MUTED);
+                ShopArt.text(g, font, Ui.fitting(font, USED_UP, side.width()), side.x(), action.bottom() + Ui.SMALL + Ui.LINE, 1, UiPalette.TEXT);
             }
         }
 
@@ -801,21 +800,26 @@ final class DailyView implements MenuView {
         }
 
         private void amount(Tile tile, int y, Ui.Type type, int color) {
-            if (tile.number().isEmpty()) {
+            Money total = tile.day().total();
+            if (total == null) {
                 return;
             }
-            int bare = font.width(tile.number());
-            int width = ShopArt.chipWidth(font, Icon.COIN, tile.number());
-            // The coin grows with the number, so the number gets its share of the room.
-            float scale = type.in(font, tile.number(), tile.room() * bare / width);
-            if (scale > 0) {
-                g.pose().pushPose();
-                g.pose().translate(tile.center() - (int) (width * scale / 2), y, 0);
-                g.pose().scale(scale, scale, 1);
-                ShopArt.chip(g, font, Icon.COIN, tile.number(), 0, 0, color);
-                g.pose().popPose();
-            } else if (bare <= tile.room()) {
-                ShopArt.text(g, font, tile.number(), tile.center() - bare / 2, y, 1, color);
+            for (String value : List.of(Ui.units(Icon.COIN, total.text()), total.number())) {
+                int width = ShopArt.chipWidth(font, Icon.COIN, value);
+                // The coin grows with the text, so the text gets its share of the room.
+                float scale = type.in(font, value, tile.room() * font.width(value) / width);
+                if (scale > 0) {
+                    g.pose().pushPose();
+                    g.pose().translate(tile.center() - (int) (width * scale / 2), y, 0);
+                    g.pose().scale(scale, scale, 1);
+                    ShopArt.chip(g, font, Icon.COIN, value, 0, 0, color);
+                    g.pose().popPose();
+                    return;
+                }
+            }
+            int bare = font.width(total.number());
+            if (bare <= tile.room()) {
+                ShopArt.text(g, font, total.number(), tile.center() - bare / 2, y, 1, color);
             }
         }
 

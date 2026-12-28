@@ -130,7 +130,7 @@ final class SellView implements MenuView {
     /** What the terms add up to. The payout is empty when the server sends none. */
     private record Deal(Money size, Money price, Money stock, String pack, long purchases, List<String> purchased, String left,
                         boolean everything, boolean blocked, List<String> said, List<String> problems, List<String> totals,
-                        String net, List<String> breakdown, List<String> taxed) {
+                        Money net, List<String> breakdown, List<String> shorter, List<String> taxed) {
         static final Deal NOTHING = of(Map.of());
 
         static Deal of(Map<Integer, Part> parts) {
@@ -157,18 +157,19 @@ final class SellView implements MenuView {
             }
             String net = total(totals, NET);
             Matcher tax = TAXED.matcher(total(totals, TAX));
-            String taken = tax.matches() ? Money.of(tax.group(1)).amount() : "";
-            boolean charged = taken.chars().anyMatch(digit -> digit >= '1' && digit <= '9');
+            Money taken = Money.of(tax.matches() ? tax.group(1) : "");
+            boolean charged = taken.amount().chars().anyMatch(digit -> digit >= '1' && digit <= '9');
             String percent = charged ? new BigDecimal(tax.group(2)).stripTrailingZeros().toPlainString() + "%" : "";
-            List<String> breakdown = charged
-                    ? List.of(total(totals, GROSS), "-" + taken + " tax (" + percent + ")") : List.of();
+            List<List<String>> breakdowns = Stream.of(FormFrame.words(taken).getFirst(), taken.amount())
+                    .map(amount -> charged ? List.of(total(totals, GROSS), "-" + amount + " tax (" + percent + ")") : List.<String>of()).toList();
             return new Deal(sized(bundle, value(parts, Step.SIZE.value)), Money.of(value(parts, Step.PRICE.value)),
                     sized(stock, value(parts, Step.STOCK.value)), bundle > 1 ? Long.toString(bundle) : "", purchases,
                     purchases > 0 ? List.of(purchased + " of " + bundle, purchased) : List.of(purchased),
                     rest > 0 ? rest + (rest == 1 ? " item" : " items") + " left over" : "",
                     all != null && stock > 0 && count(EVERYTHING, all.name()) == stock,
                     submit != null && !submit.enabled() && !problems.isEmpty(),
-                    List.copyOf(said), List.copyOf(problems), List.copyOf(totals), net.isEmpty() ? "" : Money.of(net).amount(), breakdown,
+                    List.copyOf(said), List.copyOf(problems), List.copyOf(totals), Money.of(net),
+                    breakdowns.getFirst(), breakdowns.getLast(),
                     charged ? List.of("You earn after " + percent + " tax", "You earn") : List.of("You earn"));
         }
 
@@ -428,7 +429,7 @@ final class SellView implements MenuView {
                 }
             }
             if (steps.isEmpty()) {
-                sentences(List.of(missing ? NO_ITEM : "Close the inventory to set your price"), UiPalette.MUTED);
+                sentences(List.of(missing ? NO_ITEM : "Close the inventory to set your price"), UiPalette.TEXT);
             } else if (frame != null) {
                 earnings();
             } else {
@@ -505,9 +506,10 @@ final class SellView implements MenuView {
         private void purchase(Rect tile) {
             ShopArt.panel(g, tile, UiPalette.BACKDROP, deal.blocked() ? UiPalette.BORDER : UiPalette.GREEN);
             Part price = parts.get(Step.PRICE.value);
-            String amount = deal.price().amount();
+            int room = tile.width() - Ui.SMALL;
+            String amount = FormFrame.wording(font, deal.price(), room - ShopArt.chipWidth(font, Icon.COIN, ""));
             int chip = ShopArt.chipWidth(font, Icon.COIN, amount);
-            boolean priced = price != null && !price.unset() && tile.height() >= PRICED_TILE && chip <= tile.width() - Ui.SMALL;
+            boolean priced = price != null && !price.unset() && tile.height() >= PRICED_TILE && chip <= room;
             int bottom = tile.bottom() - Ui.TIGHT;
             if (priced) {
                 bottom -= Ui.LINE;
@@ -566,30 +568,41 @@ final class SellView implements MenuView {
                     Math.max(1, (room.height() - Ui.SMALL) / Ui.LINE));
             int y = room.y() + (room.height() - lines.size() * Ui.LINE) / 2;
             for (String line : lines) {
-                Ui.text(g, font, line, new Rect(room.x(), y, room.width(), Ui.LINE), Ui.Type.BODY, Ui.Align.CENTER, UiPalette.MUTED);
+                Ui.text(g, font, line, new Rect(room.x(), y, room.width(), Ui.LINE), Ui.Type.BODY, Ui.Align.CENTER, UiPalette.TEXT);
                 y += Ui.LINE;
             }
         }
 
         private void earnings() {
             Part submit = parts.get(SUBMIT);
-            if (submit == null || !submit.enabled() || deal.net().isEmpty()) {
+            if (submit == null || !submit.enabled() || deal.net().amount().isEmpty()) {
                 sentences(deal.problems(), UiPalette.RED);
                 return;
             }
             int y = summary.y() + (summary.height() - EARNINGS) / 2;
-            Rect line = new Rect(summary.x(), y + Ui.WIDE, summary.width(), Ui.Type.TITLE.height());
-            if (!Ui.amount(g, font, List.of(deal.net()), line, Ui.Type.TITLE, Ui.Align.LEFT, UiPalette.GOLD)) {
+            int largest = payoutWidth(FormFrame.words(deal.net()).getFirst());
+            List<String> breakdown = largest <= besides(deal.breakdown()) ? deal.breakdown()
+                    : payoutWidth(deal.net().amount()) <= besides(deal.shorter()) ? deal.shorter() : List.of();
+            Rect line = new Rect(summary.x(), y + Ui.WIDE, besides(breakdown), Ui.Type.TITLE.height());
+            if (!FormFrame.coins(g, font, deal.net(), line, Ui.Type.TITLE, Ui.Align.LEFT, UiPalette.GOLD)) {
                 return;
             }
-            int beside = line.x() + 2 * (Icon.COIN.width() + Ui.SMALL + font.width(deal.net())) + Ui.NORMAL;
-            boolean broken = !deal.breakdown().isEmpty()
-                    && deal.breakdown().stream().allMatch(part -> font.width(part) <= summary.right() - beside);
-            for (int i = 0; broken && i < deal.breakdown().size(); i++) {
-                text(deal.breakdown().get(i), beside, y + Ui.LINE + i * Ui.LINE, UiPalette.MUTED);
+            int beside = line.x() + Math.min(largest, line.width()) + Ui.NORMAL;
+            for (int i = 0; i < breakdown.size(); i++) {
+                text(breakdown.get(i), beside, y + Ui.LINE + i * Ui.LINE, UiPalette.MUTED);
             }
-            text(Ui.fitting(font, broken ? List.of("You earn if all sells", "You earn") : deal.taxed(), summary.width()),
+            text(Ui.fitting(font, !breakdown.isEmpty() ? List.of("You earn if all sells", "You earn") : deal.taxed(), summary.width()),
                     summary.x(), y, UiPalette.MUTED);
+        }
+
+        private int payoutWidth(String amount) {
+            return 2 * (Icon.COIN.width() + Ui.SMALL + font.width(amount));
+        }
+
+        /** The room for the payout with these lines beside it. */
+        private int besides(List<String> lines) {
+            return lines.isEmpty() ? summary.width()
+                    : summary.width() - Ui.NORMAL - lines.stream().mapToInt(font::width).max().orElse(0);
         }
 
         private void totals() {

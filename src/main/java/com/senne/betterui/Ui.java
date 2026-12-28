@@ -10,6 +10,8 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * The parts every page is made of: a few text sizes, button heights and distances, and the parts that use them. A page
@@ -30,6 +32,8 @@ final class Ui {
     private static final int ITEM = 16;
     private static final int CAPITAL = 7;
     private static final String DOTS = "...";
+    private static final Pattern BARE_NUMBER = Pattern.compile("[-+~<]?\\d[\\d,]*(?:\\.\\d+)?[kKMB]?");
+    private static final Pattern ONE = Pattern.compile("[-+~<]?1");
 
     private Ui() {
     }
@@ -179,16 +183,40 @@ final class Ui {
         return false;
     }
 
-    /** Coins: the number of {@link #number} with a coin before it, as one thing. */
+    /** The number with its unit, such as "500 coins", "1 coin" or "250 XP". Any other text stays as it is. */
+    static String units(ShopArt.Icon icon, String value) {
+        if (!BARE_NUMBER.matcher(value).matches()) {
+            return value;
+        }
+        return switch (icon) {
+            case COIN -> value + (ONE.matcher(value).matches() ? " coin" : " coins");
+            case XP -> value + " XP";
+            default -> value;
+        };
+    }
+
+    /** The number with its unit when that fits, else as it is. The room is for the text alone, without the icon. */
+    static String units(Font font, ShopArt.Icon icon, String value, int room) {
+        String full = units(icon, value);
+        return font.width(full) <= room ? full : value;
+    }
+
+    /** Coins: the number of {@link #number} with a coin before it, as one thing, and with its unit when that fits at any size of the type. */
     static boolean amount(GuiGraphics g, Font font, List<String> longestFirst, Rect box, Type type, Align align, int color) {
+        List<String> values = Stream.concat(longestFirst.stream().map(value -> units(ShopArt.Icon.COIN, value)), longestFirst.stream()).distinct().toList();
+        return amountExact(g, font, values, box, type, align, color);
+    }
+
+    /** {@link #amount} with only the given wordings, such as "4 gems" and "4" for another currency. */
+    static boolean amountExact(GuiGraphics g, Font font, List<String> longestFirst, Rect box, Type type, Align align, int color) {
         ShopArt.Icon coin = ShopArt.Icon.COIN;
-        for (float scale : type.scales) {
-            int picture = (coin.width() + SMALL) * Math.max(1, (int) scale);
-            for (String value : longestFirst) {
+        for (String value : longestFirst) {
+            for (float scale : type.scales) {
+                int size = Math.max(1, (int) scale);
+                int picture = (coin.width() + SMALL) * size;
                 int width = picture + Math.round(font.width(value) * scale);
                 if (width <= box.width()) {
                     int left = box.x() + (align == Align.LEFT ? 0 : (box.width() - width) / (align == Align.CENTER ? 2 : 1));
-                    int size = Math.max(1, (int) scale);
                     ShopArt.icon(g, coin, left, box.y() + (box.height() - coin.height() * size) / 2, size, color);
                     ShopArt.text(g, font, value, left + picture, box.y() + (int) ((box.height() - CAPITAL * scale) / 2), scale, color);
                     return true;

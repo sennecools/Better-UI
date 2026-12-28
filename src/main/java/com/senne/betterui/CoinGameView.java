@@ -1,5 +1,6 @@
 package com.senne.betterui;
 
+import com.senne.betterui.CoinCreateView.Amount;
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.MenuLayout.Cell;
 import com.senne.betterui.ShopArt.Icon;
@@ -96,8 +97,8 @@ final class CoinGameView implements MenuView {
         }
     }
 
-    /** Without a winner until the whole result is there; the stake is the text of the server. */
-    private record Match(Player left, Player right, boolean heads, String stake, @Nullable Seat winner, boolean back) {
+    /** Without a winner until the whole result is there. */
+    private record Match(Player left, Player right, boolean heads, Amount stake, @Nullable Seat winner, boolean back) {
         // Any item that is not known here keeps the ordinary cards, so nothing gets lost.
         @Nullable
         static Match of(List<MenuEntry> entries) {
@@ -118,7 +119,7 @@ final class CoinGameView implements MenuView {
             boolean heads = coin.name().equals(HEADS);
             boolean back = bySlot.containsKey(BACK);
             return stake.isEmpty() ? null
-                    : new Match(left, right, heads, stake, back ? winner(bySlot, left.heads() == heads) : null, back);
+                    : new Match(left, right, heads, Amount.of(stake), back ? winner(bySlot, left.heads() == heads) : null, back);
         }
 
         private static boolean known(MenuEntry entry) {
@@ -146,12 +147,6 @@ final class CoinGameView implements MenuView {
 
         Player player(Seat seat) {
             return seat == Seat.LEFT ? left : right;
-        }
-
-        /** The amount without a unit behind it; an amount in an unknown form stays whole. */
-        String amount() {
-            DailyCalendar.Money money = DailyCalendar.Money.of(stake);
-            return money == null ? stake : money.before() + money.number();
         }
     }
 
@@ -192,7 +187,6 @@ final class CoinGameView implements MenuView {
     @Nullable
     private Seat own;
     private String headline = "";
-    private String amount = "";
     private long since;
     private Rect heading = NOWHERE;
     private Rect note = NOWHERE;
@@ -245,7 +239,6 @@ final class CoinGameView implements MenuView {
         }
         own = seat(self.get());
         headline = headline();
-        amount = match.amount();
         place(area);
         List<Cell> cells = new ArrayList<>(List.of(cell(CREATOR, left), cell(COIN, middle()), cell(ACCEPTOR, right)));
         if (match.back()) {
@@ -315,7 +308,7 @@ final class CoinGameView implements MenuView {
         return switch (id) {
             case CREATOR -> describe(Seat.LEFT);
             case ACCEPTOR -> describe(Seat.RIGHT);
-            case COIN -> List.of(headline, STAKE + match.stake());
+            case COIN -> List.of(headline, STAKE + match.stake().text());
             default -> List.of();
         };
     }
@@ -324,7 +317,7 @@ final class CoinGameView implements MenuView {
         Player player = match.player(seat);
         String name = seat == own ? "You" : player.name();
         String side = (seat == own ? "You win on " : "Wins on ") + player.side();
-        String outcome = match.winner() == null ? STAKE + match.stake() : seat == match.winner() ? WINNER : "Lost " + match.stake();
+        String outcome = match.winner() == null ? STAKE + match.stake().text() : seat == match.winner() ? WINNER : "Lost " + match.stake().text();
         return List.of(name, side, outcome);
     }
 
@@ -362,7 +355,7 @@ final class CoinGameView implements MenuView {
             if (shown.back()) {
                 Ui.button(g, font, back, null, List.of(BACK_NAME, "Back"), Look.PRIMARY, pointed == BACK);
             } else {
-                line(NOTES, note, note.y(), UiPalette.MUTED);
+                line(NOTES, note, note.y(), UiPalette.TEXT);
             }
         }
 
@@ -399,7 +392,8 @@ final class CoinGameView implements MenuView {
             if (won) {
                 line(List.of(WINNER), card, foot, UiPalette.GREEN);
             } else if (lost) {
-                line(List.of("Lost " + shown.stake(), "Lost " + amount, "-" + amount), card, foot, UiPalette.MUTED);
+                line(List.of("Lost " + shown.stake().text(), "-" + shown.stake().text(), "Lost " + shown.stake().number(),
+                        "-" + shown.stake().number()), card, foot, UiPalette.MUTED);
             } else {
                 stake(card, foot);
             }
@@ -433,10 +427,11 @@ final class CoinGameView implements MenuView {
 
         private void stake(Rect card, int y) {
             int room = card.width() - 2 * size.gap();
+            String amount = shown.stake().fitting(font, room - ShopArt.chipWidth(font, Icon.COIN, ""));
             int chip = ShopArt.chipWidth(font, Icon.COIN, amount);
             int label = font.width("Stake") + GLYPH;
             if (chip > room) {
-                line(List.of(amount), card, y, UiPalette.GOLD);
+                line(shown.stake().in("", ""), card, y, UiPalette.GOLD);
                 return;
             }
             boolean named = label + chip <= room;
@@ -473,12 +468,13 @@ final class CoinGameView implements MenuView {
 
         private void caption(Rect row) {
             if (shown.winner() != null) {
-                line(own == shown.winner() ? PAID : TOLD, row, row.y() + (row.height() - GLYPH) / 2, UiPalette.MUTED);
+                line(own == shown.winner() ? PAID : TOLD, row, row.y() + (row.height() - GLYPH) / 2, UiPalette.TEXT);
                 return;
             }
             // Not the sum: the server can keep a part of it.
             Rect room = new Rect(row.x() + size.gap(), row.y(), row.width() - 2 * size.gap(), row.height());
-            Ui.number(g, font, List.of(shown.stake() + " each", amount + " each", amount), room,
+            Amount each = shown.stake();
+            Ui.number(g, font, List.of(each.text() + " each", each.text(), each.number() + " each", each.number()), room,
                     size == Size.LARGE ? Ui.Type.HEADING : Ui.Type.BODY, Ui.Align.CENTER, UiPalette.GOLD);
         }
 

@@ -2,6 +2,8 @@ package com.senne.betterui;
 
 import com.senne.betterui.HubLayout.Rect;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.List;
 
@@ -38,6 +40,28 @@ class UiTest {
         assertTrue(lines.getLast().endsWith("..."));
         assertTrue(lines.stream().allMatch(line -> ViewCanvas.FONT.width(line) <= room));
         assertEquals(List.of(), Ui.wrap(ViewCanvas.FONT, "Nothing moves until", room, 0));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"COIN|1|1 coin", "COIN|+1|+1 coin", "COIN|-1|-1 coin", "COIN|0|0 coins", "COIN|2|2 coins", "COIN|11|11 coins",
+            "COIN|500|500 coins", "COIN|1,250|1,250 coins", "COIN|1.5|1.5 coins", "COIN|1k|1k coins", "XP|1|1 XP", "XP|250|250 XP", "XP|+1,250|+1,250 XP"})
+    void givesANumberItsUnit(ShopArt.Icon icon, String value, String shown) {
+        assertEquals(shown, Ui.units(icon, value));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"COIN|500 coins", "COIN|1 coin", "COIN|$5.00", "COIN|Free", "COIN|''", "XP|250 XP", "XP|Bonus", "STAR|5"})
+    void leavesAnyOtherTextAsItIs(ShopArt.Icon icon, String value) {
+        assertEquals(value, Ui.units(icon, value));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"COIN|500|500 coins", "COIN|1|1 coin", "XP|250|250 XP"})
+    void dropsTheUnitAndNeverCutsTheNumber(ShopArt.Icon icon, String value, String full) {
+        int room = ViewCanvas.FONT.width(full);
+        assertEquals(full, Ui.units(ViewCanvas.FONT, icon, value, room));
+        assertEquals(value, Ui.units(ViewCanvas.FONT, icon, value, room - 1));
+        assertEquals(value, Ui.units(ViewCanvas.FONT, icon, value, 0));
     }
 
     @Test

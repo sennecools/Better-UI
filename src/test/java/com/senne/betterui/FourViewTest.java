@@ -47,13 +47,14 @@ class FourViewTest {
         Menu menu = paid();
         MenuLayout layout = menu.arrange(LARGE);
         ViewCanvas canvas = menu.draw(-1);
-        for (String text : List.of("Your turn", "Jade", "Plays", "Red", "You", "You play", "Gold", "Stake", "100", "Waiting", "Last move", "22 s",
+        for (String text : List.of("Your turn", "Jade", "Plays", "Red", "You", "You play", "Gold", "Stake", "100 coins", "Waiting", "Last move", "22 s",
                 "30 seconds per turn", "Winner gets 200 coins", "Give up", "You can close this, but your turn clock keeps running.")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
         assertEquals(3, canvas.text("Your turn").scale());
         assertEquals(UiPalette.GOLD, canvas.color("Your turn"));
         assertEquals(UiPalette.GOLD, canvas.color("22 s"));
+        assertEquals(UiPalette.GOLD, canvas.color("100 coins"));
         assertTrue(canvas.text("Jade").area().x() < canvas.text("You").area().x());
         assertEquals(1, rings(canvas, FourView.LAST));
         assertTrue(menu.view.ownHeading());
@@ -80,11 +81,13 @@ class FourViewTest {
         Menu menu = won();
         MenuLayout layout = menu.arrange(LARGE);
         ViewCanvas canvas = menu.draw(-1);
-        for (String text : List.of("Four in a row! You won 200 coins", "You connected four", "Won 200", "Lost 100 coins", "Back to lobby",
+        for (String text : List.of("Four in a row! You won 200 coins", "You connected four", "Won 200 coins", "Lost 100 coins", "Back to lobby",
                 "Rematch", "Same stake: 100 coins. Jade must accept in chat")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
         assertEquals(UiPalette.GREEN, canvas.color("Four in a row! You won 200 coins"));
+        assertEquals(UiPalette.GREEN, canvas.color("Won 200 coins"));
+        assertEquals(UiPalette.MUTED, canvas.color("Lost 100 coins"));
         assertEquals(List.of(45, 53), layout.cells().stream().map(Cell::slot).toList());
         PageFrame.Answers answers = PageFrame.of(LARGE).answers();
         assertEquals(List.of(answers.yes(), answers.no()), layout.cells().stream().map(FourViewTest::rect).toList());
@@ -165,6 +168,8 @@ class FourViewTest {
         assertTrue(halted.draw(-1).shows("Closed until the next restart"));
         assertTrue(halted.draw(-1).joined().contains("You get them back when the server restarts."), halted.draw(-1).joined());
         assertFalse(halted.draw(-1).joined().contains("Winner gets"));
+        assertEquals(UiPalette.TEXT, halted.draw(-1).texts.stream().filter(text -> text.value().startsWith("Your coins are safe.")).findFirst()
+                .orElseThrow().color());
         halted.arrange(SMALL);
         assertTrue(halted.draw(-1).joined().contains("Your coins are safe."), halted.draw(-1).joined());
         assertFalse(halted.draw(-1).joined().contains("You get"), "No half sentence");
@@ -184,6 +189,7 @@ class FourViewTest {
                 .set(17, Items.GRAY_DYE, "Draw", List.of("You get your 100 coins back."), new CompoundTag());
         draw.arrange(LARGE);
         assertTrue(draw.draw(-1).shows("The board is full") && draw.draw(-1).shows("100 coins back"), draw.draw(-1).joined());
+        assertEquals(UiPalette.TEXT, draw.draw(-1).color("100 coins back"));
         assertEquals("Draw. You get your 100 coins back.", draw.view.announcement());
     }
 
@@ -326,10 +332,53 @@ class FourViewTest {
         Menu menu = paid().info(tag -> tag.putLong("stake", 123456750));
         menu.arrange(LARGE);
         assertTrue(menu.draw(-1).shows("1,234,567.50"), menu.draw(-1).joined());
+        assertTrue(menu.draw(-1).shows("Stake"), "The label comes before the unit");
         menu.info(tag -> tag.putInt("decimals", 0)).arrange(LARGE);
         assertTrue(menu.draw(-1).shows("123,456,750"), menu.draw(-1).joined());
         menu.info(tag -> tag.putInt("decimals", -1)).arrange(LARGE);
         assertFalse(menu.draw(-1).joined().contains("123"), "No amount at a guessed scale");
+    }
+
+    @Test
+    void aStakeWithoutRoomForItsUnitKeepsItsLabelAndWholeNumber() {
+        Menu menu = paid();
+        menu.arrange(SMALL);
+        ViewCanvas canvas = menu.draw(-1);
+        assertTrue(canvas.shows("Stake") && canvas.shows("100"), canvas.joined());
+        assertFalse(canvas.shows("100 coins"), canvas.joined());
+        assertEquals(UiPalette.GOLD, canvas.color("100"));
+    }
+
+    @Test
+    void oneCoinIsNotCalledCoins() {
+        Menu menu = new Menu("PLAYING", "gold", true, 1).board(true, PLAYING).clock(26, 440, false)
+                .set(44, Items.GOLD_INGOT, "Your stake: 1 coin", List.of("Winner gets 2 coins"), new CompoundTag());
+        menu.arrange(LARGE);
+        ViewCanvas canvas = menu.draw(-1);
+        assertTrue(canvas.shows("1 coin") && canvas.shows("Winner gets 2 coins"), canvas.joined());
+        assertFalse(canvas.shows("1 coins"), canvas.joined());
+    }
+
+    @Test
+    void anotherCurrencyIsNeverCalledCoins() {
+        for (String format : List.of("%s gems", "$%s")) {
+            String stake = format.formatted("100");
+            String prize = format.formatted("200");
+            Menu playing = paid();
+            Menu won = won().set(17, Items.LIME_DYE, "You won " + prize, List.of(), new CompoundTag())
+                    .set(53, Items.LIME_CONCRETE, "Ask for a rematch", List.of("Same stake: " + stake), act("rematch"));
+            for (Menu menu : List.of(playing, won)) {
+                menu.set(44, Items.GOLD_INGOT, "Your stake: " + stake, List.of("Winner gets " + prize), new CompoundTag());
+                for (Rect area : List.of(LARGE, SMALL)) {
+                    menu.arrange(area);
+                    assertFalse(menu.draw(-1).joined().contains("coin"), menu.draw(-1).joined());
+                }
+                menu.arrange(LARGE);
+                assertTrue(menu.draw(-1).shows(stake), menu.draw(-1).joined());
+            }
+            assertTrue(playing.draw(-1).shows("Winner gets " + prize), playing.draw(-1).joined());
+            assertTrue(won.draw(-1).shows("Won " + prize) && won.draw(-1).shows("Lost " + stake), won.draw(-1).joined());
+        }
     }
 
     static Menu paid() {

@@ -180,7 +180,7 @@ final class ListingView implements MenuView {
             Matcher owned = SHOP.matcher(shop);
             boolean named = owned.matches();
             Money price = Money.of(terms.price());
-            String each = terms.perItem().isEmpty() ? (price.unit() + " each").strip() : terms.perItem() + " each";
+            String each = terms.perItem().isEmpty() ? "each" : terms.perItem() + " each";
             String buys = terms.fact("Buys at: ");
             Money buyback = buys.isEmpty() ? null : Money.of(buys.endsWith(PER_ITEM) ? buys.substring(0, buys.length() - PER_ITEM.length()) : buys);
             return new Offer(price, each, buyback, named ? owned.group(1) : shop, named ? "by " + owned.group(2) : "");
@@ -567,6 +567,9 @@ final class ListingView implements MenuView {
                         UiPalette.GOLD, UiPalette.GOLD);
                 List<String> each = selling ? List.of("for each item you sell", "per item you sell", "per item")
                         : List.of(offer.each(), facts.terms().perItem());
+                if (!art.named(price, at.price()) && (selling || facts.terms().perItem().isEmpty())) {
+                    each = List.of(price.unit() + (selling ? " per item" : " each"), price.unit());
+                }
                 line(Ui.fitting(font, each, at.each().width()), at.each(), Align.CENTER, UiPalette.MUTED);
             }
             int color = ShopArt.color(facts.level());

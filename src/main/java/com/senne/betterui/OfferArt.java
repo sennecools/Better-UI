@@ -199,24 +199,35 @@ record OfferArt(GuiGraphics g, Font font) {
         }
     }
 
-    /** A price on its plate. Words such as "Free" have no coin, and an amount without room is left to the tooltip. */
+    /** A price on its plate, with its unit when that fits. Words such as "Free" have no coin, and an amount without room is left to the tooltip. */
     void money(Rect plate, Money money, int border, int color) {
         Rect room = new Rect(plate.x() + Ui.SMALL, plate.y(), plate.width() - 2 * Ui.SMALL, plate.height());
-        List<String> value = List.of(money.amount());
         if (font.width(money.amount()) > room.width()) {
             return;
         }
         ShopArt.panel(g, plate, UiPalette.BACKDROP, border);
         Type size = size(plate);
-        if (!hasNumber(money) || !Ui.amount(g, font, value, room, size, Align.CENTER, color)) {
-            Ui.number(g, font, value, room, size, Align.CENTER, color);
+        if (!hasNumber(money) || !Ui.amountExact(g, font, words(money), room, size, Align.CENTER, color)) {
+            Ui.number(g, font, words(money), room, size, Align.CENTER, color);
         }
     }
 
-    /** The width of a plate that shows this price at its largest. */
+    /** The width of a plate that shows this price with its unit at its largest. */
     int moneyWidth(Money money, Rect plate) {
-        int coin = hasNumber(money) ? Icon.COIN.width() + Ui.SMALL : 0;
-        return Math.round((font.width(money.amount()) + coin) * size(plate).largest()) + 2 * Ui.NORMAL;
+        return Math.round(fullWidth(money) * size(plate).largest()) + 2 * Ui.NORMAL;
+    }
+
+    /** False when a plate of at most this size leaves out the unit, so another line has to say it. */
+    boolean named(Money money, Rect plate) {
+        return money.unit().isEmpty() || fullWidth(money) <= plate.width() - 2 * Ui.SMALL;
+    }
+
+    private int fullWidth(Money money) {
+        return font.width(words(money).getFirst()) + (hasNumber(money) ? Icon.COIN.width() + Ui.SMALL : 0);
+    }
+
+    private static List<String> words(Money money) {
+        return Stream.of(Ui.units(Icon.COIN, FormFrame.words(money).getFirst()), money.amount()).distinct().toList();
     }
 
     private static Type size(Rect plate) {
@@ -254,7 +265,7 @@ record OfferArt(GuiGraphics g, Font font) {
         if (!shown.isEmpty()) {
             ShopArt.icon(g, Icon.SHIELD, room.right() - font.width(shown) - space, room.y() + (room.height() - Icon.SHIELD.height()) / 2, 1,
                     UiPalette.MUTED);
-            Ui.text(g, font, shown, room, Type.BODY, Align.RIGHT, UiPalette.MUTED);
+            Ui.text(g, font, shown, room, Type.BODY, Align.RIGHT, UiPalette.TEXT);
         }
     }
 

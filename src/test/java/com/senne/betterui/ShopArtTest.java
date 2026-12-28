@@ -10,6 +10,7 @@ import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -22,6 +23,7 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.FastColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.AfterAll;
@@ -42,6 +44,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ShopArtTest {
     private static final String DEAL = "Price: 20 coins for 16 items, 1.25 coins each\nPer purchase: 16 items\n";
 
+    private static final List<String> COIN = List.of("..aaaa..", ".abbeea.", "abebdeec", "abebdeec", "aeebdeec", "aeebdedc", ".ceeddc.", "..cccc..");
+    private static final Map<Character, Integer> COIN_INKS = Map.of('a', 0xFFF7BF45, 'b', 0xFFFFF0A6, 'c', 0xFF8A4F14, 'd', 0xFFC97F22, 'e', 0xFFE9A733);
+    /** How light each ink is without its color. */
+    private static final Map<Character, Integer> COIN_LIGHT = Map.of('a', 194, 'b', 236, 'c', 90, 'd', 138, 'e', 174);
+    private static final int ORB_TINT = 0xFFC8FF3C;
+
     private final ViewCanvas canvas = new ViewCanvas();
 
     @BeforeAll
@@ -56,13 +64,79 @@ class ShopArtTest {
 
     @ParameterizedTest
     @EnumSource(ShopArt.Icon.class)
-    void iconIsOneFillPerRunAtEveryScale(ShopArt.Icon icon) {
+    void iconStandsAtItsPlaceAtEveryScale(Icon icon) {
         ShopArt.icon(canvas, icon, 10, 20, 1, UiPalette.MUTED);
         ShopArt.icon(canvas, icon, 100, 20, 4, UiPalette.CYAN);
 
-        assertEquals(2 * icon.runs().size(), canvas.fills.size());
         assertEquals(List.of(new Rect(10, 20, icon.width(), icon.height()), new Rect(100, 20, 4 * icon.width(), 4 * icon.height())),
                 canvas.icons(icon));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ShopArt.Icon.class, mode = EnumSource.Mode.EXCLUDE, names = {"COIN", "XP"})
+    void iconIsOneFillPerRunInTheAskedColor(Icon icon) {
+        ShopArt.icon(canvas, icon, 10, 20, 1, UiPalette.MUTED);
+        ShopArt.icon(canvas, icon, 100, 20, 4, UiPalette.CYAN);
+
+        int runs = icon.runs().size();
+        assertEquals(2 * runs, canvas.fills.size());
+        assertTrue(canvas.fills.subList(0, runs).stream().allMatch(fill -> fill.color() == UiPalette.MUTED));
+        assertTrue(canvas.fills.subList(runs, 2 * runs).stream().allMatch(fill -> fill.color() == UiPalette.CYAN));
+        assertTrue(canvas.quads().isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {UiPalette.GOLD, UiPalette.TEXT, UiPalette.GREEN, UiPalette.RED})
+    void coinKeepsItsOwnColors(int color) {
+        ShopArt.icon(canvas, Icon.COIN, 10, 20, 1, color);
+        ShopArt.icon(canvas, Icon.COIN, 100, 20, 3, color);
+
+        assertCoin(10, 20, 1, COIN_INKS);
+        assertCoin(100, 20, 3, COIN_INKS);
+        assertTrue(canvas.quads().isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {UiPalette.MUTED, UiPalette.DISABLED})
+    void coinTurnsGreyButKeepsItsShading(int color) {
+        ShopArt.icon(canvas, Icon.COIN, 10, 20, 1, color);
+        ShopArt.icon(canvas, Icon.COIN, 100, 20, 3, color);
+
+        assertCoin(10, 20, 1, greyInks(color));
+        assertCoin(100, 20, 3, greyInks(color));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1, false", "3, false", "1, true", "3, true"})
+    void orbIsTheSmallestOneOfTheGame(int scale, boolean grey) {
+        for (int color : grey ? new int[] {UiPalette.MUTED, UiPalette.DISABLED} : new int[] {UiPalette.GREEN, UiPalette.CYAN, UiPalette.TEXT}) {
+            ViewCanvas drawn = new ViewCanvas();
+            ShopArt.icon(drawn, Icon.XP, 10, 20, scale, color);
+
+            int far = 8 * scale;
+            int tint = grey ? color : ORB_TINT;
+            assertTrue(drawn.fills.isEmpty());
+            assertEquals(1, drawn.quads().size());
+            ViewCanvas.Quad orb = drawn.quads().getFirst();
+            assertEquals(RenderType.text(ResourceLocation.withDefaultNamespace("textures/entity/experience_orb.png")), orb.type());
+            assertEquals(List.of(new ViewCanvas.Vertex(10, 20, 0, tint), new ViewCanvas.Vertex(10, 20 + far, 0, tint),
+                    new ViewCanvas.Vertex(10 + far, 20 + far, 0, tint), new ViewCanvas.Vertex(10 + far, 20, 0, tint)), orb.corners());
+            assertEquals(List.of(new ViewCanvas.Uv(0.0625F, 0.0625F), new ViewCanvas.Uv(0.0625F, 0.1875F),
+                    new ViewCanvas.Uv(0.1875F, 0.1875F), new ViewCanvas.Uv(0.1875F, 0.0625F)), orb.uvs());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"QUIET, false, false", "QUIET, true, false", "OFF, false, true", "OFF, true, true"})
+    void coinAndOrbAreOnlyGreyOnAButtonThatIsOff(Look look, boolean hovered, boolean grey) {
+        ShopArt.button(canvas, ViewCanvas.FONT, new Rect(0, 0, 100, 17), Icon.COIN, List.of("Collect"), look, hovered);
+        ShopArt.button(canvas, ViewCanvas.FONT, new Rect(0, 40, 100, 17), Icon.XP, List.of("Collect"), look, hovered);
+
+        assertEquals(1, canvas.icons(Icon.COIN).size());
+        Rect coin = canvas.icons(Icon.COIN).getFirst();
+        assertInks(coin.x(), coin.y(), 1, grey ? greyInks(UiPalette.DISABLED) : COIN_INKS);
+        assertEquals(List.of(new Rect(coin.x(), coin.y() + 40, 8, 8)), canvas.icons(Icon.XP));
+        assertTrue(canvas.orbs().getFirst().corners().stream().allMatch(corner -> corner.color() == (grey ? UiPalette.DISABLED : ORB_TINT)));
     }
 
     @Test
@@ -250,7 +324,9 @@ class ShopArtTest {
 
         assertEquals(List.of(new Rect(12, 0, 8, 8), new Rect(6, 10, 8, 8), new Rect(18, 10, 8, 8), new Rect(0, 20, 8, 8),
                 new Rect(12, 20, 8, 8), new Rect(24, 20, 8, 8)), canvas.icons(ShopArt.Icon.COIN));
-        assertTrue(canvas.fills.stream().allMatch(fill -> fill.color() == UiPalette.GOLD));
+        for (Rect coin : canvas.icons(ShopArt.Icon.COIN)) {
+            assertCoin(coin.x(), coin.y(), 1, COIN_INKS);
+        }
     }
 
     @ParameterizedTest
@@ -580,6 +656,19 @@ class ShopArtTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"500, 132, 500 coins, 2", "500, 131, 500 coins, 1.5", "500, 66, 500 coins, 1", "500, 65, 500, 2", "1, 48, 1 coin, 1", "1, 47, 1, 2"})
+    void amountHasItsUnitWhenThatFitsAtAnySize(String value, int width, String shown, float scale) {
+        Rect box = new Rect(10, 20, width, 20);
+        assertTrue(Ui.amount(canvas, ViewCanvas.FONT, List.of(value), box, Ui.Type.TITLE, Ui.Align.LEFT, UiPalette.GOLD));
+
+        canvas.assertInside(box);
+        assertEquals(shown, canvas.joined());
+        assertEquals(scale, canvas.text(shown).scale());
+        int size = 8 * (int) scale;
+        assertEquals(List.of(new Rect(10, 20 + (20 - size) / 2, size, size)), canvas.icons(Icon.COIN));
+    }
+
+    @ParameterizedTest
     @CsvSource({"214, 38, Random teleport, 2, 17, 12", "250, 34, Hand in what I have, 2, 11, 10", "150, 22, Join in, 1, 54, 7",
             "80, 17, Collect, 1, 19, 5", "150, 38, Random teleport, 1.5, 7, 13"})
     void buttonWritesAsLargeAsItsHeightAllows(int width, int height, String label, float scale, int left, int top) {
@@ -691,6 +780,7 @@ class ShopArtTest {
         assertEquals(1, calls.of(() -> ShopArt.panel(calls, r, UiPalette.RAISED, UiPalette.CYAN)));
         assertEquals(2, calls.of(() -> ShopArt.badge(calls, ViewCanvas.FONT, r, "63", true)));
         assertEquals(2, calls.of(() -> ShopArt.chip(calls, ViewCanvas.FONT, Icon.COIN, "10", 0, 0, UiPalette.GOLD)));
+        assertEquals(2, calls.of(() -> ShopArt.chip(calls, ViewCanvas.FONT, Icon.XP, "10", 0, 0, UiPalette.GREEN)));
         assertEquals(2, calls.of(() -> ShopArt.step(calls, ViewCanvas.FONT, r, 1)));
         assertEquals(2, calls.of(() -> ShopArt.head(calls, ViewCanvas.FONT, "Alex", 0, 0, 24)));
         assertEquals(2, calls.of(() -> ShopArt.button(calls, ViewCanvas.FONT, r, Icon.PIN, List.of("Show"), Look.QUIET, true)));
@@ -726,12 +816,14 @@ class ShopArtTest {
         ShopArt.icon(canvas, ShopArt.Icon.PEN, 40, 10, 1, UiPalette.CYAN);
         ShopArt.text(canvas, ViewCanvas.FONT, "16", 60, 10, 3, UiPalette.TEXT);
         ShopArt.glow(canvas, 20, 20, 10, UiPalette.GOLD);
+        ShopArt.icon(canvas, Icon.XP, 60, 40, 1, UiPalette.GREEN);
         canvas.pose().popPose();
 
         assertEquals(new Rect(122, 72, 32, 32), canvas.stacks.getFirst().area());
         assertTrue(canvas.fills(new Rect(122, 72, 32, 32), 0xA6000000 | UiPalette.BACKDROP & 0xFFFFFF));
         assertEquals(new Rect(132, 90, 24, 16), canvas.text("64").area());
         assertEquals(List.of(new Rect(180, 70, 18, 16)), canvas.icons(ShopArt.Icon.PEN));
+        assertEquals(List.of(new Rect(220, 130, 16, 16)), canvas.icons(Icon.XP));
         assertEquals(new Rect(220, 70, 72, 48), canvas.text("16").area());
         assertEquals(6, canvas.text("16").scale());
         assertEquals(140, canvas.quads().getFirst().corners().getFirst().x());
@@ -814,6 +906,34 @@ class ShopArtTest {
             "$20.00|$20.00|''"})
     void priceIsSplitIntoANumberAndItsUnit(String price, String amount, String unit) {
         assertEquals(new ShopFacts.Money(amount, unit), ShopFacts.Money.of(price));
+    }
+
+    private static Map<Character, Integer> greyInks(int tint) {
+        return COIN_LIGHT.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey,
+                ink -> FastColor.ARGB32.multiply(FastColor.ARGB32.color(255, ink.getValue(), ink.getValue(), ink.getValue()), tint)));
+    }
+
+    /** Every pixel of the coin, and nothing in its corners. */
+    private void assertCoin(int left, int top, int scale, Map<Character, Integer> inks) {
+        assertInks(left, top, scale, inks);
+        for (int y = 0; y < 8 * scale; y++) {
+            for (int x = 0; x < 8 * scale; x++) {
+                if (COIN.get(y / scale).charAt(x / scale) == '.') {
+                    assertEquals(0, colorAt(left + x, top + y), x + ", " + y);
+                }
+            }
+        }
+    }
+
+    private void assertInks(int left, int top, int scale, Map<Character, Integer> inks) {
+        for (int y = 0; y < 8 * scale; y++) {
+            for (int x = 0; x < 8 * scale; x++) {
+                char ink = COIN.get(y / scale).charAt(x / scale);
+                if (ink != '.') {
+                    assertEquals(inks.get(ink), colorAt(left + x, top + y), x + ", " + y);
+                }
+            }
+        }
     }
 
     private int colorAt(int x, int y) {

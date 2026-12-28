@@ -43,10 +43,10 @@ class MyShopViewTest {
     void theOwnersWindowShowsTheSketch() {
         MenuLayout layout = view.arrange(LARGE, sketch(), "", 0);
         ViewCanvas canvas = draw(-1);
-        for (String text : List.of("Steve's Shop", "5 of 9 places used", "See as buyer", "Inbox", "All shops", "Steak", "x16", "20",
-                "4 purchases left", "Golden Apple", "125", "9 purchases left", "Diamond", "x8", "300", "1 purchase left", "Ender Pearl", "75",
-                "Sold out: refill", "Blaze Powder", "x32", "40", "3 purchases left", "Sell an item", "4 places free", "Free",
-                "One more place", "1000", "Back")) {
+        for (String text : List.of("Steve's Shop", "5 of 9 places used", "See as buyer", "Inbox", "All shops", "Steak", "x16", "20 coins",
+                "4 purchases left", "Golden Apple", "125 coins", "9 purchases left", "Diamond", "x8", "300 coins", "1 purchase left",
+                "Ender Pearl", "75 coins", "Sold out: refill", "Blaze Powder", "x32", "40 coins", "3 purchases left", "Sell an item", "4 places free", "Free",
+                "One more place", "1000 coins", "Back")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
         assertFalse(canvas.joined().contains("..."), canvas.joined());
@@ -70,7 +70,7 @@ class MyShopViewTest {
         assertEquals(UiPalette.MUTED, canvas.color("4 purchases left"));
         assertEquals(UiPalette.ORANGE, canvas.color("1 purchase left"));
         assertEquals(UiPalette.RED, canvas.color("Sold out: refill"));
-        assertEquals(UiPalette.GOLD, canvas.color("20"));
+        assertEquals(UiPalette.GOLD, canvas.color("20 coins"));
         assertEquals(List.of(4 / 5.0, 1.0, 1 / 5.0, 0.0, 3 / 5.0), IntStream.range(0, 5).mapToObj(slot -> filled(canvas, slot)).toList());
         assertTrue(outlined(canvas, 3, UiPalette.RED));
         assertFalse(outlined(canvas, 0, UiPalette.RED));
@@ -116,7 +116,7 @@ class MyShopViewTest {
         ViewCanvas canvas = new ViewCanvas();
         view.draw(canvas, ViewCanvas.FONT, slot -> new ItemStack(Items.COOKED_BEEF, 64), -1);
         assertFalse(canvas.shows("64") || canvas.shows("x64") || canvas.shows("x1"), canvas.joined());
-        assertTrue(canvas.shows("64 purchases left") && canvas.shows("3"));
+        assertTrue(canvas.shows("64 purchases left") && canvas.shows("3 coins"), canvas.joined());
     }
 
     @ParameterizedTest
@@ -179,13 +179,14 @@ class MyShopViewTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"364, 172, ' left'", "325, 150, ''"})
-    void compactCardsSayTheWholeNameAndWhatIsLeft(int width, int height, String left) {
+    @CsvSource({"364, 172, ' coins', ' left'", "325, 150, '', ''"})
+    void compactCardsSayTheWholeNameAndWhatIsLeft(int width, int height, String unit, String left) {
         Rect area = new Rect(13, 48, width, height);
         List<Rect> cards = view.arrange(area, sketch(), "", 0).cells().stream().limit(5).map(MyShopViewTest::rect).toList();
         ViewCanvas canvas = draw(-1);
-        List<String> expected = List.of("x16 Steak 20 4 buys" + left, "Golden Apple 125 9 buys" + left, "x8 Diamond 300 1 buy" + left,
-                "x16 Ender Pearl 75 Sold out", "x32 Blaze Powder 40 3 buys" + left);
+        List<String> expected = List.of("x16 Steak 20" + unit + " 4 buys" + left, "Golden Apple 125" + unit + " 9 buys" + left,
+                "x8 Diamond 300" + unit + " 1 buy" + left, "x16 Ender Pearl 75" + unit + " Sold out",
+                "x32 Blaze Powder 40" + unit + " 3 buys" + left);
         for (int i = 0; i < cards.size(); i++) {
             Rect card = cards.get(i);
             List<ViewCanvas.Text> inside = canvas.texts.stream().filter(text -> text.area().equals(text.area().intersect(card))).toList();
@@ -222,12 +223,23 @@ class MyShopViewTest {
             view.arrange(area, entries, "", 0);
             ViewCanvas canvas = draw(-1);
             String amount = ShopFacts.Money.of(price).amount();
-            assertTrue(canvas.shows(amount) || area == SMALL, canvas.joined());
+            assertTrue(canvas.shows(amount) || canvas.shows(price) || area == SMALL, canvas.joined());
             assertTrue(canvas.texts.stream().filter(text -> text.color() == UiPalette.GOLD)
-                    .allMatch(text -> text.value().equals(amount) || text.value().equals("1000")), canvas.joined());
+                    .allMatch(text -> List.of(amount, price, "1000", "1000 coins").contains(text.value())), canvas.joined());
             assertEquals(List.of("Steak", price + " each", "123456789 purchases left"), describe(0));
             canvas.assertInside(area);
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1 coin", "5 gems", "$5.00"})
+    void aPriceKeepsItsOwnUnit(String price) {
+        List<MenuEntry> entries = ShopBoardTest.shop(0, 9, true);
+        entries.set(0, ShopBoardTest.entry(0, "Steak", "Price: " + price + " each\nStock: 64\nSold: 2"));
+        view.arrange(LARGE, entries, "", 0);
+        ViewCanvas canvas = draw(-1);
+        assertEquals(List.of(price), canvas.texts.stream().filter(text -> text.color() == UiPalette.GOLD).map(ViewCanvas.Text::value)
+                .filter(text -> !text.equals("1000 coins")).toList(), canvas.joined());
     }
 
     @ParameterizedTest

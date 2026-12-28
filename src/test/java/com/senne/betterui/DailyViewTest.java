@@ -62,14 +62,14 @@ class DailyViewTest {
         arrange(LARGE, menu(COVERED, 7, 13, "ready"));
         ViewCanvas canvas = draw(-1);
         assertShows(canvas, "12", "days in a row", "You can miss one day and keep your streak", "Day 13 is ready", "Collect 350 coins",
-                "Day 8", "Day 9", "Day 10", "Day 11", "Day 12", "Day 13", "Day 14", "Today", "Big reward", "100", "150", "200", "250",
-                "300", "350", "1,900", "Back");
+                "Day 8", "Day 9", "Day 10", "Day 11", "Day 12", "Day 13", "Day 14", "Today", "Big reward", "100 coins",
+                "150 coins", "200 coins", "250 coins", "300 coins", "350 coins", "1,900 coins", "Back");
         assertEquals(4, canvas.text("12").scale());
         assertEquals(2, canvas.text("days in a row").scale());
-        assertEquals(1.5F, canvas.text("350").scale());
-        assertEquals(2, canvas.text("1,900").scale());
-        assertEquals(UiPalette.MUTED, canvas.color("300"));
-        assertEquals(UiPalette.GOLD, canvas.color("350"));
+        assertEquals(1.5F, canvas.text("350 coins").scale());
+        assertEquals(1.5F, canvas.text("1,900 coins").scale());
+        assertEquals(UiPalette.MUTED, canvas.color("300 coins"));
+        assertEquals(UiPalette.GOLD, canvas.color("350 coins"));
         assertEquals(5, canvas.icons(Icon.CHECK).size());
         assertEquals(List.of(46, 46, 46, 46, 46, 62, 84), IntStream.rangeClosed(10, 16).map(slot -> cell(slot).width()).boxed().toList());
         assertTrue(view.ownHeading());

@@ -146,15 +146,13 @@ record FormFrame(PageFrame page, int gap, Rect side) {
     /** Coins or a number of items in the middle of a field, as large as fits. False when there is no room for the whole number. */
     static boolean amount(GuiGraphics g, Font font, Rect room, Money value, boolean coins, @Nullable ItemStack stack, int color) {
         if (!high(room)) {
-            List<String> words = value.unit().isEmpty() ? List.of(value.amount()) : List.of(value.amount() + " " + value.unit(), value.amount());
-            return Ui.number(g, font, words, room, Ui.Type.BODY, Ui.Align.CENTER, color);
+            return Ui.number(g, font, words(value), room, Ui.Type.BODY, Ui.Align.CENTER, color);
+        }
+        if (coins) {
+            return coins(g, font, value, room, Ui.Type.HERO, Ui.Align.CENTER, color);
         }
         // The picture already says what the number is.
         List<String> number = List.of(value.amount());
-        if (coins) {
-            return Ui.amount(g, font, number, room, Ui.Type.HERO, Ui.Align.CENTER, color)
-                    || Ui.number(g, font, number, room, Ui.Type.HERO, Ui.Align.CENTER, color);
-        }
         float scale = pictureScale(room.height() - Ui.SMALL, 3);
         int size = Math.round(ICON * scale);
         int lead = size + Ui.NORMAL;
@@ -166,6 +164,23 @@ record FormFrame(PageFrame page, int gap, Rect side) {
         picture(g, font, stack, left, room.y() + (room.height() - size) / 2, scale);
         Rect rest = new Rect(left + lead, room.y(), room.right() - left - lead, room.height());
         return Ui.number(g, font, number, rest, Ui.Type.HERO, Ui.Align.LEFT, color);
+    }
+
+    /** Money with a coin before it when that fits, in the unit of the server. */
+    static boolean coins(GuiGraphics g, Font font, Money value, Rect room, Ui.Type type, Ui.Align align, int color) {
+        List<String> words = words(value);
+        return Ui.amountExact(g, font, words, room, type, align, color) || Ui.number(g, font, words, room, type, align, color);
+    }
+
+    /** The amount with the unit of the server, then the number alone. */
+    static List<String> words(Money value) {
+        return value.unit().isEmpty() ? List.of(value.amount()) : List.of(value.amount() + " " + value.unit(), value.amount());
+    }
+
+    /** The amount with its unit when that fits, else the number alone. The room is for the text without an icon. */
+    static String wording(Font font, Money value, int room) {
+        String full = words(value).getFirst();
+        return font.width(full) <= room ? full : value.amount();
     }
 
     /** The menu shows a glass pane while nothing is chosen; that is no item, so it becomes an empty place. */

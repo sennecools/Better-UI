@@ -82,6 +82,7 @@ final class RaceView implements MenuView {
     private static final float SPURT = 0.08F;
     private static final int[] CONFETTI = {UiPalette.GOLD, UiPalette.CYAN, UiPalette.GREEN, UiPalette.RED, UiPalette.TEXT};
     private static final Pattern NUMBER = Pattern.compile("\\d[\\d,]*(?:\\.\\d+)?");
+    private static final String IN_THE_POT = " in the pot";
     private static final Map<String, String> SHORT = Map.of("Pick a pig first", "Pick a pig", "One moment...", "Wait...",
             "Choose another amount", "Change stake", "You have the maximum stake", "At the max");
 
@@ -312,6 +313,8 @@ final class RaceView implements MenuView {
     private Frame frame = Frame.of(new Rect(0, 0, 0, 0), false);
     private boolean priceShown = true;
     private int decimals;
+    /** An amount as the server writes it in a currency other than coins, else empty. */
+    private String currency = "";
     @Nullable
     private Race race;
 
@@ -401,6 +404,7 @@ final class RaceView implements MenuView {
         CompoundTag clock = new CompoundTag();
         MenuEntry said = info;
         decimals = GameData.decimals(tag);
+        currency = currency(MenuPainter.clean(info.name()));
         for (int slot = 0; slot < ROWS * 9; slot++) {
             MenuEntry entry = entries.get(slot);
             if (entry == null) {
@@ -455,6 +459,16 @@ final class RaceView implements MenuView {
 
     private String amount(long units) {
         return GameData.amount(units, decimals);
+    }
+
+    private static String currency(String pot) {
+        String sent = pot.endsWith(IN_THE_POT) ? pot.substring(0, pot.length() - IN_THE_POT.length()) : "";
+        return sent.endsWith(" coins") || sent.endsWith(" coin") || !NUMBER.matcher(sent).find() ? "" : sent;
+    }
+
+    /** The bare number with its currency, such as "500 coins". */
+    private String worded(String number) {
+        return number.isEmpty() || currency.isEmpty() ? Ui.units(Icon.COIN, number) : NUMBER.matcher(currency).replaceFirst(number);
     }
 
     // --- places
@@ -761,11 +775,16 @@ final class RaceView implements MenuView {
             float pig = track.x() + (roomy ? 14 : 8) + ModelScene.WIDTH * track.height() * 0.68F;
             int right = track.right() - (roomy ? 65 : 18);
             int room = right - Math.round(pig) - 4;
-            int value = Icon.COIN.width() + 3 + font.width(amount);
             String label = "You would get";
-            boolean labelled = font.width(label) + value + 28 <= room;
+            int beside = font.width(label) + 28;
             int pad = roomy ? 9 : 3;
-            int width = labelled ? Math.max(roomy ? 146 : 0, font.width(label) + value + 28) : value + 2 * pad;
+            // All lanes have their unit or none has, so the numbers stay in one column.
+            boolean named = Arrays.stream(race.pigs()).filter(other -> other != null && other.would() >= 0).map(other -> amount(other.would()))
+                    .allMatch(other -> chip(worded(other)) + (beside + chip(other) <= room ? beside : 2 * pad) <= room);
+            String shown = named ? worded(amount) : amount;
+            int value = chip(shown);
+            boolean labelled = beside + value <= room;
+            int width = labelled ? Math.max(roomy ? 146 : 0, beside + value) : value + 2 * pad;
             if (amount.isEmpty() || Math.min(width, value + 2 * pad) > room) {
                 return;
             }
@@ -777,7 +796,7 @@ final class RaceView implements MenuView {
             if (labelled) {
                 ShopArt.text(g, font, label, box.x() + pad, y, 1, mine ? UiPalette.TEXT : UiPalette.MUTED);
             }
-            ShopArt.chip(g, font, Icon.COIN, amount, box.right() - pad - value, y, UiPalette.GOLD);
+            ShopArt.chip(g, font, Icon.COIN, shown, box.right() - pad - value, y, UiPalette.GOLD);
         }
 
         private void backers(Rect place, Runner pig, boolean winner) {
@@ -789,7 +808,7 @@ final class RaceView implements MenuView {
             int middle = place.y() + place.height() / 2;
             if (pig.count() == 0) {
                 List<String> none = race.phase().joinable() ? List.of("Nobody yet", "Nobody") : List.of("Nobody");
-                ShopArt.text(g, font, ShopArt.fitting(font, none, right - left), left, middle - GLYPH / 2, 1, UiPalette.DISABLED);
+                ShopArt.text(g, font, ShopArt.fitting(font, none, right - left), left, middle - GLYPH / 2, 1, UiPalette.MUTED);
                 return;
             }
             boolean lost = race.phase() == Phase.DONE && race.finished() && !winner;
@@ -805,42 +824,65 @@ final class RaceView implements MenuView {
                     String text = ShopArt.fitting(font, List.of("+" + more + " more", "+" + more), right - x);
                     ShopArt.text(g, font, text, x, top - GLYPH / 2, 1, UiPalette.TEXT);
                 }
-                int free = coins(amount(pig.total()), left, right, top + pitch - GLYPH / 2, lost ? UiPalette.MUTED : UiPalette.GOLD);
+                String total = fitted(amount(pig.total()), right - left - font.width("Total") - 4 - chip(""));
+                int free = coins(total, left, right, top + pitch - GLYPH / 2, lost ? UiPalette.MUTED : UiPalette.GOLD);
                 ShopArt.text(g, font, ShopArt.fitting(font, List.of("Total"), free - left - 4), left, top + pitch - GLYPH / 2, 1, UiPalette.MUTED);
                 return;
             }
             int top = middle - (pig.top().size() - 1) * pitch / 2;
+            int start = left + face + (roomy ? 8 : 3);
+            // Both rows have their unit or none has, and it never costs a part of a name.
+            boolean named = pig.top().stream().allMatch(backer -> wordedWidth(backer, winner, lost) <= right - start);
             for (Backer backer : pig.top()) {
                 face(backer, left, top - face / 2, face, lost);
-                backer(backer, left + face + (roomy ? 8 : 3), right, top - GLYPH / 2, winner, lost);
+                backer(backer, start, right, top - GLYPH / 2, winner, lost, named);
                 top += pitch;
             }
         }
 
-        private void backer(Backer backer, int left, int right, int y, boolean winner, boolean lost) {
-            boolean me = !own.isEmpty() && own.equals(backer.id());
-            boolean paid = winner && race.finished();
+        private boolean me(Backer backer) {
+            return !own.isEmpty() && own.equals(backer.id());
+        }
+
+        private boolean paid(boolean winner) {
+            return winner && race.finished();
+        }
+
+        private String verb(Backer backer, boolean winner, boolean lost) {
+            return lost ? "" : paid(winner) ? me(backer) ? "get" : "gets" : race.phase() == Phase.DONE ? "back" : "";
+        }
+
+        private int wordedWidth(Backer backer, boolean winner, boolean lost) {
+            String amount = worded(amount(paid(winner) ? backer.payout() : backer.stake()));
+            String verb = verb(backer, winner, lost);
+            return font.width(me(backer) ? "You" : backer.name()) + 4 + (verb.isEmpty() ? 0 : font.width(verb) + 6)
+                    + (lost ? font.width("Lost " + amount) : chip(amount));
+        }
+
+        private void backer(Backer backer, int left, int right, int y, boolean winner, boolean lost, boolean named) {
+            boolean me = me(backer);
+            boolean paid = paid(winner);
+            String amount = amount(paid ? backer.payout() : backer.stake());
+            String shown = named ? worded(amount) : amount;
             int free;
-            String verb = "";
             if (lost) {
-                String stake = amount(backer.stake());
-                String text = stake.isEmpty() ? "" : ShopArt.fitting(font, List.of("Lost " + stake, "-" + stake), right - left);
+                String text = amount.isEmpty() ? "" : ShopArt.fitting(font, List.of("Lost " + shown, "-" + shown), right - left);
                 free = right - font.width(text);
                 ShopArt.text(g, font, text, free, y, 1, UiPalette.MUTED);
             } else {
-                free = coins(amount(paid ? backer.payout() : backer.stake()), left, right, y, paid ? UiPalette.GREEN : UiPalette.GOLD);
-                verb = paid ? me ? "get" : "gets" : race.phase() == Phase.DONE ? "back" : "";
+                free = coins(shown, left, right, y, paid ? UiPalette.GREEN : UiPalette.GOLD);
             }
+            String verb = verb(backer, winner, lost);
             String name = me ? "You" : backer.name();
             int verbRoom = font.width(verb) + 6;
             if (!verb.isEmpty() && left + font.width(name) + 4 + verbRoom <= free) {
                 ShopArt.text(g, font, verb, free - verbRoom, y, 1, UiPalette.MUTED);
                 free -= verbRoom;
             }
-            String shown = Ui.fit(font, name, free - left - 3);
+            String who = Ui.fit(font, name, free - left - 3);
             // The face says more than one letter with dots.
-            boolean readable = shown.equals(name) || shown.length() >= 6;
-            ShopArt.text(g, font, readable ? shown : "", left, y, 1, lost ? UiPalette.MUTED : me ? UiPalette.CYAN : UiPalette.TEXT);
+            boolean readable = who.equals(name) || who.length() >= 6;
+            ShopArt.text(g, font, readable ? who : "", left, y, 1, lost ? UiPalette.MUTED : me ? UiPalette.CYAN : UiPalette.TEXT);
         }
 
         private void face(Backer backer, int x, int y, int size, boolean dim) {
@@ -850,9 +892,19 @@ final class RaceView implements MenuView {
             }
         }
 
+        private int chip(String amount) {
+            return ShopArt.chipWidth(font, Icon.COIN, amount);
+        }
+
+        /** With its currency when that fits; the room is for the text alone. */
+        private String fitted(String number, int room) {
+            String full = worded(number);
+            return font.width(full) <= room ? full : number;
+        }
+
         // Returns the left edge. An amount is never cut, so one without room is left to the tooltip.
         private int coins(String amount, int left, int right, int y, int color) {
-            int width = ShopArt.chipWidth(font, Icon.COIN, amount);
+            int width = chip(amount);
             if (amount.isEmpty() || width > right - left) {
                 return right;
             }
@@ -863,15 +915,17 @@ final class RaceView implements MenuView {
         void pot() {
             Rect pot = frame.pot();
             Ui.card(g, pot, Ui.State.GOLD, false);
-            List<String> amount = List.of(amount(race.pot()));
+            String amount = amount(race.pot());
+            // Ui.amount adds coins to a bare number, so any other currency goes in with its own words.
+            List<String> worded = List.of(currency.isEmpty() ? amount : worded(amount));
             int left = pot.x() + (frame.wide() ? Ui.WIDE : Ui.SMALL);
             Rect side = new Rect(left, pot.y(), pot.x() + frame.potWidth() - Ui.SMALL - left, pot.height());
             Rect number = frame.tall() ? new Rect(left, pot.y() + 22, side.width(), Ui.Type.TITLE.height()) : side;
             if (frame.tall()) {
                 line("In the pot", side, pot.y() + Ui.NORMAL, Ui.Type.BODY, Ui.Align.LEFT, UiPalette.MUTED);
             }
-            if (!amount.getFirst().isEmpty() && !Ui.amount(g, font, amount, number, Ui.Type.TITLE, Ui.Align.LEFT, UiPalette.GOLD)) {
-                Ui.number(g, font, amount, number, Ui.Type.BODY, Ui.Align.LEFT, UiPalette.GOLD);
+            if (!amount.isEmpty() && !Ui.amount(g, font, worded, number, Ui.Type.TITLE, Ui.Align.LEFT, UiPalette.GOLD)) {
+                Ui.number(g, font, List.of(amount), number, Ui.Type.BODY, Ui.Align.LEFT, UiPalette.GOLD);
             }
             Rect rest = new Rect(pot.x() + frame.potWidth(), pot.y(), pot.width() - frame.potWidth() - Ui.SMALL, pot.height());
             if (!race.phase().joinable()) {
@@ -926,9 +980,10 @@ final class RaceView implements MenuView {
             } else if (slot == OTHER) {
                 String typed = lines(entries.get(OTHER)).stream().filter(line -> line.startsWith("Now: ")).map(RaceView::number)
                         .findFirst().orElse("");
-                stake(place, Icon.PEN, typed.isEmpty() ? "Other" : typed, !typed.isEmpty(), active, hovered);
+                stake(place, Icon.PEN, typed.isEmpty() ? "Other" : fitted(typed, stakeRoom(place, Icon.PEN)), !typed.isEmpty(), active, hovered);
             } else {
-                stake(place, Icon.COIN, number(text(slot)), stacks.apply(slot).is(Items.GOLD_BLOCK), active, hovered);
+                String preset = fitted(number(text(slot)), stakeRoom(place, Icon.COIN));
+                stake(place, Icon.COIN, preset, stacks.apply(slot).is(Items.GOLD_BLOCK), active, hovered);
             }
         }
 
@@ -937,12 +992,18 @@ final class RaceView implements MenuView {
             String price = number(text(ENTER));
             List<String> labels = labels(text(ENTER));
             if (active && !price.isEmpty()) {
+                String full = Matcher.quoteReplacement(worded(price));
+                labels.addAll(0, labels(NUMBER.matcher(text(ENTER)).replaceFirst(full)));
                 labels.removeIf(label -> !label.contains(price));
                 labels.add(price);
             }
             priceShown = !active || price.isEmpty() || !Ui.fitting(font, labels, place.width() - 2 * Ui.SMALL).isEmpty();
             Ui.button(g, font, place, null, labels, !active || !priceShown ? Look.OFF : race.phase() == Phase.DONE ? Look.QUIET : Look.PRIMARY,
                     hovered && priceShown);
+        }
+
+        private int stakeRoom(Rect place, Icon icon) {
+            return place.width() - 2 * Ui.SMALL - icon.width() - Ui.SMALL;
         }
 
         private void stake(Rect place, Icon icon, String value, boolean chosen, boolean active, boolean hovered) {

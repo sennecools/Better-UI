@@ -14,6 +14,10 @@ A page has no sizes, colours or buttons of its own for anything in this list. Ch
 
 Text is never smaller than 1. A text that does not fit goes one size down, then to a shorter wording, then gets dots.
 
+Use `ShopArt.Icon.COIN` for the gold coin and `XP` for the game's experience orb, at whole pixel scales.
+Keep the server's currency. Show “500 coins”, “1 coin” or “250 XP” beside the icon wherever it fits. Align digits in lists.
+Use `TEXT` for key messages, `MUTED` for secondary text (at least 7:1 on `RAISED`) and `DISABLED` for unavailable actions.
+
 | Button | Height | Padding | Text | For |
 |---|---|---|---|---|
 | `Button.SMALL` | 16 | 6 | 1 | in a card, a row of choices |
@@ -38,7 +42,9 @@ A small window uses every button one step smaller. The width follows from the te
 | `Ui.back` | the way back |
 | `Ui.card` | a panel with a `State`: plain, chosen, done, gold, changed, stopped or a field to fill in |
 | `Ui.text` | one line of a `Type`, left, centred or right |
-| `Ui.amount` | coins: such a number with a coin before it |
+| `Ui.amount` | coins: such a number with a coin before it, and its unit when that fits |
+| `Ui.amountExact` | the same with only the given wordings, for another currency: "4 gems", then "4" |
+| `Ui.units` | the wording of a number beside an icon: "500 coins", "1 coin", "250 XP" |
 | `Ui.number` | a price or an amount: whole or not at all, never rounded or cut |
 | `Ui.fitting`, `Ui.wrap`, `Ui.fit` | a shorter wording, more lines, or dots, in that order |
 | `Ui.pager` | the page number between two arrows; a view names the server's own page buttons with `MenuView.serverPage` |

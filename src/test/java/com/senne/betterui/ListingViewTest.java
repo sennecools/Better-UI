@@ -81,15 +81,51 @@ class ListingViewTest {
     @Test
     void everyAmountIsACardWithItsItemsTotalAndReason() {
         ViewCanvas canvas = draw(LARGE, bundle(), -1);
-        for (String text : List.of("How many do you want?", "32", "items", "20", "Buy 16", "40", "Buy 32", "64", "80", "Only 40 in stock",
-                "Another amount", "Up to 32 items", "Type amount", "You confirm before you pay")) {
+        for (String text : List.of("How many do you want?", "32", "items", "20 coins", "Buy 16", "40 coins", "Buy 32", "64", "80 coins",
+                "Only 40 in stock", "Another amount", "Up to 32 items", "Type amount", "You confirm before you pay")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
         assertFalse(canvas.shows("Buy 64"), "an impossible amount has no button");
         assertEquals(UiPalette.RED, canvas.color("Only 40 in stock"));
-        assertEquals(UiPalette.GOLD, canvas.color("40"));
-        assertEquals(UiPalette.MUTED, canvas.color("80"));
-        assertFalse(canvas.icons(Icon.COIN).isEmpty());
+        assertEquals(UiPalette.GOLD, canvas.color("40 coins"));
+        assertEquals(UiPalette.MUTED, canvas.color("80 coins"));
+        assertEquals(UiPalette.MUTED, canvas.color("items"));
+        assertEquals(UiPalette.TEXT, canvas.color("You confirm before you pay"));
+        for (int slot : new int[] {10, 11, 12}) {
+            assertEquals(1, coins(canvas, LARGE, bundle(), slot), "one coin at the total of slot " + slot);
+        }
+    }
+
+    @Test
+    void anotherCurrencyKeepsItsOwnUnit() {
+        List<MenuEntry> bundles = List.of(entry(4, "Oak Log", BUNDLE.replace("coins", "gems")), entry(10, "Buy 16 items", "Total: 20 gems"),
+                entry(11, "Buy 32 items", "Total: 40 gems"));
+        List<MenuEntry> single = List.of(entry(4, "Oak Log", "Price: 7 gems each\nStock: 90"), entry(11, "Buy 16", "Total: 112 gems"));
+        for (UiStyle style : List.of(UiStyle.MINECRAFT_PLUS, UiStyle.MODERN)) {
+            use(style);
+            ViewCanvas canvas = draw(LARGE, bundles, -1);
+            for (String text : List.of("20 gems", "1.25 gems each", "40 gems")) {
+                assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
+            }
+            canvas = draw(LARGE, single, -1);
+            for (String text : List.of("7 gems", "each", "112 gems")) {
+                assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
+            }
+            for (Rect area : WINDOWS) {
+                for (List<MenuEntry> entries : List.of(bundles, single)) {
+                    assertFalse(draw(area, entries, -1).joined().contains("coin"), "another currency is never called coins");
+                }
+            }
+        }
+    }
+
+    @Test
+    void oneCoinIsSingular() {
+        ViewCanvas canvas = draw(LARGE, List.of(entry(4, "Oak Log", "Price: 1 coin each\nStock: 90"), entry(10, "Buy 1", "Total: 1 coin"),
+                entry(11, "Buy 16", "Total: 16 coins")), -1);
+        assertEquals(2, canvas.texts.stream().filter(text -> text.value().equals("1 coin")).count(), canvas.joined());
+        assertTrue(canvas.shows("16 coins"), canvas.joined());
+        assertFalse(canvas.shows("1 coins"), canvas.joined());
     }
 
     @Test
@@ -334,13 +370,20 @@ class ListingViewTest {
     void ordinaryTextsAreNotCutOff(int width, int height) {
         for (UiStyle style : List.of(UiStyle.MINECRAFT_PLUS, UiStyle.MODERN)) {
             use(style);
-            ViewCanvas canvas = draw(new Rect(0, 0, width, height), bundle(), -1);
+            Rect area = new Rect(0, 0, width, height);
+            ViewCanvas canvas = draw(area, bundle(), -1);
             assertFalse(canvas.joined().contains("..."), canvas.joined());
             assertTrue(canvas.joined().contains("Only 40 in stock"), canvas.joined());
             assertTrue(canvas.shows("Favorite"), canvas.joined());
-            for (String text : List.of("Oak Log", "16", "32", "64", "20", "40", "Another amount", "Type amount", "Back")) {
+            for (String text : List.of("Oak Log", "16", "32", "64", "Another amount", "Type amount", "Back")) {
                 assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
             }
+            // At 364 wide a plate has 59 pixels, and "20 coins" with its coin needs 60 in the Minecraft font.
+            String unit = width == 364 && style == UiStyle.MINECRAFT_PLUS ? "" : " coins";
+            assertTrue(cardTexts(canvas, area, bundle(), 10).contains("20" + unit), canvas.joined());
+            assertTrue(cardTexts(canvas, area, bundle(), 11).contains("40" + unit), canvas.joined());
+            assertEquals(1, coins(canvas, area, bundle(), 10));
+            assertEquals(1, coins(canvas, area, bundle(), 11));
         }
     }
 
@@ -358,7 +401,8 @@ class ListingViewTest {
             canvas.assertInside(area);
             canvas.assertTextsApart();
         }
-        assertTrue(draw(LARGE, entries, -1).shows("1,234,567,890.12"));
+        ViewCanvas large = draw(LARGE, entries, -1);
+        assertTrue(cardTexts(large, LARGE, entries, 10).contains("1,234,567,890.12"), large.joined());
         assertEquals(List.of("Buy 1000000 items", "Total: 1,234,567,890.12 coins"), describe(10));
     }
 
@@ -470,13 +514,13 @@ class ListingViewTest {
     void oldServersGetCardsAndReasonsToo() {
         assertTrue(ListingView.supports(old()));
         ViewCanvas canvas = draw(LARGE, old(), -1);
-        for (String text : List.of("Buy 1", "item", "20", "coins each", "Buy 16", "320", "Only 16 in stock", "Another amount", "Type amount")) {
+        for (String text : List.of("Buy 1", "item", "20 coins", "each", "Buy 16", "320 coins", "Only 16 in stock", "Another amount", "Type amount")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
         assertFalse(canvas.shows("x1"));
         view.press(ListingView.SELL_TAB, 0, false);
         canvas = draw(LARGE, old(), -1);
-        for (String text : List.of("Sell 1", "3", "All")) {
+        for (String text : List.of("Sell 1", "3 coins", "All")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
         assertTrue(canvas.joined().contains("You have too few, or the shop cannot pay"), canvas.joined());
@@ -584,6 +628,16 @@ class ListingViewTest {
         ViewCanvas canvas = draw(LARGE, entries, -1);
         Rect card = rect(cell(view.arrange(LARGE, entries, "", 0), slot));
         return canvas.texts.stream().filter(text -> text.z() > 200 && inside(text.area(), card)).map(ViewCanvas.Text::value).toList();
+    }
+
+    private List<String> cardTexts(ViewCanvas canvas, Rect area, List<MenuEntry> entries, int slot) {
+        Rect card = rect(cell(view.arrange(area, entries, "", 0), slot));
+        return canvas.texts.stream().filter(text -> inside(text.area(), card)).map(ViewCanvas.Text::value).toList();
+    }
+
+    private long coins(ViewCanvas canvas, Rect area, List<MenuEntry> entries, int slot) {
+        Rect card = rect(cell(view.arrange(area, entries, "", 0), slot));
+        return canvas.icons(Icon.COIN).stream().distinct().filter(coin -> inside(coin, card)).count();
     }
 
     private long pictures(List<MenuEntry> entries, int slot) {

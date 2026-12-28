@@ -71,8 +71,8 @@ class ShopViewTest {
     void theMarketplaceShowsTheSketch() {
         MenuLayout layout = view.arrange(LARGE, sketch(), "", 0);
         ViewCanvas canvas = draw(-1);
-        for (String text : List.of("Diamond", "x16", "Jade's shop", "320", "20 each", "128 in stock", "Choose amount", "1,700 short",
-                "Elytra", "4,200", "Yours", "Steak", "Blaze Rod", "Sold out", "Newest first", "Favorite shops", "Back", "Shops",
+        for (String text : List.of("Diamond", "x16", "Jade's shop", "320 coins", "20 each", "128 in stock", "Choose amount", "1,700 short",
+                "Elytra", "4,200 coins", "Yours", "Steak", "Blaze Rod", "Sold out", "Newest first", "Favorite shops", "Back", "Shops",
                 "Buy orders", "Inbox", "My shop")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
@@ -81,9 +81,10 @@ class ShopViewTest {
         assertFalse(canvas.shows("x1"));
         assertEquals(0, view.selected().slot());
         assertTrue(canvas.texts.stream().anyMatch(text -> text.value().equals("Diamond") && text.scale() == 2));
+        assertTrue(canvas.texts.stream().anyMatch(text -> text.value().equals("320 coins") && text.scale() > 1), "the price of the stall is large");
         assertEquals(2, canvas.text("Choose amount").scale());
         assertEquals(UiPalette.BACKDROP, canvas.color("Choose amount"));
-        assertEquals(UiPalette.ORANGE, canvas.color("4,200"));
+        assertEquals(UiPalette.ORANGE, canvas.color("4,200 coins"));
         assertEquals(UiPalette.ORANGE, canvas.color("1,700 short"));
         assertEquals(UiPalette.CYAN, canvas.color("Yours"));
         assertEquals(UiPalette.RED, canvas.color("Sold out"));
@@ -391,7 +392,7 @@ class ShopViewTest {
         List<MenuEntry> entries = sketch();
         view.arrange(LARGE, entries, "", 0);
         assertEquals(List.of("Diamond", "16 items for 320 coins, 20 coins each", "128 in stock", "Jade's shop", "Featured"), describe(0));
-        assertEquals(List.of("Elytra", "4,200 coins each", "3 in stock", "1,700 short", "Wares, Alex"), describe(1));
+        assertEquals(List.of("Elytra", "4,200 coins each", "3 in stock", "1,700 coins short", "Wares, Alex"), describe(1));
         assertEquals(List.of("Blaze Rod", "8 items for 56 coins, 7 coins each", "Out of stock", "Wares, Alex"), describe(3));
         assertEquals(List.of("Choose amount", "Diamond", "16 items for 320 coins, 20 coins each", "You have 2,500 coins"),
                 describe(ShopView.ACTION));
@@ -510,12 +511,35 @@ class ShopViewTest {
     void buybackOfABundleStaysPerItem() {
         MenuEntry entry = bundle(0, "20 coins", 16, "1.25 coins", "28");
         view.arrange(LARGE, List.of(new MenuEntry(0, entry.name(), entry.lore() + "\nBuys at: 1 coin per item", role(0))), "", 0);
-        assertTrue(draw(-1).shows("Buys at 1 each"));
+        ViewCanvas canvas = draw(-1);
+        assertEquals(UiPalette.GOLD, canvas.color("Buys 1 coin each"));
+        assertTrue(canvas.shows("Ally's Wares"), "The unit leaves room for the shop: " + canvas.joined());
     }
 
     @ParameterizedTest
-    @CsvSource({"660, 350, true", "660, 350, false", "524, 218, true", "524, 218, false", "480, 250, false"})
-    void whatTheShopPaysStaysBesideWhatIsMissing(int width, int height, boolean header) throws Exception {
+    @CsvSource({"2 coins, 1 coin, 1 coin short", "5 gems, 3 gems, 2 gems short", "$5.50, $1.25, $4.25 short"})
+    void whatIsMissingHasTheUnitOfThePrice(String price, String balance, String expected) {
+        List<MenuEntry> entries = List.of(offer(0, "Elytra", price, 1, "3", "Wares (Alex)"),
+                new MenuEntry(BALANCE, "Balance: " + balance, "", role(BALANCE)));
+        Rect card = rect(cell(view.arrange(LARGE, entries, "", 0), 0));
+        ViewCanvas canvas = draw(-1);
+        assertEquals(List.of(expected), canvas.texts.stream().filter(text -> !on(card, text) && text.color() == UiPalette.ORANGE)
+                .map(ViewCanvas.Text::value).filter(text -> text.endsWith(" short")).toList(), canvas.joined());
+        assertEquals(UiPalette.ORANGE, canvas.color(price));
+        assertTrue(describe(0).contains(expected), describe(0).toString());
+    }
+
+    @Test
+    void theNextStepIsReadableText() {
+        arm(List.of(plain(0, "Dirt")));
+        assertEquals(UiPalette.TEXT, draw(-1).color("Next: choose how many"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"660, 350, true, Buys 10 coins each, '1,700 coins short'", "660, 350, false, Buys 10 coins each, '1,700 coins short'",
+            "524, 218, true, Buys at 10 each, '1,700 coins short'", "524, 218, false, Buys at 10 each, '1,700 short'",
+            "480, 250, false, Buys 10 each, '1,700 coins short'"})
+    void whatTheShopPaysStaysBesideWhatIsMissing(int width, int height, boolean header, String buys, String missing) throws Exception {
         if (header) {
             window(960, 540);
             ClientUi.snapshot("{\"economy\":{\"balance\":\"2,500 coins\"}}");
@@ -524,8 +548,9 @@ class ShopViewTest {
         view.press(ShopView.ACTION, 0, false);
         ViewCanvas canvas = draw(-1);
         Rect card = rect(cell(layout, 0));
-        assertEquals(UiPalette.GOLD, canvas.color(width == 480 ? "Buys 10 each" : "Buys at 10 each"));
-        assertEquals(List.of(UiPalette.ORANGE), canvas.texts.stream().filter(text -> !on(card, text) && text.value().equals("1,700 short"))
+        assertEquals(UiPalette.GOLD, canvas.color(buys));
+        assertTrue(canvas.shows("Wares"), "The unit leaves room for the shop: " + canvas.joined());
+        assertEquals(List.of(UiPalette.ORANGE), canvas.texts.stream().filter(text -> !on(card, text) && text.value().equals(missing))
                 .map(ViewCanvas.Text::color).toList());
         assertEquals(!header, canvas.shows("2,500 coins"));
         canvas.assertTextsApart();
@@ -535,14 +560,14 @@ class ShopViewTest {
     void aLowPanelNamesWhatTheShopPaysBeforeWhatIsMissing() {
         view.arrange(new Rect(0, 0, 364, 152), withBuyback("3"), "", 0);
         ViewCanvas canvas = draw(-1);
-        assertTrue(String.join("/", canvas.texts.stream().map(ViewCanvas.Text::value).toList()).contains("Stock/3/Buys at/10 coins/Short/1,700"),
-                canvas.joined());
+        String shown = String.join("/", canvas.texts.stream().map(ViewCanvas.Text::value).toList());
+        assertTrue(shown.contains("Stock/3/Buys at/10 coins/Short/1,700 coins"), shown);
         assertEquals(UiPalette.GOLD, canvas.color("10 coins"));
-        assertEquals(UiPalette.ORANGE, canvas.color("1,700"));
+        assertEquals(UiPalette.ORANGE, canvas.color("1,700 coins"));
     }
 
     @ParameterizedTest
-    @CsvSource({"660, 350, Buys at 10 each", "524, 218, Buys at 10 each", "364, 152, 10 coins"})
+    @CsvSource({"660, 350, Buys 10 coins each", "524, 218, Buys at 10 each", "364, 152, 10 coins"})
     void whatTheShopPaysIsGoldForASoldOutListingToo(int width, int height, String shown) {
         view.arrange(new Rect(0, 0, width, height), withBuyback("0"), "", 0);
         ViewCanvas canvas = draw(-1);

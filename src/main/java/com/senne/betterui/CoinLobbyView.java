@@ -1,10 +1,10 @@
 package com.senne.betterui;
 
+import com.senne.betterui.CoinCreateView.Amount;
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.MenuLayout.Cell;
 import com.senne.betterui.ShopArt.Icon;
 import com.senne.betterui.ShopArt.Look;
-import com.senne.betterui.ShopFacts.Money;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -104,10 +104,6 @@ final class CoinLobbyView implements MenuView {
             return heads ? "Heads" : "Tails";
         }
 
-        String amount() {
-            return Money.of(stake).amount();
-        }
-
         String title() {
             return own ? "Your coinflip" : creator + (invites() ? " invites you" : " wants to play");
         }
@@ -122,6 +118,7 @@ final class CoinLobbyView implements MenuView {
     private static final class Seat {
         private final Game game;
         private final long endsAt;
+        private final Amount stake;
         private final String pot;
         private long shown = -1;
         private String left = "";
@@ -131,6 +128,7 @@ final class CoinLobbyView implements MenuView {
         private Seat(Game game, String pot, long now) {
             this.game = game;
             this.pot = pot;
+            stake = Amount.of(game.stake());
             endsAt = now + game.seconds() * 1000;
         }
 
@@ -145,6 +143,11 @@ final class CoinLobbyView implements MenuView {
             left = seconds == 0 ? "Ended" : count + (minutes ? " min" : " s");
             open = seconds == 0 ? "Ended, press Refresh" : "Open for " + count + (minutes ? " minutes" : count == 1 ? " second" : " seconds");
             potLine = potLabel() + (seconds == 0 ? ", ended" : ", " + left + " left");
+        }
+
+        /** What both put in, or the stake when that is not known. */
+        private Amount prize() {
+            return pot.isEmpty() ? stake : stake.with(pot);
         }
 
         private String potLabel() {
@@ -200,7 +203,7 @@ final class CoinLobbyView implements MenuView {
     private final Supplier<String> self;
     private final List<Card> cards = new ArrayList<>();
     private final List<Integer> turns = new ArrayList<>();
-    private final Map<Integer, String> missing = new HashMap<>();
+    private final Map<Integer, Amount> missing = new HashMap<>();
     private List<Seat> seats = List.of();
     private List<Cell> cells = List.of();
     @Nullable
@@ -250,7 +253,7 @@ final class CoinLobbyView implements MenuView {
     private static String limits(MenuEntry entry) {
         Matcher limits = LIMITS.matcher(MenuPainter.clean(entry.lore()));
         return MenuPainter.clean(entry.name()).equals(START) && limits.matches()
-                ? Money.of(limits.group(1)).amount() + " to " + limits.group(2) : "";
+                ? Amount.of(limits.group(1)).number() + " to " + Amount.of(limits.group(2)).text() : "";
     }
 
     @Override
@@ -360,11 +363,11 @@ final class CoinLobbyView implements MenuView {
         compare();
         seat.tick(Util.getMillis());
         Game game = seat.game;
-        String gap = missing.get(id);
+        Amount gap = missing.get(id);
         return Stream.of(game.title(), (game.own() ? "You" : game.creator()) + " picked " + game.side().toLowerCase(Locale.ROOT),
-                "Stake: " + game.stake() + " each", game.own() && !game.target().isEmpty() ? "For " + game.target() : "", seat.open,
-                gap == null ? "" : "You are " + gap + " short",
-                game.own() ? "Press to cancel and get " + game.stake() + " back" : "Press to see the terms")
+                "Stake: " + seat.stake.text() + " each", game.own() && !game.target().isEmpty() ? "For " + game.target() : "", seat.open,
+                gap == null ? "" : "You are " + gap.text() + " short",
+                game.own() ? "Press to cancel and get " + seat.stake.text() + " back" : "Press to see the terms")
                 .filter(line -> !line.isEmpty()).toList();
     }
 
@@ -421,7 +424,7 @@ final class CoinLobbyView implements MenuView {
         for (Seat seat : seats) {
             String gap = seat.game.own() ? "" : ShopView.Offer.missing(seat.game.stake(), current);
             if (!gap.isEmpty()) {
-                missing.put(seat.game.slot(), gap);
+                missing.put(seat.game.slot(), seat.stake.with(gap));
             }
         }
     }
@@ -530,7 +533,7 @@ final class CoinLobbyView implements MenuView {
                 if (table.low()) {
                     narrowNames(table, seat.game, left, right, size + space + coin);
                 } else {
-                    names(table, seat.game, left, right, size, space + coin / 2);
+                    names(table, seat, left, right, size, space + coin / 2);
                 }
             }
             ShopArt.panel(g, box, 0, hovered ? UiPalette.CYAN : UiPalette.GOLD);
@@ -542,7 +545,7 @@ final class CoinLobbyView implements MenuView {
             Ui.text(g, font, title, new Rect(center.x(), table.wall().y(), center.width(), table.wall().height()), Ui.Type.TITLE,
                     Ui.Align.CENTER, UiPalette.TEXT);
             String hint = own > 0 ? "Waiting for a player" : enabled ? "Start one below" : DISABLED;
-            label(List.of(hint), center, table.stripTop() + (table.strip() - GLYPH) / 2, UiPalette.MUTED);
+            label(List.of(hint), center, table.stripTop() + (table.strip() - GLYPH) / 2, UiPalette.TEXT);
         }
 
         private void terms(Table table, Seat seat, Rect center, boolean hovered) {
@@ -553,10 +556,9 @@ final class CoinLobbyView implements MenuView {
             Ui.text(g, font, seat.game.title(), new Rect(center.x(), y, center.width(), type.height()), type, Ui.Align.CENTER, UiPalette.TEXT);
             y += type.height() + Ui.SMALL;
             Ui.Type large = tall ? Ui.Type.HERO : Ui.Type.TITLE;
-            Ui.amount(g, font, List.of(seat.pot.isEmpty() ? seat.game.amount() : seat.pot), new Rect(center.x(), y, center.width(), large.height()),
-                    large, Ui.Align.CENTER, UiPalette.GOLD);
+            seat.prize().draw(g, font, new Rect(center.x(), y, center.width(), large.height()), large, Ui.Align.CENTER, UiPalette.GOLD);
             y += large.height() + Ui.SMALL;
-            label(table.low() ? List.of(seat.potLine, seat.left) : List.of(seat.potLabel()), center, y, UiPalette.MUTED);
+            label(table.low() ? List.of(seat.potLine, seat.left) : List.of(seat.potLabel()), center, y, UiPalette.TEXT);
             y += GLYPH + Ui.SMALL;
             int bottom = wall.bottom() + 2;
             float pile = Math.min(2, (bottom - y) * 2 / PILE_HEIGHT / 2F);
@@ -567,11 +569,12 @@ final class CoinLobbyView implements MenuView {
             }
 
             Ui.Button size = table.play();
-            int width = Math.min(center.width(), size.width(font, null, "Play for " + seat.game.amount()));
+            int width = Math.min(center.width(), size.width(font, null, "Play for " + seat.stake.text()));
             Rect play = new Rect(center.x() + (center.width() - width) / 2, table.stripTop() + Ui.TIGHT, width, size.height);
-            String gap = missing.get(seat.game.slot());
+            Amount gap = missing.get(seat.game.slot());
             if (gap == null) {
-                Ui.button(g, font, play, null, List.of("Play for " + seat.game.amount(), "Play"), Look.PRIMARY, hovered);
+                Ui.button(g, font, play, null, List.of("Play for " + seat.stake.text(), "Play for " + seat.stake.number(), "Play"),
+                        Look.PRIMARY, hovered);
             } else {
                 shortage(play, gap);
             }
@@ -580,7 +583,8 @@ final class CoinLobbyView implements MenuView {
             }
         }
 
-        private void names(Table table, Game game, int left, int right, int size, int toCoin) {
+        private void names(Table table, Seat seat, int left, int right, int size, int toCoin) {
+            Game game = seat.game;
             Ui.Type side = table.tall() ? Ui.Type.HEADING : Ui.Type.BODY;
             Ui.Type large = table.tall() ? Ui.Type.TITLE : Ui.Type.BODY;
             int reach = size / 2 + toCoin;
@@ -592,7 +596,8 @@ final class CoinLobbyView implements MenuView {
                 int coin = creator ? middle + reach : middle - reach;
                 Rect column = new Rect(middle - room / 2, top, room, large.height());
                 Ui.text(g, font, creator ? game.creator() : "You", column, large, Ui.Align.CENTER, UiPalette.TEXT);
-                label(List.of("Stake " + game.amount(), game.amount()), column, column.bottom() + Ui.SMALL, UiPalette.GOLD);
+                label(List.of("Stake " + seat.stake.text(), seat.stake.text(), "Stake " + seat.stake.number(), seat.stake.number()), column,
+                        column.bottom() + Ui.SMALL, UiPalette.GOLD);
                 Ui.text(g, font, creator == game.heads() ? "Heads" : "Tails", new Rect(coin - half, top, 2 * half, large.height()), side,
                         Ui.Align.CENTER, UiPalette.TEXT);
             }
@@ -620,7 +625,7 @@ final class CoinLobbyView implements MenuView {
             int text = top + size + space;
             if (enabled) {
                 label(List.of("New coinflip", "New"), box, text, UiPalette.TEXT);
-                String amounts = limits.substring(0, limits.indexOf(" to ")) + " to " + Money.of(limits.substring(limits.indexOf(" to ") + 4)).amount();
+                String amounts = limits.substring(0, limits.indexOf(" to ")) + " to " + Amount.of(limits.substring(limits.indexOf(" to ") + 4)).number();
                 label(List.of(limits, amounts), box, text + GLYPH + Ui.SMALL, UiPalette.MUTED);
             } else {
                 label(List.of("New coinflip", "New"), box, text, UiPalette.DISABLED);
@@ -652,10 +657,11 @@ final class CoinLobbyView implements MenuView {
             String who = game.own() ? game.target().isEmpty() ? side : "For " + game.target() : game.creator();
             name(font.width(side) <= box.width() - Ui.NORMAL && !who.startsWith("For ") ? side : who, box, name, UiPalette.TEXT);
 
-            String gap = missing.get(game.slot());
-            price(game.amount(), box, price, full, gap == null ? UiPalette.GOLD : UiPalette.ORANGE);
+            Amount gap = missing.get(game.slot());
+            price(seat.stake, box, price, full, gap == null ? UiPalette.GOLD : UiPalette.ORANGE);
             if (game.own()) {
-                Ui.button(g, font, button, null, List.of("Cancel, " + game.amount() + " back", "Cancel"), Look.DANGER, hovered);
+                Ui.button(g, font, button, null,
+                        List.of("Cancel, " + seat.stake.text() + " back", "Cancel, " + seat.stake.number() + " back", "Cancel"), Look.DANGER, hovered);
             } else if (gap != null) {
                 shortage(button, gap);
             } else {
@@ -678,10 +684,11 @@ final class CoinLobbyView implements MenuView {
             FlipArt.coin(g, new Rect(left + size + Ui.SMALL, bottom - coin, coin, coin), game.heads());
         }
 
-        private void price(String amount, Rect box, int y, boolean plate, int color) {
-            String text = Ui.fitting(font, List.of(amount + " each", amount), box.width() - Ui.NORMAL - Icon.COIN.width() - 3);
+        private void price(Amount amount, Rect box, int y, boolean plate, int color) {
+            String text = Ui.fitting(font, List.of(amount.text() + " each", amount.text(), amount.number() + " each", amount.number()),
+                    box.width() - Ui.NORMAL - Icon.COIN.width() - 3);
             if (text.isEmpty()) {
-                label(List.of(amount), box, y, color);
+                label(amount.in("", ""), box, y, color);
                 return;
             }
             int width = ShopArt.chipWidth(font, Icon.COIN, text);
@@ -692,9 +699,9 @@ final class CoinLobbyView implements MenuView {
             ShopArt.chip(g, font, Icon.COIN, text, left, y, color);
         }
 
-        private void shortage(Rect box, String gap) {
+        private void shortage(Rect box, Amount gap) {
             ShopArt.panel(g, box, UiPalette.BACKDROP, 0);
-            label(List.of(gap + " short", "Too much"), box, box.y() + (box.height() - GLYPH + 1) / 2, UiPalette.ORANGE);
+            label(List.of(gap.text() + " short", gap.number() + " short", "Too much"), box, box.y() + (box.height() - GLYPH + 1) / 2, UiPalette.ORANGE);
         }
 
         private void head(String player, int left, int bottom, int size, boolean faceRight) {

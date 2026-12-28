@@ -59,7 +59,9 @@ class CoinGameViewTest {
                 "You can close this. The result also comes in chat.")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
         }
-        assertEquals(2, canvas.texts.stream().filter(text -> text.value().equals("100")).count());
+        assertEquals(2, canvas.texts.stream().filter(text -> text.value().equals(STAKE)).count());
+        assertEquals(UiPalette.GOLD, canvas.color("100 coins each"));
+        assertEquals(UiPalette.TEXT, canvas.color("You can close this. The result also comes in chat."));
         assertTrue(canvas.shows("S") && canvas.shows("A"), "the heads of both players");
         assertFalse(canvas.shows("Back to lobby"));
         assertTrue(view.ownHeading());
@@ -128,17 +130,18 @@ class CoinGameViewTest {
         assertFalse(canvas.joined().contains("200"), canvas.joined());
         assertEquals(List.of("Lost 100 coins"), canvas.texts.stream().map(ViewCanvas.Text::value)
                 .filter(text -> text.contains("100")).toList());
-        assertTrue(canvas.shows("The payout is in chat"));
+        assertEquals(UiPalette.TEXT, canvas.color("The payout is in chat"));
         assertEquals(List.of("You", "You win on Tails", "Winner"), view.describe(15, slot -> ItemStack.EMPTY));
     }
 
     @ParameterizedTest
-    @CsvSource(delimiter = '|', value = {"$1,250.50|$1,250.50", "1 coin|1", "2,500 €|2,500", "one hundred|one hundred"})
-    void everyCurrencyKeepsItsOwnText(String stake, String amount) {
+    @CsvSource(delimiter = '|', value = {"$1,250.50|$1,250.50", "1 coin|1 coin", "2,500 €|2,500 €", "one hundred|one hundred",
+            "4 gems|4 gems", "1|1 coin", "250|250 coins"})
+    void everyCurrencyKeepsItsOwnText(String stake, String shown) {
         ViewCanvas canvas = shown(LARGE, flipping("Tails", stake));
 
-        assertTrue(canvas.shows(stake + " each"), canvas.joined());
-        assertTrue(canvas.shows(amount), canvas.joined());
+        assertTrue(canvas.shows(shown + " each"), canvas.joined());
+        assertEquals(2, canvas.texts.stream().filter(text -> text.value().equals(shown)).count(), canvas.joined());
     }
 
     @Test
@@ -192,11 +195,11 @@ class CoinGameViewTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"960, 540", "667, 393", "480, 270"})
-    void everythingFitsWithLongNamesAndAmounts(int width, int height) {
+    @CsvSource(delimiter = '|', value = {"960|540|$999,999,999.00", "667|393|$999,999,999.00", "480|270|$999,999,999.00",
+            "960|540|999,999,999.00 coins", "667|393|999,999,999.00 coins", "480|270|999,999,999.00 coins"})
+    void everythingFitsWithLongNamesAndAmounts(int width, int height, String stake) {
         Rect area = content(width, height);
-        for (List<MenuEntry> entries : List.of(flipping("Heads", "$999,999,999.00"), result(true, "$999,999,999.00"),
-                result(false, "$999,999,999.00"))) {
+        for (List<MenuEntry> entries : List.of(flipping("Heads", stake), result(true, stake), result(false, stake))) {
             entries.replaceAll(entry -> entry.slot() == 11 ? entry(11, "Sixteen_Letters_", "Heads") : entry);
             for (long wait : new long[] {0, 40, 2_000}) {
                 view.arrange(area, entries, "", 0);
@@ -205,7 +208,9 @@ class CoinGameViewTest {
                 canvas.assertInside(area);
                 canvas.assertTextsApart();
                 assertTrue(canvas.pose().clear());
-                assertTrue(canvas.texts.stream().anyMatch(text -> text.value().contains("999,999,999.00")), canvas.joined());
+                List<String> amounts = canvas.texts.stream().map(ViewCanvas.Text::value).filter(text -> text.contains("999")).toList();
+                assertFalse(amounts.isEmpty(), canvas.joined());
+                assertTrue(amounts.stream().allMatch(text -> text.contains("999,999,999.00")), canvas.joined());
             }
         }
         MenuLayout layout = view.arrange(area, result(true, STAKE), "", 0);

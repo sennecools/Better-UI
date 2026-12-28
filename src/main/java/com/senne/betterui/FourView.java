@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.IntFunction;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import net.minecraft.client.gui.Font;
@@ -144,6 +145,23 @@ final class FourView implements MenuView {
 
     /** The stake and prize are the server's text with its currency; the short ones are the bare numbers of the tags. */
     private record Money(String stake, String prize, String shortStake, String shortWon) {
+        private static final Pattern NUMBER = Pattern.compile("\\d[\\d,]*(?:\\.\\d+)?");
+
+        List<String> stakes() {
+            return worded(shortStake, stake);
+        }
+
+        List<String> won() {
+            return worded(shortWon, prize);
+        }
+
+        /** The number in the currency of the text, which is not always coins, and then alone. */
+        private static List<String> worded(String number, String sent) {
+            if (number.isEmpty()) {
+                return List.of();
+            }
+            return List.of(Ui.units(Icon.COIN, sent.isEmpty() ? number : NUMBER.matcher(sent).replaceFirst(number)), number);
+        }
     }
 
     /** The grace is -1 while the player whose turn it is has a connection. */
@@ -865,17 +883,20 @@ final class FourView implements MenuView {
                 rule(room, y);
             }
             Rect row = new Rect(room.x(), large ? y + 11 : y + 1, room.width(), GLYPH);
-            List<String> amount = List.of(game.money().shortStake());
-            int chip = Icon.COIN.width() + Ui.SMALL + font.width(amount.getFirst());
+            List<String> amounts = game.money().stakes();
+            int picture = Icon.COIN.width() + Ui.SMALL;
             int label = font.width("Stake") + (large ? Ui.WIDE : Ui.SMALL);
-            if (!amount.getFirst().isEmpty()) {
-                int left = room.x() + (room.width() - chip - label) / 2;
-                boolean labelled = left >= room.x();
-                if (labelled) {
+            String beside = Ui.fitting(font, amounts, room.width() - label - picture);
+            String amount = beside.isEmpty() ? Ui.fitting(font, amounts, room.width() - picture) : beside;
+            if (!amount.isEmpty()) {
+                int before = beside.isEmpty() ? 0 : label;
+                int chip = picture + font.width(amount);
+                int left = room.x() + (room.width() - before - chip) / 2;
+                if (before > 0) {
                     ShopArt.text(g, font, "Stake", left, row.y(), 1, UiPalette.MUTED);
                 }
-                Rect place = labelled ? new Rect(left + label, row.y(), chip, GLYPH) : row;
-                Ui.amount(g, font, amount, place, Ui.Type.BODY, Ui.Align.CENTER, UiPalette.GOLD);
+                // The place is as wide as the chosen text, so no other currency gets the word coins.
+                Ui.amount(g, font, List.of(amount), new Rect(left + before, row.y(), chip, GLYPH), Ui.Type.BODY, Ui.Align.LEFT, UiPalette.GOLD);
             }
             return y + (large ? 29 : 11);
         }
@@ -885,9 +906,9 @@ final class FourView implements MenuView {
             Ui.Type plain = Ui.Type.BODY;
             if (game.phase() == Phase.DONE) {
                 Money money = game.money() == null ? new Money("", "", "", "") : game.money();
-                Line line = won ? new Line(amounts("Won", you ? money.shortWon() : money.prize()), UiPalette.GREEN, large ? Ui.Type.TITLE : plain)
-                        : lost ? new Line(amounts("Lost", money.stake(), money.shortStake()), UiPalette.MUTED, plain)
-                        : new Line(returned(money), UiPalette.MUTED, plain);
+                Line line = won ? new Line(amounts("Won", you ? money.won() : List.of(money.prize())), UiPalette.GREEN, large ? Ui.Type.TITLE : plain)
+                        : lost ? new Line(amounts("Lost", stakes(money)), UiPalette.MUTED, plain)
+                        : new Line(returned(money), UiPalette.TEXT, plain);
                 stack(room, List.of(line), 0);
             } else if (game.phase() == Phase.HALTED) {
                 if (you && !side.notes().isEmpty()) {
@@ -986,18 +1007,22 @@ final class FourView implements MenuView {
             }
         }
 
-        private List<String> amounts(String verb, String... amounts) {
-            return Stream.concat(Stream.of(amounts).filter(amount -> !amount.isEmpty()).map(amount -> verb + " " + amount), Stream.of(verb)).toList();
+        private List<String> stakes(Money money) {
+            return Stream.concat(Stream.of(money.stake()), money.stakes().stream()).toList();
+        }
+
+        private List<String> amounts(String verb, List<String> amounts) {
+            return Stream.concat(amounts.stream().filter(amount -> !amount.isEmpty()).map(amount -> verb + " " + amount), Stream.of(verb)).toList();
         }
 
         private List<String> returned(Money money) {
-            Stream<String> coins = Stream.of(money.stake(), money.shortStake()).filter(amount -> !amount.isEmpty()).map(amount -> amount + " back");
+            Stream<String> coins = stakes(money).stream().filter(amount -> !amount.isEmpty()).map(amount -> amount + " back");
             return Stream.concat(coins, Stream.of(game.result().equals("draw") ? "Draw" : "")).toList();
         }
 
         private List<Line> wrapped(String text, Rect room) {
             return Ui.wrap(font, text, room.width(), Integer.MAX_VALUE).stream()
-                    .map(part -> new Line(List.of(part), UiPalette.MUTED, Ui.Type.BODY)).toList();
+                    .map(part -> new Line(List.of(part), UiPalette.TEXT, Ui.Type.BODY)).toList();
         }
 
         private void stack(Rect room, List<Line> lines, int gap) {

@@ -186,7 +186,10 @@ final class ConfirmView implements MenuView {
     }
 
     // The texts go from long to short; the value stands on the right of a pair. Only a note may be cut off.
-    private record Row(Kind kind, List<String> texts, String value, int color, boolean minor) {
+    private record Row(Kind kind, List<String> texts, String value, String unit, int color, boolean minor) {
+        Row(Kind kind, List<String> texts, String value, int color, boolean minor) {
+            this(kind, texts, value, "", color, minor);
+        }
     }
 
     /** One of the two who trade; a shop shows a barrel and a player shows a head. */
@@ -314,7 +317,7 @@ final class ConfirmView implements MenuView {
         deal.facts().stream().filter(fact -> !pictured(fact.label()))
                 .forEach(fact -> read.add(new Note(fact.label() + ": " + fact.value(), UiPalette.MUTED)));
         if (deal.buying() && settled) {
-            read.add(new Note(TIP, UiPalette.MUTED));
+            read.add(new Note(TIP, UiPalette.TEXT));
         }
         notes = List.copyOf(read);
     }
@@ -397,11 +400,13 @@ final class ConfirmView implements MenuView {
                 List<String> gross = List.of(deal.count() + " x " + each, deal.count() + " x " + Money.of(each).amount());
                 rows.add(new Row(Kind.PAIR, gross, "", UiPalette.MUTED, true));
             }
-            String taken = Money.of(tax).amount();
+            Money taxed = Money.of(tax);
+            String taken = taxed.amount();
             boolean free = taken.chars().noneMatch(digit -> digit >= '1' && digit <= '9');
-            rows.add(new Row(Kind.PAIR, List.of("Tax"), free ? taken : "-" + taken, free ? UiPalette.MUTED : UiPalette.ORANGE, false));
+            rows.add(new Row(Kind.PAIR, List.of("Tax"), free ? taken : "-" + taken, taxed.unit(), free ? UiPalette.MUTED : UiPalette.ORANGE, false));
             rows.add(new Row(Kind.LINE_BETWEEN, List.of(), "", UiPalette.BORDER, true));
-            rows.add(new Row(Kind.PAIR, List.of("You receive", "You get"), total.amount(), deal.payable() ? UiPalette.GOLD : UiPalette.RED, true));
+            rows.add(new Row(Kind.PAIR, List.of("You receive", "You get"), total.amount(), total.unit(),
+                    deal.payable() ? UiPalette.GOLD : UiPalette.RED, true));
         }
         String balance = deal.value("Balance");
         if (!balance.isEmpty()) {
@@ -447,8 +452,9 @@ final class ConfirmView implements MenuView {
         if (bundle < 0) {
             return money.unit().isEmpty() ? List.of(price) : List.of(price, money.amount() + " each");
         }
-        String amount = money.unit().isEmpty() ? price.substring(0, bundle) : money.amount();
-        return List.of(price, amount + price.substring(bundle).replace(" items", ""));
+        String size = price.substring(bundle).replace(" items", "");
+        String cost = price.substring(0, bundle);
+        return List.of(price, cost + size, (money.unit().isEmpty() ? cost : money.amount()) + size);
     }
 
     private static Cell cell(int slot, Rect area) {
@@ -503,10 +509,14 @@ final class ConfirmView implements MenuView {
             lane(item.right() + Ui.SMALL, centre.right() - Ui.SMALL, itemY, UiPalette.CYAN, false);
 
             centered(deal.buying() ? "You pay" : "You receive", centre, shown.payLabelY(), UiPalette.MUTED);
-            int half = total(middle, payTop, centre.width(), shown.payHeight());
-            lane(centre.x() + Ui.SMALL, middle - half - Ui.SMALL, payY, UiPalette.GOLD, true);
-            lane(middle + half + Ui.SMALL, centre.right() - Ui.SMALL, payY, UiPalette.GOLD, true);
-            centered(total.unit(), centre, payTop + shown.payHeight() + 2, UiPalette.GOLD);
+            int half = total(centre, payTop, shown.payHeight());
+            int from = centre.x() + Ui.SMALL;
+            int to = middle - half - Ui.SMALL;
+            // In an odd width the right side is one pixel wider, so the left side decides for both arrows.
+            if (to - from >= MIN_LANE) {
+                lane(from, to, payY, UiPalette.GOLD, true);
+                lane(middle + half + Ui.SMALL, centre.right() - Ui.SMALL, payY, UiPalette.GOLD, true);
+            }
             notes(shown.notes());
         }
 
@@ -526,16 +536,24 @@ final class ConfirmView implements MenuView {
             }
         }
 
-        // Returns half the width it took, for the arrows on both sides.
-        private int total(int middle, int top, int width, int height) {
+        // Returns half the width it took, for the arrows on both sides. The currency goes below the number when they would lose their room.
+        private int total(Rect centre, int top, int height) {
+            int middle = centre.x() + centre.width() / 2;
+            int width = centre.width();
             int most = height / GLYPH;
-            int free = width - 2 * (MIN_LANE + Ui.NORMAL);
+            int free = 2 * (width / 2 - MIN_LANE - Ui.NORMAL);
             boolean coin = deal.payable();
             float scale = 0;
             for (int space : new int[]{free, width}) {
                 for (float size = most; size >= 1 && scale == 0; size = size == 2 ? 1.5F : size == 1.5F ? 1 : size - 1) {
                     scale = coinWidth(coin, size) + font.width(total.amount()) * size <= space ? size : 0;
                 }
+            }
+            String full = coin ? Ui.units(Icon.COIN, deal.total()) : total.amount();
+            boolean named = scale > 0 && coinWidth(coin, scale) + font.width(full) * scale <= free;
+            String amount = named ? full : total.amount();
+            if (!named) {
+                centered(total.unit(), centre, top + height + 2, UiPalette.GOLD);
             }
             if (scale == 0) {
                 coin = false;
@@ -545,14 +563,14 @@ final class ConfirmView implements MenuView {
                     return width / 2;
                 }
             }
-            int full = (int) Math.ceil(coinWidth(coin, scale) + font.width(total.amount()) * scale);
-            int from = middle - full / 2;
+            int taken = (int) Math.ceil(coinWidth(coin, scale) + font.width(amount) * scale);
+            int from = middle - taken / 2;
             if (coin) {
                 ShopArt.icon(g, Icon.COIN, from, top + (height - Icon.COIN.height() * (int) scale) / 2, (int) scale, UiPalette.GOLD);
             }
-            ShopArt.text(g, font, total.amount(), from + coinWidth(coin, scale), top + (int) ((height - GLYPH * scale) / 2), scale,
+            ShopArt.text(g, font, amount, from + coinWidth(coin, scale), top + (int) ((height - GLYPH * scale) / 2), scale,
                     deal.payable() ? UiPalette.GOLD : UiPalette.RED);
-            return (full + 1) / 2;
+            return (taken + 1) / 2;
         }
 
         private static int coinWidth(boolean coin, float scale) {
@@ -594,21 +612,34 @@ final class ConfirmView implements MenuView {
             Rect name = new Rect(area.x() + shown.padding(), y, width, nameHeight);
             Ui.text(g, font, shown.side().name(), name, shown.name(), Align.CENTER, UiPalette.TEXT);
             y += nameHeight + Ui.SMALL;
+            int units = units(shown.rows(), width);
             for (Row row : shown.rows()) {
-                row(row, new Rect(area.x() + shown.padding(), y, width, row.kind().height));
+                row(row, units, new Rect(area.x() + shown.padding(), y, width, row.kind().height));
                 y += row.kind().height;
             }
         }
 
-        private void row(Row row, Rect area) {
+        // The room for the currencies behind the numbers of a sum: on every line or on none, so the digits stay below each other.
+        private int units(List<Row> rows, int width) {
+            List<Row> sum = rows.stream().filter(row -> !row.value().isEmpty()).toList();
+            if (sum.stream().anyMatch(row -> row.unit().isEmpty())) {
+                return 0;
+            }
+            int widest = sum.stream().mapToInt(row -> font.width(" " + row.unit())).max().orElse(0);
+            boolean fits = sum.stream().allMatch(row ->
+                    font.width(row.texts().getLast()) + Ui.SMALL + font.width(row.value()) + widest <= width);
+            return fits ? widest : 0;
+        }
+
+        private void row(Row row, int units, Rect area) {
             switch (row.kind()) {
                 case NOTE -> {
                     String text = Ui.fitting(font, row.texts(), area.width());
                     centered(text.isEmpty() ? row.texts().getLast() : text, area, area.y(), row.color());
                 }
                 case AMOUNT -> Ui.number(g, font, row.texts(), area, Type.BODY, Align.CENTER, row.color());
-                case COINS -> DecisionView.purse(g, font, purse, area);
-                case PAIR -> pair(row, area);
+                case COINS -> DecisionView.purse(g, font, purse, deal.value("Balance"), deal.total(), area);
+                case PAIR -> pair(row, units, area);
                 case LINE_BETWEEN -> g.fill(area.x(), area.y(), area.right(), area.y() + 1, row.color());
                 case PRICE -> {
                     Rect chip = new Rect(area.x(), area.y(), area.width(), CHIP);
@@ -618,15 +649,20 @@ final class ConfirmView implements MenuView {
             }
         }
 
-        private void pair(Row row, Rect area) {
+        private void pair(Row row, int units, Rect area) {
             if (row.value().isEmpty()) {
                 Ui.number(g, font, row.texts(), area, Type.BODY, Align.LEFT, row.color());
                 return;
             }
-            String label = Ui.fitting(font, row.texts(), area.width() - font.width(row.value()) - Ui.SMALL);
+            Rect numbers = new Rect(area.x(), area.y(), area.width() - units, area.height());
+            String label = Ui.fitting(font, row.texts(), numbers.width() - font.width(row.value()) - Ui.SMALL);
             ShopArt.text(g, font, label.isEmpty() ? row.texts().getLast() : label, area.x(), area.y(), 1, UiPalette.MUTED);
             if (!label.isEmpty()) {
-                Ui.number(g, font, List.of(row.value()), area, Type.BODY, Align.RIGHT, row.color());
+                Ui.number(g, font, List.of(row.value()), numbers, Type.BODY, Align.RIGHT, row.color());
+                if (units > 0) {
+                    Rect unit = new Rect(numbers.right() + font.width(" "), area.y(), units - font.width(" "), area.height());
+                    Ui.text(g, font, row.unit(), unit, Type.BODY, Align.LEFT, row.color());
+                }
             }
         }
 

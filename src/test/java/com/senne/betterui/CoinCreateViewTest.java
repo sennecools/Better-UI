@@ -9,6 +9,7 @@ import com.senne.betterui.MenuLayout.Cell;
 import com.senne.betterui.ShopArt.Icon;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.IntStream;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.AfterAll;
@@ -40,9 +41,18 @@ class CoinCreateViewTest {
         ViewCanvas canvas = draw(-1);
 
         for (String text : List.of("New coinflip", "Your side", "Heads", "Tails", "Stake",
-                "10 to 100,000 coins", "100 coins", "10", "50", "250", "1,000", "Other", "Winner gets", "200", "You", "Any player",
+                "10 to 100,000 coins", "100 coins", "Other", "Winner gets", "200 coins", "You", "Any player",
                 "You set aside 100 coins until the flip.", "Nobody joins in 120 seconds? You get it back.", "Create for 100 coins", "Back")) {
             assertTrue(canvas.shows(text), "Missing " + text + " in " + canvas.joined());
+        }
+        assertEquals(UiPalette.GOLD, canvas.color("200 coins"));
+        for (String help : List.of("10 to 100,000 coins", "Winner gets", "Nobody joins in 120 seconds? You get it back.")) {
+            assertEquals(UiPalette.TEXT, canvas.color(help), help);
+        }
+        List<String> numbers = List.of("10", "50", "250", "1,000");
+        for (int i = 0; i < numbers.size(); i++) {
+            String shown = label(canvas, 12 + i);
+            assertTrue(List.of(numbers.get(i), numbers.get(i) + " coins").contains(shown), shown);
         }
         PageFrame frame = PageFrame.of(LARGE);
         assertEquals(frame.back(), box(18));
@@ -56,7 +66,7 @@ class CoinCreateViewTest {
         arrange(LARGE, menu("2,500 coins", "Heads", "100 coins", "190 coins"));
         ViewCanvas canvas = draw(-1);
 
-        assertTrue(canvas.shows("190"));
+        assertTrue(canvas.shows("190 coins"));
         assertFalse(canvas.joined().contains("200"));
         assertTrue(view.describe(CREATE, slot -> ItemStack.EMPTY).contains("Winner gets 190 coins"));
     }
@@ -96,7 +106,7 @@ class CoinCreateViewTest {
         ViewCanvas canvas = draw(CREATE);
 
         assertTrue(canvas.shows("Creating..."));
-        assertTrue(canvas.shows("75 coins") && canvas.shows("150"));
+        assertTrue(canvas.shows("75 coins") && canvas.shows("150 coins"));
         for (int slot : new int[] {10, 12, 16, CREATE}) {
             assertEquals(-1, view.press(slot, 0, false));
         }
@@ -150,6 +160,25 @@ class CoinCreateViewTest {
         assertEquals(box(16).width(), box(12).width(), 1);
         assertEquals(box(12).right() + Ui.SMALL, box(16).x());
         assertEquals(-1, view.press(13, 0, false));
+    }
+
+    @Test
+    void everyPresetHasItsUnitWhenTheRowHasRoom() {
+        arrange(LARGE, replaced(menu("2,500 coins", "Heads", "100 coins", "200 coins"), entry(15, "500 coins", "")));
+        ViewCanvas canvas = draw(-1);
+
+        assertEquals(List.of("10 coins", "50 coins", "250 coins", "500 coins"),
+                IntStream.rangeClosed(12, 15).mapToObj(slot -> label(canvas, slot)).toList());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"1 coin|1 coin", "1|1 coin", "250|250 coins", "4 gems|4 gems", "$12.50|$12.50"})
+    void everyCurrencyKeepsItsOwnUnit(String sent, String shown) {
+        arrange(LARGE, menu("2,500 coins", "Heads", sent, sent));
+        ViewCanvas canvas = draw(-1);
+
+        assertTrue(canvas.shows(shown) && canvas.shows("Create for " + shown), canvas.joined());
+        assertTrue(view.describe(CREATE, slot -> ItemStack.EMPTY).contains("Winner gets " + shown));
     }
 
     @Test
@@ -228,6 +257,14 @@ class CoinCreateViewTest {
         ViewCanvas canvas = new ViewCanvas();
         view.draw(canvas, ViewCanvas.FONT, slot -> new ItemStack(Items.PLAYER_HEAD), pointed);
         return canvas;
+    }
+
+    private String label(ViewCanvas canvas, int slot) {
+        Rect box = box(slot);
+        List<String> labels = canvas.texts.stream().filter(text -> text.area().equals(text.area().intersect(box)))
+                .map(ViewCanvas.Text::value).toList();
+        assertEquals(1, labels.size(), "Slot " + slot + ": " + labels);
+        return labels.getFirst();
     }
 
     private static Rect rect(Cell cell) {

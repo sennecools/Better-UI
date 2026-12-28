@@ -232,11 +232,11 @@ class TodayViewTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"524, 238", "364, 172", "325, 150", "304, 194"})
-    void theFirstChallengeIsReadAtOnceOnCompactScreens(int width, int height) {
+    @CsvSource({"524, 238, '2,500 coins'", "364, 172, '2,500 coins'", "325, 150, '2,500'", "304, 194, '2,500 coins'"})
+    void theFirstChallengeIsReadAtOnceOnCompactScreens(int width, int height, String coins) {
         HubPage page = show(day(HARD + "," + MEDIUM), width, height);
 
-        for (String text : List.of("Mine 2,500 Deepslate", "Hard", "0 of 2,500", "+120 XP", "2,500")) {
+        for (String text : List.of("Mine 2,500 Deepslate", "Hard", "0 of 2,500", "+120 XP", coins)) {
             Rect area = page.canvas().text(text).area();
             assertEquals(area, area.intersect(page.visible()), text);
         }
@@ -652,6 +652,7 @@ class TodayViewTest {
         for (String text : List.of("Daily coins", "Day 13 is ready", "Coin streak: 12", "Collect 570 coins", "4 days", "Login XP is in")) {
             assertTrue(page.canvas().shows(text), () -> text + " is missing from " + page.canvas().joined());
         }
+        assertTrue(show(day(REGULAR), READY, 524, 238).canvas().shows("Collect 570 coins"), "The big chest gives way to the unit");
         assertFalse(page.canvas().shows("One reward every day"));
         assertEquals("", joined(page, UiPalette.ORANGE));
         assertEquals(List.of(), page.actions());
@@ -766,11 +767,11 @@ class TodayViewTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"524, 238", "364, 172", "325, 150", "304, 194"})
-    void theFirstChallengeIsStillReadAtOnceBelowDailyCoins(int width, int height) {
+    @CsvSource({"524, 238, '2,500 coins'", "364, 172, '2,500 coins'", "325, 150, '2,500'", "304, 194, '2,500 coins'"})
+    void theFirstChallengeIsStillReadAtOnceBelowDailyCoins(int width, int height, String coins) {
         HubPage page = show(day(HARD + "," + MEDIUM), READY, width, height);
 
-        for (String text : List.of("Mine 2,500 Deepslate", "Hard", "0 of 2,500", "+120 XP", "2,500")) {
+        for (String text : List.of("Mine 2,500 Deepslate", "Hard", "0 of 2,500", "+120 XP", coins)) {
             Rect area = page.canvas().text(text).area();
             assertEquals(area, area.intersect(page.visible()), text);
         }
@@ -853,8 +854,8 @@ class TodayViewTest {
 
     @Test
     void fullXpIsGreen() {
-        assertEquals(UiPalette.MUTED, show(day(REGULAR), 660, 350).canvas().color("150 of 600"));
-        assertEquals(UiPalette.GREEN, show(day(REGULAR).replace("\"dailyXp\":150", "\"dailyXp\":600"), 660, 350).canvas().color("600 of 600"));
+        assertEquals(UiPalette.TEXT, show(day(REGULAR), 660, 350).canvas().color("150 of 600 XP"));
+        assertEquals(UiPalette.GREEN, show(day(REGULAR).replace("\"dailyXp\":150", "\"dailyXp\":600"), 660, 350).canvas().color("600 of 600 XP"));
     }
 
     @Test

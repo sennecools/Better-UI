@@ -56,7 +56,7 @@ final class AdminShopView implements MenuView {
     private static final int COUNT_BACKING = 0xD0;
 
     /** One listing with its texts ready to draw, the longest form first. */
-    record Listing(int slot, ShopFacts facts, String price, List<String> stock, List<String> buyback) {
+    record Listing(int slot, ShopFacts facts, List<String> stock, List<String> buyback) {
         private static final String EDIT = "Click to edit";
         private static final String BUYS_AT = "Buys at: ";
         private static final String PER_ITEM = " per item";
@@ -67,9 +67,15 @@ final class AdminShopView implements MenuView {
             if (facts == null || !facts.terms().marked() || !facts.terms().facts().getLast().equals(EDIT)) {
                 return null;
             }
-            String buysAt = Money.of(buysAt(facts)).amount();
-            return new Listing(entry.slot(), facts, Money.of(facts.terms().price()).amount(), stock(facts),
-                    buysAt.isEmpty() ? List.of() : List.of("Buys at " + buysAt + " each", "Buys " + buysAt + " each", "Buys " + buysAt));
+            return new Listing(entry.slot(), facts, stock(facts), buyback(buysAt(facts)));
+        }
+
+        private static List<String> buyback(String price) {
+            if (price.isEmpty()) {
+                return List.of();
+            }
+            return Stream.concat(ShopView.forms(price).stream().flatMap(value -> Stream.of("Buys at " + value + " each", "Buys " + value + " each")),
+                    Stream.of("Buys " + Money.of(price).amount())).toList();
         }
 
         private static String buysAt(ShopFacts facts) {
@@ -329,7 +335,8 @@ final class AdminShopView implements MenuView {
             count(listing, box.right() - PADDING, name - GLYPH, box.width() / 2, false);
 
             line(List.of(Ui.fit(font, listing.facts().name(), box.width() - 2 * Ui.SMALL)), box, name, nameColor(listing));
-            ShopView.pill(g, font, listing.price(), new Rect(box.x() + Ui.TIGHT, name + 11, box.width() - 2 * Ui.TIGHT, PILL), UiPalette.GOLD);
+            ShopView.pill(g, font, listing.facts().terms().price(),
+                    new Rect(box.x() + Ui.TIGHT, name + 11, box.width() - 2 * Ui.TIGHT, PILL), UiPalette.GOLD);
             boolean two = !listing.buyback().isEmpty();
             line(listing.stock(), box, name + (two ? 31 : 37), listing.stockColor());
             line(listing.buyback(), box, name + 31 + LINE, UiPalette.MUTED);
@@ -349,7 +356,7 @@ final class AdminShopView implements MenuView {
             int y = box.y() + (box.height() - (lines - 1) * pitch - GLYPH) / 2;
             Rect row = new Rect(left, y, room, GLYPH);
             Ui.text(g, font, listing.facts().name(), row, Type.BODY, Align.LEFT, nameColor(listing));
-            Ui.amount(g, font, List.of(listing.price()), below(row, pitch), Type.BODY, Align.LEFT, UiPalette.GOLD);
+            ShopView.cost(g, font, listing.facts().terms().price(), below(row, pitch), Type.BODY, Align.LEFT, UiPalette.GOLD);
             Ui.number(g, font, listing.stock(), below(row, 2 * pitch), Type.BODY, Align.LEFT, listing.stockColor());
             Ui.number(g, font, listing.buyback(), below(row, 3 * pitch), Type.BODY, Align.LEFT, UiPalette.MUTED);
         }

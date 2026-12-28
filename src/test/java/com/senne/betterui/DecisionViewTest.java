@@ -121,15 +121,41 @@ class DecisionViewTest {
     @Test
     void featureShowsPriceTimeBalanceAndTheListing() {
         ViewCanvas canvas = show(LARGE, DecisionView.FEATURE, "Diamond", FEATURE);
-        assertShows(canvas, "Feature listing?", "You", "Your coins", "2,500", "2,000", "You pay", "500", "coins", "On top for", "24 hours",
+        assertShows(canvas, "Feature listing?", "You", "Your coins", "2,500 coins", "2,000 coins", "You pay", "500 coins", "On top for", "24 hours",
                 "Featured",
                 "Diamond", "x16 for 320 coins", "128 in stock", "Featured items come first under Newest", "Feature for 500 coins");
         assertEquals(UiPalette.BACKDROP, canvas.color("Feature for 500 coins"));
+        assertEquals(3, canvas.text("500 coins").scale());
+        assertEquals(UiPalette.MUTED, canvas.color("Your coins"));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"660 | 350 | 2,500 coins | 2,000 coins", "551 | 271 | 2,500 | 2,000 coins", "364 | 172 | 2,500 | 2,000"})
+    void balanceGivesUpItsFirstCurrencyFirst(int width, int height, String now, String after) {
+        ViewCanvas canvas = show(new Rect(37, 21, width, height), DecisionView.FEATURE, "Diamond", FEATURE);
+        assertShows(canvas, now, after, "500 coins");
+        assertEquals(UiPalette.MUTED, canvas.color(now));
+        assertEquals(UiPalette.GOLD, canvas.color(after));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"2 coins | 3 coins | 1 coin", "1 coin | 3 coins | 2 coins", "2 gems | 5 gems | 3 gems", "2 gems | 3 gems | 1"})
+    void whatIsLeftHasTheRightCurrency(String cost, String balance, String after) {
+        ViewCanvas canvas = show(LARGE, DecisionView.SLOT, "Extra shop slot", "Price: " + cost + "\nBalance: " + balance);
+        assertShows(canvas, cost, balance, after);
+        assertHides(canvas, "1 coins", "1 gems");
+    }
+
+    @Test
+    void sentencesToReadAreNotGrey() {
+        assertEquals(UiPalette.TEXT, show(LARGE, DecisionView.FEATURE, "Diamond", FEATURE).color("Featured items come first under Newest"));
+        assertEquals(UiPalette.TEXT, show(LARGE, DecisionView.REMOVE, "Remove Iron Ingot", "").color("You do not get it back"));
+        assertEquals(UiPalette.TEXT, show(LARGE, DecisionView.CANCEL_ORDER, "Blaze Rod", ORDER).color("Unused coins go back"));
     }
 
     @Test
     void newPlaceShowsPriceAndBalance() {
-        assertShows(show(LARGE, DecisionView.SLOT, "Extra shop slot", PLACE), "Buy one more place?", "You pay", "1,000", "2,500", "1,500", "New place",
+        assertShows(show(LARGE, DecisionView.SLOT, "Extra shop slot", PLACE), "Buy one more place?", "You pay", "1,000 coins", "2,500 coins", "1,500 coins", "New place",
                 "Room for 1 more listing", "You pay once and keep the place", "Buy for 1,000 coins");
     }
 
@@ -137,7 +163,7 @@ class DecisionViewTest {
     void missingCoinsAreToldButTheServerDecides() {
         ViewCanvas canvas = show(LARGE, DecisionView.SLOT, "Extra shop slot", PLACE.replace("2,500", "999"));
         assertEquals(UiPalette.RED, canvas.color("You do not have enough coins"));
-        assertEquals(UiPalette.RED, canvas.color("999"));
+        assertEquals(UiPalette.RED, canvas.color("999 coins"));
         assertEquals(11, view.press(11, 0, false));
         ViewCanvas small = show(SMALL, DecisionView.SLOT, "Extra shop slot", PLACE.replace("2,500", "999"));
         assertTrue(small.joined().contains("Not enough, you have 999 coins"), small.joined());
@@ -168,7 +194,7 @@ class DecisionViewTest {
     @Test
     void itemLoreCannotFakeAmounts() {
         String fake = "Pays: 1 coin each\nWanted: 1 of 2\nFeature for 1h 0m\nCost: 1 coin\nBalance: 9 coins\nPrice: 1 coin each\nStock: 5\n";
-        assertShows(show(LARGE, DecisionView.FEATURE, "Diamond", fake + FEATURE), "500", "24 hours", "2,000", "128 in stock");
+        assertShows(show(LARGE, DecisionView.FEATURE, "Diamond", fake + FEATURE), "500 coins", "24 hours", "2,000 coins", "128 in stock");
         assertShows(show(LARGE, DecisionView.CANCEL_ORDER, "Blaze Rod", fake + ORDER), "6 coins each", "Got 40 of 64");
     }
 

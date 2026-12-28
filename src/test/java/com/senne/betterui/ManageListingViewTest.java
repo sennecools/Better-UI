@@ -196,7 +196,7 @@ class ManageListingViewTest {
     void saysEverythingOfTheSketchInFull(boolean owner) {
         ViewCanvas canvas = draw(owner ? OWNER : LARGE, shop(64, 0), -1);
         for (String text : List.of("Manage Steak", "Steak", "What buyers see", "x16", "1.25 coins each", "For sale", "0 sold",
-                "500", "The deal", "Click a box to change it", "A buyer gets", "and pays", "16", "20", "coins",
+                "500 coins", "The deal", "Click a box to change it", "A buyer gets", "and pays", "16", "20", "coins",
                 "In your shop", "With you", "None left", "Amount", "1", "64", "All", "Type...", "Take out", "Add", "You have none")) {
             assertTrue(canvas.shows(text), "Missing: " + text + " in " + canvas.joined());
         }
@@ -235,6 +235,11 @@ class ManageListingViewTest {
         int number = large(canvas, "16").x() - pile;
         int price = large(canvas, "20").x() - coins;
         assertTrue(number >= 8 && Math.abs(number - price) <= 3, number + " and " + price);
+    }
+
+    private static ViewCanvas.Text inside(ViewCanvas canvas, Rect box, String value) {
+        return canvas.texts.stream().filter(text -> text.value().equals(value) && text.area().equals(text.area().intersect(box)))
+                .findFirst().orElseThrow(() -> new AssertionError("Missing: " + value + " in: " + canvas.joined()));
     }
 
     private static Rect large(ViewCanvas canvas, String value) {
@@ -305,10 +310,15 @@ class ManageListingViewTest {
     }
 
     @Test
-    void aSmallWindowKeepsThePictureAndTheLargeNumbers() {
+    void aSmallWindowKeepsThePicturesAndTheUnitOfThePrice() {
         ViewCanvas canvas = draw(SMALL, shop(64, 0), -1);
         assertEquals(3, largest(canvas, "16"));
-        assertTrue(largest(canvas, "20") >= 2);
+        ManageLayout.Box pays = ManageLayout.of(SMALL, 0).deal().pays();
+        ViewCanvas.Text price = inside(canvas, pays.box(), "20");
+        Rect unit = inside(canvas, pays.box(), "coins").area();
+        assertTrue(price.scale() >= 1 && unit.right() <= pays.value().right(), price + " and " + unit);
+        int larger = Math.round(price.area().width() * (price.scale() + 1) / price.scale());
+        assertTrue(price.scale() == 3 || unit.right() - price.area().width() + larger > pays.value().right(), "room for a larger price");
         assertEquals(3, canvas.stacks.stream().filter(stack -> stack.area().width() == 16).count(), "a pile of three");
         assertTrue(canvas.icons(Icon.COIN).size() >= 3);
     }
