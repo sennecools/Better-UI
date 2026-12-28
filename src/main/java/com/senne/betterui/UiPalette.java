@@ -17,6 +17,9 @@ final class UiPalette {
     static final int CYAN = 0xFF4CC9F0;
     static final int GREEN = 0xFF5BD48A;
     static final int RED = 0xFFFF5C5C;
+    /** Under white, for the button that closes a page. */
+    static final int CLOSE_FILL = 0xFFC2343C;
+    static final int CLOSE_HOVER = 0xFFE04850;
     static final int ORANGE = 0xFFF28C4B;
     /** Fills of a card in a state; the border has the bright colour of the same name. */
     static final int CHOSEN_FILL = 0xFF16303F;

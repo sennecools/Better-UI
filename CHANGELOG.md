@@ -2,6 +2,14 @@
 
 Notes for older versions are on the [releases page](https://github.com/sennecools/Better-UI/releases).
 
+## 4.0.0
+
+A new number for the whole new interface: every screen was drawn again, and trading and the games are new. The notes of
+3.9.0 below have the details.
+
+- **A clearer top bar.** The red button closes the menu, and the settings have a real gear on their own button.
+- **Coins at a glance.** The top bar shows a coin with your amount instead of the word.
+
 ## 3.9.0
 
 - **Trade with other players.** Type `/trade <player>`. They accept in chat, and only then the trade opens. You both see

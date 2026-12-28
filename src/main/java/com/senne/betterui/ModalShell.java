@@ -33,11 +33,11 @@ record ModalShell(int x, int y, int width, int height) {
     private static final int SEPARATOR_SPACE = 9;
     private static final int DOT_SIZE = 5;
     private static final int DOT_GAP = 3;
-    private static final int BUTTON_WIDTH = 18;
-    private static final String SETTINGS = "⚙";
-    private static final String CLOSE = "✕";
+    private static final int BUTTON_WIDTH = 21;
+    private static final int BUTTON_GAP = 3;
     // The pills reserve room for these, so nothing moves when the values arrive or change.
     private static final String COINS_SPACE = "$999,999.00";
+    private static final int ICON_GAP = 3;
     private static final String LEVEL_SPACE = "Lv. 100";
     private static final int PILL_PADDING = 4;
     private static final int PILL_GAP = 3;
@@ -97,7 +97,7 @@ record ModalShell(int x, int y, int width, int height) {
 
     Nav nav(ToIntFunction<String> measure) {
         int available = width - 2;
-        int coinsWidth = measure.applyAsInt(COINS_SPACE) + 2 * PILL_PADDING;
+        int coinsWidth = ShopArt.Icon.COIN.width() + ICON_GAP + measure.applyAsInt(COINS_SPACE) + 2 * PILL_PADDING;
         int levelWidth = measure.applyAsInt(LEVEL_SPACE) + 2 * PILL_PADDING;
         int pills = coinsWidth + levelWidth + 3 * PILL_GAP;
         int fixed = TARGETS.stream().mapToInt(target -> tabContent(target, measure)).sum() + SEPARATOR_SPACE + 2 * BUTTON_WIDTH;
@@ -184,18 +184,20 @@ record ModalShell(int x, int y, int width, int height) {
         int middle = y + NAV_HEIGHT / 2;
         g.fill(nav.separatorX(), middle - HOVER_INSET, nav.separatorX() + 1, middle + HOVER_INSET, UiPalette.BORDER);
         if (coins && showsPill(nav.coins(), stats.coins())) {
-            drawPill(g, font, stats.coins(), nav.coins(), nav.scale(), UiPalette.GOLD, hovered == COINS && available(COINS));
+            drawPill(g, font, ShopArt.Icon.COIN, amount(stats.coins()), nav.coins(), nav.scale(), UiPalette.GOLD, hovered == COINS && available(COINS));
         }
         if (showsPill(nav.level(), stats.level())) {
-            drawPill(g, font, stats.level(), nav.level(), nav.scale(), UiPalette.TEXT, hovered == LEVEL && available(LEVEL));
+            drawPill(g, font, null, stats.level(), nav.level(), nav.scale(), UiPalette.TEXT, hovered == LEVEL && available(LEVEL));
         }
         if (coins) {
-            drawButton(g, font, SETTINGS, nav.settings(), nav.scale(), mouseX, mouseY);
+            boolean over = nav.settings().contains(mouseX, mouseY);
+            drawButton(g, ShopArt.Icon.GEAR, nav.settings(), nav.scale(), over ? UiPalette.HOVER : UiPalette.RAISED, UiPalette.TEXT);
         } else {
             // Opening another page would show the settled balance before the coin lands.
             g.fill(x + 1, y + 1, nav.close().x(), y + NAV_HEIGHT - 1, DIM);
         }
-        drawButton(g, font, CLOSE, nav.close(), nav.scale(), mouseX, mouseY);
+        boolean closing = nav.close().contains(mouseX, mouseY);
+        drawButton(g, ShopArt.Icon.CROSS, nav.close(), nav.scale(), closing ? UiPalette.CLOSE_HOVER : UiPalette.CLOSE_FILL, 0xFFFFFFFF);
     }
 
     private void drawPanel(GuiGraphics g) {
@@ -228,18 +230,42 @@ record ModalShell(int x, int y, int width, int height) {
         }
     }
 
-    private static void drawPill(GuiGraphics g, Font font, String value, HubLayout.Rect area, float scale, int color, boolean hovered) {
-        UiPalette.tile(g, area.x(), area.y(), area.width(), area.height(), hovered);
-        float room = area.width() - 2 * PILL_PADDING * scale;
-        drawText(g, font, value, area, Math.min(scale, room / font.width(value)), color);
+    /** The coin says what it is, so only a currency with another name keeps its unit. */
+    private static String amount(String coins) {
+        ShopFacts.Money money = ShopFacts.Money.of(coins);
+        return money.unit().matches("coins?") ? money.amount() : coins;
     }
 
-    private static void drawButton(GuiGraphics g, Font font, String icon, HubLayout.Rect area, float scale, int mouseX, int mouseY) {
-        boolean hovered = area.contains(mouseX, mouseY);
-        if (hovered) {
-            g.fill(area.x(), area.y() + HOVER_INSET, area.right(), area.bottom() - HOVER_INSET, UiPalette.HOVER);
+    private static void drawPill(GuiGraphics g, Font font, @Nullable ShopArt.Icon icon, String value, HubLayout.Rect area, float scale,
+                                 int color, boolean hovered) {
+        UiPalette.tile(g, area.x(), area.y(), area.width(), area.height(), hovered);
+        int before = icon == null ? 0 : icon.width() + ICON_GAP;
+        float size = Math.min(scale, (area.width() - 2 * PILL_PADDING * scale) / (before + font.width(value)));
+        int lead = Math.round(before * size);
+        if (icon != null) {
+            float left = area.x() + (area.width() - (before + font.width(value)) * size) / 2;
+            drawIcon(g, icon, left, area.y() + (area.height() - icon.height() * size) / 2, size, color);
         }
-        drawText(g, font, icon, area, scale, hovered ? UiPalette.TEXT : UiPalette.MUTED);
+        drawText(g, font, value, new HubLayout.Rect(area.x() + lead, area.y(), area.width() - lead, area.height()), size, color);
+    }
+
+    /** A tile as high as the pills; the area around it can be clicked too. */
+    private static void drawButton(GuiGraphics g, ShopArt.Icon icon, HubLayout.Rect area, float scale, int fill, int color) {
+        int height = Math.round(PILL_HEIGHT * scale);
+        int gap = Math.round(BUTTON_GAP * scale);
+        HubLayout.Rect tile = new HubLayout.Rect(area.x(), area.y() + (area.height() - height) / 2, area.width() - gap, height);
+        ShopArt.panel(g, tile, fill, 0);
+        drawIcon(g, icon, tile.x() + (tile.width() - icon.width() * scale) / 2, tile.y() + (tile.height() - icon.height() * scale) / 2,
+                scale, color);
+    }
+
+    // Starts on a whole pixel, just as the text.
+    private static void drawIcon(GuiGraphics g, ShopArt.Icon icon, float x, float y, float scale, int color) {
+        g.pose().pushPose();
+        g.pose().translate(Math.round(x), Math.round(y), 0);
+        g.pose().scale(scale, scale, 1);
+        ShopArt.icon(g, icon, 0, 0, 1, color);
+        g.pose().popPose();
     }
 
     // Starts on a whole pixel, so unscaled text stays crisp.

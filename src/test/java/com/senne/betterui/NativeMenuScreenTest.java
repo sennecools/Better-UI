@@ -2838,7 +2838,7 @@ class NativeMenuScreenTest {
         set(ClientUi.class, null, "header", new HeaderStats("5,100 coins", "Lv. 12", ""));
         try {
             openFlip(view, false);
-            assertFalse(barTexts().contains("5,100 coins"), "a new balance gives the result away");
+            assertFalse(barTexts().contains("5,100"), "a new balance gives the result away");
             assertTrue(barTexts().contains("Lv. 12"));
             clickCoins();
             var nav = ((ModalShell) get("shell")).nav(UiFonts.select(minecraft.font)::width);
@@ -2851,7 +2851,7 @@ class NativeMenuScreenTest {
 
             fillFlip(true);
             screen.containerTick();
-            assertTrue(barTexts().contains("5,100 coins"));
+            assertTrue(barTexts().contains("5,100"));
             clickCoins();
             assertEquals(List.of("/economy"), ACTIONS);
         } finally {
@@ -2877,7 +2877,7 @@ class NativeMenuScreenTest {
         try {
             openFilled("Accept Coinflip?", 960, 540);
             set(LocalPlayer.class, minecraft.player, "connection", allocate(OldServerConnection.class));
-            assertTrue(barTexts().contains("5,100 coins"));
+            assertTrue(barTexts().contains("5,100"));
             showOnly(11, new HubLayout.Rect(300, 200, 60, 20));
             click(11, 0);
             assertSent(11, 0, ClickType.PICKUP);
@@ -2897,7 +2897,7 @@ class NativeMenuScreenTest {
 
             fillMenu("Accept Coinflip?");
             screen.containerTick();
-            assertTrue(barTexts().contains("5,100 coins"), "the question is back");
+            assertTrue(barTexts().contains("5,100"), "the question is back");
             clickCoins();
             assertEquals("/economy", ACTIONS.getLast());
         } finally {
@@ -2906,7 +2906,7 @@ class NativeMenuScreenTest {
     }
 
     private void assertCoinsHidden() throws ReflectiveOperationException {
-        assertFalse(barTexts().contains("5,100 coins"), "a new balance gives the result away");
+        assertFalse(barTexts().contains("5,100"), "a new balance gives the result away");
         ACTIONS.clear();
         clickCoins();
         assertEquals(List.of(), ACTIONS);

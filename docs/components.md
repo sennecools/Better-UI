@@ -64,4 +64,4 @@ A small window uses every button one step smaller. The width follows from the te
 | Top right of the page | a filter, or the one action for the whole page |
 | Middle at the bottom | the two answers of a question, the main one first, with one line above them; or the one answer after a result. After a game the main one is always Back to lobby |
 
-There is no Close button, the cross at the top right does that.
+There is no Close button, the red cross at the top right does that.

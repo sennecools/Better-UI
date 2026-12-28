@@ -335,10 +335,11 @@ class ModalShellTest {
         int advance = advance(style);
         ModalShell.Nav nav = shell.nav(label -> label.length() * advance);
         List<String> expected = new ArrayList<>(ModalShell.labels());
-        expected.addAll(List.of("$1,234.00", "Lv. 12", "⚙", "✕"));
+        expected.addAll(List.of("$1,234.00", "Lv. 12"));
         assertEquals(expected, canvas.texts.stream().map(Drawn::text).toList());
         List<Rect> areas = new ArrayList<>(nav.tabs());
-        areas.addAll(List.of(nav.coins(), nav.level(), nav.settings(), nav.close()));
+        int beforeCoins = ShopArt.Icon.COIN.width() + 3;
+        areas.addAll(List.of(new Rect(nav.coins().x() + beforeCoins, nav.coins().y(), nav.coins().width() - beforeCoins, nav.coins().height()), nav.level()));
         for (int i = 0; i < areas.size(); i++) {
             Drawn drawn = canvas.texts.get(i);
             assertSame(UiFonts.select(minecraft.font), drawn.font());
@@ -453,7 +454,7 @@ class ModalShellTest {
         for (Rect pill : List.of(nav.coins(), nav.level())) {
             assertFalse(shell.click(pill.x() + pill.width() / 2.0, pill.y() + pill.height() / 2.0, UNEXPECTED, UNEXPECTED));
         }
-        assertEquals(ModalShell.labels().size() + 2, draw(shell, "Home", 0, 0).texts.size());
+        assertEquals(ModalShell.labels().size(), draw(shell, "Home", 0, 0).texts.size());
     }
 
     @Test
@@ -514,6 +515,29 @@ class ModalShellTest {
         List<Drawn> texts = draw(ModalShell.of(960, 540), "Home", 0, 0).texts;
         assertEquals(List.of("$1,234.00"), texts.stream().filter(text -> text.color() == UiPalette.GOLD).map(Drawn::text).toList());
         assertEquals(List.of("Lv. 12"), texts.stream().filter(text -> text.color() == UiPalette.TEXT).map(Drawn::text).toList());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = ';', value = {"52,150 coins; 52,150", "1 coin; 1", "$5.00; $5.00", "40 gems; 40 gems"})
+    void theCoinReplacesTheWord(String balance, String shown) {
+        ClientUi.snapshot("{\"economy\":{\"balance\":\"" + balance + "\"}}");
+        assertEquals(shown, draw(ModalShell.of(960, 540), "Home", 0, 0).texts.getLast().text());
+    }
+
+    @Test
+    void closeIsRedAndStandsApartFromTheSettings() {
+        ModalShell shell = ModalShell.of(960, 540);
+        ModalShell.Nav nav = shell.nav(UiFonts.select(minecraft.font)::width);
+        for (boolean over : new boolean[] {false, true}) {
+            Canvas canvas = draw(shell, "Home", over ? nav.close().x() + 5 : 0, over ? nav.close().y() + 10 : 0);
+            List<Rect> red = canvas.fills.stream().filter(fill -> fill.color() == (over ? UiPalette.CLOSE_HOVER : UiPalette.CLOSE_FILL))
+                    .map(Fill::area).toList();
+            assertFalse(red.isEmpty());
+            for (Rect part : red) {
+                assertEquals(part, part.intersect(nav.close()));
+                assertTrue(part.right() < nav.close().right());
+            }
+        }
     }
 
     @Test
@@ -818,8 +842,18 @@ class ModalShellTest {
         }
 
         @Override
+        public void drawManaged(Runnable drawing) {
+            drawing.run();
+        }
+
+        @Override
         public void fill(int minX, int minY, int maxX, int maxY, int color) {
-            fills.add(new Fill(new Rect(minX, minY, maxX - minX, maxY - minY), color));
+            Matrix4f pose = pose().last().pose();
+            int left = (int) Math.floor(pose.m00() * minX + pose.m30());
+            int top = (int) Math.floor(pose.m11() * minY + pose.m31());
+            int right = (int) Math.ceil(pose.m00() * maxX + pose.m30());
+            int bottom = (int) Math.ceil(pose.m11() * maxY + pose.m31());
+            fills.add(new Fill(new Rect(left, top, right - left, bottom - top), color));
         }
 
         @Override
