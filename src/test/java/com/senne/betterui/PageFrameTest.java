@@ -1,6 +1,7 @@
 package com.senne.betterui;
 
 import com.senne.betterui.HubLayout.Rect;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -31,5 +32,15 @@ class PageFrameTest {
         assertTrue(answers.yes().right() < answers.no().x());
         assertTrue(answers.note().bottom() < answers.yes().y());
         assertTrue(answers.yes().width() > answers.no().width());
+    }
+
+    @Test
+    void splitsAButtonIntoItsTwoAnswers() {
+        Rect button = new Rect(20, 40, 200, 32);
+        PageFrame.Answers answers = PageFrame.split(button);
+        assertEquals(button.x(), answers.yes().x());
+        assertEquals(button.right(), answers.no().right());
+        assertEquals(answers.yes().right() + Ui.SMALL, answers.no().x());
+        assertEquals(button.height(), answers.no().height());
     }
 }

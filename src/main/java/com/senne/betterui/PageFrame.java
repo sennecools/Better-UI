@@ -91,9 +91,19 @@ record PageFrame(Rect area, Size size) {
     Answers answers() {
         int width = area.width() < NARROW ? area.width() : area.width() * 63 / 100;
         int left = area.x() + (area.width() - width) / 2;
-        int yes = (width - size.gap) * 65 / 100;
-        Rect first = new Rect(left, area.bottom() - size.main, yes, size.main);
-        Rect second = new Rect(first.right() + size.gap, first.y(), width - yes - size.gap, size.main);
-        return new Answers(first, second, new Rect(area.x(), first.y() - size.gap - NOTE, area.width(), NOTE));
+        Answers row = split(new Rect(left, area.bottom() - size.main, width, size.main), size.gap);
+        return new Answers(row.yes(), row.no(), new Rect(area.x(), row.yes().y() - size.gap - NOTE, area.width(), NOTE));
+    }
+
+    /** The two answers in the place of the button that asked the question, without a line above them. */
+    static Answers split(Rect button) {
+        return split(button, Ui.SMALL);
+    }
+
+    private static Answers split(Rect row, int gap) {
+        int yes = Math.max(0, row.width() - gap) * 65 / 100;
+        Rect first = new Rect(row.x(), row.y(), yes, row.height());
+        Rect second = new Rect(first.right() + gap, row.y(), row.width() - yes - gap, row.height());
+        return new Answers(first, second, new Rect(row.x(), row.y(), 0, 0));
     }
 }
