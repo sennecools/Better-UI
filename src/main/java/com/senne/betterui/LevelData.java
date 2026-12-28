@@ -32,6 +32,7 @@ import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 /** Reads the committed Better-Leveling cache; never blocks or touches its database. */
 final class LevelData {
@@ -41,6 +42,8 @@ final class LevelData {
     static final int MAX_ID_LENGTH = 128;
     static final int MAX_MILESTONES = 4;
     static final int MAX_REWARDS = 8;
+    static final int MAX_BADGE_LENGTH = 4;
+    private static final int MAX_COLOR = 0xFFFFFF;
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Gson GSON = new Gson();
     // Snapshots repeat while the screen is open, so each distinct failure is logged only once.
@@ -50,6 +53,9 @@ final class LevelData {
             .thenComparingLong(Entry::xp).reversed().thenComparing(Entry::name);
 
     private record Entry(String name, int level, long xp) {
+    }
+
+    private record Reward(String text, Source icon) {
     }
 
     private LevelData() {
@@ -164,9 +170,10 @@ final class LevelData {
         if (ahead.isEmpty()) {
             return null;
         }
-        List<String> rewards = rewards(context, ahead.getFirst());
+        List<Reward> rewards = rewards(context, ahead.getFirst());
         String title = "Level " + call(ahead.getFirst(), "level");
-        return shorten(rewards.isEmpty() ? title : title + ": " + String.join(", ", rewards));
+        return shorten(rewards.isEmpty() ? title
+                : title + ": " + rewards.stream().map(Reward::text).collect(Collectors.joining(", ")));
     }
 
     /** Null after the last milestone; a milestone without a reward on this server keeps an empty list. */
@@ -177,29 +184,34 @@ final class LevelData {
             if (milestones.size() == MAX_MILESTONES) {
                 break;
             }
-            JsonArray rewards = new JsonArray();
-            rewards(context, ahead).stream().limit(MAX_REWARDS).map(LevelData::shorten).forEach(rewards::add);
+            List<Reward> rewards = rewards(context, ahead);
+            JsonArray texts = new JsonArray();
+            rewards.stream().limit(MAX_REWARDS).map(reward -> shorten(reward.text())).forEach(texts::add);
             JsonObject milestone = new JsonObject();
             milestone.addProperty("level", (int) call(ahead, "level"));
-            milestone.add("rewards", rewards);
+            milestone.add("rewards", texts);
+            if (!rewards.isEmpty()) {
+                add(milestone, "icon", rewards.getFirst().icon());
+            }
             milestones.add(milestone);
         }
         return milestones.isEmpty() ? null : milestones;
     }
 
     /** What a milestone gives with the mods that are installed on this server. */
-    private static List<String> rewards(Object context, Object milestone) throws ReflectiveOperationException {
+    private static List<Reward> rewards(Object context, Object milestone) throws ReflectiveOperationException {
         Object integrations = call(context, "integrations");
-        List<String> rewards = new ArrayList<>();
+        List<Reward> rewards = new ArrayList<>();
         for (Object id : (List<?>) call(milestone, "cosmeticIds")) {
             Object cosmetic = cosmetic(context, id);
-            rewards.add((String) (cosmetic == null ? id : call(cosmetic, "displayName")));
+            rewards.add(cosmetic == null ? new Reward((String) id, () -> null)
+                    : new Reward((String) call(cosmetic, "displayName"), () -> cosmeticIcon(cosmetic)));
         }
         long coins = (long) call(milestone, "coins");
         if (coins > 0 && (boolean) call(integrations, "simpleEconomy")) {
             String amount = money(context, coins);
             if (amount != null) {
-                rewards.add(amount);
+                rewards.add(new Reward(amount, () -> icon("COINS")));
             }
         }
         if ((boolean) call(integrations, "ftbChunks")) {
@@ -212,10 +224,55 @@ final class LevelData {
         return rewards;
     }
 
-    private static void addPerk(List<String> rewards, int amount, String name) {
+    private static void addPerk(List<Reward> rewards, int amount, String name) {
         if (amount > 0) {
-            rewards.add("+" + amount + " " + name);
+            rewards.add(new Reward("+" + amount + " " + name, () -> null));
         }
+    }
+
+    private static JsonObject icon(String kind) {
+        JsonObject icon = new JsonObject();
+        icon.addProperty("kind", kind);
+        return icon;
+    }
+
+    /** Null for an unknown category; titles and messages never send their text. */
+    @Nullable
+    private static JsonObject cosmeticIcon(Object cosmetic) throws ReflectiveOperationException {
+        String kind = ((Enum<?>) call(cosmetic, "category")).name();
+        JsonObject icon = icon(kind);
+        return switch (kind) {
+            case "TITLE", "NAME_GRADIENT", "JOIN_MESSAGE", "LEAVE_MESSAGE", "DEATH_MESSAGE" -> icon;
+            case "BADGE" -> {
+                add(icon, "text", () -> badgeText((String) call(cosmetic, "text")));
+                add(icon, "color", () -> badgeColor((List<?>) call(cosmetic, "colors")));
+                yield icon;
+            }
+            case "TRAIL", "LEVEL_UP_EFFECT" -> {
+                add(icon, "resourceId", () -> fullId((String) call(cosmetic, "resourceId")));
+                yield icon;
+            }
+            default -> null;
+        };
+    }
+
+    /** Null when it is blank, too long or holds formatting or control characters. */
+    @Nullable
+    private static String badgeText(String text) {
+        return text.isBlank() || text.codePointCount(0, text.length()) > MAX_BADGE_LENGTH
+                || !StringUtil.filterText(text).equals(text) ? null : text;
+    }
+
+    @Nullable
+    private static Integer badgeColor(List<?> colors) {
+        return !colors.isEmpty() && colors.getFirst() instanceof Integer color && color >= 0 && color <= MAX_COLOR ? color : null;
+    }
+
+    /** The id with its namespace; null when it is invalid or too long. */
+    @Nullable
+    private static String fullId(String text) {
+        ResourceLocation id = ResourceLocation.tryParse(text);
+        return id == null || id.getPath().isEmpty() || id.toString().length() > MAX_ID_LENGTH ? null : id.toString();
     }
 
     private static JsonArray challenges(Object context, UUID player, Object day, Icons icons)
@@ -269,13 +326,13 @@ final class LevelData {
         }
         JsonArray subjects = new JsonArray();
         for (String target : ((String) call(assignment, "target")).split(",")) {
-            ResourceLocation id = ResourceLocation.tryParse(target);
-            if (id == null || id.getPath().isEmpty() || id.toString().length() > MAX_ID_LENGTH) {
+            String id = fullId(target);
+            if (id == null) {
                 continue;
             }
             JsonObject subject = new JsonObject();
             subject.addProperty("kind", kind);
-            subject.addProperty("id", id.toString());
+            subject.addProperty("id", id);
             subjects.add(subject);
             if (subjects.size() == MAX_SUBJECTS) {
                 break;

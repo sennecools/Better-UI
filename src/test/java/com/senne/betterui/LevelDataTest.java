@@ -1,6 +1,7 @@
 package com.senne.betterui;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
@@ -26,6 +27,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -39,6 +41,9 @@ class LevelDataTest {
     private static final Assignment PAID_BONUS = new Assignment(3, "quest", Type.COMPLETE_QUEST, "hidden:farming", "Finish Farming", 1, 1, true, 80, 0, true);
     private static final Map<String, Reward> TIERS = Map.of("expert", new Reward(160, 30_000));
     private static final Integrations ALL = new Integrations(true, true, true);
+    private static final Cosmetics CATALOG = new Cosmetics(Map.of(
+            "sparkle", new Cosmetic(Category.TRAIL, "Sparkle trail", "", List.of(), "minecraft:end_rod"),
+            "veteran", new Cosmetic(Category.TITLE, "Veteran", "Veteran", List.of(0xFFD700), "")));
     private static final Clock EVENING = clock("2026-12-23T19:30:00Z");
 
     @Test
@@ -54,7 +59,8 @@ class LevelDataTest {
 
         assertEquals(JsonParser.parseString("""
                 {"nextUnlock":"Level 10: Sparkle trail, $5.00, +2 claim chunks, +1 homes",
-                "milestones":[{"level":10,"rewards":["Sparkle trail","$5.00","+2 claim chunks","+1 homes"]}],
+                "milestones":[{"level":10,"rewards":["Sparkle trail","$5.00","+2 claim chunks","+1 homes"],
+                "icon":{"kind":"TRAIL","resourceId":"minecraft:end_rod"}}],
                 "trailsEnabled":true,"trailParticle":"minecraft:end_rod",
                 "claimed":true,"streak":4,"dailyXp":150,"dailyCap":600,"challenges":[
                 {"id":"%s","title":"Mine 64 stone","bonus":false,"icon":"test:mine_block","subjects":[{"kind":"block","id":"minecraft:stone"}],"difficulty":"Expert","progress":12,"target":64,"xp":35,"coins":"$5.00","tracked":true,"rerollPrice":0},
@@ -154,7 +160,96 @@ class LevelDataTest {
 
         assertEquals("Level 10", json.get("nextUnlock").getAsString());
         assertEquals(JsonParser.parseString("""
-                [{"level":10,"rewards":[]},{"level":15,"rewards":["Sparkle trail"]}]"""), json.get("milestones"));
+                [{"level":10,"rewards":[]},{"level":15,"rewards":["Sparkle trail"],
+                "icon":{"kind":"TRAIL","resourceId":"minecraft:end_rod"}}]"""), json.get("milestones"));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "TITLE|{'kind':'TITLE'}", "BADGE|{'kind':'BADGE','text':'✦{p}','color':16766720}",
+            "NAME_GRADIENT|{'kind':'NAME_GRADIENT'}", "TRAIL|{'kind':'TRAIL','resourceId':'minecraft:end_rod'}",
+            "JOIN_MESSAGE|{'kind':'JOIN_MESSAGE'}", "LEAVE_MESSAGE|{'kind':'LEAVE_MESSAGE'}", "DEATH_MESSAGE|{'kind':'DEATH_MESSAGE'}",
+            "LEVEL_UP_EFFECT|{'kind':'LEVEL_UP_EFFECT','resourceId':'minecraft:end_rod'}", "LATER_CATEGORY|"}, quoteCharacter = '"')
+    void picturesEachCategoryWithoutOtherDetails(Category category, String icon) throws ReflectiveOperationException {
+        JsonObject milestone = unlocking(new Cosmetic(category, "Prize", "✦{p}", List.of(0xFFD700, 0xFF0000), "minecraft:end_rod"));
+
+        assertEquals(icon == null ? null : JsonParser.parseString(icon), milestone.get("icon"));
+        assertEquals("Prize", milestone.getAsJsonArray("rewards").get(0).getAsString());
+    }
+
+    @Test
+    void sendsOnlyAShortPlainBadgeText() throws ReflectiveOperationException {
+        for (String valid : List.of("✦", "VIP+", "🔱🔱🔱🔱")) {
+            assertEquals(valid, badge(valid, List.of(1)).get("text").getAsString());
+        }
+        for (String invalid : List.of("", "  ", "12345", "🔱🔱🔱🔱🔱", "§c✦", "a\nb", "a\u007f")) {
+            assertEquals(JsonParser.parseString("{'kind':'BADGE','color':1}"), badge(invalid, List.of(1)), invalid);
+        }
+        assertEquals(JsonParser.parseString("{'kind':'BADGE','color':1}"), badge(null, List.of(1)));
+    }
+
+    @Test
+    void sendsOnlyTheFirstValidBadgeColor() throws ReflectiveOperationException {
+        assertEquals(0, badge("✦", List.of(0, 5)).get("color").getAsInt());
+        assertEquals(0xFFFFFF, badge("✦", List.of(0xFFFFFF)).get("color").getAsInt());
+        for (List<?> invalid : List.of(List.of(), List.of(-1, 5), List.of(0x1000000), List.of("red"))) {
+            assertEquals(JsonParser.parseString("{'kind':'BADGE','text':'✦'}"), badge("✦", invalid), invalid.toString());
+        }
+        assertEquals(JsonParser.parseString("{'kind':'BADGE','text':'✦'}"), badge("✦", null));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Category.class, names = {"TRAIL", "LEVEL_UP_EFFECT"})
+    void sendsOnlyAWholeValidResourceId(Category category) throws ReflectiveOperationException {
+        String longest = "a:" + "x".repeat(LevelData.MAX_ID_LENGTH - 2);
+        for (String valid : List.of("minecraft:end_rod", "mod:sound.part/two", longest)) {
+            assertEquals(valid, resource(category, valid).get("resourceId").getAsString());
+        }
+        assertEquals("minecraft:end_rod", resource(category, "end_rod").get("resourceId").getAsString());
+        for (String invalid : List.of("", "mod:", "Not An Id", "a:b:c", "#c:tag", longest + "x")) {
+            assertEquals(List.of("kind"), List.copyOf(resource(category, invalid).keySet()), invalid);
+        }
+        assertEquals(List.of("kind"), List.copyOf(resource(category, null).keySet()));
+    }
+
+    @Test
+    void versionsWithoutCosmeticDetailsKeepTheOldFields() throws ReflectiveOperationException {
+        JsonObject expected = unlocking(new Cosmetic(Category.BADGE, "Prize", "✦", List.of(1), ""));
+        expected.remove("icon");
+
+        assertEquals(expected, unlocking(new UncategorizedCosmetic("Prize")));
+        assertEquals(expected, unlocking(new Cosmetic(null, "Prize", "✦", List.of(1), "")));
+        for (Category category : List.of(Category.BADGE, Category.TRAIL, Category.LEVEL_UP_EFFECT)) {
+            assertEquals(JsonParser.parseString("{'kind':'" + category + "'}"), unlocking(new OldCosmetic(category, "Prize")).get("icon"));
+        }
+    }
+
+    @Test
+    void picturesOnlyTheFirstVisibleReward() throws ReflectiveOperationException {
+        assertEquals(JsonParser.parseString("{'kind':'TITLE'}"), icon(new Milestone(10, 500, List.of("veteran", "sparkle"), 2, 3, 1), ALL));
+        assertEquals(JsonParser.parseString("{'kind':'COINS'}"), icon(new Milestone(10, 500, List.of(), 2, 3, 1), ALL));
+        assertNull(icon(new Milestone(10, 500, List.of(), 2, 3, 1), new Integrations(false, true, true)));
+        assertNull(icon(new Milestone(10, 0, List.of(), 2, 3, 1), ALL));
+        assertNull(icon(new Milestone(10, 0, List.of(), 0, 0, 1), ALL));
+        assertNull(icon(new Milestone(10, 500, List.of(), 2, 3, 1), new Integrations(false, false, false)));
+    }
+
+    @Test
+    void aMissingCosmeticKeepsItsTextWithoutAPicture() throws ReflectiveOperationException {
+        JsonObject json = read(ahead(List.of(new Milestone(10, 500, List.of("removed", "sparkle"), 0, 0, 0)), ALL));
+
+        assertEquals("Level 10: removed, Sparkle trail, $5.00", json.get("nextUnlock").getAsString());
+        assertEquals(JsonParser.parseString("""
+                [{"level":10,"rewards":["removed","Sparkle trail","$5.00"]}]"""), json.get("milestones"));
+    }
+
+    @Test
+    void coinsWithoutAFormatHaveNoPicture() throws ReflectiveOperationException {
+        Rules rules = rules(new Daily(2, 5000), new Presentation(true), List.of(new Milestone(10, 500, List.of(), 2, 0, 0)));
+
+        JsonObject json = read(new Context(new Leveling(snapshot(day(0))), rules, new Tracker(), new BareCoins(), ALL));
+
+        assertEquals(JsonParser.parseString("[{'level':10,'rewards':['+2 claim chunks']}]"), json.get("milestones"));
     }
 
     @Test
@@ -354,8 +449,11 @@ class LevelDataTest {
         List<Milestone> milestones = IntStream.range(0, 100)
                 .mapToObj(level -> new Milestone(10 + level, 500, Collections.nCopies(20, longText), 2, 2, 1)).toList();
 
+        String longestId = "a:" + "x".repeat(LevelData.MAX_ID_LENGTH - 2);
+        Cosmetics cosmetics = new Cosmetics(Map.of(longText, new Cosmetic(Category.TRAIL, longText, longText, List.of(), longestId)));
+
         JsonObject json = read(new Context(new Leveling(snapshot(day(0, many))),
-                rules(new Daily(2, 5000), new Presentation(true), milestones), new Tracker(), new Coins(), ALL));
+                rules(new Daily(2, 5000), new Presentation(true), milestones, cosmetics), new Tracker(), new Coins(), ALL));
 
         assertEquals(LevelData.MAX_CHALLENGES, json.getAsJsonArray("challenges").size());
         assertEquals(LevelData.MAX_TEXT_LENGTH, challenge(json, 0).get("title").getAsString().length());
@@ -364,6 +462,8 @@ class LevelDataTest {
         JsonArray rewards = json.getAsJsonArray("milestones").get(0).getAsJsonObject().getAsJsonArray("rewards");
         assertEquals(LevelData.MAX_REWARDS, rewards.size());
         assertEquals(LevelData.MAX_TEXT_LENGTH, rewards.get(0).getAsString().length());
+        assertEquals("{\"kind\":\"TRAIL\",\"resourceId\":\"" + longestId + "\"}",
+                json.getAsJsonArray("milestones").get(0).getAsJsonObject().get("icon").toString());
         assertTrue(json.toString().length() < 30_000, () -> "characters: " + json.toString().length());
     }
 
@@ -386,6 +486,26 @@ class LevelDataTest {
 
     private static Assignment aimed(Type type, String target) {
         return new Assignment(0, "mine", type, target, "Do something", 64, 12, false, 35, 0, false);
+    }
+
+    /** The milestone that gives this cosmetic first. */
+    private static JsonObject unlocking(Object cosmetic) throws ReflectiveOperationException {
+        Rules rules = rules(new Daily(2, 5000), new Presentation(true),
+                List.of(new Milestone(10, 500, List.of("prize", "sparkle"), 2, 3, 1)), new Cosmetics(Map.of("prize", cosmetic)));
+        JsonObject json = read(new Context(new Leveling(snapshot(day(0))), rules, new Tracker(), new Coins(), ALL));
+        return json.getAsJsonArray("milestones").get(0).getAsJsonObject();
+    }
+
+    private static JsonObject badge(String text, List<?> colors) throws ReflectiveOperationException {
+        return unlocking(new Cosmetic(Category.BADGE, "Prize", text, colors, "")).getAsJsonObject("icon");
+    }
+
+    private static JsonObject resource(Category category, String resourceId) throws ReflectiveOperationException {
+        return unlocking(new Cosmetic(category, "Prize", "", List.of(), resourceId)).getAsJsonObject("icon");
+    }
+
+    private static JsonElement icon(Milestone milestone, Integrations integrations) throws ReflectiveOperationException {
+        return read(ahead(List.of(milestone), integrations)).getAsJsonArray("milestones").get(0).getAsJsonObject().get("icon");
     }
 
     private static Clock clock(String now) {
@@ -422,7 +542,11 @@ class LevelDataTest {
     }
 
     private static Rules rules(Object daily, Object presentation, List<Milestone> milestones) {
-        return new Rules(new Config(new Xp(600), daily, presentation), new Progression(200, milestones), new Cosmetics());
+        return rules(daily, presentation, milestones, CATALOG);
+    }
+
+    private static Rules rules(Object daily, Object presentation, List<Milestone> milestones, Cosmetics cosmetics) {
+        return new Rules(new Config(new Xp(600), daily, presentation), new Progression(200, milestones), cosmetics);
     }
 
     private static Context ahead(List<Milestone> milestones, Integrations integrations) {
@@ -470,7 +594,7 @@ class LevelDataTest {
 
     public record Snapshot(View view, Loadout loadout, Optional<Day> today, Optional<XpToday> xpToday, int loginStreak) { }
 
-    public enum Category { TITLE, TRAIL }
+    public enum Category { TITLE, BADGE, NAME_GRADIENT, TRAIL, JOIN_MESSAGE, LEAVE_MESSAGE, DEATH_MESSAGE, LEVEL_UP_EFFECT, LATER_CATEGORY }
 
     public record Loadout(Map<Category, String> equipped) {
 
@@ -557,18 +681,18 @@ class LevelDataTest {
 
     public record Milestone(int level, long coins, List<String> cosmeticIds, int claimChunks, int forceLoadChunks, int homes) { }
 
-    public record Cosmetics() {
+    public record Cosmetics(Map<String, Object> catalog) {
 
-        public Optional<Cosmetic> find(String id) {
-            return switch (id) {
-                case "sparkle" -> Optional.of(new Cosmetic(Category.TRAIL, "Sparkle trail", "minecraft:end_rod"));
-                case "veteran" -> Optional.of(new Cosmetic(Category.TITLE, "Veteran", ""));
-                default -> Optional.empty();
-            };
+        public Optional<Object> find(String id) {
+            return Optional.ofNullable(catalog.get(id));
         }
     }
 
-    public record Cosmetic(Category category, String displayName, String resourceId) { }
+    public record Cosmetic(Category category, String displayName, String text, List<?> colors, String resourceId) { }
+
+    public record OldCosmetic(Category category, String displayName) { }
+
+    public record UncategorizedCosmetic(String displayName) { }
 
     public record Coins() {
 
