@@ -366,7 +366,7 @@ class ModalShellTest {
 
         assertTrue(shell.click(shop.x(), shop.y(), UNEXPECTED, UNEXPECTED));
         assertTrue(shell.click(shop.right() - 1, shop.bottom() - 1, UNEXPECTED, UNEXPECTED));
-        assertEquals(List.of(CONTAINER_ID, "shops", "shops"), SENT);
+        assertEquals(List.of(CONTAINER_ID, "economy", "economy"), SENT);
     }
 
     @ParameterizedTest(name = "{0} opens {1}")
@@ -659,7 +659,7 @@ class ModalShellTest {
         NativeMenuScreen screen = openMenu();
         clickTab("Shop");
 
-        assertEquals(List.of(CONTAINER_ID, "shops"), SENT);
+        assertEquals(List.of(CONTAINER_ID, "economy"), SENT);
         assertSame(minecraft.player.inventoryMenu, minecraft.player.containerMenu);
         assertSame(screen, minecraft.screen);
         assertEquals(List.of(), SHOWN);
@@ -687,7 +687,7 @@ class ModalShellTest {
         minecraft.screen = new BetterUiScreen(Tab.OVERVIEW);
         clickTab("Shop");
         tick(200);
-        assertEquals(List.of("shops"), SENT);
+        assertEquals(List.of("economy"), SENT);
         assertEquals(List.of(), SHOWN);
     }
 

@@ -2,6 +2,11 @@
 
 Notes for older versions are on the [releases page](https://github.com/sennecools/Better-UI/releases).
 
+## 4.0.1
+
+- **Everything under Shop.** The Shop tab now opens the overview with the market, your own shop, your inbox, the daily
+  reward and the games. It used to go straight to the market.
+
 ## 4.0.0
 
 A new number for the whole new interface: every screen was drawn again, and trading and the games are new. The notes of

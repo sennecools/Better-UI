@@ -57,7 +57,7 @@ record ModalShell(int x, int y, int width, int height) {
             new Target("Home", Tab.OVERVIEW, null),
             new Target("Today", Tab.TODAY, Actions.Menu.TODAY),
             new Target("Wardrobe", null, Actions.Menu.WARDROBE),
-            new Target("Shop", null, Actions.Menu.SHOP),
+            new Target("Shop", null, Actions.Menu.ECONOMY_HUB),
             new Target("RTP", null, Actions.Menu.RTP_PICKER),
             new Target("Events", Tab.EVENTS, null),
             new Target("Limits", Tab.LIMITS, Actions.Menu.BLOCK_LIMITS),
