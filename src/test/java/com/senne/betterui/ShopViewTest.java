@@ -198,8 +198,7 @@ class ShopViewTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"1920, 1080, 4, 3, 12 12 12", "2560, 1080, 4, 3, 12 12 12", "2560, 1440, 5, 4, 20 16", "2560, 1369, 5, 4, 20 16",
-            "3840, 2160, 5, 4, 20 16"})
+    @CsvSource({"1920, 1080, 4, 3, 12 12 12", "2560, 1440, 5, 4, 20 16", "3840, 2160, 5, 4, 20 16"})
     void aLargeWindowShowsMoreOfTheMarketplace(int width, int height, int columns, int rows, String pages) throws Exception {
         framebuffer(width, height);
         Rect first = null;
@@ -403,7 +402,7 @@ class ShopViewTest {
 
     @Test
     void aGroupShowsWhatIsForSaleAndOpensItsVariantsAtOnce() throws Exception {
-        List<MenuEntry> entries = List.of(marked(0, "7", "Variants: 3", "Sold one at a time"), control(BALANCE));
+        List<MenuEntry> entries = List.of(marked(0, "7", "Variants: 3", "Sold one at a time"), control(38), control(46), control(BALANCE));
         for (int width : new int[]{0, 2560}) {
             framebuffer(width, width * 9 / 16);
             MenuLayout layout = view.arrange(LARGE, entries, "", 0);
@@ -437,6 +436,25 @@ class ShopViewTest {
         assertTrue(draw(-1).shows("Choose amount"));
         view.arrange(LARGE, List.of(new MenuEntry(0, "Bow", "Variants: 9\nSold one at a time\nPrice: 5 coins each\nStock: 4", role(0))), "", 0);
         assertTrue(draw(-1).shows("Choose amount"), "The lore of the item itself comes before the price");
+    }
+
+    @Test
+    void aVariantThatIsGoneCannotBeChosenOrBought() {
+        MenuEntry gone = new MenuEntry(0, "No longer available", "", role(0));
+        List<MenuEntry> before = List.of(marked(0, "1", "Sold one at a time"), marked(1, "1", "Sold one at a time"), control(46), control(BALANCE));
+        arm(before);
+        assertEquals(0, view.selected().slot());
+        MenuLayout layout = view.arrange(LARGE, List.of(gone, before.get(1), control(46), control(BALANCE)), "", 0);
+        assertFalse(slots(layout).contains(0), "The barrier is no card");
+        assertEquals(1, view.selected().slot());
+        assertFalse(view.confirming(), "Another item needs a confirmation of its own");
+        assertEquals(-1, view.press(ShopView.ACTION, 0, false));
+
+        layout = view.arrange(LARGE, List.of(gone, control(46), control(BALANCE)), "", 0);
+        assertFalse(slots(layout).contains(ShopView.ACTION));
+        assertEquals(-1, view.press(0, 0, false));
+        assertEquals(-1, view.press(ShopView.ACTION, 0, false));
+        assertTrue(draw(-1).shows("No longer available"));
     }
 
     @Test

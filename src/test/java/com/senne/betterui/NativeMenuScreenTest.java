@@ -3920,6 +3920,49 @@ class NativeMenuScreenTest {
         assertEquals(List.of("press 53 0 false", "press 45 0 false"), custom.calls.stream().filter(call -> call.startsWith("press")).toList());
     }
 
+    @Test
+    void aPageOfTheServerOpensAtTheEndWhereThePlayerComesIn() throws Exception {
+        openPaged(3);
+        set(NativeMenuScreen.class, screen, "page", 2);
+        turnPage("page keys", true);
+        assertSent(53, 0, ClickType.PICKUP);
+        answered();
+        assertEquals(2, get("page"), "the old page stays until the new cards are there");
+        put(10, "Emerald");
+        screen.containerTick();
+        assertEquals(0, get("page"));
+
+        turnPage("page keys", false);
+        assertSent(45, 0, ClickType.PICKUP);
+        answered();
+        put(10, "Gold");
+        screen.containerTick();
+        assertEquals(2, get("page"));
+
+        turnPage("page keys", false);
+        put(10, "Iron");
+        screen.containerTick();
+        assertEquals(1, get("page"), "a page the player turned to stays");
+    }
+
+    @Test
+    void theVariantsOfAnItemShowTheirOwnTooltipAndOpenOne() throws Exception {
+        open("Choose a variant", 6, Map.of(46, "Back", 49, "Balance: 100 coins"));
+        put(0, "Diamond Sword", "Forged long ago", "Price: 20 coins each", "Per purchase: 1 item", "Stock: 1", "Sold one at a time");
+        put(1, "No longer available");
+        screen.containerTick();
+        assertSame(get("shopView"), get("custom"));
+        assertNull(cell(1), "a variant that is gone is no card");
+        enterLevel();
+        MenuLayout.Cell picture = cell(ShopView.PICTURE);
+        TipCanvas canvas = render(picture.x() + picture.width() / 2, picture.y() + picture.height() / 2);
+        assertTrue(canvas.tip.lines().containsAll(List.of("Diamond Sword", "Forged long ago", "Sold one at a time")), canvas.tip.toString());
+        click(ShopView.ACTION, 0);
+        assertEquals(List.of(), sent);
+        click(ShopView.ACTION, 0);
+        assertSent(0, 0, ClickType.PICKUP);
+    }
+
     @ParameterizedTest(name = "the view answers {0}")
     @ValueSource(ints = {-1, 46})
     void theViewDecidesWhichServerSlotTheArrowPresses(int answer) throws Exception {

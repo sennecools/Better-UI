@@ -26,6 +26,7 @@ class MenuKindTest {
     @ParameterizedTest(name = "{0} ({1} rows)")
     @CsvSource(delimiter = '|', nullValues = "-", value = {
             "Marketplace        | 6 | SHOP     | 0-35                    | 36-44 47 49 51 | 45 46 53",
+            "Choose a variant   | 6 | SHOP     | 0-35                    | 49             | 45 46 53",
             "Shops              | 6 | SHOP     | 0-44                    | -              | 45 49 53",
             "Categories         | 3 | SHOP     | 0-10 13                 | -              | 22",
             "Listing            | 4 | SHOP     | 4 10-13 18 19-23        | 30 31 35       | 27",
