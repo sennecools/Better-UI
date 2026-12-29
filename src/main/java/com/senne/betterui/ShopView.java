@@ -1,6 +1,7 @@
 package com.senne.betterui;
 
 import com.mojang.authlib.GameProfile;
+import com.mojang.blaze3d.platform.Window;
 import com.senne.betterui.HubLayout.Rect;
 import com.senne.betterui.MenuLayout.Cell;
 import com.senne.betterui.ShopArt.Icon;
@@ -32,6 +33,8 @@ final class ShopView implements MenuView {
     static final int PICTURE = FIRST_VIRTUAL + 1;
     static final int MAX_COLUMNS = 4;
     static final int MAX_ROWS = 3;
+    static final int LARGE_COLUMNS = 5;
+    static final int LARGE_ROWS = 4;
 
     private static final int NONE = -1;
     private static final int SHOPS = 36;
@@ -52,6 +55,9 @@ final class ShopView implements MenuView {
     private static final List<Integer> FILTERS = List.of(CATEGORIES, SORT, FAVORITES, FEATURED, FAVORITE);
     private static final List<Integer> LINKS = List.of(BACK, SHOPS, ORDERS, INBOX, MY_SHOP, ADMIN);
 
+    // The scale at which the whole panel fits a window of 1440p, also with a title bar and a taskbar beside it.
+    private static final int LARGE_WINDOW = 3;
+    private static final int FILTER_COLUMNS = 4;
     private static final int WIDE_FROM = 500;
     private static final int MIN_SIDE = 76;
     private static final int MIN_SEARCH = 100;
@@ -66,8 +72,10 @@ final class ShopView implements MenuView {
     private static final int MIN_CARD_WIDTH = 42;
     private static final int MIN_CARD_HEIGHT = 26;
     private static final int FULL_CARD = 80;
+    private static final int DENSE_CARD = 60;
     private static final int NAMED_CARD = 46;
     private static final int STATE_LINE = 15;
+    private static final int DENSE_STATE_LINE = 12;
     private static final int CARD_GLOW = 26;
     /** What a price on a pill needs beside its text: the coin and the room around it. */
     static final int PILL_EXTRA = Icon.COIN.width() + 3 * Ui.SMALL;
@@ -206,6 +214,7 @@ final class ShopView implements MenuView {
     private MenuLayout layout = new MenuLayout(List.of(), 0, 1, null);
     private PageFrame frame = PageFrame.of(new Rect(0, 0, 0, 0));
     private boolean wide;
+    private boolean moreCards;
     private Rect grid = frame.area();
     private Rect detail = grid;
     private int columns = 1;
@@ -237,6 +246,16 @@ final class ShopView implements MenuView {
         return profile == null ? "" : profile.getName();
     }
 
+    /** Whether the window has room for more cards, in real pixels, so the player's GUI scale makes no difference. */
+    static boolean largeWindow(int framebufferWidth, int framebufferHeight) {
+        return MenuScale.of(framebufferWidth, framebufferHeight, LARGE_WINDOW) == LARGE_WINDOW;
+    }
+
+    private static boolean largeWindow() {
+        Window window = Minecraft.getInstance().getWindow();
+        return largeWindow(window.getWidth(), window.getHeight());
+    }
+
     @Override
     public MenuLayout arrange(Rect area, List<MenuEntry> entries, String query, int page) {
         read(entries);
@@ -244,6 +263,8 @@ final class ShopView implements MenuView {
         unmatched = shown.isEmpty() && !offers.isEmpty();
         frame = PageFrame.of(area);
         wide = area.width() >= WIDE_FROM;
+        // Only the shop of one player has a button to make it a favorite.
+        moreCards = !this.entries.containsKey(FAVORITE) && largeWindow();
 
         int side = Math.max(MIN_SIDE, area.width() * 31 / 100);
         int left = area.x() + side + gap();
@@ -472,9 +493,9 @@ final class ShopView implements MenuView {
             int half = edge(room.width(), 2, 1);
             Rect rest = new Rect(room.x() + half, row.y(), room.width() - half, row.height());
             for (int i = 0; i < filters.size(); i++) {
-                // The first two always line up with the cards below them.
-                boolean shared = filters.size() > MAX_COLUMNS && i >= 2;
-                cells.add(cell(filters.get(i), shared ? part(rest, filters.size() - 2, i - 2) : part(room, MAX_COLUMNS, i)));
+                // The first two keep their place when a shop has one more filter.
+                boolean shared = filters.size() > FILTER_COLUMNS && i >= 2;
+                cells.add(cell(filters.get(i), shared ? part(rest, filters.size() - 2, i - 2) : part(room, FILTER_COLUMNS, i)));
             }
             return;
         }
@@ -535,8 +556,8 @@ final class ShopView implements MenuView {
 
     private void placeGrid(Rect room) {
         grid = room;
-        columns = Math.clamp((room.width() + gap()) / (MIN_CARD_WIDTH + gap()), 1, MAX_COLUMNS);
-        rows = Math.clamp((room.height() + gap()) / (MIN_CARD_HEIGHT + gap()), 1, MAX_ROWS);
+        columns = Math.clamp((room.width() + gap()) / (MIN_CARD_WIDTH + gap()), 1, moreCards ? LARGE_COLUMNS : MAX_COLUMNS);
+        rows = Math.clamp((room.height() + gap()) / (MIN_CARD_HEIGHT + gap()), 1, moreCards ? LARGE_ROWS : MAX_ROWS);
     }
 
     private Rect card(int index) {
@@ -638,12 +659,17 @@ final class ShopView implements MenuView {
                 return true;
             }
             Rect box = new Rect(cell.x(), cell.y(), cell.width(), cell.height());
-            int room = box.width() - 2 * Ui.TIGHT;
-            return saysSoldOut(offer, box) || fitsWithUnit(font, offer.terms().price(), full(box) ? room - PILL_EXTRA : room);
+            int beside = full(box) ? PILL_EXTRA : dense(box) ? Icon.COIN.width() + Ui.SMALL : 0;
+            return saysSoldOut(offer, box) || fitsWithUnit(font, offer.terms().price(), box.width() - 2 * Ui.TIGHT - beside);
         }
 
         private boolean full(Rect box) {
             return box.height() >= FULL_CARD && box.width() >= FULL_CARD;
+        }
+
+        // A card of the large grid says as much as a full one, on lines closer together.
+        private boolean dense(Rect box) {
+            return moreCards && !full(box) && box.height() >= DENSE_CARD && box.width() >= FULL_CARD;
         }
 
         private boolean saysSoldOut(Offer offer, Rect box) {
@@ -720,12 +746,13 @@ final class ShopView implements MenuView {
             int fill = offer.slot() == pointed && !current ? UiPalette.HOVER : look.fill;
             Ui.card(g, box, look, offer.slot() == pointed);
             boolean full = full(box);
+            boolean dense = dense(box);
             boolean named = box.height() >= NAMED_CARD;
             boolean out = offer.soldOut();
             int priceTop = box.bottom() - (full ? 19 : named ? 11 : 9);
             int nameTop = !named ? priceTop : priceTop - (full ? 13 : Ui.LINE);
-            String state = !full ? "" : offer.own() ? "Yours" : out || offer.missing().isEmpty() ? "" : offer.missing() + " short";
-            int top = box.y() + (!state.isEmpty() ? STATE_LINE : named ? 3 : 1);
+            String state = !full && !dense ? "" : offer.own() ? "Yours" : out || offer.missing().isEmpty() ? "" : offer.missing() + " short";
+            int top = box.y() + (!state.isEmpty() ? dense ? DENSE_STATE_LINE : STATE_LINE : named ? 3 : 1);
             int room = nameTop - (named ? 2 : 0) - top;
             int middle = box.x() + box.width() / 2;
             float scale = scale(Math.min(room, box.width() - Ui.SMALL), CARD_SCALES);
@@ -746,16 +773,18 @@ final class ShopView implements MenuView {
                 line("Sold out", inside.x(), priceTop + (full ? 3 : 0), inside.width(), Align.CENTER, UiPalette.RED);
             } else if (full) {
                 pill(g, font, forms(offer.terms().price(), words), new Rect(inside.x(), priceTop, inside.width(), 14), color);
-            } else {
+            } else if (!dense || !Ui.amountExact(g, font, forms(offer.terms().price(), words), inside, Type.BODY, Align.CENTER, color)) {
                 Ui.number(g, font, forms(offer.terms().price(), words), inside, Type.BODY, Align.CENTER, color);
             }
         }
 
         private void marks(Offer offer, Rect box, String state, boolean current, int iconBottom) {
             if (!state.isEmpty()) {
+                boolean dense = dense(box);
+                int room = box.width() - (!dense || offer.featured() ? 30 : current ? 19 : 10);
                 String label = Ui.fitting(font, offer.own() ? List.of(state)
-                        : Stream.concat(shortForms(offer).stream(), Stream.of("Short")).toList(), box.width() - 30);
-                line(label, box.x() + 6, box.y() + 5, box.width() - 30, Align.LEFT, offer.own() ? UiPalette.CYAN : UiPalette.ORANGE);
+                        : Stream.concat(shortForms(offer).stream(), Stream.of("Short")).toList(), room);
+                line(label, box.x() + 6, box.y() + (dense ? 3 : 5), room, Align.LEFT, offer.own() ? UiPalette.CYAN : UiPalette.ORANGE);
             }
             if (current) {
                 ShopArt.icon(g, Icon.CHECK, box.right() - 3 - Icon.CHECK.width(), box.y() + 2, 1, UiPalette.CYAN);

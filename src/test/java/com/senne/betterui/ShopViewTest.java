@@ -69,6 +69,7 @@ class ShopViewTest {
     void clearHeader() throws Exception {
         ClientUi.snapshot("{}");
         window(0, 0);
+        framebuffer(0, 0);
     }
 
     @Test
@@ -194,6 +195,58 @@ class ShopViewTest {
         assertEquals(3, pages);
         assertEquals(pages - 1, view.arrange(LARGE, market(36), "", 99).page());
         assertEquals(0, view.arrange(LARGE, market(3), "", 99).page());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1920, 1080, 4, 3, 12 12 12", "2560, 1080, 4, 3, 12 12 12", "2560, 1440, 5, 4, 20 16", "2560, 1369, 5, 4, 20 16",
+            "3840, 2160, 5, 4, 20 16"})
+    void aLargeWindowShowsMoreOfTheMarketplace(int width, int height, int columns, int rows, String pages) throws Exception {
+        framebuffer(width, height);
+        Rect first = null;
+        List<String> sizes = new ArrayList<>();
+        List<Integer> reached = new ArrayList<>();
+        int count = view.arrange(LARGE, marketplace(36), "", 0).pages();
+        for (int page = 0; page < count; page++) {
+            List<Cell> cards = view.arrange(LARGE, marketplace(36), "", page).cells().stream().filter(cell -> cell.slot() < 36).toList();
+            assertEquals(columns, cards.stream().map(Cell::x).distinct().count());
+            assertEquals(rows, cards.stream().map(Cell::y).distinct().count());
+            first = first == null ? rect(cards.getFirst()) : first;
+            assertEquals(first, rect(cards.getFirst()), "Cards keep their place and size on every page");
+            assertApart(LARGE, cards.stream().map(ShopViewTest::rect).toList());
+            cards.forEach(card -> reached.add(card.slot()));
+            sizes.add(Integer.toString(cards.size()));
+        }
+        assertEquals(pages, String.join(" ", sizes));
+        assertEquals(IntStream.range(0, 36).boxed().toList(), reached);
+    }
+
+    @Test
+    void theShopOfOnePlayerKeepsItsGridInALargeWindow() throws Exception {
+        List<Cell> before = view.arrange(LARGE, market(36), "", 0).cells();
+        framebuffer(3840, 2160);
+        assertEquals(before, view.arrange(LARGE, market(36), "", 0).cells());
+    }
+
+    @Test
+    void theCardsOfTheLargeGridSayAsMuchAsTheOthers() throws Exception {
+        framebuffer(2560, 1440);
+        MenuLayout layout = view.arrange(LARGE, sketch(), "", 0);
+        ViewCanvas canvas = draw(-1);
+        for (Map.Entry<Integer, List<String>> card : Map.of(1, List.of("Elytra", "1,700 short", "4,200 coins"), 2, List.of("Steak", "Yours", "20 coins"),
+                3, List.of("Blaze Rod", "Sold out")).entrySet()) {
+            Rect box = rect(cell(layout, card.getKey()));
+            List<String> shown = canvas.texts.stream().filter(text -> on(box, text)).map(ViewCanvas.Text::value).toList();
+            assertTrue(shown.containsAll(card.getValue()), card + " in " + shown);
+            assertEquals(card.getKey() == 3 ? 0 : 1, inside(canvas.icons(Icon.COIN), box), "The coin of card " + card.getKey());
+        }
+        for (Font font : FONTS) {
+            for (List<MenuEntry> entries : List.of(sketch(), marketplace(36))) {
+                view.arrange(LARGE, entries, "", 0);
+                ViewCanvas drawn = draw(3, font);
+                drawn.assertInside(LARGE);
+                drawn.assertTextsApart();
+            }
+        }
     }
 
     @ParameterizedTest
@@ -799,6 +852,14 @@ class ShopViewTest {
         }
     }
 
+    private static void framebuffer(int width, int height) throws ReflectiveOperationException {
+        for (Map.Entry<String, Integer> size : Map.of("framebufferWidth", width, "framebufferHeight", height).entrySet()) {
+            Field field = Window.class.getDeclaredField(size.getKey());
+            field.setAccessible(true);
+            field.setInt(Minecraft.getInstance().getWindow(), size.getValue());
+        }
+    }
+
     // The items, amounts and states of the approved picture; an ordinary player sees no admin button.
     private static List<MenuEntry> sketch() {
         List<MenuEntry> entries = new ArrayList<>(List.of(
@@ -825,6 +886,11 @@ class ShopViewTest {
         }
         new TreeMap<>(CONTROLS).keySet().forEach(slot -> entries.add(control(slot)));
         return entries;
+    }
+
+    /** Without the button that only the shop of one player has. */
+    private static List<MenuEntry> marketplace(int listings) {
+        return market(listings).stream().filter(entry -> entry.slot() != 44).toList();
     }
 
     private static MenuEntry listing(int slot, String name, String price, String stock) {
