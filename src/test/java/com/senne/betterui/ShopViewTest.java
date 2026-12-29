@@ -402,6 +402,55 @@ class ShopViewTest {
     }
 
     @Test
+    void aGroupShowsWhatIsForSaleAndOpensItsVariantsAtOnce() throws Exception {
+        List<MenuEntry> entries = List.of(marked(0, "7", "Variants: 3", "Sold one at a time"), control(BALANCE));
+        for (int width : new int[]{0, 2560}) {
+            framebuffer(width, width * 9 / 16);
+            MenuLayout layout = view.arrange(LARGE, entries, "", 0);
+            ViewCanvas canvas = draw(-1);
+            Rect card = rect(cell(layout, 0));
+            assertTrue(canvas.texts.stream().anyMatch(text -> on(card, text) && text.value().equals("7 for sale")), canvas.joined());
+            assertTrue(canvas.shows("Choose a variant"), canvas.joined());
+            assertFalse(canvas.joined().contains("in stock"));
+            assertTrue(describe(0).contains("7 for sale"));
+            assertEquals(0, view.press(ShopView.ACTION, 0, false));
+            assertFalse(view.confirming());
+        }
+    }
+
+    @Test
+    void anItemSoldOneAtATimeIsBoughtWithoutAnAmount() {
+        List<MenuEntry> entries = List.of(marked(0, "1", "Sold one at a time"));
+        view.arrange(LARGE, entries, "", 0);
+        ViewCanvas canvas = draw(-1);
+        assertTrue(canvas.shows("Buy") && canvas.shows("1 in stock"), canvas.joined());
+        assertFalse(canvas.joined().contains("Choose"), canvas.joined());
+        assertEquals(-1, view.press(ShopView.ACTION, 0, false));
+        view.arrange(LARGE, entries, "", 0);
+        assertFalse(draw(-1).joined().contains("how many"));
+        assertEquals(0, view.press(ShopView.ACTION, 0, false));
+    }
+
+    @Test
+    void onlyAGroupOfSeveralListingsHasVariants() {
+        view.arrange(LARGE, List.of(marked(0, "4", "Variants: 1")), "", 0);
+        assertTrue(draw(-1).shows("Choose amount"));
+        view.arrange(LARGE, List.of(new MenuEntry(0, "Bow", "Variants: 9\nSold one at a time\nPrice: 5 coins each\nStock: 4", role(0))), "", 0);
+        assertTrue(draw(-1).shows("Choose amount"), "The lore of the item itself comes before the price");
+    }
+
+    @Test
+    void theStallShowsTheTooltipOfTheItemItself() {
+        assertEquals(ShopView.PICTURE, view.tooltipSlot(ShopView.PICTURE));
+        view.arrange(LARGE, market(4), "", 0);
+        view.press(2, 0, false);
+        view.arrange(LARGE, market(4), "", 0);
+        assertEquals(2, view.tooltipSlot(ShopView.PICTURE));
+        assertEquals(ShopView.ACTION, view.tooltipSlot(ShopView.ACTION));
+        assertEquals(3, view.tooltipSlot(3));
+    }
+
+    @Test
     void controlsForwardTheirOwnSlot() {
         view.arrange(LARGE, market(4), "", 0);
         CONTROLS.keySet().forEach(slot -> assertEquals(slot == BALANCE ? -1 : slot, view.press(slot, 1, false)));
@@ -907,6 +956,11 @@ class ShopViewTest {
 
     private static long inside(List<Rect> icons, Rect card) {
         return icons.stream().filter(icon -> icon.equals(icon.intersect(card))).count();
+    }
+
+    private static MenuEntry marked(int slot, String stock, String... facts) {
+        return new MenuEntry(slot, "Diamond Sword", "Price: 20 coins each\nStock: " + stock + "\nShop: Wares (Alex)\n"
+                + String.join("\n", facts) + "\nClick to view", role(slot));
     }
 
     private static MenuEntry plain(int slot, String name) {

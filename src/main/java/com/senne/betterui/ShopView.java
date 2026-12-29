@@ -27,7 +27,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
-/** The marketplace and player shops: the chosen listing on a stall, a grid of listings beside it and the controls around them. */
+/** The marketplace, a player shop or the variants of an item: a stall with the chosen listing, a grid and the controls around them. */
 final class ShopView implements MenuView {
     static final int ACTION = FIRST_VIRTUAL;
     static final int PICTURE = FIRST_VIRTUAL + 1;
@@ -111,6 +111,7 @@ final class ShopView implements MenuView {
 
     private static final String BALANCE_PREFIX = "Balance: ";
     private static final List<String> NEXT_STEP = List.of("Next: choose how many", "Next: how many", "How many?");
+    private static final List<String> NEXT_FOR_ONE = List.of("Next: check the price", "Next: the price", "Next: price");
     private static final Map<String, String> SORTS = Map.of("Newest", "Newest first", "Price low", "Lowest price",
             "Price high", "Highest price", "Name", "Name A to Z");
     // Above the item icons and below the tooltips.
@@ -123,6 +124,7 @@ final class ShopView implements MenuView {
                  boolean own, boolean soldOut, boolean featured) {
         private static final Pattern SHOP = Pattern.compile("(.*) \\((.*)\\)");
         private static final Pattern MONEY = Pattern.compile("(\\D*)(\\d[\\d,]*(?:\\.\\d+)?)(?: \\D*)?");
+        private static final Pattern VARIANTS = Pattern.compile("Variants: 0*([2-9]|[1-9]\\d+)");
         private static final String SERVER = "Server";
         private static final BigDecimal THOUSAND = BigDecimal.valueOf(1000);
 
@@ -168,6 +170,16 @@ final class ShopView implements MenuView {
 
         int slot() {
             return entry.slot();
+        }
+
+        /** One card for more listings of the same item; the server counts the stock of all of them. */
+        boolean grouped() {
+            return terms.facts().stream().anyMatch(fact -> VARIANTS.matcher(fact).matches());
+        }
+
+        /** An item that never sells more than one at a time, so there is no amount to choose. */
+        boolean single() {
+            return terms.facts().contains("Sold one at a time");
         }
     }
 
@@ -348,6 +360,12 @@ final class ShopView implements MenuView {
         return id != PICTURE && id != BALANCE;
     }
 
+    // The item on the stall shows its own tooltip, with its enchantments and other stats.
+    @Override
+    public int tooltipSlot(int id) {
+        return id == PICTURE && selected != null ? selected.slot() : id;
+    }
+
     @Override
     public List<String> describe(int id, IntFunction<ItemStack> stacks) {
         if (id == PICTURE && selected != null) {
@@ -355,7 +373,7 @@ final class ShopView implements MenuView {
         }
         if (id == ACTION && selected != null) {
             String have = balance.isEmpty() || !buyable(selected) ? "" : "You have " + balance;
-            return said(actionLabels().getFirst(), confirming() ? NEXT_STEP.getFirst() : "", selected.name(), price(selected), have);
+            return said(actionLabels().getFirst(), confirming() ? nextStep().getFirst() : "", selected.name(), price(selected), have);
         }
         return offers.get(id) instanceof Offer offer ? described(offer) : List.of();
     }
@@ -369,7 +387,7 @@ final class ShopView implements MenuView {
         String stock = offer.terms().stock();
         String buysAt = offer.terms().fact("Buys at: ");
         return said(offer.name(), price(offer),
-                stock.isEmpty() ? "" : offer.soldOut() ? stockForms(offer).getFirst() : stock + " in stock",
+                stock.isEmpty() ? "" : offer.soldOut() || offer.grouped() ? stockForms(offer).getFirst() : stock + " in stock",
                 offer.missing().isEmpty() ? "" : shortForms(offer).getFirst(), seller(offer).getFirst(),
                 buysAt.isEmpty() ? "" : "Shop buys at " + buysAt, offer.own() ? "Yours" : "", offer.featured() ? "Featured" : "");
     }
@@ -380,7 +398,7 @@ final class ShopView implements MenuView {
 
     private static String price(Offer offer) {
         ShopTerms terms = offer.terms();
-        return terms.bundleSize() == 1 ? terms.price() + " each"
+        return terms.bundleSize() == 1 ? terms.price() + (offer.single() && !offer.grouped() ? "" : " each")
                 : terms.bundleSize() + " items for " + terms.price() + (terms.perItem().isEmpty() ? "" : ", " + terms.perItem() + " each");
     }
 
@@ -395,7 +413,20 @@ final class ShopView implements MenuView {
             return stock.equals("0") ? List.of("Out of stock", "Sold out")
                     : List.of(stock + " left, needs " + offer.terms().bundleSize(), "Only " + stock + " left", "Sold out");
         }
-        return stock.isEmpty() || stock.equals("Unlimited") ? List.of(stock) : List.of(stock + " in stock", stock + " left", stock);
+        return stock.isEmpty() || stock.equals("Unlimited") ? List.of(stock)
+                : List.of(stock + (offer.grouped() ? " for sale" : " in stock"), stock + " left", stock);
+    }
+
+    /** What the corner of a card says about it, or nothing. */
+    private static List<String> stateForms(Offer offer) {
+        if (offer.grouped() && !offer.soldOut()) {
+            return stockForms(offer);
+        }
+        if (offer.own()) {
+            return List.of("Yours");
+        }
+        return offer.soldOut() || offer.missing().isEmpty() ? List.of()
+                : Stream.concat(shortForms(offer).stream(), Stream.of("Short")).toList();
     }
 
     /** What is missing, with the unit of the price first. */
@@ -411,22 +442,32 @@ final class ShopView implements MenuView {
     }
 
     private static boolean buyable(Offer offer) {
-        return !offer.own() && !offer.soldOut();
+        return !offer.soldOut() && (offer.grouped() || !offer.own());
+    }
+
+    private List<String> nextStep() {
+        return selected.single() ? NEXT_FOR_ONE : NEXT_STEP;
     }
 
     private List<String> actionLabels() {
+        if (selected.grouped() && !selected.soldOut()) {
+            return List.of("Choose a variant", "Variants", "Choose");
+        }
         if (selected.own()) {
             return List.of("Manage listing", "Manage");
         }
-        return selected.soldOut() ? List.of("View listing", "View") : confirming() ? List.of("Confirm") : List.of("Choose amount", "Choose");
+        if (selected.soldOut()) {
+            return List.of("View listing", "View");
+        }
+        return confirming() ? List.of("Confirm") : selected.single() ? List.of("Buy") : List.of("Choose amount", "Choose");
     }
 
-    // Nothing can be bought from the player's own or a sold out listing, but their pages still have something to do.
+    // Only a listing that can be bought right here asks twice; the variants, an own and a sold out listing just open.
     private int act() {
         if (selected == null) {
             return NONE;
         }
-        if (armed == null && buyable(selected)) {
+        if (armed == null && buyable(selected) && !selected.grouped()) {
             armed = selected;
             return NONE;
         }
@@ -751,7 +792,7 @@ final class ShopView implements MenuView {
             boolean out = offer.soldOut();
             int priceTop = box.bottom() - (full ? 19 : named ? 11 : 9);
             int nameTop = !named ? priceTop : priceTop - (full ? 13 : Ui.LINE);
-            String state = !full && !dense ? "" : offer.own() ? "Yours" : out || offer.missing().isEmpty() ? "" : offer.missing() + " short";
+            List<String> state = full || dense ? stateForms(offer) : List.of();
             int top = box.y() + (!state.isEmpty() ? dense ? DENSE_STATE_LINE : STATE_LINE : named ? 3 : 1);
             int room = nameTop - (named ? 2 : 0) - top;
             int middle = box.x() + box.width() / 2;
@@ -778,13 +819,12 @@ final class ShopView implements MenuView {
             }
         }
 
-        private void marks(Offer offer, Rect box, String state, boolean current, int iconBottom) {
+        private void marks(Offer offer, Rect box, List<String> state, boolean current, int iconBottom) {
             if (!state.isEmpty()) {
                 boolean dense = dense(box);
                 int room = box.width() - (!dense || offer.featured() ? 30 : current ? 19 : 10);
-                String label = Ui.fitting(font, offer.own() ? List.of(state)
-                        : Stream.concat(shortForms(offer).stream(), Stream.of("Short")).toList(), room);
-                line(label, box.x() + 6, box.y() + (dense ? 3 : 5), room, Align.LEFT, offer.own() ? UiPalette.CYAN : UiPalette.ORANGE);
+                int color = offer.grouped() && !offer.soldOut() ? UiPalette.GREEN : offer.own() ? UiPalette.CYAN : UiPalette.ORANGE;
+                line(Ui.fitting(font, state, room), box.x() + 6, box.y() + (dense ? 3 : 5), room, Align.LEFT, color);
             }
             if (current) {
                 ShopArt.icon(g, Icon.CHECK, box.right() - 3 - Icon.CHECK.width(), box.y() + 2, 1, UiPalette.CYAN);
@@ -831,7 +871,7 @@ final class ShopView implements MenuView {
             terms(left, y + (large ? 54 : 37), room, large);
             if ((lackBelow() || confirming()) && !(wide && showsBalance())) {
                 int line = detail.bottom() - padding() - actionHeight() - Ui.LINE - Ui.TIGHT;
-                line(longest(lackBelow() ? lack() : NEXT_STEP, room), left, line, room, Align.CENTER,
+                line(longest(lackBelow() ? lack() : nextStep(), room), left, line, room, Align.CENTER,
                         lackBelow() ? UiPalette.ORANGE : UiPalette.TEXT);
             }
         }
@@ -1009,7 +1049,7 @@ final class ShopView implements MenuView {
             }
             if (confirming() && y + GLYPH <= bottom) {
                 bottom -= Ui.LINE;
-                line(longest(NEXT_STEP, room), left, bottom + Ui.LINE - GLYPH, room, Align.CENTER, UiPalette.TEXT);
+                line(longest(nextStep(), room), left, bottom + Ui.LINE - GLYPH, room, Align.CENTER, UiPalette.TEXT);
             }
             for (String line : selected.terms().itemLore()) {
                 for (String part : Ui.wrap(font, line, room, MAX_NAME_LINES)) {
@@ -1041,7 +1081,7 @@ final class ShopView implements MenuView {
                 facts.add(new Fact("Per item", terms.perItem(), UiPalette.TEXT, terms.perItem() + " each", perItem, brief));
             }
             facts.add(selected.soldOut() ? new Fact("Stock", stockForms(selected).getFirst(), UiPalette.RED, stockForms(selected))
-                    : new Fact("Stock", terms.stock(), UiPalette.TEXT, stockForms(selected)));
+                    : new Fact(selected.grouped() ? "For sale" : "Stock", terms.stock(), UiPalette.TEXT, stockForms(selected)));
             String buysAt = terms.fact("Buys at: ").replace(" per item", " each");
             facts.add(new Fact("Buys at", buysAt, UiPalette.GOLD, "Buys " + buysAt, "Buys " + number(buysAt) + " each"));
             if (!affordable) {

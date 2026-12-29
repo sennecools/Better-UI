@@ -51,6 +51,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private static final int BACK_SLOT = 45;
     private static final int HEADING_SLOT = 49;
     private static final String SHOP_LAYOUT_TITLE = "Marketplace";
+    private static final String VARIANTS_TITLE = "Choose a variant";
     private static final String SELL_TITLE = "Sell an item";
     private static final int SELL_ROWS = 6;
     private static final String CONFIRM_BUY_TITLE = "Confirm purchase";
@@ -141,6 +142,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private String view;
     private String query = "";
     private int page;
+    // The way to the server's page that was asked for, 1 or -1; its cards open at the end where the player comes in.
+    private int landing;
     private int selected = -1;
     private boolean activateHeld;
     private boolean escapeHeld;
@@ -396,7 +399,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     @Nullable
     private MenuView shopCustomView() {
         return switch (roleTitle) {
-            case SHOP_LAYOUT_TITLE -> shopView;
+            case SHOP_LAYOUT_TITLE, VARIANTS_TITLE -> shopView;
             case ListingView.TITLE -> ListingView.supports(ordered()) ? listingView : null;
             case SELL_TITLE -> menu.getRowCount() == SELL_ROWS ? sellView : null;
             case CONFIRM_BUY_TITLE, CONFIRM_SELL_TITLE -> ConfirmView.supports(ordered()) ? confirmView : null;
@@ -513,6 +516,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         String selectedLabel = before == null || !isSlot(selected) ? null : label(selected);
         drawn = new ItemStack[menu.slots.size()];
         boolean changed = before == null;
+        boolean cardsChanged = false;
         boolean filled = !entries.isEmpty();
         entries.clear();
         asksForInventory = false;
@@ -520,7 +524,10 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         for (int slot = 0; slot < drawn.length; slot++) {
             ItemStack stack = stack(slot);
             drawn[slot] = stack.copy();
-            changed = changed || slot < topSlots && !ItemStack.matches(before[slot], stack);
+            if (before != null && slot < topSlots && !ItemStack.matches(before[slot], stack)) {
+                changed = true;
+                cardsChanged |= kind.role(roleTitle, menu.getRowCount(), slot) == MenuKind.Role.CARD;
+            }
             if (slot < topSlots && !stack.isEmpty() && (kind == MenuKind.GENERIC || !isFiller(stack))) {
                 MenuEntry entry = entry(slot, shown(slot, stack));
                 entries.put(slot, entry);
@@ -528,6 +535,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             }
         }
         custom = customView();
+        if (cardsChanged && landing != 0) {
+            page = landing > 0 ? 0 : Integer.MAX_VALUE;
+        }
         acceptSent &= asksToAccept();
         if (changed && filled) {
             // A payment often shows in the menu first; a menu that keeps changing still asks no more than every two seconds.
@@ -929,6 +939,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
 
     private void searchFor(String value) {
         query = value;
+        landing = 0;
         selected = -1;
         showPage(0);
     }
@@ -939,6 +950,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         if (target < 0 || target >= layout.pages()) {
             return false;
         }
+        landing = 0;
         showPage(target);
         return true;
     }
@@ -1036,6 +1048,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             pendingTicks = 0;
         }
         selected = -1;
+        landing = slot == serverPage(true) ? 1 : slot == serverPage(false) ? -1 : 0;
         lastSent = slot;
         sentPress = mousePress;
         if (kind == MenuKind.ECONOMY && roleTitle.equals(ACCEPT_FLIP_TITLE) && slot == ACCEPT_SLOT) {
@@ -1046,7 +1059,7 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
                 forward.containerId(), forward.slot(), forward.button(), forward.type(), minecraft.player);
         MenuEntry entry = entries.get(slot);
         if (entry != null && entry.role() != MenuKind.Role.CARD) {
-            showPage(0);
+            showPage(landing == 0 ? 0 : page);
         }
         refresh();
         return true;
@@ -1126,7 +1139,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
 
         int tooltipX = byKeyboard ? pointed.x() + pointed.width() / 2 : mouseX;
         int tooltipY = byKeyboard ? pointed.y() + pointed.height() : mouseY;
-        boolean itemText = isSlot(target) && (custom == null || !custom.ownTooltip(target));
+        int item = custom == null ? target : custom.tooltipSlot(target);
+        boolean itemText = isSlot(item) && (custom == null || !custom.ownTooltip(item));
         List<String> description = pointed == null || itemText ? List.of() : description(target);
         ItemStack carried = pendingSlot < 0 ? menu.getCarried() : ItemStack.EMPTY;
         if (!carried.isEmpty()) {
@@ -1135,14 +1149,14 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             g.renderItem(carried, mouseX - 8, mouseY - 8);
             g.renderItemDecorations(font, carried, mouseX - 8, mouseY - 8);
             g.pose().popPose();
-        } else if (pointed != null && itemText && !stack(target).isEmpty()) {
-            ItemStack stack = stack(target);
-            g.renderTooltip(font, tooltip(target, stack), stack.getTooltipImage(), stack, tooltipX, tooltipY);
+        } else if (pointed != null && itemText && !stack(item).isEmpty()) {
+            ItemStack stack = stack(item);
+            g.renderTooltip(font, tooltip(item, stack), stack.getTooltipImage(), stack, tooltipX, tooltipY);
         } else if (!description.isEmpty()) {
             renderDescription(g, font, description, pointed, tooltipX, tooltipY);
-        } else if (searchItem() instanceof SearchItem item && overSearch(mouseX, mouseY)) {
-            List<Component> lines = new ArrayList<>(getTooltipFromContainerItem(stack(item.slot())));
-            lines.add(Component.literal("Typing filters this page, Enter searches all " + item.scope()).withColor(UiPalette.CYAN));
+        } else if (searchItem() instanceof SearchItem finder && overSearch(mouseX, mouseY)) {
+            List<Component> lines = new ArrayList<>(getTooltipFromContainerItem(stack(finder.slot())));
+            lines.add(Component.literal("Typing filters this page, Enter searches all " + finder.scope()).withColor(UiPalette.CYAN));
             g.renderComponentTooltip(font, lines, mouseX, mouseY);
         }
     }

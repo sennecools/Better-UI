@@ -27,6 +27,7 @@ public enum MenuKind {
     // One character per slot: C card, S sidebar, K control, . decoration. Titles are the literal server titles.
     static {
         view(SHOP, "Marketplace", CARDS, CARDS, CARDS, CARDS, "SSSSSSSSS", "KKS.S.S.K");
+        view(SHOP, "Choose a variant", CARDS, CARDS, CARDS, CARDS, ".........", "KK..S...K");
         view(SHOP, "Shops", CARDS, CARDS, CARDS, CARDS, CARDS, "K...K...K");
         view(SHOP, "Categories", CARDS, "CC..C....", "....K....");
         view(SHOP, "Listing", "....C....", ".CCCC....", "CCCCCC...", "K..SS...S");

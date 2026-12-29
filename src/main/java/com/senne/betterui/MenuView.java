@@ -55,6 +55,11 @@ interface MenuView {
         return false;
     }
 
+    /** The container slot whose own tooltip a cell shows; a view-local id without an item stays itself and shows {@link #describe}. */
+    default int tooltipSlot(int id) {
+        return id;
+    }
+
     /** Whether the arrow keys stop at this cell. */
     default boolean focusable(int id) {
         return true;
