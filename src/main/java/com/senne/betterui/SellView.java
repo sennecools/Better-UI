@@ -35,6 +35,7 @@ final class SellView implements MenuView {
     private static final String TOO_LARGE = "Total is too large";
     private static final String UNAVAILABLE = "Unavailable: ";
     private static final String NOT_SET = "not set";
+    private static final String ONE_AT_A_TIME = "sold one at a time";
     private static final String GROSS = "Gross: ";
     private static final String TAX = "Tax: ";
     private static final String NET = "Net payout: ";
@@ -68,6 +69,7 @@ final class SellView implements MenuView {
     private static final int MAX_TILE_WIDTH = 52;
     private static final int MAX_TILE_HEIGHT = 62;
     private static final int PRICED_TILE = 40;
+    private static final int ONLY_FIELD = 240;
     // Above items at z 150, below tooltips at z 400.
     private static final int OVER_ITEM_Z = 200;
 
@@ -204,6 +206,8 @@ final class SellView implements MenuView {
     private final Map<Integer, Part> parts = new HashMap<>();
     private final Map<Step, Rect> steps = new EnumMap<>(Step.class);
     private Deal deal = Deal.NOTHING;
+    // An item that is sold one at a time only needs a price.
+    private boolean single;
     private List<Cell> cells = List.of();
     // Only while the form holds the inventory; a smaller window has rows.
     @Nullable
@@ -220,6 +224,7 @@ final class SellView implements MenuView {
         parts.clear();
         current.forEach(entry -> parts.put(entry.slot(), Part.of(entry)));
         deal = Deal.of(parts);
+        single = parts.containsKey(Step.SIZE.value) && parts.get(Step.SIZE.value).reason().equals(ONE_AT_A_TIME);
         steps.clear();
         frame = FormFrame.fits(area) ? FormFrame.of(area) : null;
         List<Cell> placed = new ArrayList<>();
@@ -284,10 +289,15 @@ final class SellView implements MenuView {
         terms = new Rect(room.x(), room.y(), room.width(), height);
         shop = new Rect(room.x(), room.bottom() - height, room.width(), height);
 
-        int side = (terms.width() - 2 * Ui.NORMAL - 2 * Ui.SMALL - ARROW) / 2;
-        placeColumn(placed, Step.SIZE, new Rect(terms.x() + Ui.NORMAL, terms.y() + gap, side, height - 2 * gap));
-        placeColumn(placed, Step.PRICE, new Rect(terms.right() - Ui.NORMAL - side, terms.y() + gap, side, height - 2 * gap));
-        placeColumn(placed, Step.STOCK, form.below());
+        if (single) {
+            int width = Math.min(terms.width() - 2 * Ui.NORMAL, ONLY_FIELD);
+            placeColumn(placed, Step.PRICE, new Rect(terms.x() + (terms.width() - width) / 2, terms.y() + gap, width, height - 2 * gap));
+        } else {
+            int side = (terms.width() - 2 * Ui.NORMAL - 2 * Ui.SMALL - ARROW) / 2;
+            placeColumn(placed, Step.SIZE, new Rect(terms.x() + Ui.NORMAL, terms.y() + gap, side, height - 2 * gap));
+            placeColumn(placed, Step.PRICE, new Rect(terms.right() - Ui.NORMAL - side, terms.y() + gap, side, height - 2 * gap));
+            placeColumn(placed, Step.STOCK, form.below());
+        }
         place(placed, BACK, form.page().back());
         place(placed, SUBMIT, form.main());
         summary = form.note();
@@ -304,7 +314,7 @@ final class SellView implements MenuView {
 
         int y = area.y() + ITEM_ROW + gap;
         if (area.height() >= STEPS_FROM) {
-            for (Step step : Step.values()) {
+            for (Step step : single ? List.of(Step.PRICE) : List.of(Step.values())) {
                 Rect row = new Rect(area.x(), y, area.width(), rowHeight);
                 steps.put(step, row);
                 placeRow(placed, step, new Rect(row.x() + labelWidth + Ui.SMALL, y, row.width() - labelWidth - Ui.SMALL, rowHeight));
@@ -378,6 +388,10 @@ final class SellView implements MenuView {
         };
     }
 
+    private List<String> labels(Step step) {
+        return single ? List.of("A buyer pays", "Buyer pays", "Price") : step.labels;
+    }
+
     private void place(List<Cell> placed, int slot, Rect box) {
         if (parts.containsKey(slot)) {
             placed.add(new Cell(slot, box.x(), box.y(), box.width(), box.height()));
@@ -440,13 +454,17 @@ final class SellView implements MenuView {
         private void panels(FormFrame form) {
             Ui.card(g, terms, Ui.State.PLAIN, false);
             Ui.card(g, shop, Ui.State.PLAIN, false);
-            Rect size = steps.get(Step.SIZE);
-            arrow(terms.x() + terms.width() / 2, size.y() + (size.height() - Ui.NORMAL) / 2, ARROW, UiPalette.MUTED);
+            if (single) {
+                FormFrame.sentences(g, font, List.of("Sold one at a time, so you only set a price."), form.below(), UiPalette.MUTED);
+            } else {
+                Rect size = steps.get(Step.SIZE);
+                arrow(terms.x() + terms.width() / 2, size.y() + (size.height() - Ui.NORMAL) / 2, ARROW, UiPalette.MUTED);
+            }
             arrow((form.side().right() + shop.x()) / 2, shop.y() + shop.height() / 2, Ui.WIDE, UiPalette.CYAN);
             steps.forEach((step, column) -> {
                 if (parts.containsKey(step.value)) {
                     boolean aside = step == Step.STOCK;
-                    Ui.text(g, font, Ui.fitting(font, step.labels, column.width()), new Rect(column.x(), column.y(), column.width(), FormFrame.GLYPH),
+                    Ui.text(g, font, Ui.fitting(font, labels(step), column.width()), new Rect(column.x(), column.y(), column.width(), FormFrame.GLYPH),
                             Ui.Type.BODY, aside ? Ui.Align.LEFT : Ui.Align.CENTER, aside ? UiPalette.TEXT : UiPalette.MUTED);
                 }
             });
@@ -470,7 +488,7 @@ final class SellView implements MenuView {
             }
             text("Your shop", title, y, UiPalette.TEXT);
             if (!missing) {
-                String count = ShopArt.fitting(font, deal.purchased(), right - title - font.width("Your shop") - Ui.SMALL);
+                String count = ShopArt.fitting(font, single ? List.of("1 item") : deal.purchased(), right - title - font.width("Your shop") - Ui.SMALL);
                 text(count, right - font.width(count), y,
                         deal.purchases() == 0 ? UiPalette.RED : deal.blocked() ? UiPalette.MUTED : UiPalette.GREEN);
             }
@@ -544,7 +562,7 @@ final class SellView implements MenuView {
                 }
                 lead = FormFrame.ICON + Ui.SMALL;
             }
-            text(Ui.fitting(font, step.labels, labelWidth - lead), row.x() + lead, row.y() + (row.height() - FormFrame.GLYPH) / 2, UiPalette.TEXT);
+            text(Ui.fitting(font, labels(step), labelWidth - lead), row.x() + lead, row.y() + (row.height() - FormFrame.GLYPH) / 2, UiPalette.TEXT);
         }
 
         private void field(Step step, Part part, Rect box, boolean hovered) {

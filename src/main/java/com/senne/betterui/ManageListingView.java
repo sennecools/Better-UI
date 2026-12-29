@@ -56,6 +56,9 @@ final class ManageListingView implements MenuView {
     private static final int WIDE_BOX = 190;
     private static final int PILE = 5;
     private static final int PILE_STEP = 4;
+    private static final int SINGLE_WIDTH = 280;
+    private static final int SINGLE_ACTION = 74;
+    private static final int LARGE_SINGLE = 90;
     private static final int SLIDE_Z = 100;
     private static final String ON_TOP = "Put on top";
     // Servers up to 2.1.0 do not say which of the two it is.
@@ -122,7 +125,10 @@ final class ManageListingView implements MenuView {
         if (desk == null) {
             return new MenuLayout(List.of(), 0, 1, null);
         }
-        if (amount == null) {
+        if (desk.single()) {
+            places = single(places);
+        }
+        if (amount == null || desk.single()) {
             amount = desk.firstChoice();
         }
         receive(desk.item());
@@ -134,8 +140,8 @@ final class ManageListingView implements MenuView {
             offered(cells, entries, StockDesk.PRICE, deal.pays().box());
         }
         if (stock != null) {
-            for (Amount choice : Amount.values()) {
-                place(cells, id(choice), stock.amounts().get(choice.ordinal()));
+            for (int i = 0; i < stock.amounts().size(); i++) {
+                place(cells, id(Amount.values()[i]), stock.amounts().get(i));
             }
             place(cells, TAKE, stock.take());
             place(cells, ADD, stock.add());
@@ -240,6 +246,30 @@ final class ManageListingView implements MenuView {
         if (desk != null && amount != null) {
             new Painter(g, UiFonts.select(font), stacks, pointed, desk, amount).draw();
         }
+    }
+
+    /** The same places with only the item and the button to take it out as the stock. */
+    private static ManageLayout single(ManageLayout from) {
+        return new ManageLayout(from.page(), from.pages(), from.title(), from.buyer(), from.deal(), from.feature(),
+                from.stock() == null ? null : single(from.stock()), from.back(), from.remove(), from.pager());
+    }
+
+    private static Stock single(Stock from) {
+        Rect panel = from.panel();
+        boolean large = panel.height() >= LARGE_SINGLE;
+        int width = Math.min(panel.width() - 2 * Ui.NORMAL, SINGLE_WIDTH);
+        int size = large ? 2 * ICON : ICON;
+        int height = size + Ui.NORMAL + GLYPH;
+        int x = panel.x() + (panel.width() - width) / 2;
+        int y = panel.y() + (panel.height() - height) / 2;
+        int high = (large ? Ui.Button.NORMAL : Ui.Button.SMALL).height;
+        Rect take = new Rect(x + width - SINGLE_ACTION, y + (size - high) / 2, SINGLE_ACTION, high);
+        int left = x + size + Ui.NORMAL;
+        int words = take.x() - Ui.NORMAL - left;
+        int top = y + (size - GLYPH - Ui.LINE) / 2;
+        Side shop = new Side(new Rect(x, y, size, size), new Rect(left, top, words, GLYPH), new Rect(left, top + Ui.LINE, words, GLYPH), NOWHERE);
+        return new Stock(panel, 0, from.title(), shop, new Side(NOWHERE, NOWHERE, NOWHERE, NOWHERE), NOWHERE, List.of(), take, NOWHERE,
+                NOWHERE, NOWHERE, NOWHERE, NOWHERE, new Rect(x, y + size + Ui.NORMAL, width, GLYPH));
     }
 
     private static int id(Amount amount) {
@@ -484,12 +514,13 @@ final class ManageListingView implements MenuView {
 
         private void status(Buyer box) {
             Rect at = box.status();
-            int color = ShopArt.color(item.level());
             String sold = item.sold().isEmpty() ? "" : item.sold() + " sold";
             boolean counted = Ui.number(g, font, List.of(sold), box.sold(), Type.BODY, Align.RIGHT, UiPalette.MUTED);
             int soldWidth = counted ? font.width(sold) : 0;
 
-            List<String> states = switch (item.level()) {
+            // One left is all there ever was of a single item, so that is no warning.
+            Level level = desk.single() && item.level() == Level.LOW ? Level.GOOD : item.level();
+            List<String> states = switch (level) {
                 case OUT -> List.of("Sold out");
                 case LOW -> List.of("Almost sold out", "Last few");
                 case GOOD -> List.of("For sale");
@@ -498,8 +529,9 @@ final class ManageListingView implements MenuView {
             int right = oneLine ? box.sold().right() - soldWidth - GAP : at.right();
             String state = Ui.fitting(font, states, right - at.x() - DOT_SPACE);
             int left = oneLine ? at.x() : right - DOT_SPACE - font.width(state);
+            int color = ShopArt.color(level);
             fill(new Rect(left, at.y() + 2, 5, 5), color);
-            text(state, left + DOT_SPACE, at.y(), item.level() == Level.GOOD ? UiPalette.TEXT : color);
+            text(state, left + DOT_SPACE, at.y(), level == Level.GOOD ? UiPalette.TEXT : color);
         }
 
         private void feature(ManageLayout.Feature box, StockDesk.Feature feature) {
@@ -562,8 +594,12 @@ final class ManageListingView implements MenuView {
             int fitting = Math.clamp((left.pile().width() - ICON) / PILE_STEP + 1, 1, PILE);
             ItemStack pile = icon.copyWithCount((int) Math.min(size, fitting));
             line(Ui.fitting(font, List.of("A buyer gets", "Buyer gets"), left.caption().width()), left.caption(), true, UiPalette.MUTED);
-            frame(left, StockDesk.BUNDLE, gets);
-            number(left, left.pile().width(), Long.toString(size), "", UiPalette.TEXT, room -> ShopArt.pile(g, font, pile, room));
+            if (desk.single()) {
+                picture(left.box());
+            } else {
+                frame(left, StockDesk.BUNDLE, gets);
+                number(left, left.pile().width(), Long.toString(size), "", UiPalette.TEXT, room -> ShopArt.pile(g, font, pile, room));
+            }
 
             Money money = Money.of(item.terms().price());
             Box right = deal.pays();
@@ -575,6 +611,12 @@ final class ManageListingView implements MenuView {
             int scale = arrow.width() >= 2 * Icon.RIGHT.width() - 2 ? 2 : 1;
             ShopArt.icon(g, Icon.RIGHT, arrow.x() + (arrow.width() - Icon.RIGHT.width() * scale) / 2,
                     arrow.y() + (arrow.height() - Icon.RIGHT.height() * scale) / 2, scale, UiPalette.MUTED);
+        }
+
+        private void picture(Rect box) {
+            int scale = Math.clamp(box.height() / ICON, 1, 3);
+            int size = ICON * scale;
+            ShopArt.item(g, font, icon, box.x() + (box.width() - size) / 2, box.y() + (box.height() - size) / 2, scale, 0, UiPalette.RAISED);
         }
 
         private void frame(Box box, int slot, boolean offered) {
@@ -624,6 +666,12 @@ final class ManageListingView implements MenuView {
             ShopArt.panel(g, box.panel(), UiPalette.RAISED, 0);
             if (OfferArt.shown(box.title())) {
                 text("Stock", box.title().x(), box.title().y(), UiPalette.TEXT);
+            }
+            if (desk.single()) {
+                side(box.shop(), icon, item.stock() == 0, "In your shop", List.of(items(item.stock())), UiPalette.MUTED);
+                action(box.take(), TAKE, Way.TAKE, "Take out", Icon.RIGHT);
+                letter(box.letter());
+                return;
             }
             boolean slots = box.slotSize() > 0;
             int level = ShopArt.color(item.level());

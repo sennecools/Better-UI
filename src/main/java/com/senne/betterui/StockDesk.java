@@ -21,8 +21,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemLore;
 import org.jetbrains.annotations.Nullable;
 
-/** What "Manage listing" offers. A button counts only when the server names it as expected; the rest is missing. */
-record StockDesk(ShopFacts item, boolean canPrice, boolean canBundle, @Nullable Feature feature, boolean processing,
+/** What "Manage listing" offers. A button counts only when the server names it as expected; the rest is missing. A single item has no amounts. */
+record StockDesk(ShopFacts item, boolean single, boolean canPrice, boolean canBundle, @Nullable Feature feature, boolean processing,
         boolean back, boolean remove, Map<Way, Map<Amount, Offer>> offers) {
     static final int ITEM = 4;
     static final int PRICE = 16;
@@ -247,7 +247,7 @@ record StockDesk(ShopFacts item, boolean canPrice, boolean canBundle, @Nullable 
             }
             offers.put(way, amounts);
         }
-        return new StockDesk(item, shows(slots.get(PRICE), "Change price"),
+        return new StockDesk(item, ShopView.Offer.of(slots.get(ITEM)).single(), shows(slots.get(PRICE), "Change price"),
                 shows(slots.get(BUNDLE), "Items per purchase: " + item.terms().bundleSize()),
                 Feature.of(slots.get(FEATURE), zone), shows(slots.get(CLOCK), BUSY), shows(slots.get(BACK), "Back"),
                 shows(slots.get(REMOVE), "Remove listing"), offers);

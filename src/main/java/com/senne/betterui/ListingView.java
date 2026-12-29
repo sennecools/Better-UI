@@ -58,6 +58,7 @@ final class ListingView implements MenuView {
     private static final int PICTURES = 4;
     private static final int MIN_PIECES = 5;
     private static final int MAX_PIECES = 10;
+    private static final int ONLY_CARD = 240;
     private static final float[] PICTURE_SCALES = {3, 2.5F, 2, 1.5F, 1};
     private static final Pattern SHOP = Pattern.compile("(.*) \\((.*)\\)");
 
@@ -221,6 +222,9 @@ final class ListingView implements MenuView {
     // Kept while the server refreshes the menu, also when the shop buys nothing for a moment.
     private boolean wantsToSell;
     private boolean selling;
+    // An item that is sold one at a time has no amounts, only one card to buy it.
+    private boolean single;
+    private boolean onlyCard;
     // The amounts of the chosen side, and what else that side offers: a typed amount or the way to the owner's own menu.
     private List<Option> amounts = List.of();
     @Nullable
@@ -374,6 +378,7 @@ final class ListingView implements MenuView {
         item = item(entries);
         facts = item == null ? null : ShopFacts.of(item);
         offer = facts == null ? null : Offer.of(facts.terms());
+        single = facts != null && ShopView.Offer.of(item).single();
         recognize();
         actions = facts == null ? List.of() : entries.stream()
                 .filter(entry -> entry.role() == MenuKind.Role.SIDEBAR || entry.role() == MenuKind.Role.CONTROL).toList();
@@ -402,14 +407,28 @@ final class ListingView implements MenuView {
         List<Option> shown = options.stream().filter(option -> option.selling() == selling).toList();
         amounts = shown.stream().filter(option -> !option.typed()).toList();
         other = shown.stream().filter(Option::typed).findFirst().orElse(null);
-        List<Rect> boxes = page.cards(amounts.size());
-        cards = IntStream.range(0, boxes.size())
-                .mapToObj(i -> Card.of(boxes.get(i), amounts.get(i).available(), amounts.get(i).total() != null)).toList();
+        onlyCard = single && !selling && other == null && amounts.size() == 1;
         Rect room = page.amounts();
+        List<Rect> boxes = onlyCard ? List.of(onlyCard(room)) : page.cards(amounts.size());
+        cards = IntStream.range(0, boxes.size()).mapToObj(i -> {
+            Card card = Card.of(boxes.get(i), amounts.get(i).available(), amounts.get(i).total() != null);
+            return onlyCard ? withoutNumber(card) : card;
+        }).toList();
         manage = other != null && other.manages() ? new Rect(room.x(), room.y(), room.width(), page.band().bottom() - room.y()) : null;
         typed = other == null || other.manages() ? null : Band.of(page.band(), true);
         placeTitle(page.title(), page.title().height() >= Ui.Button.NORMAL.height ? 44 : 34, shown.isEmpty());
         placeLinks();
+    }
+
+    private Rect onlyCard(Rect room) {
+        int width = Math.min(ONLY_CARD, room.width());
+        return new Rect(room.x() + (room.width() - width) / 2, room.y(), width, page.band().bottom() - room.y());
+    }
+
+    // The picture takes the place of the number.
+    private static Card withoutNumber(Card card) {
+        Rect art = new Rect(card.art().x(), card.art().y(), card.art().width(), card.number().bottom() - card.art().y());
+        return new Card(card.box(), art, card.number(), card.unit(), card.price(), card.button(), card.reason());
     }
 
     private void placeTitle(Rect title, int wide, boolean empty) {
@@ -540,13 +559,21 @@ final class ListingView implements MenuView {
                     : List.of("You confirm before you pay", "You confirm first"), promise);
         }
 
-        private static Words words(Option option) {
+        private Words words(Option option) {
+            if (onlyCard) {
+                return new Words("", List.of("Sold one at a time", "Only one"), option.total(), List.of("Buy"), option.reasons());
+            }
             long amount = option.amount();
             boolean all = option.slot() == SELL_ALL;
             String unit = amount == 1 ? "item" : "items";
             return new Words(amount > 0 ? Long.toString(amount) : all ? "All" : option.name(),
                     amount <= 0 ? List.of() : all ? List.of(unit + " at most", "at most") : List.of(unit), option.total(),
                     amount > 0 ? List.of(option.verb() + " " + amount, option.verb()) : List.of(option.verb()), option.reasons());
+        }
+
+        // One left is all there ever was of a single item, so that is no warning.
+        private Level level() {
+            return single && facts.level() == Level.LOW ? Level.GOOD : facts.level();
         }
 
         private void panel(Side at) {
@@ -566,16 +593,18 @@ final class ListingView implements MenuView {
                 art.money(new Rect(at.price().x() + (at.price().width() - wide) / 2, at.price().y(), wide, at.price().height()), price,
                         UiPalette.GOLD, UiPalette.GOLD);
                 List<String> each = selling ? List.of("for each item you sell", "per item you sell", "per item")
-                        : List.of(offer.each(), facts.terms().perItem());
+                        : single ? List.of() : List.of(offer.each(), facts.terms().perItem());
                 if (!art.named(price, at.price()) && (selling || facts.terms().perItem().isEmpty())) {
-                    each = List.of(price.unit() + (selling ? " per item" : " each"), price.unit());
+                    each = List.of(price.unit() + (selling ? " per item" : single ? "" : " each"), price.unit());
                 }
                 line(Ui.fitting(font, each, at.each().width()), at.each(), Align.CENTER, UiPalette.MUTED);
             }
-            int color = ShopArt.color(facts.level());
+            int color = ShopArt.color(level());
             if (!facts.terms().stock().isEmpty()) {
-                long left = facts.purchases() < 0 ? MAX_PIECES : facts.purchases();
-                ShopArt.pieces(g, at.bar(), (int) Math.min(left, MAX_PIECES), Math.clamp(left, MIN_PIECES, MAX_PIECES), color);
+                if (!single) {
+                    long left = facts.purchases() < 0 ? MAX_PIECES : facts.purchases();
+                    ShopArt.pieces(g, at.bar(), (int) Math.min(left, MAX_PIECES), Math.clamp(left, MIN_PIECES, MAX_PIECES), color);
+                }
                 line(Ui.fitting(font, List.of(stock(facts), facts.terms().stock()), at.stock().width()), at.stock(), Align.CENTER, color);
             }
             if (!offer.shop().isEmpty()) {
@@ -595,7 +624,7 @@ final class ListingView implements MenuView {
             Rect top = new Rect(left, strip.y() + 3, room, GLYPH);
             String stock = Ui.fitting(font, List.of(stock(facts), out ? "Sold out" : facts.terms().stock()), room / 2);
             line(facts.name(), new Rect(left, top.y(), room - font.width(stock) - Ui.NORMAL, GLYPH), Align.LEFT, UiPalette.TEXT);
-            line(stock, top, Align.RIGHT, ShopArt.color(facts.level()));
+            line(stock, top, Align.RIGHT, ShopArt.color(level()));
 
             Money price = selling ? offer.buyback() : null;
             String shown = price == null ? facts.terms().price() : (price.amount() + " " + price.unit()).strip();
@@ -614,7 +643,8 @@ final class ListingView implements MenuView {
         private void heading() {
             if (OfferArt.shown(heading)) {
                 List<String> titles = manage != null ? List.of("This is your listing", "Your listing")
-                        : selling ? List.of("Sell to this shop", "Sell") : List.of("How many do you want?", "How many?");
+                        : selling ? List.of("Sell to this shop", "Sell") : onlyCard ? List.of("Buy this item", "Buy")
+                        : List.of("How many do you want?", "How many?");
                 String fitting = Ui.fitting(font, titles, heading.width());
                 Ui.text(g, font, fitting.isEmpty() ? titles.getLast() : fitting, heading, Type.TITLE, Align.LEFT, UiPalette.TEXT);
             }
