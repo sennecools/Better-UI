@@ -48,10 +48,25 @@ A small window uses every button one step smaller. The width follows from the te
 | `Ui.units` | the wording of a number beside an icon: "500 coins", "1 coin", "250 XP" |
 | `Ui.number` | a price or an amount: whole or not at all, never rounded or cut |
 | `Ui.fitting`, `Ui.wrap`, `Ui.fit` | a shorter wording, more lines, or dots, in that order |
-| `Ui.pager` | the page number between two arrows; a view names the server's own page buttons with `MenuView.serverPage` |
+| `Ui.pager` | the page number between two arrows; a view names the server's own page buttons with `MenuView.serverPage`. After a server page turn, forward lands on its first page here and back on its last |
 | `Ui.toggle` | on or off |
 | `MenuView.ownTooltip` | the tooltip of a slot is the view's `describe`, for when the item does not say what the card shows |
+| `MenuView.tooltipSlot` | the container slot whose real item tooltip a cell shows, so enchantments and other stats stay visible |
 | `ShopArt.cube` | the head of a player who is a side of a scene; `ShopArt.head` is for lists |
+
+## Shop listings
+
+The marketplace and **Choose a variant** show 5x4 cards when the real window has room for GUI scale 3 at full size, and 4x3
+otherwise. This follows the window in pixels, not the player's GUI scale. One player's shop and all other pages keep their grid.
+
+SimpleEconomy 2.5.0 marks a listing with a line in its lore. Without these lines a listing looks and works as before.
+
+| Line | What the page does |
+|---|---|
+| `Variants: N` | the card says "N for sale" and its button opens **Choose a variant** |
+| `Sold one at a time` | the button says Buy. Buying, selling and managing show no amounts, no stock bar and no Add |
+
+A variant that is gone is a barrier without a price. It is never a card and cannot be bought.
 
 ## Places
 

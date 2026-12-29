@@ -58,6 +58,9 @@ check block limits and server performance. Commands such as `/today` and `/daili
 Browse the market, collect purchases from your inbox or claim a daily reward. To swap items and coins directly,
 type `/trade <player>`. Both players must confirm before anything moves.
 
+With SimpleEconomy 2.5.0 or newer on the server, swords or tools of the same kind and price in one shop share one card.
+Open it to compare their enchantments and buy the one you want.
+
 | Shop | Economy |
 |---|---|
 | ![Marketplace listings and prices](docs/screenshots/shop.png) | ![Coin balance and economy menu](docs/screenshots/economy.png) |

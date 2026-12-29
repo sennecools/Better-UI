@@ -2,6 +2,21 @@
 
 Notes for older versions are on the [releases page](https://github.com/sennecools/Better-UI/releases).
 
+## 4.1.0
+
+- **More of the market at once.** In a large window, such as 1440p or 4K at full screen, the marketplace shows 20 listings
+  instead of 12. Your GUI scale makes no difference, and at 1080p nothing changes.
+- **Choose the one you want.** Several swords or tools with the same price in one shop share one card, which says how many
+  are for sale. Open it to see each item with its own enchantments and name.
+- **Buy one item in fewer steps.** An item that is sold one at a time has a **Buy** button and no amounts to pick. You still
+  confirm the price first.
+- **Sell one item with only a price.** **Sell an item** and **Manage listing** no longer show amounts for such an item. You
+  set the price, or take the item out again.
+- **Pages turn in order.** Going back to an earlier part of a long list now opens its last page instead of its first.
+
+Choosing between items and buying or selling them one at a time need SimpleEconomy 2.5.0 on the server. On older servers
+the shop works as before. The larger market and the page turning work on every server.
+
 ## 4.0.1
 
 - **Everything under Shop.** The Shop tab now opens the overview with the market, your own shop, your inbox, the daily
