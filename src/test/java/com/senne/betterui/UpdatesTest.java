@@ -28,7 +28,7 @@ class UpdatesTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"title", "available", "confirm", "manual", "none", "downloading", "downloading_version", "ready",
+    @ValueSource(strings = {"title", "join.title", "available", "confirm", "manual", "none", "downloading", "downloading_version", "ready",
             "up_to_date", "unsupported", "failed", "update", "later", "download", "quit", "close", "hide", "update.description"})
     void everyTextIsInTheLanguageFile(String key) throws IOException {
         try (Reader reader = new InputStreamReader(UpdatesTest.class.getResourceAsStream("/assets/betterui/lang/en_us.json"))) {

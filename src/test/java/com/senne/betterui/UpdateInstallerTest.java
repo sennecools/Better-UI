@@ -217,7 +217,7 @@ class UpdateInstallerTest {
 
     private Set<String> files() throws IOException {
         try (Stream<Path> files = Files.list(mods)) {
-            return files.map(file -> file.getFileName().toString()).collect(Collectors.toSet());
+            return files.map(file -> file.getFileName().toString()).filter(name -> !name.equals(UpdateTrial.FOLDER)).collect(Collectors.toSet());
         }
     }
 

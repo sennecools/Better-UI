@@ -63,7 +63,7 @@ Better-UI is out of date. Players with 3.3.0 or newer do not need it, because th
 [updates the mod itself](configuration.md#updates). The server only tells them which version it has, so that they hear about
 a new version as soon as you use it. That also works when `downloadReminder` is off.
 
-An update of the server itself is still done by hand: put the new jar in the `mods` folder, delete the old one and restart.
+The server itself never updates by itself, also when `betterui-updater.jar` is in its `mods` folder: put the new jar in the `mods` folder, delete the old one and restart.
 
 ## Commands and permissions
 

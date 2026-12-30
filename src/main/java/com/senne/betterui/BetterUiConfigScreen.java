@@ -50,9 +50,14 @@ final class BetterUiConfigScreen extends Screen {
             return values;
         }
 
+        /** Whether the switch does something now. */
+        boolean available(ChatConfig.Feature feature) {
+            return feature.worksIn(values.uiStyle()) && (feature != ChatConfig.Feature.AUTO_UPDATE || values.updateCheck());
+        }
+
         /** Whether the feature is on and the style lets it work. */
         boolean shows(ChatConfig.Feature feature) {
-            return feature.worksIn(values.uiStyle()) && values.enabled(feature);
+            return available(feature) && values.enabled(feature);
         }
 
         void select(UiStyle style) {
@@ -76,8 +81,9 @@ final class BetterUiConfigScreen extends Screen {
         static final int HEADING = 16;
         static final int MIN_ROW = 12;
         private static final int MAX_ROW = 31;
-        private static final int LISTED = ChatConfig.Feature.values().length - 1;
-        private static final int ROWS = LISTED + 2;
+        private static final int UPDATES = 2;
+        private static final int LISTED = ChatConfig.Feature.values().length - UPDATES;
+        private static final int ROWS = LISTED + 1 + UPDATES;
         private static final int LARGE_WIDTH = 600;
         private static final int LARGE_HEIGHT = 300;
         private static final int FULL_WIDTH = 500;
@@ -108,14 +114,16 @@ final class BetterUiConfigScreen extends Screen {
             int bottom = large ? example.bottom() : area.bottom();
             int gap = large ? Ui.NORMAL : Ui.SMALL;
             int room = bottom - top - 2 * gap;
-            int row = Math.clamp((room - (large ? 60 : 40)) / (LISTED + 1), MIN_ROW, MAX_ROW);
+            int row = Math.clamp((room - (large ? 60 : 40)) / (LISTED + UPDATES), MIN_ROW, MAX_ROW);
             Rect list = new Rect(x, top, width, LISTED * row);
-            Rect notices = new Rect(x, list.bottom() + gap, width, room - (LISTED + 1) * row);
-            return new Layout(shell, true, styles, note, example, list, notices, new Rect(x, notices.bottom() + gap, width, row), frame.back());
+            Rect notices = new Rect(x, list.bottom() + gap, width, room - (LISTED + UPDATES) * row);
+            return new Layout(shell, true, styles, note, example, list, notices, new Rect(x, notices.bottom() + gap, width, UPDATES * row), frame.back());
         }
 
         private static Layout compact(ModalShell shell, Rect area) {
-            Rect styles = new Rect(area.x(), area.y(), area.width(), 34);
+            // Lower in a low window, so that every row keeps its smallest height.
+            int spare = area.height() - LINE - 2 * Ui.SMALL - ROWS * MIN_ROW;
+            Rect styles = new Rect(area.x(), area.y(), area.width(), Math.clamp(spare, 18, 34));
             Rect note = new Rect(area.x(), styles.bottom() + Ui.SMALL, area.width(), LINE);
             int top = note.bottom() + Ui.SMALL;
             int right = area.width() * 3 / 5;
@@ -125,7 +133,7 @@ final class BetterUiConfigScreen extends Screen {
         }
 
         private static Layout narrow(ModalShell shell, Rect area) {
-            Rect styles = new Rect(area.x(), area.y(), area.width(), 20);
+            Rect styles = new Rect(area.x(), area.y(), area.width(), 18);
             PageFrame frame = PageFrame.of(area);
             int top = styles.bottom() + Ui.SMALL;
             Rect none = new Rect(area.x(), top, 0, 0);
@@ -136,7 +144,7 @@ final class BetterUiConfigScreen extends Screen {
             int row = Math.clamp(area.height() / ROWS, MIN_ROW, MAX_ROW);
             Rect list = new Rect(area.x(), area.y(), area.width(), LISTED * row);
             Rect notices = new Rect(area.x(), list.bottom(), area.width(), row);
-            return new Layout(shell, false, styles, note, example, list, notices, new Rect(area.x(), notices.bottom(), area.width(), row), done);
+            return new Layout(shell, false, styles, note, example, list, notices, new Rect(area.x(), notices.bottom(), area.width(), UPDATES * row), done);
         }
 
         Rect style(UiStyle style) {
@@ -147,8 +155,9 @@ final class BetterUiConfigScreen extends Screen {
         }
 
         Rect feature(ChatConfig.Feature feature) {
-            if (feature == ChatConfig.Feature.UPDATE_CHECK) {
-                return update;
+            if (feature.ordinal() >= LISTED) {
+                int row = update.height() / UPDATES;
+                return new Rect(update.x(), update.y() + (feature.ordinal() - LISTED) * row, update.width(), row);
             }
             int height = list.height() / LISTED;
             return new Rect(list.x(), list.y() + feature.ordinal() * height, list.width(), height);
@@ -156,12 +165,15 @@ final class BetterUiConfigScreen extends Screen {
 
         /** Whether a row follows another one on the same panel. */
         boolean follows(Rect row) {
-            return row.y() != list.y() && (!full || row.y() < list.bottom());
+            return row.y() != list.y() && (!full || row.y() != update.y() && row.y() != notices.y());
         }
     }
 
     BetterUiConfigScreen(@Nullable Screen parent) {
-        this(parent, ChatConfig::set);
+        this(parent, values -> {
+            ChatConfig.set(values);
+            Updates.onSettingChanged();
+        });
     }
 
     BetterUiConfigScreen(@Nullable Screen parent, Consumer<ChatConfig.Values> save) {
@@ -421,6 +433,9 @@ final class BetterUiConfigScreen extends Screen {
             "yyyyyyyyyy", "ykwwwwwwky", "yykwwwwkyy", ".yykkkkyy.", "..yyyyyy..");
     private static final List<Pixels> UP = art("...gg...", "..gggg..", ".gggggg.", "gggggggg", "...gg...", "...gg...", "...gg...");
 
+    private static final List<Pixels> AGAIN = art("..ggggg.g", ".gg...ggg", "gg....ggg", "g........", "........g", "ggg....gg", "ggg...gg.",
+            "g.ggggg..");
+
     private static List<Pixels> art(String... lines) {
         Map<Character, Integer> inks = Map.of('y', 0xFFFFCC4D, 'k', 0xFF5C3A14, 'w', 0xFFFFFFFF, 'g', UiPalette.GREEN);
         List<Pixels> art = new ArrayList<>();
@@ -595,7 +610,7 @@ final class BetterUiConfigScreen extends Screen {
 
         @Override
         void refresh() {
-            active = feature.worksIn(state.values().uiStyle());
+            active = state.available(feature);
             super.refresh();
         }
 
@@ -650,6 +665,7 @@ final class BetterUiConfigScreen extends Screen {
                     g.fill(4, 16, 35, 19, UiPalette.TEXT);
                 });
                 case UPDATE_CHECK -> pixels(g, UP, 11, 5, 2);
+                case AUTO_UPDATE -> pixels(g, AGAIN, 10, 4, 2);
             }
         }
     }

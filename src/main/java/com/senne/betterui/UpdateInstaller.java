@@ -2,6 +2,8 @@ package com.senne.betterui;
 
 import com.mojang.logging.LogUtils;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystems;
@@ -23,6 +25,7 @@ import org.slf4j.Logger;
 
 /** Puts a new version next to the running jar in the mods folder; the loader starts the newest of the two. */
 final class UpdateInstaller {
+    static final String MOD = "betterui";
     // The loader only reads files that end in .jar. Every download has its own name, because two games can share the folder.
     private static final Pattern PARTIAL = Pattern.compile("betterui-update-[0-9a-f-]{36}\\.part");
     // Spares the other mods from being opened, and leaves a jar alone that the player gave another name.
@@ -66,14 +69,27 @@ final class UpdateInstaller {
         Path partial = mods.resolve("betterui-update-" + UUID.randomUUID() + ".part");
         Path target = mods.resolve(release.fileName());
         try {
-            Files.write(partial, file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, StandardOpenOption.SYNC);
+            write(partial, file);
             check(partial, release);
             if (Files.exists(target) && Files.isSameFile(target, running)) {
                 throw new IOException("The running jar already has the name " + release.fileName());
             }
+            // Before the jar itself, so that no start with it goes unnoticed.
+            UpdateTrial.load(mods).installed(release.version(), running.getFileName().toString()).save(mods);
             Files.move(partial, target, StandardCopyOption.ATOMIC_MOVE);
         } finally {
             Files.deleteIfExists(partial);
+        }
+    }
+
+    /** Puts the whole file on the disk before it gets its name. One flush, because SYNC does that for every 8 KB. */
+    static void write(Path file, byte[] bytes) throws IOException {
+        try (FileChannel out = FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+            ByteBuffer left = ByteBuffer.wrap(bytes);
+            while (left.hasRemaining()) {
+                out.write(left);
+            }
+            out.force(true);
         }
     }
 
@@ -85,7 +101,7 @@ final class UpdateInstaller {
             throw new IOException("The checksum of the download is wrong");
         }
         ModJar mod = ModJar.read(jar);
-        if (!mod.id().equals(BetterUi.MOD_ID) || !mod.version().equals(release.version().toString())) {
+        if (!mod.id().equals(MOD) || !mod.version().equals(release.version().toString())) {
             throw new IOException("The download holds " + mod.id() + " " + mod.version() + " instead of " + release.version());
         }
         if (!mod.runsWith(installed)) {
@@ -99,6 +115,25 @@ final class UpdateInstaller {
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException(impossible);
         }
+    }
+
+    /** The game reached the title screen or a world with this version, so the previous one is no longer needed. */
+    void pass() throws IOException {
+        UpdateTrial trial = UpdateTrial.load(mods);
+        UpdateTrial passed = trial.passed(version);
+        if (version.equals(trial.version())) {
+            trial.deletePrevious(mods);
+        }
+        if (!passed.equals(trial)) {
+            passed.save(mods);
+        }
+        deleteOlder();
+    }
+
+    /** The version that did not start here, or null. */
+    @Nullable
+    ModVersion failed() throws IOException {
+        return UpdateTrial.load(mods).failed();
     }
 
     /** Deletes older jars of this mod and downloads that never finished, but never the running jar; what stays does no harm. */
@@ -135,7 +170,7 @@ final class UpdateInstaller {
             }
             ModJar mod = ModJar.read(jar);
             ModVersion found = ModVersion.parse(mod.version());
-            if (mod.id().equals(BetterUi.MOD_ID) && found != null && version.isNewerThan(found)) {
+            if (mod.id().equals(MOD) && found != null && version.isNewerThan(found)) {
                 Files.delete(jar);
                 LOGGER.info("Deleted the older {}", jar.getFileName());
             }

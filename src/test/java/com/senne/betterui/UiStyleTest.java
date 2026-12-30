@@ -167,8 +167,10 @@ class UiStyleTest {
 
         Map<Feature, Boolean> expected = allFeatures(true);
         expected.put(feature, false);
-        assertEquals(expected, effectiveFeatures());
         assertEquals(expected, rawFeatures(ChatConfig.load(file)));
+        // Without the check nothing can update by itself.
+        expected.computeIfPresent(Feature.AUTO_UPDATE, (auto, on) -> on && feature != Feature.UPDATE_CHECK);
+        assertEquals(expected, effectiveFeatures());
     }
 
     private JsonObject savedJson() throws IOException {
@@ -176,26 +178,28 @@ class UiStyleTest {
     }
 
     private static Map<Feature, Boolean> allFeatures(boolean enabled) {
-        return features(enabled, enabled, enabled, enabled, enabled, enabled, enabled);
+        return features(enabled, enabled, enabled, enabled, enabled, enabled, enabled, enabled);
     }
 
-    // The update check does not change the look of the game, so the vanilla style leaves it alone.
+    // The updates do not change the look of the game, so the vanilla style leaves them alone.
     private static Map<Feature, Boolean> onlyTheUpdateCheck() {
-        return features(false, false, false, false, false, false, true);
+        return features(false, false, false, false, false, false, true, true);
     }
 
     private static Map<Feature, Boolean> rawFeatures(Values values) {
         return features(values.chatHeads(), values.rankBadges(), values.discordEmotes(), values.inlineImages(),
-                values.chatAnimations(), values.replyBanners(), values.updateCheck());
+                values.chatAnimations(), values.replyBanners(), values.updateCheck(), values.autoUpdate());
     }
 
     private static Map<Feature, Boolean> effectiveFeatures() {
         return features(ChatConfig.chatHeads(), ChatConfig.rankBadges(), ChatConfig.discordEmotes(),
-                ChatConfig.inlineImages(), ChatConfig.chatAnimations(), ChatConfig.replyBanners(), ChatConfig.updateCheck());
+                ChatConfig.inlineImages(), ChatConfig.chatAnimations(), ChatConfig.replyBanners(), ChatConfig.updateCheck(),
+                ChatConfig.autoUpdate());
     }
 
     private static Map<Feature, Boolean> features(boolean chatHeads, boolean rankBadges, boolean discordEmotes,
-            boolean inlineImages, boolean chatAnimations, boolean replyBanners, boolean updateCheck) {
+            boolean inlineImages, boolean chatAnimations, boolean replyBanners, boolean updateCheck,
+            boolean autoUpdate) {
         Map<Feature, Boolean> features = new EnumMap<>(Feature.class);
         features.put(Feature.CHAT_HEADS, chatHeads);
         features.put(Feature.RANK_BADGES, rankBadges);
@@ -204,6 +208,7 @@ class UiStyleTest {
         features.put(Feature.CHAT_ANIMATIONS, chatAnimations);
         features.put(Feature.REPLY_BANNERS, replyBanners);
         features.put(Feature.UPDATE_CHECK, updateCheck);
+        features.put(Feature.AUTO_UPDATE, autoUpdate);
         return features;
     }
 }

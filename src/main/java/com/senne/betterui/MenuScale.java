@@ -82,7 +82,7 @@ public final class MenuScale {
 
     /** Whether this screen gets our scale. */
     public static boolean applies(@Nullable Screen screen) {
-        return ClientUi.isOurs(screen) || screen instanceof UpdateScreen;
+        return ClientUi.isOurs(screen) || Updates.isOurs(screen);
     }
 
     private static void enter(boolean ours) {

@@ -1,22 +1,17 @@
 package com.senne.betterui;
 
-import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
-import com.google.gson.JsonParser;
-import com.google.gson.JsonPrimitive;
 import com.mojang.logging.LogUtils;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 /** What the update check keeps between two starts: the last answer, and which version may wait. */
 record UpdateMemory(long checkedAt, @Nullable ModVersion latest, long postponedAt, @Nullable ModVersion postponed) {
-    static final Duration CHECK_EVERY = Duration.ofHours(6);
+    static final Duration CHECK_EVERY = Duration.ofMinutes(10);
     static final Duration POSTPONE = Duration.ofDays(1);
     static final UpdateMemory EMPTY = new UpdateMemory(0, null, 0, null);
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -48,38 +43,25 @@ record UpdateMemory(long checkedAt, @Nullable ModVersion latest, long postponedA
 
     static UpdateMemory load(Path file) {
         try {
-            if (Files.exists(file) && JsonParser.parseString(Files.readString(file)) instanceof JsonObject root) {
-                return new UpdateMemory(time(root, "checkedAt"), version(root, "latest"),
-                        time(root, "postponedAt"), version(root, "postponed"));
-            }
-        } catch (IOException | JsonParseException | NumberFormatException unreadable) {
+            JsonObject root = UpdateFile.read(file);
+            return new UpdateMemory(UpdateFile.number(root, "checkedAt"), UpdateFile.version(root, "latest"),
+                    UpdateFile.number(root, "postponedAt"), UpdateFile.version(root, "postponed"));
+        } catch (IOException | JsonParseException unreadable) {
             LOGGER.debug("Could not read {}", file, unreadable);
+            return EMPTY;
         }
-        return EMPTY;
     }
 
     void save(Path file) {
         JsonObject root = new JsonObject();
         root.addProperty("checkedAt", checkedAt);
-        root.addProperty("latest", latest == null ? "" : latest.toString());
+        root.addProperty("latest", UpdateFile.text(latest));
         root.addProperty("postponedAt", postponedAt);
-        root.addProperty("postponed", postponed == null ? "" : postponed.toString());
+        root.addProperty("postponed", UpdateFile.text(postponed));
         try {
-            Files.createDirectories(file.getParent());
-            Path partial = file.resolveSibling(file.getFileName() + ".tmp");
-            Files.writeString(partial, new Gson().toJson(root));
-            Files.move(partial, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            UpdateFile.write(file, root);
         } catch (IOException failed) {
             LOGGER.debug("Could not write {}", file, failed);
         }
-    }
-
-    private static long time(JsonObject root, String key) {
-        return root.get(key) instanceof JsonPrimitive value && value.isNumber() ? value.getAsLong() : 0;
-    }
-
-    @Nullable
-    private static ModVersion version(JsonObject root, String key) {
-        return root.get(key) instanceof JsonPrimitive value ? ModVersion.parse(value.getAsString()) : null;
     }
 }

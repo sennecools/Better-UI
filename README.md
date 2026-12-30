@@ -27,12 +27,16 @@ Better-UI works with NeoForge modpacks for Minecraft 1.21.1, such as All the Mod
    the file.
 4. Start the game, join your server and press **U**.
 
-To remove the mod, delete the file.
+To remove the mod, delete the file. Also delete `betterui-updater.jar` and the folder `betterui-updater`, which it adds
+itself.
 
 ### Update
 
-From version 3.3.0, the game tells you when a new version is out, on the title screen and in chat. Click **Update**, wait
-a moment and restart the game. The new version removes the old file the next time you start.
+From version 4.2.0, Better-UI updates itself: a normal start of the game already runs the newest version. If a new version
+comes out while you play, the game asks you once before you join a server. Click **Update and close** and start the game again.
+
+If a new version does not get to the title screen, the next start goes back to the version you had. Turn off **Update
+Automatically** in the [settings](docs/configuration.md#updates) to choose the moment yourself.
 
 Do you have an older version, or do you see **Download** instead of **Update**? Then update by hand: close the game,
 delete the old Better-UI file from the `mods` folder and put the new one there.
@@ -121,8 +125,9 @@ The picker appears on servers that offer their own emotes and GIFs. The button i
 server does not have it, GIFs and images that others post still show in chat.
 
 **Does the game update the mod without asking?**
-No. It only looks if there is a new version, and downloads it after you click **Update**. You can turn off this check in the
-[settings](docs/configuration.md#updates).
+Yes, when the game starts, and only from the releases of Better-UI on GitHub. You can turn this off with **Update
+Automatically** in the [settings](docs/configuration.md#updates). Turn off **Update Check** and it does not look for new
+versions at all.
 
 **The game does not start. What now?**
 Check that you use Minecraft 1.21.1 with NeoForge 21.1.268 or a newer 21.1 version, and that there is only one Better-UI

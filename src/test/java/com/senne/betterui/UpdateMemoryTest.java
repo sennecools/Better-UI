@@ -20,13 +20,13 @@ class UpdateMemoryTest {
     Path directory;
 
     @Test
-    void asksAgainAfterSixHours() {
-        long sixHours = 6 * 3_600_000L;
+    void asksAgainAfterTenMinutes() {
+        long tenMinutes = 10 * 60_000L;
         assertTrue(UpdateMemory.EMPTY.mayCheck(NOW));
         UpdateMemory memory = UpdateMemory.EMPTY.checked(NOW);
         assertFalse(memory.mayCheck(NOW));
-        assertFalse(memory.found(NEW).mayCheck(NOW + sixHours - 1));
-        assertTrue(memory.mayCheck(NOW + sixHours));
+        assertFalse(memory.found(NEW).mayCheck(NOW + tenMinutes - 1));
+        assertTrue(memory.mayCheck(NOW + tenMinutes));
         assertTrue(memory.mayCheck(NOW - 1), "the clock was set back");
     }
 

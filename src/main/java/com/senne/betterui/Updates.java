@@ -8,6 +8,9 @@ import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.neoforged.api.distmarker.Dist;
@@ -19,6 +22,7 @@ import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
+import net.neoforged.neoforge.client.event.ScreenEvent;
 import org.apache.maven.artifact.versioning.ArtifactVersion;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -39,17 +43,24 @@ final class Updates {
     private static final Status NOT_STARTED = new Status(Phase.NOT_STARTED, 0, Component.empty());
     // Not the lock of the memory itself, so that a slow disk never holds up a button.
     private static final Object SAVING = new Object();
+    private static final Object HELPER = new Object();
 
     @Nullable
     private static volatile ModVersion running;
     @Nullable
     private static volatile UpdateInstaller installer;
+    // The version that never got to the title screen here, so nothing offers it again.
+    @Nullable
+    private static volatile ModVersion failed;
+    private static volatile boolean prepared;
     private static volatile UpdateMemory memory = UpdateMemory.EMPTY;
     private static volatile Status status = NOT_STARTED;
     private static boolean joined;
     private static boolean toldInChat;
     private static boolean askedForServer;
     private static boolean readyHidden;
+    private static boolean reached;
+    private static boolean joinedAnyway;
 
     enum Phase {
         NOT_STARTED, WORKING, READY, FAILED
@@ -97,11 +108,51 @@ final class Updates {
                     id -> mods.getModContainerById(id).map(mod -> mod.getModInfo().getVersion()).orElse(null);
             Path jar = mods.getModFileById(BetterUi.MOD_ID).getFile().getFilePath();
             installer = UpdateInstaller.of(FMLPaths.MODSDIR.get(), jar, running, versions);
-            if (installer != null) {
-                installer.deleteOlder();
-            }
+            failed = installer == null ? null : failedBefore(installer);
+            prepared = true;
             check(false);
         });
+    }
+
+    @Nullable
+    private static ModVersion failedBefore(UpdateInstaller installer) {
+        try {
+            return installer.failed();
+        } catch (IOException unreadable) {
+            LOGGER.debug("Could not read which version failed", unreadable);
+            return null;
+        }
+    }
+
+    // Not earlier, so that a version that cannot start leaves the previous jar and the updater alone.
+    private static void onStarted() {
+        UpdateInstaller target = installer;
+        if (target == null) {
+            return;
+        }
+        try {
+            target.pass();
+        } catch (IOException unwritable) {
+            LOGGER.warn("Could not note that this version works", unwritable);
+        }
+        applySetting();
+    }
+
+    /** Adds or removes the updater in the mods folder, as the player set it. */
+    static void onSettingChanged() {
+        if (reached) {
+            inBackground(Updates::applySetting);
+        }
+    }
+
+    // One at a time and with the setting of that moment, so the last change wins.
+    private static void applySetting() {
+        UpdateInstaller target = installer;
+        synchronized (HELPER) {
+            if (target != null) {
+                UpdateHelper.set(FMLPaths.MODSDIR.get(), ChatConfig.autoUpdate());
+            }
+        }
     }
 
     private static void inBackground(Runnable work) {
@@ -115,15 +166,37 @@ final class Updates {
     // The attempt counts as well, so that a game without a connection does not ask again at every start.
     private static void check(boolean now) {
         long time = System.currentTimeMillis();
-        if (!ChatConfig.updateCheck() || !now && !memory.mayCheck(time)) {
+        if (!ChatConfig.updateCheck() || !claimCheck(time, now)) {
             return;
         }
-        remember(known -> known.checked(time));
+        save();
         try {
             ModVersion latest = new GitHubReleases().latest().version();
             remember(known -> known.found(latest));
         } catch (IOException | RuntimeException failed) {
             LOGGER.debug("Could not look for a new version", failed);
+        }
+    }
+
+    private static synchronized boolean claimCheck(long time, boolean now) {
+        if (!now && !memory.mayCheck(time)) {
+            return false;
+        }
+        memory = memory.checked(time);
+        return true;
+    }
+
+    /** For a game that was already open when a release came out. */
+    private static void lookAgain() {
+        if (prepared && ChatConfig.updateCheck() && memory.mayCheck(System.currentTimeMillis())) {
+            inBackground(() -> check(false));
+        }
+    }
+
+    @SubscribeEvent
+    static void onScreenInit(ScreenEvent.Init.Post event) {
+        if (event.getScreen() instanceof JoinMultiplayerScreen) {
+            lookAgain();
         }
     }
 
@@ -168,8 +241,28 @@ final class Updates {
     static ModVersion offer() {
         ModVersion newest = newest();
         boolean open = status.phase() == Phase.NOT_STARTED || status.phase() == Phase.FAILED;
-        return ChatConfig.updateCheck() && open && newest != null
+        return ChatConfig.updateCheck() && open && newest != null && !newest.equals(failed)
                 && !memory.isPostponed(newest, System.currentTimeMillis()) ? newest : null;
+    }
+
+    /** Whether to ask now. Joining also looks for a newer version, but never waits for the answer. */
+    static boolean asksBeforeJoin() {
+        lookAgain();
+        return !joinedAnyway && canInstall() && offer() != null;
+    }
+
+    /** The question takes the place of the message in chat. */
+    static void askedBeforeJoin() {
+        toldInChat = true;
+    }
+
+    static void joinAnyway() {
+        joinedAnyway = true;
+    }
+
+    /** The screens about updates, which get the scale and the look of our menus. */
+    static boolean isOurs(@Nullable Screen screen) {
+        return screen instanceof UpdateScreen || screen instanceof UpdateJoinScreen;
     }
 
     static boolean showsOnTitle() {
@@ -257,6 +350,12 @@ final class Updates {
     @SubscribeEvent
     static void onClientTick(ClientTickEvent.Post event) {
         Minecraft minecraft = Minecraft.getInstance();
+        // A world counts as well, because a launcher can go straight to a server.
+        if (!reached && prepared && minecraft.getOverlay() == null
+                && (minecraft.screen instanceof TitleScreen || minecraft.player != null)) {
+            reached = true;
+            inBackground(Updates::onStarted);
+        }
         if (toldInChat || minecraft.player == null || minecraft.player.tickCount < CHAT_DELAY_TICKS) {
             return;
         }

@@ -13,6 +13,16 @@ Notes for older versions are on the [releases page](https://github.com/sennecool
 
 The welcome needs Better-UI 4.2.0 on the server. The level-up line needs a server that sends it.
 
+- **Always up to date.** A normal start of the game now installs the newest Better-UI before the mods load, so you play
+  with it right away. Without a connection the game starts as usual.
+- **A way back.** If a new version does not reach the title screen, the next start uses the version you had.
+- **Asked before you join.** If a new version comes out while the game is open, you see it before you join a server, with
+  **Update and close** and **Join anyway**. It takes the place of the message in chat.
+- **Your choice.** Turn off **Update Automatically** in the settings to update when you want. With **Update Check** off,
+  nothing looks for updates.
+
+Updating by itself starts with the first update after this version.
+
 ## 4.1.0
 
 - **More of the market at once.** In a large window, such as 1440p or 4K at full screen, the marketplace shows 20 listings

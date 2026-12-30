@@ -300,7 +300,7 @@ public final class ClientUi {
     @SubscribeEvent(priority = EventPriority.LOWEST)
     static void removeForeignButtons(ScreenEvent.Init.Post event) {
         Screen screen = event.getScreen();
-        if (!isOurs(screen) && !(screen instanceof UpdateScreen)) {
+        if (!isOurs(screen) && !Updates.isOurs(screen)) {
             return;
         }
         for (GuiEventListener listener : List.copyOf(event.getListenersList())) {

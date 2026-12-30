@@ -35,7 +35,8 @@ public final class ChatConfig {
         INLINE_IMAGES("inlineImages"),
         CHAT_ANIMATIONS("chatAnimations"),
         REPLY_BANNERS("replyBanners"),
-        UPDATE_CHECK("updateCheck");
+        UPDATE_CHECK("updateCheck"),
+        AUTO_UPDATE("autoUpdate");
 
         private final String key;
 
@@ -45,13 +46,14 @@ public final class ChatConfig {
 
         /** The vanilla style turns off everything that changes the look of the game. */
         boolean worksIn(UiStyle style) {
-            return this == UPDATE_CHECK || style != UiStyle.VANILLA;
+            return this == UPDATE_CHECK || this == AUTO_UPDATE || style != UiStyle.VANILLA;
         }
     }
 
     /** The settings as saved, so the toggles keep their value while the vanilla style ignores them. */
     public record Values(boolean chatHeads, boolean rankBadges, String emotesUrl, UiStyle uiStyle, boolean discordEmotes,
-            boolean inlineImages, boolean chatAnimations, boolean replyBanners, String apiBaseUrl, boolean updateCheck) {
+            boolean inlineImages, boolean chatAnimations, boolean replyBanners, String apiBaseUrl, boolean updateCheck,
+            boolean autoUpdate) {
         public Values {
             apiBaseUrl = apiBaseUrl.strip().replaceFirst("/+$", "");
         }
@@ -59,7 +61,7 @@ public final class ChatConfig {
         public Values(boolean chatHeads, boolean rankBadges, String emotesUrl, UiStyle uiStyle, boolean discordEmotes,
                 boolean inlineImages, boolean chatAnimations, boolean replyBanners) {
             this(chatHeads, rankBadges, emotesUrl, uiStyle, discordEmotes, inlineImages, chatAnimations, replyBanners, "",
-                    true);
+                    true, true);
         }
 
         Values(boolean chatHeads, boolean rankBadges, String emotesUrl) {
@@ -75,6 +77,7 @@ public final class ChatConfig {
                 case CHAT_ANIMATIONS -> chatAnimations;
                 case REPLY_BANNERS -> replyBanners;
                 case UPDATE_CHECK -> updateCheck;
+                case AUTO_UPDATE -> autoUpdate;
             };
         }
 
@@ -88,12 +91,13 @@ public final class ChatConfig {
                     chatAnimations ^ (feature == Feature.CHAT_ANIMATIONS),
                     replyBanners ^ (feature == Feature.REPLY_BANNERS),
                     apiBaseUrl,
-                    updateCheck ^ (feature == Feature.UPDATE_CHECK));
+                    updateCheck ^ (feature == Feature.UPDATE_CHECK),
+                    autoUpdate ^ (feature == Feature.AUTO_UPDATE));
         }
 
         public Values withStyle(UiStyle style) {
             return new Values(chatHeads, rankBadges, emotesUrl, style, discordEmotes, inlineImages, chatAnimations, replyBanners,
-                    apiBaseUrl, updateCheck);
+                    apiBaseUrl, updateCheck, autoUpdate);
         }
     }
 
@@ -142,6 +146,11 @@ public final class ChatConfig {
 
     static boolean updateCheck() {
         return active(Feature.UPDATE_CHECK);
+    }
+
+    /** Without the check there are no updates at all. */
+    static boolean autoUpdate() {
+        return updateCheck() && active(Feature.AUTO_UPDATE);
     }
 
     /**
@@ -227,7 +236,8 @@ public final class ChatConfig {
                 toggle(root, Feature.CHAT_ANIMATIONS),
                 toggle(root, Feature.REPLY_BANNERS),
                 text(root, "apiBaseUrl", DEFAULTS.apiBaseUrl()),
-                toggle(root, Feature.UPDATE_CHECK));
+                toggle(root, Feature.UPDATE_CHECK),
+                toggle(root, Feature.AUTO_UPDATE));
     }
 
     private static Path configFile() {

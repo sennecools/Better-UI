@@ -19,6 +19,27 @@ repositories {
     mavenCentral()
 }
 
+// The updater runs before the loader, so it cannot use the classes of the mod. It gets a copy of the same checks instead.
+def updaterSources = tasks.register('updaterSources', Sync) {
+    from('src/main/java/com/senne/betterui') {
+        include 'GitHubReleases.java', 'ModJar.java', 'ModVersion.java', 'Release.java', 'UpdateFile.java', 'UpdateInstaller.java',
+                'UpdateTrial.java'
+        into 'com/senne/betteruiupdater'
+        filter { line -> line.replace('package com.senne.betterui;', 'package com.senne.betteruiupdater;') }
+    }
+    into layout.buildDirectory.dir('generated/sources/updater')
+}
+
+sourceSets {
+    updater {
+        java.srcDir(updaterSources)
+    }
+    updaterTest {
+        compileClasspath += sourceSets.updater.output
+        runtimeClasspath += sourceSets.updater.output
+    }
+}
+
 neoForge {
     version = neoforge_version
 
@@ -42,6 +63,9 @@ neoForge {
             sourceSet sourceSets.main
         }
     }
+
+    addModdingDependenciesTo(sourceSets.updater)
+    addModdingDependenciesTo(sourceSets.updaterTest)
 
     unitTest {
         enable()
@@ -68,6 +92,10 @@ dependencies {
     testImplementation platform("org.junit:junit-bom:${junit_version}")
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+
+    updaterTestImplementation platform("org.junit:junit-bom:${junit_version}")
+    updaterTestImplementation 'org.junit.jupiter:junit-jupiter'
+    updaterTestRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 tasks.named('processResources', ProcessResources) {
@@ -83,7 +111,18 @@ tasks.named('processResources', ProcessResources) {
     }
 }
 
+// Always the same bytes for the same code, because the mod replaces the updater when it differs.
+def updaterJar = tasks.register('updaterJar', Jar) {
+    from sourceSets.updater.output
+    archiveFileName = 'betterui-updater.jar'
+    destinationDirectory = layout.buildDirectory.dir('updater')
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    manifest.attributes('FMLModType': 'LIBRARY', 'Automatic-Module-Name': 'com.senne.betteruiupdater')
+}
+
 tasks.named('jar', Jar) {
+    from(updaterJar)
     from('LICENSE', 'THIRD_PARTY_LICENSES')
 }
 
@@ -93,4 +132,18 @@ tasks.withType(JavaCompile).configureEach {
 
 tasks.named('test', Test) {
     useJUnitPlatform()
+}
+
+def updaterTest = tasks.register('updaterTest', Test) {
+    description = 'Tests the updater outside the game.'
+    group = 'verification'
+    testClassesDirs = sourceSets.updaterTest.output.classesDirs
+    classpath = sourceSets.updaterTest.runtimeClasspath
+    systemProperty 'betterui.updater.jar', layout.buildDirectory.file('updater/betterui-updater.jar').get().asFile.path
+    dependsOn updaterJar
+    useJUnitPlatform()
+}
+
+tasks.named('check') {
+    dependsOn updaterTest
 }

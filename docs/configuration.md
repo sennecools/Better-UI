@@ -17,6 +17,7 @@ These are the default settings. You can copy them as they are:
   "chatAnimations": true,
   "replyBanners": true,
   "updateCheck": true,
+  "autoUpdate": true,
   "apiBaseUrl": "",
   "emotesUrl": ""
 }
@@ -31,7 +32,8 @@ These are the default settings. You can copy them as they are:
 | `inlineImages` | Shows linked GIFs and images in chat. |
 | `chatAnimations` | Lets new messages slide and fade in. |
 | `replyBanners` | Shows the quoted message above a reply. |
-| `updateCheck` | Looks for a new version of Better-UI and tells you about it. Works in every style. |
+| `updateCheck` | Looks for a new version of Better-UI and tells you about it. Works in every style. When it is off, nothing updates. |
+| `autoUpdate` | Installs a new version when the game starts. Works in every style. |
 | `apiBaseUrl` | The web address of the bot that provides the emotes, stickers and GIFs. Leave it empty to use the bot of the server you play on. |
 | `emotesUrl` | Older setting with the full address of an emote list only. It is used only while `apiBaseUrl` is empty. Leave it empty. |
 
@@ -40,22 +42,33 @@ without quotes. If the file contains a mistake, the game uses the default settin
 
 ### Updates
 
-Better-UI looks for a new version when you start the game, at most once every 6 hours. It also looks when you join a server
-that has a newer version than you. You then see a message on the title screen, and one in chat after you join a world:
+Better-UI installs a new version while the game starts, before the mods load, so that start already uses it. A small file
+does this: `betterui-updater.jar`, which Better-UI puts in your `mods` folder the first time you reach the title screen.
 
-- **Update** downloads the new version to your `mods` folder. Restart the game to use it. The old file is removed the next
-  time you start. If it stays, for example because Windows still uses it or you gave it another name, you can leave it
-  there: the game starts the newest one.
-- **Later** hides the message for one day.
-- **Download** takes the place of **Update** when the game cannot write to the `mods` folder, or when the mod is not a
-  normal file in it. It opens the download page.
+- Without an answer from GitHub the game starts after about 3 seconds with the version you have. A download gets 20 seconds.
+- **A new version is on trial until you reach the title screen or a world.** If that does not happen, the next start goes
+  back to the version you had. The game cannot tell a crash from a player who closed the game while it loaded. So it tries
+  that version once more after a day. If it fails again, it waits for a newer one.
+- The old file is kept in the folder `mods/betterui-updater` during the trial, and deleted after it.
+- Nothing happens when the game cannot write to the `mods` folder, or while another game that uses the same folder is open.
+- A server never updates itself, even if `betterui-updater.jar` is in its `mods` folder.
 
-Nothing is downloaded before you click. The file always comes from the
-[releases of Better-UI on GitHub](https://github.com/sennecools/Better-UI/releases). A server cannot change that. The game
-compares the file with the checksum that GitHub gives for it, and does not install it when it is different. GitHub gets no
-information about you or your game, except the internet address that every website sees.
+The game also looks for a new version when you open the multiplayer screen or join a server, at most once every 10 minutes.
+This never delays joining. If there is one, the game asks before you join a server:
 
-Turn off **Update Check** in the settings, or set `updateCheck` to `false`, if you do not want this.
+- **Update and close** downloads the new version and closes the game. Start it again to use it.
+- **Join anyway** joins, and does not ask again until you restart the game.
+
+You also see a message on the title screen, with **Update** and **Later**. **Later** hides all messages for one day.
+**Download** takes the place of **Update** when the game cannot write to the `mods` folder, or when the mod is not a normal
+file in it. It opens the download page.
+
+The file always comes from the [releases of Better-UI on GitHub](https://github.com/sennecools/Better-UI/releases). A server
+cannot change that. The game compares the file with the checksum that GitHub gives for it, and does not install it when it is
+different. GitHub gets no information about you or your game, except the internet address that every website sees.
+
+Turn off **Update Automatically**, or set `autoUpdate` to `false`, to only get the messages. This also removes
+`betterui-updater.jar`. Turn off **Update Check**, or set `updateCheck` to `false`, and Better-UI never looks for updates.
 
 ### Emotes, stickers and GIFs
 

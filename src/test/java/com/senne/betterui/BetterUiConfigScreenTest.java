@@ -158,7 +158,7 @@ class BetterUiConfigScreenTest {
     }
 
     @ParameterizedTest(name = "{0}x{1}")
-    @CsvSource({"320, 240", "480, 270", "667, 393", "960, 540"})
+    @CsvSource({"320, 240", "460, 240", "480, 270", "667, 393", "960, 540"})
     void everyPartFitsWithoutCoveringAnother(int width, int height) {
         BetterUiConfigScreen.Layout layout = BetterUiConfigScreen.Layout.of(width, height);
         List<Rect> parts = new ArrayList<>(List.of(layout.note(), layout.example(), layout.notices(), layout.done()));
@@ -224,6 +224,16 @@ class BetterUiConfigScreenTest {
         assertEquals(1, saved.size(), "a choice that does nothing now cannot change");
         click(screen, layout.feature(ChatConfig.Feature.UPDATE_CHECK));
         assertEquals(ChatConfig.DEFAULTS.withStyle(UiStyle.VANILLA).toggled(ChatConfig.Feature.UPDATE_CHECK), saved.getLast());
+    }
+
+    @Test
+    void withoutTheCheckNothingUpdatesByItself() {
+        use(ChatConfig.DEFAULTS.toggled(ChatConfig.Feature.UPDATE_CHECK));
+        assertFalse(ChatConfig.autoUpdate());
+        BetterUiConfigScreen screen = open(960, 540);
+        Rect row = BetterUiConfigScreen.Layout.of(960, 540).feature(ChatConfig.Feature.AUTO_UPDATE);
+        screen.mouseClicked(row.x() + 20, row.y() + 5, 0);
+        assertEquals(List.of(), saved, "a choice that does nothing now cannot change");
     }
 
     @Test
@@ -352,7 +362,8 @@ class BetterUiConfigScreenTest {
                 feature == ChatConfig.Feature.CHAT_ANIMATIONS,
                 feature != ChatConfig.Feature.REPLY_BANNERS,
                 "",
-                feature != ChatConfig.Feature.UPDATE_CHECK);
+                feature != ChatConfig.Feature.UPDATE_CHECK,
+                feature != ChatConfig.Feature.AUTO_UPDATE);
     }
 
     private static final class Connection extends ClientPacketListener {
