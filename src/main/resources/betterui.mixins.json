@@ -14,7 +14,8 @@
     "MouseHandlerMixin",
     "ParticleEngineAccessor",
     "PlayerTabOverlayMixin",
-    "ScreenMixin"
+    "ScreenMixin",
+    "ToastComponentAccessor"
   ],
   "injectors": {
     "defaultRequire": 1
