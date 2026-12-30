@@ -76,6 +76,13 @@ class ChatLayoutTest {
             .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("Bob")));
     private static final TextColor MUTED = TextColor.fromRgb(MenuPainter.Tone.IDLE.color & 0xFFFFFF);
     private static final double SPACING = 0.5;
+    private static Component plated(String player, String body) {
+        Component mark = Component.literal("")
+                .withStyle(style -> style.withInsertion("betterleveling:plate:5a2fb0:b48cff:" + player));
+        Component sender = Component.empty().append(mark).append(Component.literal(player).withStyle(name));
+        return Component.literal("<").append(sender).append("> " + body);
+    }
+
     private static final ChatConfig.Values BADGES = legacy(true, true);
     private static final ChatConfig.Values NO_BADGES = legacy(true, false);
     private static final String OWNER = "<gradient:#ff0000:#0000ff>[Owner]</gradient>";
@@ -137,6 +144,32 @@ class ChatLayoutTest {
         images().clear();
         InlineImages.onLoggingOut(null);
         useConfig(NO_BADGES);
+    }
+
+    @Test
+    void aPlateTakesThePlaceOfTheSenderNameAndKeepsItsClicks() throws Exception {
+        Component message = plated("Alex", "hello there");
+        ChatLayout line = line(message);
+        assertEquals("<Alex> hello there", text(line));
+        assertEquals(List.of("105 Alex", "134 :", "140  hello there", "end 212"), draw(line));
+        assertEquals(112, line.width(SPLITTER));
+        assertEquals(name, line.styleAt(SPLITTER, 0));
+        assertEquals(name, line.styleAt(SPLITTER, 33));
+        assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 34));
+        // Wrapping reserves the head on top, so no width lets the plate overflow.
+        assertEquals(1, wrap(message, 122).size());
+        assertTrue(wrap(message, 121).size() > 1);
+        useConfig(legacy(false, false));
+        assertEquals(List.of("100 <", "111 Alex", "140 > hello there", "end 218"), draw(line(message)));
+    }
+
+    @Test
+    void aPlateForAnotherNameIsNotDrawn() {
+        Component mark = Component.literal("")
+                .withStyle(style -> style.withInsertion("betterleveling:plate:5a2fb0:b48cff:Sam"));
+        Component message = Component.literal("<").append(mark).append("Alex> hello");
+
+        assertEquals(cells(vanilla(message, WIDE).getFirst()), cells(wrap(message, WIDE).getFirst()));
     }
 
     @Test

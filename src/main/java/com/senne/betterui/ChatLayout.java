@@ -33,7 +33,10 @@ import net.minecraft.util.Mth;
 import net.minecraft.util.StringDecomposer;
 import org.jetbrains.annotations.Nullable;
 
-/** A wrapped chat line that keeps its literal text and draws heads, reply connectors, badges, icons, emotes and reactions in it. */
+/**
+ * A wrapped chat line that keeps its literal text and draws heads, reply connectors, badges, icons, emotes and reactions in it,
+ * and a name plate behind the sender.
+ */
 public final class ChatLayout implements ChatLine {
     static final int HEAD_ADVANCE = 10;
     static final int REPLY_ADVANCE = 16;
@@ -61,38 +64,42 @@ public final class ChatLayout implements ChatLine {
 
     /** A reaction needs its image and stays text without it; a pill is always drawn, with its emoji as text when there is no image. */
     private enum Kind {
-        HEAD, REPLY, BADGE, ICON, EMOTE, REACTION, PILL, COLON, GAP, INDENT
+        HEAD, REPLY, BADGE, ICON, EMOTE, REACTION, PILL, PLATE, COLON, GAP, INDENT
     }
 
     /** What is drawn for text; the number is the count of a reaction, or the width of an empty space or the one behind a badge. */
     private record Picture(Kind kind, @Nullable ChatTokens.Token emote, int number, @Nullable RankBadges.Badge badge,
-            @Nullable String icon) {
-        static final Picture HEAD = new Picture(Kind.HEAD, null, 0, null, null);
-        static final Picture REPLY = new Picture(Kind.REPLY, null, 0, null, null);
-        static final Picture COLON = new Picture(Kind.COLON, null, 0, null, null);
+            @Nullable String icon, @Nullable NamePlates.Plate plate) {
+        static final Picture HEAD = new Picture(Kind.HEAD, null, 0, null, null, null);
+        static final Picture REPLY = new Picture(Kind.REPLY, null, 0, null, null, null);
+        static final Picture COLON = new Picture(Kind.COLON, null, 0, null, null, null);
 
         static Picture gap(int width) {
-            return new Picture(Kind.GAP, null, width, null, null);
+            return new Picture(Kind.GAP, null, width, null, null, null);
         }
 
         static Picture indent(int width) {
-            return new Picture(Kind.INDENT, null, width, null, null);
+            return new Picture(Kind.INDENT, null, width, null, null, null);
         }
 
         static Picture emote(ChatTokens.Token token) {
-            return new Picture(Kind.EMOTE, token, 0, null, null);
+            return new Picture(Kind.EMOTE, token, 0, null, null, null);
         }
 
         static Picture reaction(ChatReactions.Reaction reaction) {
-            return new Picture(reaction.emoji().named() ? Kind.REACTION : Kind.PILL, reaction.emoji(), reaction.count(), null, null);
+            return new Picture(reaction.emoji().named() ? Kind.REACTION : Kind.PILL, reaction.emoji(), reaction.count(), null, null, null);
         }
 
         static Picture badge(RankBadges.Badge badge, int gap) {
-            return new Picture(Kind.BADGE, null, gap, badge, null);
+            return new Picture(Kind.BADGE, null, gap, badge, null, null);
         }
 
         static Picture icon(String icon) {
-            return new Picture(Kind.ICON, null, 0, null, icon);
+            return new Picture(Kind.ICON, null, 0, null, icon, null);
+        }
+
+        static Picture plate(NamePlates.Plate plate) {
+            return new Picture(Kind.PLATE, null, 0, null, null, plate);
         }
 
         int advance(StringSplitter splitter, Style style, @Nullable ChatMedia.Frame frame) {
@@ -103,6 +110,8 @@ public final class ChatLayout implements ChatLine {
                 case ICON -> ChatIcons.ADVANCE;
                 case EMOTE -> EMOTE_ADVANCE;
                 case REACTION, PILL -> ChatReactions.width(splitter, frame, emote, number);
+                // Only what it adds to the name, which it keeps.
+                case PLATE -> NamePlates.EXTRA_WIDTH;
                 case COLON -> Mth.ceil(splitter.stringWidth(colon(style)));
                 case GAP, INDENT -> number;
             };
@@ -130,7 +139,7 @@ public final class ChatLayout implements ChatLine {
     private record Inline(Picture picture, int from, int to, Style style) {
     }
 
-    /** Either text or a picture. */
+    /** Either text or a picture; a plate is both. */
     private record Part(int x, float width, Style style, @Nullable FormattedCharSequence text, @Nullable Picture picture,
             @Nullable ChatMedia.Frame frame) {
     }
@@ -226,6 +235,14 @@ public final class ChatLayout implements ChatLine {
         Span head = sender == null || !ChatConfig.chatHeads() ? null
                 : new Span(Picture.HEAD, text.lastIndexOf('\n', sender.start()) + 1, sender.end());
         List<Span> spans = spans(text, sender, banner, reactions, maxWidth, splitter);
+        NamePlates.Plate plate = NamePlates.find(message).orElse(null);
+        if (plate != null) {
+            // Without heads and badges the line keeps its vanilla brackets, so the sender is only looked up for the plate.
+            ChatTokens.Sender named = sender != null ? sender : ChatTokens.sender(text);
+            if (named != null && named.name().equals(plate.name())) {
+                spans.add(new Span(Picture.plate(plate), named.start(), named.end()));
+            }
+        }
         List<Link> links = links(text);
         // An image in a quote stays a link, because the message it comes from already shows it.
         List<InlineImages.Image> images = ChatConfig.inlineImages()
@@ -431,6 +448,10 @@ public final class ChatLayout implements ChatLine {
                 case REPLY -> ChatReply.draw(graphics, at, y, REPLY_ADVANCE, alpha);
                 case BADGE -> BadgeRenderer.draw(graphics, part.picture.badge, at, y, alpha, drawer);
                 case ICON -> ChatIcons.draw(graphics, part.picture.icon, at, y - 1, alpha);
+                case PLATE -> {
+                    NamePlates.frame(graphics, part.picture.plate, at, y, Mth.ceil(part.width) - NamePlates.EXTRA_WIDTH, alpha);
+                    drawer.draw(part.text, at + NamePlates.TEXT_OFFSET);
+                }
                 case EMOTE -> part.frame.draw(graphics, at, y - 1, EMOTE_SIZE, EMOTE_SIZE, alpha);
                 case REACTION, PILL -> ChatReactions.draw(graphics, selected, part.frame, part.picture.emote, part.picture.number, at, y, alpha, drawer);
                 case COLON -> drawer.draw(colon(part.style), at);
@@ -449,7 +470,7 @@ public final class ChatLayout implements ChatLine {
     public Style styleAt(StringSplitter splitter, int x) {
         for (Part part : parts(splitter, () -> headShown)) {
             if (x < part.x + part.width) {
-                return part.text == null ? part.style : splitter.componentStyleAtWidth(part.text, x - part.x);
+                return part.picture != null ? part.style : splitter.componentStyleAtWidth(part.text, x - part.x);
             }
         }
         return null;
@@ -479,7 +500,7 @@ public final class ChatLayout implements ChatLine {
             ChatMedia.Frame frame = picture.emote == null ? null : frame(picture.emote);
             boolean available = switch (picture.kind) {
                 case HEAD -> showHead.getAsBoolean();
-                case REPLY, BADGE, ICON, PILL, COLON, GAP, INDENT -> true;
+                case REPLY, BADGE, ICON, PILL, PLATE, COLON, GAP, INDENT -> true;
                 case EMOTE, REACTION -> frame != null;
             };
             if (!available) {
@@ -489,7 +510,13 @@ public final class ChatLayout implements ChatLine {
                 parts.add(new Part(x, width, Style.EMPTY, before, null, null));
             }
             int advance = picture.advance(splitter, inline.style, frame);
-            parts.add(new Part(at, advance, inline.style, null, picture, frame));
+            FormattedCharSequence name = null;
+            if (picture.kind == Kind.PLATE) {
+                FormattedCharSequence literal = slice(inline.from, inline.to);
+                advance += Mth.ceil(splitter.stringWidth(literal));
+                name = NamePlates.readable(literal, picture.plate);
+            }
+            parts.add(new Part(at, advance, inline.style, name, picture, frame));
             from = inline.to;
             x = at + advance;
         }
@@ -620,6 +647,9 @@ public final class ChatLayout implements ChatLine {
                 return 0;
             }
             int advance = span.picture.reserved(splitter, style);
+            if (span.picture.kind == Kind.PLATE) {
+                return index == span.end - 1 ? literal + advance : literal;
+            }
             float width = switch (span.picture.kind) {
                 case REPLY, COLON, GAP -> 0;
                 case BADGE, ICON, PILL -> reserved == 0 ? advance : 0;
