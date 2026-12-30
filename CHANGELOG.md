@@ -2,6 +2,17 @@
 
 Notes for older versions are on the [releases page](https://github.com/sennecools/Better-UI/releases).
 
+## 4.2.0
+
+- **A rank has its own shape.** Imperium and Supremium badges have pointed ends, Insanium and Owner badges are slanted,
+  and the other ranks keep a box. All badges are a little larger.
+- **A welcome when you join.** A server can show its name in large letters with buttons for its Discord and website.
+  Players without the mod get the same as colored text with links. It is off until the server owner sets `networkName`,
+  and optionally `discordUrl` and `websiteUrl` (both `https`), in `config/betterui-server.json`.
+- **Level-ups stand out.** "Alex reached Level 25" gets its own colors and an experience bottle.
+
+The welcome needs Better-UI 4.2.0 on the server. The level-up line needs a server that sends it.
+
 ## 4.1.0
 
 - **More of the market at once.** In a large window, such as 1440p or 4K at full screen, the marketplace shows 20 listings

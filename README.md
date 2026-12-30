@@ -81,7 +81,9 @@ Trading, Pig race and Connect four need SimpleEconomy 2.4.0 or newer on the serv
 ### Chat and player list
 
 - Player faces next to messages
-- Rank badges in chat, in the player list and above players
+- Rank badges in chat, in the player list and above players, with a shape for every tier
+- A welcome with the server's name and Discord and website buttons, on servers that set one up
+- Level-up messages in their own colors
 - GIFs and images in the chat itself, and a still picture for many Discord videos
 - A picker for GIFs, stickers and emotes, with GIF search and trending GIFs, on servers that offer it
 - Discord messages with emotes, replies and reactions

@@ -23,7 +23,8 @@ import org.jetbrains.annotations.Nullable;
 /** Finds the known rank labels and wardrobe titles in a text and the gradient to draw each one on. */
 final class RankBadges {
     private static final int ICON_WIDTH = 8;
-    private static final int TEXT_PADDING = 4;
+    private static final int BOX_PADDING = 8;
+    private static final int SHAPED_PADDING = 14;
     // How far rounding can put the colors of three letters in a row out of step.
     private static final int ROUNDING = 2;
     private static final Map<String, Title> TITLES = Arrays.stream(Title.values())
@@ -42,17 +43,22 @@ final class RankBadges {
         }
     }
 
+    /** The outline of a label plate, which says the tier of a rank. */
+    enum Shape {
+        BOX, POINTED, SLANTED
+    }
+
     /** The constant names are the labels; the colors are used when the text has no gradient of its own. */
     private enum Rank {
-        OWNER(0xD6409F, 0x7C5CFF),
+        OWNER(Shape.SLANTED, 0xD6409F, 0x7C5CFF),
         ADMIN(0xD92D45, 0xDB5F1F),
         MOD(0x1F83C9, 0x6460F0, "moderator"),
         INFERIUM(0x2C8A56, 0x3A9470),
         PRUDENTIUM(0x5EDB55, 0xC7F55A),
         TERTIUM(0xE0B53B, 0xFFE06A),
-        IMPERIUM(0x2F6FED, 0x6D4AEF),
-        SUPREMIUM(0xDC5A1B, 0xE02F70),
-        INSANIUM(0xD92F78, 0x6B45E8),
+        IMPERIUM(Shape.POINTED, 0x2F6FED, 0x6D4AEF),
+        SUPREMIUM(Shape.POINTED, 0xDC5A1B, 0xE02F70),
+        INSANIUM(Shape.SLANTED, 0xD92F78, 0x6B45E8),
         VIP(0x0B8F83, 0x1C84C6),
         ATM10(0x7A3FE0, 0xC23AC0, "all the mods 10"),
         MONS(0xD63A3A, 0x9B3FC4, "all the mons"),
@@ -60,11 +66,17 @@ final class RankBadges {
 
         private static final Set<Rank> ICONS = EnumSet.of(ATM10, MONS, DISCORD);
 
+        private final Shape shape;
         private final int from;
         private final int to;
         private final String[] aliases;
 
         Rank(int from, int to, String... aliases) {
+            this(Shape.BOX, from, to, aliases);
+        }
+
+        Rank(Shape shape, int from, int to, String... aliases) {
+            this.shape = shape;
             this.from = from;
             this.to = to;
             this.aliases = aliases;
@@ -132,7 +144,8 @@ final class RankBadges {
             return null;
         }
         List<Style> styles = styles(text, label.start(), label.end());
-        return new Badge(rank.name(), label.start(), label.end(), stops(styles, rank), styles.get(1), rank.icon(), false);
+        return new Badge(rank.name(), label.start(), label.end(), stops(styles, rank), styles.get(1), rank.icon(), false,
+                rank.shape);
     }
 
     private static @Nullable Badge title(Component text, Matcher label) {
@@ -145,7 +158,7 @@ final class RankBadges {
             return null;
         }
         return new Badge(title.text.toUpperCase(Locale.ROOT), label.start(), label.end(), new int[] {title.from, title.to},
-                letters.getFirst(), null, true);
+                letters.getFirst(), null, true, Shape.BOX);
     }
 
     // A title has colors of its own, unlike the same word in a sentence.
@@ -174,7 +187,7 @@ final class RankBadges {
         if (badge.icon() != null) {
             return ICON_WIDTH;
         }
-        return TEXT_PADDING + BadgeFont.width(badge.label());
+        return (badge.shape() == Shape.BOX ? BOX_PADDING : SHAPED_PADDING) + BadgeFont.width(badge.label());
     }
 
     private static List<Style> styles(Component text, int from, int to) {
@@ -211,6 +224,6 @@ final class RankBadges {
     }
 
     /** A label with its UTF-16 offsets, {@code 0xRRGGBB} stops, first letter's style and, when it is drawn as one, its icon. */
-    record Badge(String label, int start, int end, int[] stops, Style style, @Nullable String icon, boolean title) {
+    record Badge(String label, int start, int end, int[] stops, Style style, @Nullable String icon, boolean title, Shape shape) {
     }
 }

@@ -8,7 +8,7 @@ import net.minecraft.util.FormattedCharSequence;
 import org.jetbrains.annotations.Nullable;
 
 /** A chat line that draws and measures itself instead of leaving that to vanilla. */
-public sealed interface ChatLine extends FormattedCharSequence permits ChatLayout, InlineImageLine {
+public sealed interface ChatLine extends FormattedCharSequence permits ChatLayout, InlineImageLine, LevelLine, WelcomeBanner {
     int TINT = 0x1E1F22;
 
     /** The background of the chat in the current style, exactly as translucent as the vanilla one. */

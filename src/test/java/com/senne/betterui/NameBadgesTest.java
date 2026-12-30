@@ -241,10 +241,10 @@ class NameBadgesTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"[Owner]", "[Mod]", "[Prudentium]", "[Mons]"})
-    void badgeIsAsHighAsTheTabRow(String name) throws Exception {
+    @CsvSource({"[Owner], 19", "[Mod], 19", "[Prudentium], 19", "[Mons], 20"})
+    void plateTakesThePixelAboveTheTabRowAndALogoStaysInIt(String name, int top) throws Exception {
         List<Vertex> badge = draw(font, Component.literal(name)).badge;
-        assertEquals(20, min(badge, vertex -> vertex.y));
+        assertEquals(top, min(badge, vertex -> vertex.y));
         assertEquals(28, max(badge, vertex -> vertex.y));
     }
 
@@ -257,11 +257,12 @@ class NameBadgesTest {
         List<Vertex> pill = drawn.vertices.stream().filter(vertex -> vertex.type == background).toList();
         List<Vertex> label = drawn.vertices.stream().filter(vertex -> vertex.type != background).toList();
         List<Vertex> ink = label.stream().filter(vertex -> vertex.color == -1).toList();
-        assertEquals(0, min(pill, vertex -> vertex.y));
+        assertEquals(-1, min(pill, vertex -> vertex.y));
         assertEquals(8, max(pill, vertex -> vertex.y));
+        assertEquals(min(ink, vertex -> vertex.y) - min(pill, vertex -> vertex.y), max(pill, vertex -> vertex.y) - max(ink, vertex -> vertex.y));
         assertEquals(min(ink, vertex -> vertex.x), max(pill, vertex -> vertex.x) - max(ink, vertex -> vertex.x));
         assertTrue(min(label, vertex -> vertex.x) > 0 && max(label, vertex -> vertex.x) < max(pill, vertex -> vertex.x));
-        assertTrue(min(label, vertex -> vertex.y) > 0 && max(label, vertex -> vertex.y) < 8);
+        assertTrue(min(label, vertex -> vertex.y) > -1 && max(label, vertex -> vertex.y) < 8);
     }
 
     // The passes of a name tag: through walls, in plain sight, and the only one of a sneaking player.

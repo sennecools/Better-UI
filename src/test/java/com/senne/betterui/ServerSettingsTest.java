@@ -48,17 +48,27 @@ class ServerSettingsTest {
         String created = Files.readString(file);
         assertEquals(ServerSettings.DEFAULTS, ServerSettings.load(file));
         assertEquals(created, Files.readString(file));
-        Files.writeString(file, created.replace("\"\"", "\"https://bot.example.org/\"").replace("false", "true"));
-        assertEquals(new ServerSettings.Values("https://bot.example.org", true), ServerSettings.load(file));
+        Files.writeString(file, created.replace("\"apiBaseUrl\": \"\"", "\"apiBaseUrl\": \"https://bot.example.org/\"").replace("false", "true"));
+        assertEquals(new ServerSettings.Values("https://bot.example.org", true, Welcome.NONE), ServerSettings.load(file));
     }
 
     @Test
     void aFileFromAnOlderVersionKeepsTheReminderOff() throws IOException {
         Path file = directory.resolve("betterui-server.json");
         Files.writeString(file, "{\"apiBaseUrl\":\"https://bot.example.org\"}");
-        assertEquals(new ServerSettings.Values("https://bot.example.org", false), ServerSettings.load(file));
+        assertEquals(new ServerSettings.Values("https://bot.example.org", false, Welcome.NONE), ServerSettings.load(file));
         Files.writeString(file, "{\"apiBaseUrl\":\"http://10.0.0.1\",\"downloadReminder\":true}");
-        assertEquals(new ServerSettings.Values("", true), ServerSettings.load(file));
+        assertEquals(new ServerSettings.Values("", true, Welcome.NONE), ServerSettings.load(file));
+    }
+
+    @Test
+    void readsTheWelcomeAndLeavesOutWhatItCannotUse() throws IOException {
+        Path file = directory.resolve("betterui-server.json");
+        Files.writeString(file,
+                "{\"networkName\":\" Sen's Network \",\"discordUrl\":\"https://discord.gg/example/\",\"websiteUrl\":\"http://example.org\"}");
+        assertEquals(new Welcome("Sen's Network", "https://discord.gg/example", ""), ServerSettings.load(file).welcome());
+        Files.writeString(file, "{\"networkName\":\"" + "x".repeat(Welcome.MAX_NAME_LENGTH + 1) + "\"}");
+        assertEquals(Welcome.NONE, ServerSettings.load(file).welcome());
     }
 
     @ParameterizedTest

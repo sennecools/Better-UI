@@ -971,7 +971,7 @@ class ChatLayoutTest {
         ChatLayout line = line(discord("hi"));
         List<ChatReply.Box> boxes = new ArrayList<>();
         assertEquals(List.of("120 Ally: hi", "end 168"), draw(line, boxes));
-        assertBadges(List.of("110-118"), boxes);
+        assertBadges(0, List.of("110-118"), boxes);
         assertEquals("[Discord] Ally: hi", text(line));
         assertEquals(name, line.styleAt(SPLITTER, 0));
         assertEquals(name, line.styleAt(SPLITTER, 9));
@@ -1203,8 +1203,13 @@ class ChatLayoutTest {
     }
 
     private static void assertBadges(List<String> expected, List<ChatReply.Box> boxes) {
+        assertBadges(-1, expected, boxes);
+    }
+
+    /** A plate starts one pixel above its text line and a logo on it. */
+    private static void assertBadges(int top, List<String> expected, List<ChatReply.Box> boxes) {
         assertEquals(expected, columns(boxes));
-        assertEquals(0, boxes.stream().mapToInt(ChatReply.Box::top).min().orElseThrow());
+        assertEquals(top, boxes.stream().mapToInt(ChatReply.Box::top).min().orElseThrow());
         assertEquals(8, boxes.stream().mapToInt(ChatReply.Box::bottom).max().orElseThrow());
     }
 

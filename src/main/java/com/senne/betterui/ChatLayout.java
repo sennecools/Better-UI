@@ -194,6 +194,14 @@ public final class ChatLayout implements ChatLine {
         if (!ChatConfig.overridesEnabled()) {
             return vanilla.apply(message);
         }
+        List<WelcomeBanner> welcome = WelcomeBanner.lines(message, maxWidth, lineHeight);
+        if (!welcome.isEmpty()) {
+            return new ArrayList<>(welcome);
+        }
+        List<LevelLine> level = LevelLine.lines(message, maxWidth, splitter, colors);
+        if (!level.isEmpty()) {
+            return new ArrayList<>(level);
+        }
         String text = message.getString();
         ChatReply.Match reply = ChatReply.parse(text);
         int body = reply == null ? 0 : reply.bodyStart();

@@ -310,11 +310,11 @@ final class BetterUiConfigScreen extends Screen {
     private static final int MAX_PICTURE = 62;
     private static final int PICTURE_GAP = 4;
     private static final int LOW_EXAMPLE = 130;
-    private static final RankBadges.Badge VIP = badge("VIP", 0x0B8F83, 0x1C84C6);
-    private static final RankBadges.Badge INSANIUM = badge("INSANIUM", 0xD92F78, 0x6B45E8);
+    private static final RankBadges.Badge VIP = badge("[VIP]");
+    private static final RankBadges.Badge INSANIUM = badge("[Insanium]");
 
-    private static RankBadges.Badge badge(String label, int from, int to) {
-        return new RankBadges.Badge(label, 0, label.length(), new int[] {from, to}, Style.EMPTY, null, false);
+    private static RankBadges.Badge badge(String rank) {
+        return RankBadges.find(Component.literal(rank), 0, rank.length()).getFirst();
     }
 
     /** Made-up messages, drawn with the current choices. */

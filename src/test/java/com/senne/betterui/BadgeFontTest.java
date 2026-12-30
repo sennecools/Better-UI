@@ -145,12 +145,13 @@ class BadgeFontTest {
     @ParameterizedTest
     @EnumSource(value = Font.DisplayMode.class, names = {"NORMAL", "SEE_THROUGH"})
     void theLabelIsMadeOfWholePixelsInsideThePill(Font.DisplayMode mode) {
-        Badge badge = badge(Component.literal("[Owner]"));
+        Badge badge = badge(Component.literal("[Mod]"));
         List<Quad> quads = draw(badge, mode, ALPHA << 24 | 0xFFFFFF);
         assertTrue(quads.stream().allMatch(quad -> quad.light == LIGHT));
         assertTrue(pill(quads).stream().allMatch(quad -> quad.alpha() == ALPHA));
-        assertCovers(pill(quads), 0, 0, 33, 8, 33 * 8 - 4);
-        BitSet[] rows = BadgeFont.rows("OWNER", 2);
+        int width = BadgeFont.width("MOD") + 8;
+        assertCovers(pill(quads), 0, -1, width, 8, width * 9 - 4);
+        BitSet[] rows = BadgeFont.rows("MOD", 4);
         List<Quad> white = label(quads).stream().filter(quad -> quad.color == (ALPHA << 24 | 0xFFFFFF)).toList();
         Set<Long> ink = IntStream.range(0, rows.length).boxed()
                 .flatMap(row -> rows[row].stream().mapToObj(x -> pixel(x, row + 1))).collect(Collectors.toSet());
@@ -247,7 +248,7 @@ class BadgeFontTest {
     }
 
     private static long pixel(int x, int y) {
-        return (long) x << 32 | y;
+        return (long) x << 32 | y & 0xFFFFFFFFL;
     }
 
     private static String shape(String text) {

@@ -13,11 +13,12 @@ import net.minecraft.util.FastColor;
 import net.minecraft.util.Mth;
 import org.joml.Matrix4f;
 
-/** Draws a rank badge as its logo or as its small label on a rounded box, the same way on the screen and in the world. */
+/** Draws a rank badge as its logo or as its small label on a plate, the same way on the screen and in the world. */
 final class BadgeRenderer {
-    // As high as the row that the tab list draws behind a name.
-    private static final int HEIGHT = 8;
-    private static final int LABEL_TOP = 1;
+    // A logo is as high as the row that the tab list draws behind a name; a plate also takes the pixel above it.
+    private static final int LOGO_HEIGHT = 8;
+    private static final int PLATE_HEIGHT = 9;
+    private static final int LABEL_TOP = 2;
     // Lets the label use the render types of text, because only those have a polygon offset.
     private static final ResourceLocation BLANK = ResourceLocation.withDefaultNamespace("textures/misc/white.png");
     // Far enough in front of the text background, which the font puts at 0.01, for the depth buffer to tell them apart.
@@ -31,11 +32,12 @@ final class BadgeRenderer {
         int width = RankBadges.width(badge);
         Matrix4f pose = g.pose().last().pose();
         RenderType type = badge.icon() == null ? RenderType.gui() : RenderType.text(logo(badge));
-        Brush brush = new Brush(g.bufferSource().getBuffer(type), pose, LightTexture.FULL_BRIGHT, x, y, width, alpha);
+        Brush brush = new Brush(g.bufferSource().getBuffer(type), pose, LightTexture.FULL_BRIGHT, x, top(badge, y), width,
+                height(badge), alpha);
         if (badge.icon() != null) {
             brush.logo();
         } else {
-            brush.box(badge);
+            brush.plate(badge);
             brush.label(badge);
         }
         // A scissor only cuts off what is flushed before it ends.
@@ -48,18 +50,44 @@ final class BadgeRenderer {
         // Sneaking names only have the translucent NORMAL pass, whose final background has to cover the badge like the glyphs.
         Matrix4f lifted = mode == Font.DisplayMode.NORMAL ? pose : new Matrix4f(pose).translate(0, 0, LIFT);
         int width = RankBadges.width(badge);
+        int height = height(badge);
+        float top = top(badge, y);
         int alpha = fontAlpha(color);
         if (badge.icon() != null) {
             RenderType type = seeThrough ? RenderType.textSeeThrough(logo(badge)) : RenderType.text(logo(badge));
-            new Brush(buffers.getBuffer(type), lifted, light, x, y, width, alpha).logo();
+            new Brush(buffers.getBuffer(type), lifted, light, x, top, width, height, alpha).logo();
             return;
         }
         RenderType background = seeThrough ? RenderType.textBackgroundSeeThrough() : RenderType.textBackground();
-        Brush brush = new Brush(buffers.getBuffer(background), lifted, light, x, y, width, alpha);
-        brush.box(badge);
-        // The label lies in the plane of the box, so it needs the polygon offset to win the depth test at any distance.
+        new Brush(buffers.getBuffer(background), lifted, light, x, top, width, height, alpha).plate(badge);
+        // The label lies in the plane of the plate, so it needs the polygon offset to win the depth test at any distance.
         RenderType text = seeThrough ? RenderType.textSeeThrough(BLANK) : RenderType.textPolygonOffset(BLANK);
-        new Brush(buffers.getBuffer(text), lifted, light, x, y, width, alpha).label(badge);
+        new Brush(buffers.getBuffer(text), lifted, light, x, top, width, height, alpha).label(badge);
+    }
+
+    private static int height(RankBadges.Badge badge) {
+        return badge.icon() == null ? PLATE_HEIGHT : LOGO_HEIGHT;
+    }
+
+    private static float top(RankBadges.Badge badge, float y) {
+        return badge.icon() == null ? y - 1 : y;
+    }
+
+    /** The pixels of one row of a plate that lie inside its shape, none for a row outside the plate. */
+    static BitSet span(RankBadges.Shape shape, int width, int row) {
+        BitSet span = new BitSet();
+        if (row < 0 || row >= PLATE_HEIGHT) {
+            return span;
+        }
+        int edge = Math.min(row, PLATE_HEIGHT - 1 - row);
+        int left = switch (shape) {
+            case BOX -> edge == 0 ? 1 : 0;
+            case POINTED -> Math.max(0, 4 - edge);
+            case SLANTED -> row / 2;
+        };
+        int right = shape == RankBadges.Shape.SLANTED ? 4 - row / 2 : left;
+        span.set(left, width - right);
+        return span;
     }
 
     private static ResourceLocation logo(RankBadges.Badge badge) {
@@ -105,25 +133,54 @@ final class BadgeRenderer {
         }
     }
 
-    /** Draws from the top left corner of a badge; the shapes of a box never overlap, because translucent colors would add up. */
-    private record Brush(VertexConsumer buffer, Matrix4f pose, int light, float x, float y, int width, int alpha) {
+    /** Draws from the top left corner of a badge; the parts of a plate never overlap, because translucent colors would add up. */
+    private record Brush(VertexConsumer buffer, Matrix4f pose, int light, float x, float y, int width, int height, int alpha) {
         private static final int[] PLAIN = {Look.WHITE, Look.WHITE};
 
         void logo() {
-            strip(0, 0, width, HEIGHT, PLAIN, FastColor.ARGB32.color(alpha, Look.WHITE));
+            strip(0, 0, width, height, PLAIN, FastColor.ARGB32.color(alpha, Look.WHITE));
         }
 
-        /** Leaves out the pixel in every corner. */
-        void box(RankBadges.Badge badge) {
+        /** A title is a glass plate with a brighter rim; a rank is solid, lit on its top edges and shaded on its bottom ones. */
+        void plate(RankBadges.Badge badge) {
             int[] stops = badge.stops();
             Look look = Look.of(badge);
             int visible = alpha * look.opacity / 255;
             int edge = FastColor.ARGB32.color(visible, look.edge);
-            strip(0, 1, 1, HEIGHT - 1, stops, edge);
-            strip(1, 0, width - 1, 1, stops, edge);
-            strip(1, 1, width - 1, HEIGHT - 1, stops, FastColor.ARGB32.color(visible, look.body));
-            strip(1, HEIGHT - 1, width - 1, HEIGHT, stops, edge);
-            strip(width - 1, 1, width, HEIGHT - 1, stops, edge);
+            int body = FastColor.ARGB32.color(visible, look.body);
+            int[] light = blend(stops, Look.WHITE, badge.shape() == RankBadges.Shape.SLANTED ? 0.28F : 0.35F);
+            int[] dark = blend(stops, 0, 0.35F);
+            boolean slanted = badge.shape() == RankBadges.Shape.SLANTED;
+            for (int row = 0; row < height; row++) {
+                BitSet inside = span(badge.shape(), width, row);
+                // The sides of a slanted plate stay flat.
+                BitSet top = slanted && row > 0 ? new BitSet() : without(inside, span(badge.shape(), width, row - 1));
+                BitSet bottom = slanted && row < height - 1 ? new BitSet()
+                        : without(inside, span(badge.shape(), width, row + 1));
+                if (badge.title()) {
+                    BitSet rim = (BitSet) top.clone();
+                    rim.or(bottom);
+                    rim.set(inside.nextSetBit(0));
+                    rim.set(inside.length() - 1);
+                    pixels(rim, row, stops, edge);
+                    pixels(without(inside, rim), row, stops, body);
+                } else {
+                    top.andNot(bottom);
+                    pixels(top, row, light, body);
+                    pixels(bottom, row, dark, body);
+                    pixels(without(without(inside, top), bottom), row, stops, body);
+                }
+            }
+        }
+
+        private static BitSet without(BitSet row, BitSet taken) {
+            BitSet left = (BitSet) row.clone();
+            left.andNot(taken);
+            return left;
+        }
+
+        private static int[] blend(int[] stops, int color, float share) {
+            return Arrays.stream(stops).map(stop -> FastColor.ARGB32.lerp(share, stop, color)).toArray();
         }
 
         void label(RankBadges.Badge badge) {
@@ -131,21 +188,21 @@ final class BadgeRenderer {
             int shade = FastColor.ARGB32.color(alpha * Look.SHADOW_OPACITY / 255, 0);
             BitSet[] rows = BadgeFont.rows(badge.label(), (width - BadgeFont.width(badge.label())) / 2);
             for (int row = 0; row < rows.length; row++) {
-                pixels(rows[row], LABEL_TOP + row, ink);
+                pixels(rows[row], LABEL_TOP + row, PLAIN, ink);
                 BitSet shadow = new BitSet();
                 rows[row].stream().forEach(pixel -> shadow.set(pixel + 1));
                 if (row + 1 < rows.length) {
                     shadow.andNot(rows[row + 1]);
                 }
-                pixels(shadow, LABEL_TOP + row + 1, shade);
+                pixels(shadow, LABEL_TOP + row + 1, PLAIN, shade);
             }
         }
 
-        private void pixels(BitSet row, int top, int color) {
+        private void pixels(BitSet row, int top, int[] stops, int tint) {
             int end;
             for (int start = row.nextSetBit(0); start >= 0; start = row.nextSetBit(end)) {
                 end = row.nextClearBit(start);
-                strip(start, top, end, top + 1, PLAIN, color);
+                strip(start, top, end, top + 1, stops, tint);
             }
         }
 
@@ -174,7 +231,7 @@ final class BadgeRenderer {
         }
 
         private void vertex(float dx, float dy, int color) {
-            buffer.addVertex(pose, x + dx, y + dy, 0).setColor(color).setUv(dx / width, dy / HEIGHT).setLight(light);
+            buffer.addVertex(pose, x + dx, y + dy, 0).setColor(color).setUv(dx / width, dy / height).setLight(light);
         }
     }
 }

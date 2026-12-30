@@ -18,20 +18,23 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import org.slf4j.Logger;
 
-/** What a dedicated server offers its players: the address of its bot, and a reminder for those without the current mod. */
+/** What a dedicated server offers its players: the address of its bot, a reminder for those without the current mod, and a welcome. */
 final class ServerSettings {
     static final int MAX_LENGTH = 256;
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String FILE_NAME = "betterui-server.json";
     private static final String API_BASE = "apiBaseUrl";
     private static final String REMINDER = "downloadReminder";
-    static final Values DEFAULTS = new Values("", false);
+    private static final String NETWORK_NAME = "networkName";
+    private static final String DISCORD_URL = "discordUrl";
+    private static final String WEBSITE_URL = "websiteUrl";
+    static final Values DEFAULTS = new Values("", false, Welcome.NONE);
     // Clients open this address, so it has to be a public name and never an address in their own network.
     private static final Pattern PUBLIC_HOST = Pattern.compile("(?i)([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z][a-z0-9-]*[a-z0-9]");
     private static final Pattern LOCAL_HOST = Pattern.compile("(?i).*\\.(local|localhost|internal|lan|home|arpa)");
     private static volatile Values values = DEFAULTS;
 
-    record Values(String apiBaseUrl, boolean downloadReminder) {
+    record Values(String apiBaseUrl, boolean downloadReminder, Welcome welcome) {
     }
 
     private ServerSettings() {
@@ -56,13 +59,25 @@ final class ServerSettings {
         if (!address.isEmpty()) {
             Network.sendApiBase(player, address);
         }
+        Welcome welcome = values.welcome();
+        if (!welcome.name().isEmpty() && !Network.sendWelcome(player, welcome)) {
+            player.sendSystemMessage(welcome.message());
+        }
     }
 
     static Values load(Path file) {
         try {
             if (Files.notExists(file)) {
                 Files.createDirectories(file.getParent());
-                Files.writeString(file, "{\n  \"" + API_BASE + "\": \"\",\n  \"" + REMINDER + "\": false\n}\n");
+                Files.writeString(file, """
+                        {
+                          "apiBaseUrl": "",
+                          "downloadReminder": false,
+                          "networkName": "",
+                          "discordUrl": "",
+                          "websiteUrl": ""
+                        }
+                        """);
                 return DEFAULTS;
             }
             return parse(Files.readString(file));
@@ -76,16 +91,34 @@ final class ServerSettings {
         if (!(JsonParser.parseString(json) instanceof JsonObject root)) {
             throw new JsonParseException("Expected a JSON object");
         }
-        JsonPrimitive address = primitive(root, API_BASE, new JsonPrimitive(DEFAULTS.apiBaseUrl()));
         JsonPrimitive reminder = primitive(root, REMINDER, new JsonPrimitive(DEFAULTS.downloadReminder()));
-        if (!address.isString() || !reminder.isBoolean()) {
-            throw new JsonParseException(API_BASE + " must be a text, and " + REMINDER + " must be true or false");
+        if (!reminder.isBoolean()) {
+            throw new JsonParseException(REMINDER + " must be true or false");
         }
-        String valid = normalize(address.getAsString());
-        if (valid.isEmpty() && !address.getAsString().isBlank()) {
-            LOGGER.warn("Ignoring {}, it needs a public https address such as https://bot.example.org", API_BASE);
+        String name = text(root, NETWORK_NAME).strip();
+        if (name.length() > Welcome.MAX_NAME_LENGTH) {
+            LOGGER.warn("Ignoring {}, it can have at most {} characters", NETWORK_NAME, Welcome.MAX_NAME_LENGTH);
+            name = "";
         }
-        return new Values(valid, reminder.getAsBoolean());
+        Welcome welcome = new Welcome(name, address(root, DISCORD_URL), address(root, WEBSITE_URL));
+        return new Values(address(root, API_BASE), reminder.getAsBoolean(), welcome);
+    }
+
+    private static String address(JsonObject root, String key) {
+        String address = text(root, key);
+        String valid = normalize(address);
+        if (valid.isEmpty() && !address.isBlank()) {
+            LOGGER.warn("Ignoring {}, it needs a public https address such as https://example.org", key);
+        }
+        return valid;
+    }
+
+    private static String text(JsonObject root, String key) {
+        JsonPrimitive value = primitive(root, key, new JsonPrimitive(""));
+        if (!value.isString()) {
+            throw new JsonParseException(key + " must be a text");
+        }
+        return value.getAsString();
     }
 
     private static JsonPrimitive primitive(JsonObject root, String key, JsonPrimitive fallback) {

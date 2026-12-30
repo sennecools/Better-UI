@@ -368,12 +368,15 @@ class RankBadgesTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"[Owner], OWNER", "[Moderator], MOD", "[Prudentium], PRUDENTIUM", "[vip], VIP"})
-    void ranksAreAsWideAsTheirShortLabel(String text, String label) {
+    @CsvSource({"[Owner], OWNER, SLANTED, 14", "[Insanium], INSANIUM, SLANTED, 14", "[Imperium], IMPERIUM, POINTED, 14",
+        "[Supremium], SUPREMIUM, POINTED, 14", "[Moderator], MOD, BOX, 8", "[Admin], ADMIN, BOX, 8",
+        "[Inferium], INFERIUM, BOX, 8", "[Prudentium], PRUDENTIUM, BOX, 8", "[Tertium], TERTIUM, BOX, 8", "[vip], VIP, BOX, 8"})
+    void ranksHaveTheShapeOfTheirTierAroundTheirShortLabel(String text, String label, RankBadges.Shape shape, int padding) {
         Badge badge = only(Component.literal(text).withStyle(ChatFormatting.BOLD));
         assertNull(badge.icon());
         assertFalse(badge.title());
-        assertEquals(BadgeFont.width(label) + 4, width(badge));
+        assertEquals(shape, badge.shape());
+        assertEquals(BadgeFont.width(label) + padding, width(badge));
     }
 
     @ParameterizedTest
@@ -408,7 +411,7 @@ class RankBadgesTest {
             assertTrue(badge.title());
             assertNull(badge.icon());
             assertEquals(Integer.parseInt(colors.substring(1, 7), 16), badge.style().getColor().getValue());
-            assertEquals(BadgeFont.width(badge.label()) + 4, width(badge));
+            assertEquals(BadgeFont.width(badge.label()) + 8, width(badge));
         }
     }
 

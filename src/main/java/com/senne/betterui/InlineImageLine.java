@@ -103,7 +103,7 @@ public final class InlineImageLine implements ChatLine {
         return y - (int) Math.round(-8 * (spacing + 1) + 4 * spacing) - lineHeight(spacing);
     }
 
-    private static double spacing() {
+    static double spacing() {
         return Minecraft.getInstance().options.chatLineSpacing().get();
     }
 

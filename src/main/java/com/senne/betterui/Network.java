@@ -66,6 +66,8 @@ public final class Network {
                         (payload, context) -> Updates.onServerVersion(payload.version()))
                 .playToClient(ShowNoticePayload.TYPE, ShowNoticePayload.STREAM_CODEC,
                         (payload, context) -> NoticeHandlers.receive(payload.kind(), payload.json()))
+                .playToClient(Welcome.TYPE, Welcome.STREAM_CODEC,
+                        (payload, context) -> WelcomeBanner.show(payload))
                 .playToServer(RequestSnapshotPayload.TYPE, RequestSnapshotPayload.STREAM_CODEC, Network::onRequest)
                 .playToServer(UiActionPayload.TYPE, UiActionPayload.STREAM_CODEC, Network::onAction);
     }
@@ -106,6 +108,15 @@ public final class Network {
             return false;
         }
         PacketDistributor.sendToPlayer(player, new ShowNoticePayload(kind, json));
+        return true;
+    }
+
+    /** False for a player whose mod cannot draw the welcome. */
+    static boolean sendWelcome(ServerPlayer player, Welcome welcome) {
+        if (player.isFakePlayer() || !player.connection.hasChannel(Welcome.TYPE)) {
+            return false;
+        }
+        PacketDistributor.sendToPlayer(player, welcome);
         return true;
     }
 
@@ -178,7 +189,7 @@ public final class Network {
         return new SnapshotPayload(json);
     }
 
-    private static <T extends CustomPacketPayload> CustomPacketPayload.Type<T> type(String path) {
+    static <T extends CustomPacketPayload> CustomPacketPayload.Type<T> type(String path) {
         return new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(BetterUi.MOD_ID, path));
     }
 

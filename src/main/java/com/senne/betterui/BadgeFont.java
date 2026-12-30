@@ -99,6 +99,10 @@ final class BadgeFont {
         return Math.max(0, glyphs(text).mapToInt(glyph -> glyph[0].length() + SPACING).sum() - SPACING);
     }
 
+    static boolean covers(String text) {
+        return text.toUpperCase(Locale.ROOT).codePoints().allMatch(GLYPHS::containsKey);
+    }
+
     /** The filled pixels of a text that starts at {@code left}, as one set of x positions for each row from top to bottom. */
     static BitSet[] rows(String text, int left) {
         BitSet[] rows = new BitSet[HEIGHT];

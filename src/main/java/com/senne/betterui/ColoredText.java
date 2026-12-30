@@ -72,7 +72,17 @@ final class ColoredText {
         return end.withColor(stops[last == 0 ? 0 : stops.length - 1]);
     }
 
-    private static int blend(int[] stops, int index, int last) {
+    /** The text with a color for every character, blended through the stops. */
+    static MutableComponent gradient(String text, int... stops) {
+        MutableComponent out = Component.empty();
+        int last = (int) text.codePoints().count() - 1;
+        int[] index = {0};
+        text.codePoints().forEach(point ->
+                literal(out, Character.toString(point), Style.EMPTY.withColor(blend(stops, index[0]++, last))));
+        return out;
+    }
+
+    static int blend(int[] stops, int index, int last) {
         double position = last == 0 ? 0 : (double) index / last * (stops.length - 1);
         int segment = Math.min((int) position, stops.length - 2);
         int color = 0;
