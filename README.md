@@ -54,7 +54,9 @@ makes the menu bigger until it fills the available space.
 | **Level** | **Events** |
 | ![Level progress and upcoming rewards](docs/screenshots/level.png) | ![Event countdown and prizes](docs/screenshots/events.png) |
 
-Pick a title, badge, name color or trail in the Wardrobe. Open Events during a game to see live scores. You can also
+Pick a title, badge, name color or trail in the Wardrobe. With Better-Leveling 1.4.0 it also has a **Chat** tab for the
+color of your messages and a **Plate** tab for a plate behind your name. Players without Better-UI see the chat color, but
+not the plate. Open Events during a game to see live scores. You can also
 check block limits and server performance. Commands such as `/today` and `/dailies` open the same style of menu.
 
 ### Shops, trading and travel
@@ -64,6 +66,9 @@ type `/trade <player>`. Both players must confirm before anything moves.
 
 With SimpleEconomy 2.5.0 or newer on the server, swords or tools of the same kind and price in one shop share one card.
 Open it to compare their enchantments and buy the one you want.
+
+Point at a shop offer to see the item with its mod and effects, the price, the stock, the seller and what a click does.
+Hold **Shift** for the normal item tooltip.
 
 | Shop | Economy |
 |---|---|
@@ -82,12 +87,20 @@ Trading, Pig race and Connect four need SimpleEconomy 2.4.0 or newer on the serv
 |---|---|
 | ![Coinflip, Pig race and Connect four](docs/screenshots/games.png) | ![Four pigs racing for a 150-coin pot](docs/screenshots/game.png) |
 
+### Notices and level-ups
+
+With SimpleEconomy 2.6.0 on the server, sales, buy orders, new inbox items, your daily reward, trade requests and game
+invites slide in at the top right. At most three show at once, and they wait while a menu is open. With Better-Leveling
+1.4.0, a new level and what you unlocked appear above the crosshair for about three seconds.
+
 ### Chat and player list
 
 - Player faces next to messages
 - Rank badges in chat, in the player list and above players, with a shape for every tier
 - A welcome with the server's name and Discord and website buttons, on servers that set one up
-- Level-up messages in their own colors
+- Level-up messages in their own colors, and item and coin icons in server messages
+- Chat colors and name plates from the Wardrobe
+- A player list grouped per server, in the **Modern** style
 - GIFs and images in the chat itself, and a still picture for many Discord videos
 - A picker for GIFs, stickers and emotes, with GIF search and trending GIFs, on servers that offer it
 - Discord messages with emotes, replies and reactions
@@ -96,6 +109,10 @@ Trading, Pig race and Connect four need SimpleEconomy 2.4.0 or newer on the serv
 
 ![Player list with rank badges and playtime](docs/screenshots/tablist.png)
 
+In the **Modern** style, the player list has one group per server, with your own server first, and shows heads, ranks,
+playtime and ping. The server's text above and below the list stays as it is. With many players the list adds columns and
+then makes itself smaller, so that everyone fits.
+
 ## Settings
 
 Click the gear in the menu to change the look or turn features off. You can choose between three styles:
@@ -103,7 +120,7 @@ Click the gear in the menu to change the look or turn features off. You can choo
 | Style | Look |
 |---|---|
 | **Minecraft+** | Minecraft font, with all chat features. This is the default. |
-| **Modern** | Smooth font, with all chat features |
+| **Modern** | Smooth font, all chat features and the player list per server |
 | **Vanilla** | The normal Minecraft chat and player list. The new menus stay on. |
 
 On servers with Better-UI, open **Notifications** to turn alerts for events, level-ups, shop sales, trade requests

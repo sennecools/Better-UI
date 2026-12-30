@@ -25,7 +25,7 @@ These are the default settings. You can copy them as they are:
 
 | Key | What it does |
 |---|---|
-| `uiStyle` | The look: `minecraft_plus` uses the Minecraft font, `modern` uses a smooth font, and `vanilla` keeps the classic chat, tab list and names and ignores the six switches below it. The menus stay on in every style. |
+| `uiStyle` | The look: `minecraft_plus` uses the Minecraft font, `modern` uses a smooth font and the player list per server, and `vanilla` keeps the classic chat, tab list and names and ignores the six switches below it. The menus stay on in every style. |
 | `chatHeads` | Shows player faces beside chat messages. |
 | `rankBadges` | Shows rank and server badges with names. |
 | `discordEmotes` | Shows Discord emotes in chat and turns on the picker for emotes, stickers and GIFs. |
@@ -39,6 +39,45 @@ These are the default settings. You can copy them as they are:
 
 Close the game before you edit the file, because the game reads it only at startup. The switches must be `true` or `false`
 without quotes. If the file contains a mistake, the game uses the default settings and writes a warning to `logs/latest.log`.
+
+### Notifications
+
+On servers with Better-UI, **Notifications** in the settings has a switch for each kind of news. The server remembers your
+choice. These switches also cover what Better-UI 4.2.0 draws on your screen:
+
+| Switch | What it turns off |
+|---|---|
+| **Level-up pop-up** | Your new level, on screen and in chat |
+| **Sales in your shop** | Who bought what, and what you earned |
+| **Buy orders** | Items that arrived for your order |
+| **New inbox items** | The notice for a new item; you still hear about it when you join |
+| **Daily reward** | The reminder that your reward is ready |
+| **Trade requests**, **Coinflip invites**, **Game invites** | The notice for a request or invite |
+
+### Server settings
+
+A dedicated server creates `config/betterui-server.json` when it first starts. Restart the server after a change.
+
+```json
+{
+  "apiBaseUrl": "",
+  "downloadReminder": false,
+  "networkName": "",
+  "discordUrl": "",
+  "websiteUrl": ""
+}
+```
+
+| Key | What it does |
+|---|---|
+| `apiBaseUrl` | The address of the bot with the emotes, stickers and GIFs, sent to players. |
+| `downloadReminder` | Reminds players without the current mod to install or update it. See [the server guide](server.md#remind-players-to-install-or-update-the-mod). |
+| `networkName` | The name in the welcome for joining players, at most 32 characters. Empty turns the welcome off. |
+| `discordUrl` | The Discord button or link in the welcome. Empty leaves it out. |
+| `websiteUrl` | The website button or link in the welcome. Empty leaves it out. |
+
+The three addresses must start with `https://` and use a public domain name. An existing file needs the three welcome keys
+added by hand.
 
 ### Updates
 

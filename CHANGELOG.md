@@ -4,15 +4,6 @@ Notes for older versions are on the [releases page](https://github.com/sennecool
 
 ## 4.2.0
 
-- **A rank has its own shape.** Imperium and Supremium badges have pointed ends, Insanium and Owner badges are slanted,
-  and the other ranks keep a box. All badges are a little larger.
-- **A welcome when you join.** A server can show its name in large letters with buttons for its Discord and website.
-  Players without the mod get the same as colored text with links. It is off until the server owner sets `networkName`,
-  and optionally `discordUrl` and `websiteUrl` (both `https`), in `config/betterui-server.json`.
-- **Level-ups stand out.** "Alex reached Level 25" gets its own colors and an experience bottle.
-
-The welcome needs Better-UI 4.2.0 on the server. The level-up line needs a server that sends it.
-
 - **Always up to date.** A normal start of the game now installs the newest Better-UI before the mods load, so you play
   with it right away. Without a connection the game starts as usual.
 - **A way back.** If a new version does not reach the title screen, the next start uses the version you had.
@@ -20,8 +11,27 @@ The welcome needs Better-UI 4.2.0 on the server. The level-up line needs a serve
   **Update and close** and **Join anyway**. It takes the place of the message in chat.
 - **Your choice.** Turn off **Update Automatically** in the settings to update when you want. With **Update Check** off,
   nothing looks for updates.
+- **See an offer at a glance.** Point at a shop offer for a card with the item, its mod and effects, the price, the stock,
+  the seller and what a click does. Hold Shift for the normal item tooltip.
+- **News in the top right.** Sales, buy orders, new inbox items, your daily reward, trade requests and game invites slide
+  in there, at most three at once. They wait while a menu is open.
+- **A new level-up.** Your new level and what you unlocked appear above the crosshair for about three seconds.
+- **Servers in the player list.** In the **Modern** style, players are grouped per server with their rank, playtime and ping.
+  The server's text above and below the list stays. **Minecraft+** and **Vanilla** keep their list.
+- **A rank has its own shape.** Imperium and Supremium badges have pointed ends, Insanium and Owner badges are slanted,
+  and the other ranks keep a box. All badges are a little larger.
+- **A welcome when you join.** A server can show its name in large letters with buttons for its Discord and website.
+  Players without the mod get the same as colored text with links. It is off until the server owner sets `networkName`,
+  and optionally `discordUrl` and `websiteUrl` (both `https`), in `config/betterui-server.json`.
+- **Clearer chat lines.** "Alex reached Level 25" gets its own colors and an experience bottle, and server messages can show
+  item and coin icons.
+- **Your own look in chat.** The Wardrobe has two new tabs, **Chat** for the color of your messages and **Plate** for a
+  plate behind your name, both with a preview.
 
 Updating by itself starts with the first update after this version.
+
+The welcome needs Better-UI 4.2.0 on the server. The notices and the icons in chat need SimpleEconomy 2.6.0, and the new
+level-up and the two Wardrobe tabs need Better-Leveling 1.4.0. Without these, everything else works as before.
 
 ## 4.1.0
 

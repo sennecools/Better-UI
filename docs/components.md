@@ -13,6 +13,7 @@ A page has no sizes, colours or buttons of its own for anything in this list. Ch
 | `Type.HERO` | 3 | the title of a question or a result, the one number a page is about |
 
 Text is never smaller than 1. A text that does not fit goes one size down, then to a shorter wording, then gets dots.
+The one exception is the [wide small letters](#wide-small-letters), which are lower than the game's own letters.
 
 Use `ShopArt.Icon.COIN` for the gold coin and `XP` for the game's experience orb, at whole pixel scales.
 Keep the server's currency. Show “500 coins”, “1 coin” or “250 XP” beside the icon wherever it fits. Align digits in lists.
@@ -68,6 +69,20 @@ SimpleEconomy 2.5.0 marks a listing with a line in its lore. Without these lines
 | `Sold one at a time` | the button says Buy. Buying, selling and managing show no amounts, no stock bar and no Add |
 
 A variant that is gone is a barrier without a price. It is never a card and cannot be bought.
+
+## Wide small letters
+
+`Ui.small` draws the 5 pixel high letters of `BadgeFont` (W5), one GUI pixel per pixel, with a shadow, in one color or a
+gradient. `Ui.smallWidth` gives their width. They are capitals only and are for short labels: badges, the title of a notice,
+the server bars and the large first line of the tab list. Never write a sentence or an amount in them.
+
+## Screens over the game
+
+| Part | Rules |
+|---|---|
+| `NoticeOverlay` | at most 3 notices at the top right, below toasts, boss bars and effect icons; hidden while a menu, the player list or the debug screen is open. A server sends them with `Notices.show` |
+| `LevelUpOverlay` | the level-up above the crosshair for about 3 seconds; level-ups close together become one, and one that a screen held back for 30 seconds is dropped |
+| `TabList` | `modern` style only; the server's header and footer as sent, one group per server, own server first. It adds columns, then lowers the rows, and only then shrinks the whole panel |
 
 ## Places
 
