@@ -78,7 +78,7 @@ final class LevelUpOverlay {
         float left = 1 - out;
         int cx = g.guiWidth() / 2;
         int top = Math.max(12, g.guiHeight() / 2 - 70) - (int) (out * 8);
-        shade(g, cx, top + 18, 150 * clamp(t / 0.4F) * left);
+        shade(g, cx, top + 18, 50 * clamp(t / 0.4F) * left);
         heading(g, cx, top, t, left);
         number(g, font, cx, top + 12, notice.level(), t, left);
         if (t > 0.55F) {

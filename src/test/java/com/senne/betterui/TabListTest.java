@@ -38,6 +38,19 @@ class TabListTest {
     }
 
     @Test
+    void everyGroupKeepsTheRankOrderOfTheServerInsteadOfSortingByName() {
+        // Better-TabList orders by rank through team names, so the names here are deliberately not alphabetical.
+        List<TabList.Group<String>> groups = TabList.group(List.of("Zed", "Yara", "Wim", "Bo", "Ann", "Cas"),
+                name -> switch (name) {
+                    case "Zed", "Bo" -> TabList.Server.ATM10;
+                    case "Wim" -> null;
+                    default -> TabList.Server.MONS;
+                }, TabList.Server.ATM10);
+        assertEquals(List.of(new TabList.Group<>(TabList.Server.ATM10, List.of("Zed", "Wim", "Bo")),
+                new TabList.Group<>(TabList.Server.MONS, List.of("Yara", "Ann", "Cas"))), groups);
+    }
+
+    @Test
     void playersWithoutATagBelongToTheOwnServer() {
         List<TabList.Group<String>> groups = TabList.group(List.of("guest", "a1"),
                 name -> name.equals("a1") ? TabList.Server.ATM10 : null, TabList.Server.ATM10);

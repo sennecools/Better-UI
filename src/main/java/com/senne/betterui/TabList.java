@@ -34,7 +34,7 @@ import net.minecraft.world.scores.criteria.ObjectiveCriteria;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 
-/** The tab list of the modern look: one group per server, between the header and footer of the server. */
+/** The tab list of every style but vanilla: one group per server, between the header and footer of the server. */
 public final class TabList {
     private static final int TOP = 10;
     private static final int BOTTOM = 4;

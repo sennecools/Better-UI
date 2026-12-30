@@ -35,7 +35,6 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
-import net.minecraft.world.scores.criteria.ObjectiveCriteria;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.AfterAll;
@@ -327,16 +326,16 @@ class NameBadgesTest {
         assertSplit(Component.literal("[Owner]  7h"), "[Owner]", "  ", "7h");
     }
 
-    private static TabPlaytime assertSplit(Component line, String name, String space, String hours) {
+    private static TabPlaytime assertSplit(Component line, String name, String gap, String hours) {
         TabPlaytime playtime = TabPlaytime.of(line);
         assertEquals(name, playtime.name().getString());
-        assertEquals(space, playtime.space().getString());
         assertEquals(hours, playtime.hours().getString());
-        List<Map.Entry<String, Style>> parts = new ArrayList<>();
-        for (Component part : List.of(playtime.name(), playtime.space(), playtime.hours())) {
-            parts.addAll(cells(part.getVisualOrderText()));
-        }
-        assertEquals(cells(line.getVisualOrderText()).subList(0, parts.size()), parts);
+        List<Map.Entry<String, Style>> whole = cells(line.getVisualOrderText());
+        List<Map.Entry<String, Style>> start = cells(playtime.name().getVisualOrderText());
+        List<Map.Entry<String, Style>> end = cells(playtime.hours().getVisualOrderText());
+        int from = start.size() + gap.length();
+        assertEquals(whole.subList(0, start.size()), start);
+        assertEquals(whole.subList(from, from + end.size()), end);
         return playtime;
     }
 
@@ -346,148 +345,6 @@ class NameBadgesTest {
     void lineWithoutHoursStaysWhole(String text) {
         Component line = Component.literal(text);
         assertNull(TabPlaytime.of(line));
-        assertEquals(NameBadges.width(font, line), new TabPlaytime.Columns(null).add(font, line));
-    }
-
-    @Test
-    void playtimeDoesNotChangeTheColumnWidth() throws Exception {
-        for (String text : List.of("Ally  240h", "[Owner] Ally  2048h", "[VIP] [Mod] Ally Cat 0h")) {
-            Component line = Component.literal(text);
-            assertEquals(NameBadges.width(font, line), new TabPlaytime.Columns(null).add(font, line), text);
-            assertEquals(NameBadges.width(font, line), new TabPlaytime.Columns(ObjectiveCriteria.RenderType.INTEGER).add(font, line), text);
-        }
-        useConfig(NO_BADGES);
-        Component line = Component.literal("[Owner] Ally  240h");
-        assertEquals(font.width(line), new TabPlaytime.Columns(null).add(font, line));
-    }
-
-    @Test
-    void onlyAListWithScoresMakesRoomForTheWidestPlaytimeBehindTheWidestName() {
-        List<String> lines = List.of("Ally  2048h", "Ally Cat  7h", "Ally Cat Dog");
-        assertEquals(12 * CHAR, width(new TabPlaytime.Columns(null), lines));
-        assertEquals(12 * CHAR + 4 + 5 * CHAR, width(new TabPlaytime.Columns(ObjectiveCriteria.RenderType.INTEGER), lines));
-        assertEquals(12 * CHAR, width(new TabPlaytime.Columns(ObjectiveCriteria.RenderType.INTEGER), List.of("Ally", "Ally Cat Dog")));
-    }
-
-    @ParameterizedTest
-    @CsvSource({"INTEGER, 24", "INTEGER, 60", "HEARTS, 90"})
-    void scoresLineUpInFrontOfTheWidestPlaytime(ObjectiveCriteria.RenderType type, int score) {
-        List<String> lines = List.of("Ally  2048h", "[Owner] Ally Cat  7h", "Ally", "[Owner] [VIP] Ally Dog");
-        TabPlaytime.Columns columns = new TabPlaytime.Columns(type);
-        int right = 100 + width(columns, lines) + score + 13;
-        columns.setScoreWidth(score);
-        for (String text : lines) {
-            TabPlaytime.Row row = row(columns, text, right);
-            assertEquals(right - 11 - 3 - 5 * CHAR - 3, row.scoreEnd(), text);
-            assertEquals(row.scoreEnd() - score, row.scoreX(), text);
-            assertTrue(nameEnd(text) <= row.nameEnd() && row.nameEnd() <= row.scoreX(), text);
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(ints = {0, 1, 20, 200})
-    void playtimeEndsThreePixelsInFrontOfThePingBars(int squeezed) {
-        List<String> lines = List.of("Ally  240h", "[Owner] Ally  2048h", "Ally 0h");
-        TabPlaytime.Columns columns = new TabPlaytime.Columns(null);
-        int right = 100 + width(columns, lines) + 13 - squeezed;
-        for (String text : lines) {
-            TabPlaytime.Row row = row(columns, text, right);
-            assertEquals(right - 11 - 3, row.hoursX() + font.width(TabPlaytime.of(Component.literal(text)).hours()), text);
-            assertEquals(row.hoursX() - 3, row.nameEnd(), text);
-            assertTrue(squeezed > 0 || nameEnd(text) <= row.nameEnd(), text);
-        }
-    }
-
-    @Test
-    void squeezedNameEndsInFrontOfTheScore() {
-        TabPlaytime.Columns columns = new TabPlaytime.Columns(ObjectiveCriteria.RenderType.INTEGER);
-        width(columns, List.of("[Owner] Ally  240h", "Ally"));
-        columns.setScoreWidth(18);
-        assertEquals(new TabPlaytime.Row(141, 200 - 14 - 24, 141, 159), row(columns, "Ally  240h", 200));
-        assertEquals(new TabPlaytime.Row(141, 200 - 14, 141, 159), row(columns, "Ally", 200));
-    }
-
-    @Test
-    void squeezedHeartsLeaveHalfOfTheSpaceToTheName() {
-        TabPlaytime.Columns columns = new TabPlaytime.Columns(ObjectiveCriteria.RenderType.HEARTS);
-        width(columns, List.of("Ally Cat Dog  240h"));
-        assertEquals(new TabPlaytime.Row(129, 162, 129, 159), row(columns, "Ally  240h", 200));
-        columns = new TabPlaytime.Columns(ObjectiveCriteria.RenderType.HEARTS);
-        width(columns, List.of("Cat  240h"));
-        assertEquals(100 + 3 * CHAR + 2 * CHAR - 4, row(columns, "Cat  240h", 200).scoreX());
-    }
-
-    @Test
-    void listWithoutPlaytimesIsLeftToVanilla() {
-        TabPlaytime.Columns columns = new TabPlaytime.Columns(ObjectiveCriteria.RenderType.INTEGER);
-        width(columns, List.of("Ally", "[Owner] Ally  1d 2h"));
-        columns.setScoreWidth(18);
-        assertNull(columns.row(font, null, 100, 300));
-        columns = new TabPlaytime.Columns(null);
-        width(columns, List.of("Ally Cat"));
-        assertNull(row(columns, "Ally Cat", 100 + 8 * CHAR + 13));
-    }
-
-    @Test
-    void nameWithoutPlaytimeEndsInFrontOfThePingBars() {
-        for (List<String> lines : List.of(List.of("Ally  7h", "Ally Cat"), List.of("Ally Cat"))) {
-            TabPlaytime.Columns columns = new TabPlaytime.Columns(null);
-            int right = 100 + width(columns, lines) + 13;
-            assertEquals(right - 1 - 13, row(columns, "Ally Cat", right - 1).nameEnd(), lines.toString());
-        }
-    }
-
-    @Test
-    void squeezedScoreWithoutPlaytimesStaysInFrontOfThePingBars() {
-        TabPlaytime.Columns columns = new TabPlaytime.Columns(ObjectiveCriteria.RenderType.INTEGER);
-        width(columns, List.of("Ally Cat Dog"));
-        columns.setScoreWidth(18);
-        assertEquals(new TabPlaytime.Row(170, 186, 170, 188), row(columns, "Ally Cat Dog", 200));
-        columns = new TabPlaytime.Columns(ObjectiveCriteria.RenderType.HEARTS);
-        width(columns, List.of("Ally Cat Dog"));
-        assertEquals(new TabPlaytime.Row(144, 186, 144, 188), row(columns, "Ally Cat Dog", 200));
-    }
-
-    // Follows the column width of PlayerTabOverlay.render, with nine pixels for the head.
-    @ParameterizedTest
-    @CsvSource({"1, 320", "2, 320", "3, 427", "4, 640", "4, 427"})
-    void everyRowKeepsItsNameAndNeverReachesTheScoreOrThePingBars(int listColumns, int screen) throws Exception {
-        List<ObjectiveCriteria.RenderType> types = new ArrayList<>(List.of(ObjectiveCriteria.RenderType.values()));
-        types.add(null);
-        for (ChatConfig.Values config : List.of(BADGES, NO_BADGES)) {
-            useConfig(config);
-            for (ObjectiveCriteria.RenderType type : types) {
-                for (String playtime : List.of("", "  7h", "  2048h")) {
-                    assertRowsFit(listColumns, screen, type, playtime);
-                }
-            }
-        }
-    }
-
-    private static void assertRowsFit(int listColumns, int screen, ObjectiveCriteria.RenderType type, String playtime) {
-        List<Component> lines = List.of(tabLine("Al", playtime), tabLine("Senne", playtime), tabLine("SixteenLetters16", ""));
-        TabPlaytime.Columns columns = new TabPlaytime.Columns(type);
-        int score = type == null ? 0 : type == ObjectiveCriteria.RenderType.HEARTS ? 90 : 3 * CHAR;
-        int widest = lines.stream().mapToInt(line -> columns.add(font, line)).max().orElseThrow();
-        columns.setScoreWidth(score);
-        int column = Math.min(listColumns * (9 + widest + score + 13), screen - 50) / listColumns;
-        int right = 100 + column - 9;
-        for (Component line : lines) {
-            TabPlaytime split = TabPlaytime.of(line);
-            Component name = split == null ? line : split.name();
-            String player = name.getString().substring(name.getString().lastIndexOf(' ') + 1);
-            TabPlaytime.Row row = columns.row(font, split, 100, right);
-            Component fitted = row == null ? name : NameBadges.fit(font, name, player, row.nameEnd() - 100);
-            String at = fitted.getString() + " in " + column + " pixels";
-            int end = 100 + NameBadges.width(font, fitted);
-            int limit = right - 13 - score;
-            if (row != null) {
-                limit = score > 0 ? row.scoreX() : split == null ? right - 13 : row.hoursX() - 3;
-                assertTrue(row.scoreEnd() <= (split == null ? right - 12 : row.hoursX() - 3), at);
-            }
-            assertTrue(end <= limit, at);
-            assertNamed(player, fitted, at);
-        }
     }
 
     private static Component tabLine(String player, String playtime) {
@@ -792,20 +649,6 @@ class NameBadgesTest {
         Component fitted = NameBadges.fit(font, name, player, room);
         assertEquals(expected, fitted.getString());
         assertTrue(NameBadges.width(font, fitted) <= room, expected);
-    }
-
-    private static int width(TabPlaytime.Columns columns, List<String> lines) {
-        return lines.stream().mapToInt(line -> columns.add(font, Component.literal(line))).max().orElseThrow();
-    }
-
-    private static TabPlaytime.Row row(TabPlaytime.Columns columns, String line, int right) {
-        return columns.row(font, TabPlaytime.of(Component.literal(line)), 100, right);
-    }
-
-    private static int nameEnd(String text) {
-        Component line = Component.literal(text);
-        TabPlaytime playtime = TabPlaytime.of(line);
-        return 100 + NameBadges.width(font, playtime == null ? line : playtime.name());
     }
 
     private static void assertVertices(List<Vertex> expected, List<Vertex> actual) {

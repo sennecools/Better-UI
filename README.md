@@ -100,7 +100,7 @@ invites slide in at the top right. At most three show at once, and they wait whi
 - A welcome with the server's name and Discord and website buttons, on servers that set one up
 - Level-up messages in their own colors, and item and coin icons in server messages
 - Chat colors and name plates from the Wardrobe
-- A player list grouped per server, in the **Modern** style
+- A player list grouped per server
 - GIFs and images in the chat itself, and a still picture for many Discord videos
 - A picker for GIFs, stickers and emotes, with GIF search and trending GIFs, on servers that offer it
 - Discord messages with emotes, replies and reactions
@@ -109,9 +109,9 @@ invites slide in at the top right. At most three show at once, and they wait whi
 
 ![Player list with rank badges and playtime](docs/screenshots/tablist.png)
 
-In the **Modern** style, the player list has one group per server, with your own server first, and shows heads, ranks,
-playtime and ping. The server's text above and below the list stays as it is. With many players the list adds columns and
-then makes itself smaller, so that everyone fits.
+In **Minecraft+** and **Modern**, the player list has one group per server, with your own server first, and shows
+heads, ranks, playtime and ping. The server's text above and below the list stays as it is. With many players the list
+adds columns and then makes itself smaller, so that everyone fits.
 
 ## Settings
 
@@ -120,7 +120,7 @@ Click the gear in the menu to change the look or turn features off. You can choo
 | Style | Look |
 |---|---|
 | **Minecraft+** | Minecraft font, with all chat features. This is the default. |
-| **Modern** | Smooth font, all chat features and the player list per server |
+| **Modern** | Smooth font, with all chat features |
 | **Vanilla** | The normal Minecraft chat and player list. The new menus stay on. |
 
 On servers with Better-UI, open **Notifications** to turn alerts for events, level-ups, shop sales, trade requests

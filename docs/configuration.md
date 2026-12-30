@@ -25,7 +25,7 @@ These are the default settings. You can copy them as they are:
 
 | Key | What it does |
 |---|---|
-| `uiStyle` | The look: `minecraft_plus` uses the Minecraft font, `modern` uses a smooth font and the player list per server, and `vanilla` keeps the classic chat, tab list and names and ignores the six switches below it. The menus stay on in every style. |
+| `uiStyle` | The look: `minecraft_plus` uses the Minecraft font, `modern` uses a smooth font, and `vanilla` keeps the classic chat, tab list and names and ignores the six switches below it. The menus stay on in every style. |
 | `chatHeads` | Shows player faces beside chat messages. |
 | `rankBadges` | Shows rank and server badges with names. |
 | `discordEmotes` | Shows Discord emotes in chat and turns on the picker for emotes, stickers and GIFs. |

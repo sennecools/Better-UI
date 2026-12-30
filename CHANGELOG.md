@@ -16,8 +16,8 @@ Notes for older versions are on the [releases page](https://github.com/sennecool
 - **News in the top right.** Sales, buy orders, new inbox items, your daily reward, trade requests and game invites slide
   in there, at most three at once. They wait while a menu is open.
 - **A new level-up.** Your new level and what you unlocked appear above the crosshair for about three seconds.
-- **Servers in the player list.** In the **Modern** style, players are grouped per server with their rank, playtime and ping.
-  The server's text above and below the list stays. **Minecraft+** and **Vanilla** keep their list.
+- **Servers in the player list.** Players are grouped per server with their rank, playtime and ping, in the order the
+  server gives them. The server's text above and below the list stays. **Vanilla** keeps the normal list.
 - **A rank has its own shape.** Imperium and Supremium badges have pointed ends, Insanium and Owner badges are slanted,
   and the other ranks keep a box. All badges are a little larger.
 - **A welcome when you join.** A server can show its name in large letters with buttons for its Discord and website.

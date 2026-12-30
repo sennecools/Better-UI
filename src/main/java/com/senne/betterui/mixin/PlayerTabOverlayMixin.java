@@ -1,35 +1,21 @@
 package com.senne.betterui.mixin;
 
-import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.llamalad7.mixinextras.sugar.Local;
-import com.llamalad7.mixinextras.sugar.Share;
-import com.llamalad7.mixinextras.sugar.ref.LocalIntRef;
-import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import com.senne.betterui.ChatConfig;
-import com.senne.betterui.NameBadges;
 import com.senne.betterui.Showcase;
 import com.senne.betterui.TabList;
-import com.senne.betterui.TabPlaytime;
-import com.senne.betterui.UiFonts;
 import java.util.List;
-import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.PlayerTabOverlay;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.FormattedText;
 import net.minecraft.world.scores.Objective;
 import net.minecraft.world.scores.Scoreboard;
 import org.jetbrains.annotations.Nullable;
-import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(PlayerTabOverlay.class)
@@ -55,73 +41,11 @@ abstract class PlayerTabOverlayMixin {
     }
 
     @Inject(method = "render", at = @At("HEAD"), cancellable = true)
-    private void betterui$start(GuiGraphics graphics, int width, Scoreboard scoreboard, @Nullable Objective objective,
-            CallbackInfo callback, @Share("columns") LocalRef<TabPlaytime.Columns> columns) {
-        if (ChatConfig.modern()) {
+    private void betterui$render(GuiGraphics graphics, int width, Scoreboard scoreboard, @Nullable Objective objective,
+            CallbackInfo callback) {
+        if (ChatConfig.overridesEnabled()) {
             TabList.render(graphics, getPlayerInfos(), scoreboard, objective, header, footer, this::getNameForDisplay);
             callback.cancel();
-        } else if (ChatConfig.overridesEnabled()) {
-            columns.set(new TabPlaytime.Columns(objective == null ? null : objective.getRenderType()));
         }
-    }
-
-    @ModifyExpressionValue(method = {"render", "renderTablistScore", "renderTablistHearts"}, at = @At(value = "FIELD", target = "Lnet/minecraft/client/Minecraft;font:Lnet/minecraft/client/gui/Font;", opcode = Opcodes.GETFIELD))
-    private Font betterui$font(Font font) {
-        return UiFonts.select(font);
-    }
-
-    // Ordinal 0 measures the player name, ordinal 1 its score.
-    @WrapOperation(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/Font;width(Lnet/minecraft/network/chat/FormattedText;)I", ordinal = 0))
-    private int betterui$width(Font font, FormattedText text, Operation<Integer> original,
-            @Share("columns") LocalRef<TabPlaytime.Columns> columns) {
-        return columns.get() != null && text instanceof Component line ? columns.get().add(font, line) : original.call(font, text);
-    }
-
-    // Ordinal 0 is the widest name, ordinal 1 the widest score.
-    @ModifyExpressionValue(method = "render", at = @At(value = "INVOKE", target = "Ljava/lang/Math;max(II)I", ordinal = 1))
-    private int betterui$scoreWidth(int width, @Share("columns") LocalRef<TabPlaytime.Columns> columns) {
-        if (columns.get() != null) {
-            columns.get().setScoreWidth(width);
-        }
-        return width;
-    }
-
-    @ModifyArg(method = "render", index = 2, at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/GuiGraphics;fill(IIIII)V", ordinal = 2))
-    private int betterui$rowEnd(int right, @Share("rowEnd") LocalIntRef rowEnd) {
-        rowEnd.set(right);
-        return right;
-    }
-
-    @WrapOperation(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/GuiGraphics;drawString(Lnet/minecraft/client/gui/Font;Lnet/minecraft/network/chat/Component;III)I"))
-    private int betterui$draw(GuiGraphics graphics, Font font, Component line, int x, int y, int color, Operation<Integer> original,
-            @Local PlayerInfo player, @Share("columns") LocalRef<TabPlaytime.Columns> columns, @Share("rowEnd") LocalIntRef rowEnd,
-            @Share("row") LocalRef<TabPlaytime.Row> placed) {
-        if (columns.get() == null) {
-            return original.call(graphics, font, line, x, y, color);
-        }
-        TabPlaytime playtime = TabPlaytime.of(line);
-        Component name = playtime == null ? line : playtime.name();
-        TabPlaytime.Row row = columns.get().row(font, playtime, x, rowEnd.get());
-        placed.set(row);
-        if (row != null) {
-            name = NameBadges.fit(font, name, player.getProfile().getName(), row.nameEnd() - x);
-        }
-        if (!NameBadges.draw(graphics, font, name, x, y, color)) {
-            original.call(graphics, font, name, x, y, color);
-        }
-        if (playtime != null) {
-            graphics.drawString(font, playtime.hours(), row.hoursX(), y, color);
-        }
-        return x + NameBadges.width(font, name);
-    }
-
-    @ModifyArg(method = "render", index = 3, at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/components/PlayerTabOverlay;renderTablistScore(Lnet/minecraft/world/scores/Objective;ILnet/minecraft/client/gui/components/PlayerTabOverlay$ScoreDisplayEntry;IILjava/util/UUID;Lnet/minecraft/client/gui/GuiGraphics;)V"))
-    private int betterui$scoreStart(int x, @Share("row") LocalRef<TabPlaytime.Row> row) {
-        return row.get() == null ? x : row.get().scoreX();
-    }
-
-    @ModifyArg(method = "render", index = 4, at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/components/PlayerTabOverlay;renderTablistScore(Lnet/minecraft/world/scores/Objective;ILnet/minecraft/client/gui/components/PlayerTabOverlay$ScoreDisplayEntry;IILjava/util/UUID;Lnet/minecraft/client/gui/GuiGraphics;)V"))
-    private int betterui$scoreEnd(int x, @Share("row") LocalRef<TabPlaytime.Row> row) {
-        return row.get() == null ? x : row.get().scoreEnd();
     }
 }

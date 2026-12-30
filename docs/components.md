@@ -83,7 +83,7 @@ the server bars and the large first line of the tab list. Never write a sentence
 |---|---|
 | `NoticeOverlay` | at most 3 notices at the top right, below toasts, boss bars and effect icons; hidden while a menu, the player list or the debug screen is open. A server sends them with `Notices.show` |
 | `LevelUpOverlay` | the level-up above the crosshair for about 3 seconds; level-ups close together become one, and one that a screen held back for 30 seconds is dropped |
-| `TabList` | `modern` style only; the server's header and footer as sent, one group per server, own server first. It adds columns, then lowers the rows, and only then shrinks the whole panel |
+| `TabList` | every style but `vanilla`; the server's header and footer as sent, one group per server, own server first. It adds columns, then lowers the rows, and only then shrinks the whole panel |
 
 ## Places
 
