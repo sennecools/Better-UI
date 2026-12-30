@@ -84,9 +84,14 @@ final class BadgeFont {
         glyph('|', "#", "#", "#", "#", "#");
         glyph('}', "##.", ".#.", "..#", ".#.", "##.");
         glyph('~', ".....", ".#...", "#.#.#", "...#.", ".....");
+        glyph('\u00B7', ".", ".", "#", ".", ".");
     }
 
     private BadgeFont() {
+    }
+
+    static boolean has(int codePoint) {
+        return GLYPHS.containsKey(Character.toUpperCase(codePoint));
     }
 
     /** The width of the text in whole pixels, without space behind the last glyph. */

@@ -11,6 +11,7 @@ import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import com.senne.betterui.ChatConfig;
 import com.senne.betterui.NameBadges;
 import com.senne.betterui.Showcase;
+import com.senne.betterui.TabList;
 import com.senne.betterui.TabPlaytime;
 import com.senne.betterui.UiFonts;
 import java.util.List;
@@ -26,7 +27,6 @@ import org.jetbrains.annotations.Nullable;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
-import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
@@ -34,14 +34,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(PlayerTabOverlay.class)
 abstract class PlayerTabOverlayMixin {
-    @Unique
-    private static final int betterui$PANEL = 0xD02B2D31;
-    @Unique
-    private static final int betterui$ROW = 0x12FFFFFF;
-    @Unique
-    private static final int betterui$VANILLA_ROW = 0x20FFFFFF;
-    @Unique
-    private static final int betterui$CORNER = 2;
     @Shadow
     @Nullable
     private Component header;
@@ -49,15 +41,26 @@ abstract class PlayerTabOverlayMixin {
     @Nullable
     private Component footer;
 
+    @Shadow
+    private List<PlayerInfo> getPlayerInfos() {
+        throw new AssertionError();
+    }
+
+    @Shadow
+    public abstract Component getNameForDisplay(PlayerInfo player);
+
     @ModifyReturnValue(method = "getPlayerInfos", at = @At("RETURN"))
     private List<PlayerInfo> betterui$showcase(List<PlayerInfo> online) {
         return ChatConfig.overridesEnabled() ? Showcase.withPlayers(online) : online;
     }
 
-    @Inject(method = "render", at = @At("HEAD"))
+    @Inject(method = "render", at = @At("HEAD"), cancellable = true)
     private void betterui$start(GuiGraphics graphics, int width, Scoreboard scoreboard, @Nullable Objective objective,
             CallbackInfo callback, @Share("columns") LocalRef<TabPlaytime.Columns> columns) {
-        if (ChatConfig.overridesEnabled()) {
+        if (ChatConfig.modern()) {
+            TabList.render(graphics, getPlayerInfos(), scoreboard, objective, header, footer, this::getNameForDisplay);
+            callback.cancel();
+        } else if (ChatConfig.overridesEnabled()) {
             columns.set(new TabPlaytime.Columns(objective == null ? null : objective.getRenderType()));
         }
     }
@@ -81,41 +84,6 @@ abstract class PlayerTabOverlayMixin {
             columns.get().setScoreWidth(width);
         }
         return width;
-    }
-
-    // Ordinal 0 is the background of the header, 1 that of the list, 2 that of a row and 3 that of the footer.
-    @WrapOperation(method = "render", at = {
-            @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/GuiGraphics;fill(IIIII)V", ordinal = 0),
-            @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/GuiGraphics;fill(IIIII)V", ordinal = 1),
-            @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/GuiGraphics;fill(IIIII)V", ordinal = 3)})
-    private void betterui$panel(GuiGraphics graphics, int left, int top, int right, int bottom, int color, Operation<Void> original,
-            @Share("panelParts") LocalIntRef parts) {
-        if (!ChatConfig.modern()) {
-            original.call(graphics, left, top, right, bottom, color);
-            return;
-        }
-        // The parts touch each other, so only the outer corners of the first and the last one are round.
-        parts.set(parts.get() + 1);
-        boolean first = parts.get() == 1;
-        boolean last = parts.get() == 1 + (header == null ? 0 : 1) + (footer == null ? 0 : 1);
-        int corner = Math.min(betterui$CORNER, (bottom - top) / 2);
-        int from = first ? top + corner : top;
-        int to = last ? bottom - corner : bottom;
-        for (int inset = 1; inset <= corner; inset++) {
-            if (first) {
-                original.call(graphics, left + inset, from - inset, right - inset, from - inset + 1, betterui$PANEL);
-            }
-            if (last) {
-                original.call(graphics, left + inset, to + inset - 1, right - inset, to + inset, betterui$PANEL);
-            }
-        }
-        original.call(graphics, left, from, right, to, betterui$PANEL);
-    }
-
-    // Any other color comes from the text background in the accessibility settings.
-    @ModifyArg(method = "render", index = 4, at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/GuiGraphics;fill(IIIII)V", ordinal = 2))
-    private int betterui$rowColor(int color) {
-        return ChatConfig.modern() && color == betterui$VANILLA_ROW ? betterui$ROW : color;
     }
 
     @ModifyArg(method = "render", index = 2, at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/GuiGraphics;fill(IIIII)V", ordinal = 2))
