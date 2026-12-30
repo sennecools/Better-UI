@@ -6,6 +6,7 @@ import com.senne.betterui.ShopFacts.Money;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -31,6 +32,9 @@ import org.jetbrains.annotations.Nullable;
 final class OfferTooltip {
     static final int WIDTH = 176;
     static final int NARROWEST = 136;
+    static final int SMALLEST = 100;
+    static final int CURSOR_WIDTH = 8;
+    static final int CURSOR_HEIGHT = 12;
     static final int Z = 400;
 
     private static final int MARGIN = 4;
@@ -44,6 +48,7 @@ final class OfferTooltip {
     private static final int BAR = 70;
     private static final int HEAD = 9;
     private static final int MOST_EFFECTS = 8;
+    private static final Set<String> EXTRA_ROWS = Set.of("Each", "Variants", "Buys at", "Sold", "Bought");
 
     private static final int BODY = 0x141A29;
     private static final int ACCENT = 0xB48CFF;
@@ -72,6 +77,10 @@ final class OfferTooltip {
         private Row(String label, String value, int color) {
             this(label, value, color, false, null);
         }
+    }
+
+    /** How much fits: the compact form has no mod plate and effects, the essential one also leaves out rows. */
+    record Fit(Rect box, boolean compact, boolean essential, int effects) {
     }
 
     private record Effect(FormattedCharSequence text, int color, boolean first) {
@@ -166,49 +175,71 @@ final class OfferTooltip {
                 && font.width(text) <= 2 * (WIDTH - 2 * PAD);
     }
 
-    /** Beside the card, else below or above it, and never over the pointer. */
-    static Rect place(Rect card, int pointerX, int width, int height, int screenWidth, int screenHeight) {
-        int top = Math.max(MARGIN, Math.min(card.y(), screenHeight - MARGIN - height));
-        if (card.right() + GAP + width <= screenWidth - MARGIN) {
-            return new Rect(card.right() + GAP, top, width, height);
+    /**
+     * The fullest form that stands right of, left of, below or above the card, clear of a cursor anywhere on it.
+     * Null when the card leaves no room for any; Shift still shows the item then.
+     */
+    @Nullable
+    static Fit fit(Font font, Card card, ItemStack stack, String mod, List<Component> effects, Rect avoid, int pointerX,
+                   int screenWidth, int screenHeight) {
+        int right = avoid.right() + CURSOR_WIDTH + GAP;
+        int below = avoid.bottom() + CURSOR_HEIGHT + GAP;
+        int wide = screenWidth - 2 * MARGIN;
+        int high = screenHeight - 2 * MARGIN;
+        List<Rect> areas = List.of(new Rect(right, MARGIN, screenWidth - MARGIN - right, high),
+                new Rect(MARGIN, MARGIN, avoid.x() - GAP - MARGIN, high),
+                new Rect(MARGIN, below, wide, screenHeight - MARGIN - below),
+                new Rect(MARGIN, MARGIN, wide, avoid.y() - GAP - MARGIN));
+        int plate = TEXT_LEFT + Ui.smallWidth(mod.toUpperCase(Locale.ROOT)) + 8 + PAD;
+        int most = Math.min(effects.size(), MOST_EFFECTS);
+        for (int step = 0; step <= most + 2; step++) {
+            boolean compact = step > most;
+            boolean essential = step == most + 2;
+            int shown = compact ? 0 : most - step;
+            for (int side = 0; side < areas.size(); side++) {
+                Rect area = areas.get(side);
+                int width = Math.min(area.width(), WIDTH);
+                width = compact ? width : Math.max(width, plate);
+                if (width > area.width() || width < (compact ? SMALLEST : NARROWEST)) {
+                    continue;
+                }
+                int height = compact ? compact(null, font, card, stack, essential, 0, 0, width)
+                        : body(null, font, card, stack, mod, effects, shown, 0, 0, width);
+                if (height > area.height()) {
+                    continue;
+                }
+                int x = switch (side) {
+                    case 0 -> area.x();
+                    case 1 -> area.right() - width;
+                    default -> Math.clamp(pointerX - width / 2, area.x(), area.right() - width);
+                };
+                int y = switch (side) {
+                    case 2 -> area.y();
+                    case 3 -> area.bottom() - height;
+                    default -> Math.clamp(avoid.y(), area.y(), area.bottom() - height);
+                };
+                return new Fit(new Rect(x, y, width, height), compact, essential, shown);
+            }
         }
-        if (card.x() - GAP - width >= MARGIN) {
-            return new Rect(card.x() - GAP - width, top, width, height);
-        }
-        int left = Math.max(MARGIN, Math.min(pointerX - width / 2, screenWidth - MARGIN - width));
-        if (card.bottom() + GAP + height <= screenHeight - MARGIN) {
-            return new Rect(left, card.bottom() + GAP, width, height);
-        }
-        if (card.y() - GAP - height >= MARGIN) {
-            return new Rect(left, card.y() - GAP - height, width, height);
-        }
-        return new Rect(pointerX < screenWidth / 2 ? screenWidth - MARGIN - width : MARGIN, top, width, height);
+        return null;
     }
 
     static void draw(GuiGraphics g, Font font, Card card, ItemStack stack, String mod, Rect avoid, int pointerX,
                      int screenWidth, int screenHeight) {
-        int plate = Ui.smallWidth(mod.toUpperCase(Locale.ROOT)) + 8;
-        int room = Math.max(screenWidth - MARGIN - GAP - avoid.right(), avoid.x() - GAP - MARGIN);
-        int width = Math.max(Math.clamp(room, NARROWEST, WIDTH), TEXT_LEFT + plate + PAD);
         List<Component> effects = effects(card, stack, mod, font);
-        int most = Math.min(effects.size(), MOST_EFFECTS);
-        int shown = most;
-        int height = body(null, font, card, stack, mod, effects, shown, 0, 0, width);
-        while (height > screenHeight - 2 * MARGIN && (shown > 0 || width < WIDTH)) {
-            if (shown > 0) {
-                shown--;
-            } else {
-                // A full width card may cover the menu, a cut off one cannot be read.
-                width = WIDTH;
-                shown = most;
-            }
-            height = body(null, font, card, stack, mod, effects, shown, 0, 0, width);
+        Fit fit = fit(font, card, stack, mod, effects, avoid, pointerX, screenWidth, screenHeight);
+        if (fit == null) {
+            return;
         }
-        Rect box = place(avoid, pointerX, width, height, screenWidth, screenHeight);
+        Rect box = fit.box();
         g.pose().pushPose();
         g.pose().translate(0, 0, Z);
         frame(g, box);
-        body(g, font, card, stack, mod, effects, shown, box.x(), box.y(), width);
+        if (fit.compact()) {
+            compact(g, font, card, stack, fit.essential(), box.x(), box.y(), box.width());
+        } else {
+            body(g, font, card, stack, mod, effects, fit.effects(), box.x(), box.y(), box.width());
+        }
         g.pose().popPose();
     }
 
@@ -216,8 +247,9 @@ final class OfferTooltip {
         int x = box.x();
         int y = box.y();
         ShopArt.panel(g, new Rect(x - 1, y - 1, box.width() + 2, box.height() + 2), 0, BACKING);
-        g.fillGradient(x, y, box.right(), y + 50, SEE_THROUGH | tint(.72F), SEE_THROUGH | BODY);
-        g.fill(x, y + 50, box.right(), box.bottom(), SEE_THROUGH | BODY);
+        int shade = Math.min(50, box.height());
+        g.fillGradient(x, y, box.right(), y + shade, SEE_THROUGH | tint(.72F), SEE_THROUGH | BODY);
+        g.fill(x, y + shade, box.right(), box.bottom(), SEE_THROUGH | BODY);
         ShopArt.outline(g, box, 0xFF000000 | tint(.35F));
         int accent = 0xFF000000 | ACCENT;
         for (int corner = 0; corner < 4; corner++) {
@@ -266,10 +298,43 @@ final class OfferTooltip {
         }
 
         for (Row row : card.rows()) {
-            line += row(g, font, row, x, line, width);
+            line += row(g, font, row, x, line, width, ROW);
         }
         int foot = line + 1;
-        return foot + footer(g, font, card, x, foot, width) + 1 - y;
+        return foot + footer(g, font, card, x, foot, width, ROW, 6) + 1 - y;
+    }
+
+    /** The small form for little room: the item and its name, what it costs and what to press. */
+    private static int compact(@Nullable GuiGraphics g, Font font, Card card, ItemStack stack, boolean essential, int x, int y,
+                               int width) {
+        List<FormattedCharSequence> names = font.split(FormattedText.of(card.name()), width - 2 * PAD - 20);
+        int line = y + 4;
+        if (g != null) {
+            g.renderItem(stack, x + PAD, line);
+            for (int i = 0; i < names.size(); i++) {
+                g.drawString(font, names.get(i), x + PAD + 20, line + 4 + LINE * i, ink(stack));
+            }
+        }
+        line += Math.max(17, 4 + LINE * names.size());
+        if (stack.isDamaged()) {
+            if (g != null) {
+                wear(g, stack, x + PAD, line + 2);
+            }
+            line += 8;
+        }
+        rule(g, x, line + 1, width);
+        line += 6;
+        for (Row row : card.rows()) {
+            if (!essential || !EXTRA_ROWS.contains(row.label())) {
+                line += row(g, font, row, x, line, width, LINE);
+            }
+        }
+        return line + footer(g, font, card, x, line, width, LINE, 3) + 1 - y;
+    }
+
+    private static int ink(ItemStack stack) {
+        TextColor rarity = stack.getRarity().getStyleModifier().apply(Style.EMPTY).getColor();
+        return rarity == null ? WHITE : 0xFF000000 | rarity.getValue();
     }
 
     private static void wrapped(Font font, String text, int width, List<Effect> lines, int color) {
@@ -292,8 +357,7 @@ final class OfferTooltip {
             g.pose().scale(2, 2, 2);
             g.renderItem(stack, 0, 0);
             g.pose().popPose();
-            TextColor rarity = stack.getRarity().getStyleModifier().apply(Style.EMPTY).getColor();
-            int ink = rarity == null ? WHITE : 0xFF000000 | rarity.getValue();
+            int ink = ink(stack);
             for (int i = 0; i < names.size(); i++) {
                 g.drawString(font, names.get(i), x + TEXT_LEFT, y + 9 + LINE * i, ink);
             }
@@ -339,7 +403,7 @@ final class OfferTooltip {
         g.fill(middle - 2, y, middle + 2, y + 1, accent);
     }
 
-    private static int row(@Nullable GuiGraphics g, Font font, Row row, int x, int y, int width) {
+    private static int row(@Nullable GuiGraphics g, Font font, Row row, int x, int y, int width, int pitch) {
         String label = row.label().toUpperCase(Locale.ROOT);
         int lead = row.coin() ? Icon.COIN.width() + 3 : row.head() != null ? HEAD + 3 : 0;
         int room = width - 2 * PAD - lead;
@@ -360,29 +424,29 @@ final class OfferTooltip {
                 line += LINE;
             }
         }
-        return ROW + (under ? LINE * values.size() : 0);
+        return pitch + (under ? LINE * values.size() : 0);
     }
 
-    private static int footer(@Nullable GuiGraphics g, Font font, Card card, int x, int y, int width) {
+    private static int footer(@Nullable GuiGraphics g, Font font, Card card, int x, int y, int width, int pitch, int top) {
         List<Hint> hints = new ArrayList<>();
         if (!card.click().isEmpty()) {
             hints.add(new Hint("Click", card.click(), STOCK, WHITE));
         }
         hints.add(new Hint("Shift", "for all item details", SHIFT, HINT));
-        int height = 8;
+        int height = top + 2;
         for (Hint hint : hints) {
-            height += ROW + LINE * (hint.lines(font, width).size() - 1);
+            height += pitch + LINE * (hint.lines(font, width).size() - 1);
         }
         if (g != null) {
             g.fill(x + 1, y, x + width - 1, y + height, FOOT);
-            int line = y + 6;
+            int line = y + top;
             for (Hint hint : hints) {
                 g.drawString(font, hint.key(), x + PAD, line, hint.keyColor());
                 for (FormattedCharSequence part : hint.lines(font, width)) {
                     g.drawString(font, part, x + hint.indent(font), line, hint.color());
                     line += LINE;
                 }
-                line += ROW - LINE;
+                line += pitch - LINE;
             }
         }
         return height;

@@ -2,6 +2,7 @@ package com.senne.betterui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.senne.betterui.HubLayout.Rect;
@@ -22,6 +23,8 @@ import net.minecraft.world.item.enchantment.Enchantments;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class OfferTooltipTest {
     private static final String CLICK = "to pick this offer";
@@ -98,38 +101,75 @@ class OfferTooltipTest {
     }
 
     @Test
-    void theTooltipStandsBesideItsCardAndNeverOnIt() {
-        for (int[] screen : new int[][]{{960, 540}, {640, 360}, {427, 240}}) {
-            for (int x = 0; x + 96 <= screen[0]; x += 37) {
-                for (int y = 0; y + 50 <= screen[1]; y += 23) {
-                    Rect card = new Rect(x, y, 96, 50);
-                    Rect box = OfferTooltip.place(card, x + 48, 176, 190, screen[0], screen[1]);
-                    Rect over = box.intersect(card);
-                    assertTrue(over.width() == 0 || over.height() == 0, box + " covers " + card);
-                    assertEquals(box, box.intersect(new Rect(0, 0, screen[0], screen[1])), "leaves the window");
-                }
+    void theTooltipStandsBesideItsCardWhenThereIsRoom() {
+        OfferTooltip.Card card = card("Diamond");
+        ItemStack stack = new ItemStack(Items.DIAMOND);
+
+        OfferTooltip.Fit right = fit(card, stack, new Rect(10, 40, 100, 50), 640, 360);
+        OfferTooltip.Fit left = fit(card, stack, new Rect(500, 40, 100, 50), 640, 360);
+
+        assertFalse(right.compact() || left.compact());
+        assertEquals(List.of(121, 40, 176), List.of(right.box().x(), right.box().y(), right.box().width()));
+        assertEquals(497, left.box().right());
+    }
+
+    // Cards of the real pages at 320x240, a card in the middle and cards in the corners.
+    @ParameterizedTest
+    @CsvSource({"120, 95, 80, 50", "118, 80, 52, 34", "174, 80, 52, 34", "38, 80, 76, 86", "161, 136, 121, 56", "38, 78, 121, 56",
+            "162, 80, 120, 80", "38, 60, 244, 24", "0, 0, 52, 34", "268, 0, 52, 34", "0, 206, 52, 34", "268, 206, 52, 34"})
+    void theSmallestScreenKeepsCardAndCursorClear(int x, int y, int width, int height) {
+        Rect card = new Rect(x, y, width, height);
+        Rect cursorRoom = new Rect(x, y, width + OfferTooltip.CURSOR_WIDTH, height + OfferTooltip.CURSOR_HEIGHT);
+        ItemStack sword = new ItemStack(Items.DIAMOND_SWORD);
+        sword.setDamageValue(100);
+        OfferTooltip.Card offer = sale("Price: 320 coins for 16 items, 20 coins each\nPer purchase: 16 items\nStock: 128");
+
+        for (Font font : ShopViewTest.REAL_FONTS) {
+            ViewCanvas canvas = new ViewCanvas();
+            OfferTooltip.draw(canvas, font, offer, sword, "Minecraft", card, x + width / 2, 320, 240);
+
+            canvas.assertInside(new Rect(0, 0, 320, 240));
+            canvas.assertTextsApart();
+            for (Rect drawn : canvas.all()) {
+                Rect over = drawn.intersect(cursorRoom);
+                assertTrue(over.width() == 0 || over.height() == 0, drawn + " covers " + card);
             }
+            assertTrue(canvas.shows("Click") && canvas.shows("Shift"), canvas.joined());
+            assertTrue(canvas.joined().contains("320 coins"), canvas.joined());
         }
-        assertEquals(new Rect(113, 40, 176, 150), OfferTooltip.place(new Rect(10, 40, 100, 50), 60, 176, 150, 640, 360));
-        assertEquals(new Rect(321, 40, 176, 150), OfferTooltip.place(new Rect(500, 40, 100, 50), 550, 176, 150, 640, 360));
-        assertEquals(new Rect(62, 63, 176, 150), OfferTooltip.place(new Rect(100, 10, 100, 50), 150, 176, 150, 300, 240));
     }
 
     @Test
-    void longNamesAndManyEffectsStayReadableInsideTheSmallestScreen() {
+    void littleRoomGivesACompactFormAndNoRoomNothing() {
+        OfferTooltip.Card offer = sale("Price: 320 coins for 16 items, 20 coins each\nPer purchase: 16 items\nStock: 128");
+        ItemStack stack = new ItemStack(Items.DIAMOND);
+
+        assertTrue(fit(offer, stack, new Rect(120, 95, 80, 50), 320, 240).compact());
+        assertNull(fit(offer, stack, new Rect(10, 10, 300, 220), 320, 240));
+        ViewCanvas canvas = new ViewCanvas();
+        OfferTooltip.draw(canvas, ViewCanvas.FONT, offer, stack, "Minecraft", new Rect(10, 10, 300, 220), 160, 320, 240);
+        assertTrue(canvas.all().isEmpty());
+    }
+
+    @Test
+    void manyEffectsEndInAHintAndALongOfferStaysOnTheSmallestScreen() {
         ItemStack book = new ItemStack(Items.ENCHANTED_BOOK);
         book.set(DataComponents.LORE, new ItemLore(IntStream.range(0, 20)
                 .<Component>mapToObj(line -> Component.literal("Stored thing number " + line)).toList()));
         OfferTooltip.Card card = OfferTooltip.sale(0, "Enchanted Netherite Chestplate of the Deep", terms(
                 "Price: 1,234,567,890 coins for 64 items, 19,290,123 coins each\nPer purchase: 64 items\nStock: 128"),
-                "The longest shop name a player could ever want", "Maximilian", "to pick this offer");
+                "The longest shop name a player could ever want", "Maximilian", CLICK);
 
         for (Font font : ShopViewTest.REAL_FONTS) {
-            ViewCanvas canvas = draw(card, book, 320, 240, font);
-            canvas.assertInside(new Rect(0, 0, 320, 240));
-            canvas.assertTextsApart();
-            assertTrue(canvas.joined().contains("more, hold Shift"), canvas.joined());
-            assertTrue(canvas.stacks.stream().allMatch(stack -> stack.z() >= OfferTooltip.Z), "over the menu");
+            ViewCanvas large = draw(card, book, 640, 360, font);
+            large.assertInside(new Rect(0, 0, 640, 360));
+            large.assertTextsApart();
+            assertTrue(large.joined().contains("more, hold Shift"), large.joined());
+
+            ViewCanvas small = draw(card, book, 320, 240, font);
+            small.assertInside(new Rect(0, 0, 320, 240));
+            small.assertTextsApart();
+            assertTrue(small.shows("Shift"), small.joined());
         }
     }
 
@@ -159,6 +199,11 @@ class OfferTooltipTest {
 
     private static List<String> effects(OfferTooltip.Card card, ItemStack stack, String mod) {
         return OfferTooltip.effects(card, stack, mod, ViewCanvas.FONT).stream().map(Component::getString).toList();
+    }
+
+    private static OfferTooltip.Fit fit(OfferTooltip.Card card, ItemStack stack, Rect avoid, int width, int height) {
+        return OfferTooltip.fit(ViewCanvas.FONT, card, stack, "Minecraft", List.of(), avoid, avoid.x() + avoid.width() / 2, width,
+                height);
     }
 
     private static ViewCanvas draw(OfferTooltip.Card card, ItemStack stack, int width, int height, Font font) {
