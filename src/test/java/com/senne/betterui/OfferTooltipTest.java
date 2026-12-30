@@ -60,7 +60,7 @@ class OfferTooltipTest {
         OfferTooltip.Card card = OfferTooltip.order(0, "Iron Ingot", "12 coins", 40, 24, 7, "Alex", "to sell to this order");
 
         assertEquals(List.of("Pays=12 coins each", "Wanted=40", "You have=7", "Bought=24 of 64", "Buyer=Alex"), rows(card));
-        assertEquals(List.of("Pays=5 coins each", "Wanted=3", "You have=0"),
+        assertEquals(List.of("Pays=5 coins each", "Wanted=3"),
                 rows(OfferTooltip.order(0, "Bone", "5 coins", 3, 0, 0, "", "")));
     }
 

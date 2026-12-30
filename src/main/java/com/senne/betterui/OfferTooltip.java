@@ -133,7 +133,9 @@ final class OfferTooltip {
         List<Row> rows = new ArrayList<>();
         rows.add(price("Pays", pays + " each", pays));
         rows.add(new Row("Wanted", Long.toString(wanted), WHITE));
-        rows.add(new Row("You have", Long.toString(have), have > 0 ? STOCK : WHITE));
+        if (!buyer.isEmpty()) {
+            rows.add(new Row("You have", Long.toString(have), have > 0 ? STOCK : WHITE));
+        }
         if (got > 0) {
             rows.add(new Row("Bought", got + " of " + (got + wanted), WHITE));
         }
@@ -432,7 +434,7 @@ final class OfferTooltip {
         if (!card.click().isEmpty()) {
             hints.add(new Hint("Click", card.click(), STOCK, WHITE));
         }
-        hints.add(new Hint("Shift", "for all item details", SHIFT, HINT));
+        hints.add(new Hint("Shift", "for item details", SHIFT, HINT));
         int height = top + 2;
         for (Hint hint : hints) {
             height += pitch + LINE * (hint.lines(font, width).size() - 1);

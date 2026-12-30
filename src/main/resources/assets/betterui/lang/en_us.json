@@ -68,7 +68,7 @@
   "notices.betterui.shop.orders": "Buy orders",
   "notices.betterui.shop.orders.description": "When items for your order arrive",
   "notices.betterui.inbox.items": "New inbox items",
-  "notices.betterui.inbox.items.description": "Above the hotbar; login still tells you",
+  "notices.betterui.inbox.items.description": "Top right notice; login still tells you",
   "notices.betterui.daily_reward.reminder": "Daily reward",
   "notices.betterui.daily_reward.reminder.description": "Reminder when your reward is ready",
   "notices.betterui.coinflip.invite": "Coinflip invites",
