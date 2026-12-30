@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -37,9 +38,6 @@ import org.joml.Matrix4f;
 public final class TabList {
     private static final int TOP = 10;
     private static final int BOTTOM = 4;
-    private static final int MARGIN = 4;
-    private static final int PAD = 6;
-    private static final int GROUP_GAP = 10;
     private static final int COLUMN_GAP = 2;
     private static final int COLUMN = 224;
     private static final int CUT_COLUMN = 112;
@@ -47,9 +45,7 @@ public final class TabList {
     private static final int BAR = 15;
     private static final int BAR_GAP = 2;
     private static final int LINE = 10;
-    private static final int NAME_X = 16;
     private static final int PING_WIDTH = 9;
-    private static final int PING_EDGE = 5;
     private static final int SPACE = 4;
 
     private static final int BACKGROUND = 0xF00E1320;
@@ -97,16 +93,25 @@ public final class TabList {
     private record Entry(PlayerInfo info, @Nullable Server server, Component name, @Nullable Component hours, @Nullable Component score) {
     }
 
+    /** The room around the panel, its columns and what is in a row. */
+    record Spacing(int margin, int pad, int groupGap, int nameX, int edge) {
+        static final Spacing OPEN = new Spacing(4, 6, 10, 16, 5);
+        static final Spacing CLOSE = new Spacing(2, 3, 4, 14, 2);
+    }
+
     /** How the rows are packed, from the one that looks best to the one that holds the most. */
     enum Mode {
-        ROOMY(14, COLUMN), COMPACT(10, COLUMN), CUT(10, CUT_COLUMN);
+        ROOMY(14, COLUMN, Spacing.OPEN), COMPACT(10, COLUMN, Spacing.OPEN), NARROW(10, COLUMN, Spacing.CLOSE),
+        CUT(10, CUT_COLUMN, Spacing.CLOSE);
 
         final int pitch;
         private final int narrowest;
+        final Spacing spacing;
 
-        Mode(int pitch, int narrowest) {
+        Mode(int pitch, int narrowest, Spacing spacing) {
             this.pitch = pitch;
             this.narrowest = narrowest;
+            this.spacing = spacing;
         }
 
         boolean tight() {
@@ -125,6 +130,9 @@ public final class TabList {
 
     /** The scale of the panel on top of the GUI scale, and how the list is packed in the window of that scale. */
     record Layout(float scale, Mode mode, int width, List<Integer> columns, int columnWidth) {
+    }
+
+    private record Pass(List<Float> scales, List<Mode> modes) {
     }
 
     /** The header of the server: a first line in the wide letters when they have all of it, and the other lines. */
@@ -171,7 +179,7 @@ public final class TabList {
 
     private static int widest(Font font, List<Entry> entries) {
         return entries.stream()
-                .mapToInt(entry -> NAME_X + NameBadges.width(font, entry.name()) + SPACE + trailing(font, entry))
+                .mapToInt(entry -> NameBadges.width(font, entry.name()) + SPACE + trailing(font, entry))
                 .max().orElse(0);
     }
 
@@ -209,31 +217,32 @@ public final class TabList {
                 .map(group -> new Group<>(group.getKey(), group.getValue())).toList();
     }
 
-    /** More columns first, then smaller rows, and only then a smaller panel, in steps that keep whole screen pixels. */
+    /** Every name whole on whole screen pixels, then cut names, and only then a panel below one screen pixel. */
     static Layout plan(int screenWidth, int screenHeight, int guiScale, List<Integer> sizes, boolean titled, int widest,
             int pixelWidest, Measure measure) {
         int steps = Math.max(1, guiScale);
-        List<Float> scales = new ArrayList<>();
-        for (int step = steps; step > 0; step--) {
-            scales.add((float) step / steps);
-        }
-        scales.add(0.75F / steps);
-        scales.add(0.5F / steps);
+        List<Float> whole = IntStream.range(0, steps).mapToObj(step -> (float) (steps - step) / steps).toList();
+        List<Pass> passes = List.of(new Pass(whole, List.of(Mode.ROOMY, Mode.COMPACT, Mode.NARROW)), new Pass(whole, List.of(Mode.CUT)),
+                new Pass(List.of(0.75F / steps, 0.5F / steps), List.of(Mode.values())));
         Layout last = null;
-        for (float scale : scales) {
-            int width = (int) (screenWidth / scale);
-            int height = (int) (screenHeight / scale);
-            boolean pixel = onePixel(scale, guiScale);
-            for (Mode mode : Mode.values()) {
-                int room = width - 2 * (MARGIN + PAD);
-                Chrome chrome = measure.measure(room, mode.tight(), pixel);
-                int list = height - TOP - BOTTOM - chrome.header() - chrome.footer() - (titled ? BAR + BAR_GAP : 0);
-                int rows = Math.max(1, Math.min(MAX_ROWS, list / mode.pitch));
-                List<Integer> columns = sizes.stream().map(size -> Math.max(1, Math.ceilDiv(size, rows))).toList();
-                int columnWidth = Math.min(COLUMN, (room - between(columns)) / Math.max(1, total(columns)));
-                last = new Layout(scale, mode, width, columns, Math.max(NAME_X, columnWidth));
-                if (list >= mode.pitch && columnWidth >= Math.min(pixel ? pixelWidest : widest, mode.narrowest)) {
-                    return last;
+        for (Pass pass : passes) {
+            for (float scale : pass.scales()) {
+                int width = (int) (screenWidth / scale);
+                int height = (int) (screenHeight / scale);
+                boolean pixel = onePixel(scale, guiScale);
+                for (Mode mode : pass.modes()) {
+                    Spacing spacing = mode.spacing;
+                    int room = width - 2 * (spacing.margin() + spacing.pad());
+                    Chrome chrome = measure.measure(room, mode.tight(), pixel);
+                    int list = height - TOP - BOTTOM - chrome.header() - chrome.footer() - (titled ? BAR + BAR_GAP : 0);
+                    int rows = Math.max(1, Math.min(MAX_ROWS, list / mode.pitch));
+                    List<Integer> columns = sizes.stream().map(size -> Math.max(1, Math.ceilDiv(size, rows))).toList();
+                    int columnWidth = Math.min(COLUMN, (room - between(columns, spacing)) / Math.max(1, total(columns)));
+                    last = new Layout(scale, mode, width, columns, Math.max(spacing.nameX(), columnWidth));
+                    int needed = spacing.nameX() + (pixel ? pixelWidest : widest) + spacing.edge();
+                    if (list >= mode.pitch && columnWidth >= Math.min(needed, mode.narrowest)) {
+                        return last;
+                    }
                 }
             }
         }
@@ -244,8 +253,8 @@ public final class TabList {
         return columns.stream().mapToInt(Integer::intValue).sum();
     }
 
-    private static int between(List<Integer> columns) {
-        return Math.max(0, columns.size() - 1) * GROUP_GAP + Math.max(0, total(columns) - columns.size()) * COLUMN_GAP;
+    private static int between(List<Integer> columns, Spacing spacing) {
+        return Math.max(0, columns.size() - 1) * spacing.groupGap() + Math.max(0, total(columns) - columns.size()) * COLUMN_GAP;
     }
 
     private static Chrome chrome(Font font, @Nullable Component header, @Nullable Component footer, int room, boolean tight) {
@@ -337,23 +346,24 @@ public final class TabList {
         return ReadOnlyScoreInfo.safeFormatValue(info, objective.numberFormatOrDefault(StyledFormat.PLAYER_LIST_DEFAULT));
     }
 
-    /** The width of what is behind the name in a row. */
+    /** The width of what is behind the name in a row, without the room at the edge. */
     private static int trailing(Font font, Entry entry) {
         int hours = entry.hours() == null ? 0 : font.width(entry.hours()) + SPACE;
         int score = entry.score() == null ? 0 : font.width(entry.score()) + SPACE;
-        return score + hours + PING_WIDTH + PING_EDGE;
+        return score + hours + PING_WIDTH;
     }
 
     private static void draw(GuiGraphics g, Font font, Layout layout, List<Group<Entry>> groups, boolean titled,
             @Nullable Component header, @Nullable Component footer) {
         boolean tight = layout.mode().tight();
-        int room = layout.width() - 2 * (MARGIN + PAD);
+        Spacing spacing = layout.mode().spacing;
+        int room = layout.width() - 2 * (spacing.margin() + spacing.pad());
         Chrome chrome = chrome(font, header, footer, room, tight);
-        int between = between(layout.columns());
+        int between = between(layout.columns(), spacing);
         int columns = total(layout.columns());
         int wanted = Math.max(columns * layout.columnWidth() + between, Math.min(chrome.width(), room));
         int columnWidth = (wanted - between) / Math.max(1, columns);
-        int width = wanted + 2 * PAD;
+        int width = wanted + 2 * spacing.pad();
         int rows = 0;
         for (int index = 0; index < groups.size(); index++) {
             rows = Math.max(rows, Math.ceilDiv(groups.get(index).members().size(), layout.columns().get(index)));
@@ -366,12 +376,12 @@ public final class TabList {
         if (header != null) {
             drawHeader(g, font, header(font, header, room, tight), x, y, width, tight);
         }
-        int left = x + PAD + (wanted - columns * columnWidth - between) / 2;
+        int left = x + spacing.pad() + (wanted - columns * columnWidth - between) / 2;
         for (int index = 0; index < groups.size(); index++) {
             int count = layout.columns().get(index);
             int groupWidth = count * columnWidth + (count - 1) * COLUMN_GAP;
             drawGroup(g, font, groups.get(index), titled, layout.mode(), left, y + chrome.header(), columnWidth, count);
-            left += groupWidth + GROUP_GAP;
+            left += groupWidth + spacing.groupGap();
         }
         if (footer != null) {
             int gap = tight ? 3 : 7;
@@ -449,7 +459,7 @@ public final class TabList {
         int width = columns * columnWidth + (columns - 1) * COLUMN_GAP;
         if (titled) {
             if (server != null) {
-                drawBar(g, font, server, group.members().size(), x, y, width);
+                drawBar(g, font, server, group.members().size(), x, y, width, mode.spacing.edge());
             }
             y += BAR + BAR_GAP;
         }
@@ -461,18 +471,18 @@ public final class TabList {
         }
     }
 
-    private static void drawBar(GuiGraphics g, Font font, Server server, int count, int x, int y, int width) {
+    private static void drawBar(GuiGraphics g, Font font, Server server, int count, int x, int y, int width, int edge) {
         g.fill(x, y, x + width, y + BAR, ROW_ALPHA | shade(server.accent, 0.55F));
         g.fill(x, y, x + width, y + 1, server.accent);
         RenderSystem.enableBlend();
         g.blit(server.icon, x + 4, y + 3, 10, 10, 0, 0, 16, 16, 16, 16);
         String number = Integer.toString(count);
-        int room = width - 18 - font.width(number) - 2 * PING_EDGE;
+        int room = width - 18 - font.width(number) - 2 * edge;
         String title = Ui.smallWidth(server.title) <= room ? server.title : server.shortTitle;
         if (Ui.smallWidth(title) <= room) {
             Ui.small(g, title, x + 18, y + 5, 0xFFFFFFFF);
         }
-        g.drawString(font, number, x + width - PING_EDGE - font.width(number), y + 4, 0xFFFFFFFF);
+        g.drawString(font, number, x + width - edge - font.width(number), y + 4, 0xFFFFFFFF);
     }
 
     private static int shade(int accent, float towardsPanel) {
@@ -484,15 +494,17 @@ public final class TabList {
         fillAcross(g, x, y, width, height, ROW_ALPHA | shade(accent, 0.72F), ROW_ALPHA | shade(accent, 0.9F));
         g.fill(x, y, x + 1, y + height, accent);
         int textY = y + (height - 7) / 2;
-        head(g, entry.info(), x + 4, y + (height - 8) / 2);
+        int nameX = mode.spacing.nameX();
+        head(g, entry.info(), x + nameX - 12, y + (height - 8) / 2);
         GameProfile profile = entry.info().getProfile();
         int color = entry.info().getGameMode() == GameType.SPECTATOR ? SPECTATOR : 0xFFFFFFFF;
-        int room = width - NAME_X - SPACE - trailing(font, entry);
+        int room = width - nameX - SPACE - trailing(font, entry) - mode.spacing.edge();
         Component name = NameBadges.fit(font, entry.name(), profile.getName(), room);
-        if (!NameBadges.draw(g, font, name, x + NAME_X, textY, color)) {
-            g.drawString(font, name, x + NAME_X, textY, color);
+        if (!NameBadges.draw(g, font, name, x + nameX, textY, color)) {
+            g.drawString(font, name, x + nameX, textY, color);
         }
-        int right = x + width - PING_EDGE - PING_WIDTH - SPACE;
+        int pingX = x + width - mode.spacing.edge() - PING_WIDTH;
+        int right = pingX - SPACE;
         if (entry.hours() != null) {
             right -= font.width(entry.hours());
             g.drawString(font, entry.hours().getString(), right, textY, HOURS);
@@ -501,7 +513,7 @@ public final class TabList {
         if (entry.score() != null) {
             g.drawString(font, entry.score(), right - font.width(entry.score()), textY, 0xFFFFFFFF);
         }
-        ping(g, entry.info().getLatency(), x + width - PING_EDGE - PING_WIDTH, textY + 7);
+        ping(g, entry.info().getLatency(), pingX, textY + 7);
     }
 
     private static void head(GuiGraphics g, PlayerInfo info, int x, int y) {

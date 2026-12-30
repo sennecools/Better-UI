@@ -71,7 +71,7 @@ class TabListTest {
 
     @Test
     void manyPlayersTakeMoreColumnsBeforeSmallerRows() {
-        TabList.Layout layout = TabList.plan(640, 360, 3, List.of(25, 19), true, 150, 160, CHROME);
+        TabList.Layout layout = TabList.plan(640, 360, 3, List.of(25, 19), true, 130, 140, CHROME);
         assertEquals(TabList.Mode.ROOMY, layout.mode());
         assertEquals(1, layout.scale());
         assertEquals(List.of(2, 2), layout.columns());
@@ -115,6 +115,23 @@ class TabListTest {
         TabList.Layout large = TabList.plan(640, 360, 3, List.of(6, 5), true, 150, 160, CHROME);
         assertTrue(TabList.onePixel(small.scale(), 2));
         assertFalse(TabList.onePixel(large.scale(), 3));
+    }
+
+    @Test
+    void aSmallWindowKeepsTheRankBesideTheNameByPackingTighter() {
+        // 130 is "[Imperium] Makena  125h" with its ping in the smooth font, which did not fit a column of 145.
+        TabList.Layout layout = TabList.plan(320, 240, 2, List.of(7, 4), true, 130, 140, CHROME);
+        assertEquals(TabList.Mode.NARROW, layout.mode());
+        assertEquals(1, layout.scale());
+        assertTrue(layout.columnWidth() >= layout.mode().spacing.nameX() + 130 + layout.mode().spacing.edge(), layout.toString());
+    }
+
+    @Test
+    void aNameTooWideForTighterRowsTakesASmallerWholeStepBeforeItIsCut() {
+        TabList.Layout layout = TabList.plan(320, 240, 2, List.of(7, 4), true, 160, 170, CHROME);
+        assertEquals(0.5F, layout.scale());
+        assertEquals(TabList.Mode.ROOMY, layout.mode());
+        assertTrue(layout.columnWidth() >= layout.mode().spacing.nameX() + 170 + layout.mode().spacing.edge(), layout.toString());
     }
 
     @Test
