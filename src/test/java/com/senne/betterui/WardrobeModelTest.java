@@ -362,6 +362,25 @@ class WardrobeModelTest {
         assertEquals(List.of("Legend#FF55FF", " ", PLAYER), nameplate(""));
     }
 
+    @Test
+    void theChatSampleShowsTheTriedOnPlateWithTheEquippedTextColor() {
+        open(WardrobeModel.CHAT_COLOR);
+        style(9, "Sky Text", "Good game, everyone", 0x9BD8FF, EQUIPPED);
+        update("");
+        nameplate("");
+
+        open(WardrobeModel.NAME_PLATE);
+        style(9, "Amethyst Plate", PLAYER, 0xFFFFFF, OWNED);
+        stacks.get(9).set(DataComponents.LORE, new ItemLore(List.of(Component.literal(PLAYER + " ")
+                .append(Component.literal("█").withColor(0x5A2FB0)).append(Component.literal("█").withColor(0xB48CFF)))));
+        update("");
+        model.preview(9);
+        WardrobeModel.ChatSample sample = model.chatSample(List.copyOf(entries.values()), stacks::get, PLAYER);
+
+        assertEquals(Optional.of(new NamePlates.Plate(0x5A2FB0, 0xB48CFF, PLAYER)), sample.plate());
+        assertEquals(0x9BD8FF, sample.message().getSiblings().getFirst().getStyle().getColor().getValue());
+    }
+
     private void wear() {
         open(WardrobeModel.TITLE);
         style(9, "Legend", "Legend", 0xFF55FF, EQUIPPED);
@@ -384,7 +403,7 @@ class WardrobeModelTest {
     }
 
     private void tab(int selected) {
-        for (int slot = 0; slot <= 7; slot++) {
+        for (int slot : new int[]{0, 1, 2, 3, 4, 5, 6, 7, WardrobeModel.CHAT_COLOR, WardrobeModel.NAME_PLATE}) {
             ItemStack stack = new ItemStack(Items.PAPER);
             if (slot == selected) {
                 stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);

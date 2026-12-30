@@ -7,9 +7,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.IntFunction;
+import java.util.stream.IntStream;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemLore;
@@ -22,6 +24,10 @@ final class WardrobeModel {
     static final int NAME_GRADIENT = 2;
     static final int TRAIL = 3;
     private static final int LAST_CATEGORY = 7;
+    static final int CHAT_COLOR = 8;
+    static final int NAME_PLATE = 47;
+    private static final String SAMPLE_MESSAGE = "Good game, everyone";
+    private static final char SWATCH = '█';
     private static final int FIRST_COSMETIC = 9;
     private static final int LAST_COSMETIC = 44;
     private static final int PREVIOUS_PAGE = 45;
@@ -48,6 +54,9 @@ final class WardrobeModel {
     }
 
     private record Worn(String name, Component style) {
+    }
+
+    record ChatSample(Component name, Optional<NamePlates.Plate> plate, Component message) {
     }
 
     private final Map<Integer, Worn> worn = new HashMap<>();
@@ -135,23 +144,14 @@ final class WardrobeModel {
     static int category(List<MenuEntry> entries, IntFunction<ItemStack> stacks) {
         return entries.stream()
                 .mapToInt(MenuEntry::slot)
-                .filter(slot -> slot >= TITLE && slot <= LAST_CATEGORY)
+                .filter(slot -> slot >= TITLE && slot <= LAST_CATEGORY || slot == CHAT_COLOR || slot == NAME_PLATE)
                 .filter(slot -> Boolean.TRUE.equals(stacks.apply(slot).get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)))
                 .findFirst().orElse(-1);
     }
 
     /** The ranked name in the previewed style and whatever is known to be equipped on the other tabs. */
     Component nameplate(List<MenuEntry> entries, IntFunction<ItemStack> stacks, String rankPrefix, String username) {
-        int category = category(entries, stacks);
-        if (category >= TITLE && category <= NAME_GRADIENT) {
-            remember(category, entries, stacks);
-        }
-        Map<Integer, Component> styles = new HashMap<>();
-        worn.forEach((tab, cosmetic) -> styles.put(tab, cosmetic.style()));
-        if (selected != null && view.category() == category) {
-            style(stacks.apply(selected.entry().slot())).ifPresent(style -> styles.put(category, style));
-        }
-
+        Map<Integer, Component> styles = styles(entries, stacks);
         MutableComponent name = Component.empty();
         for (int tab : new int[]{BADGE, TITLE}) {
             if (styles.containsKey(tab)) {
@@ -162,6 +162,47 @@ final class WardrobeModel {
         return styles.containsKey(NAME_GRADIENT)
                 ? name.append(ColoredText.parse(rankPrefix)).append(styles.get(NAME_GRADIENT))
                 : name.append(ColoredText.parse(rankPrefix + username));
+    }
+
+    /** The sender and a message as chat shows them with the chosen name plate and text colour. */
+    ChatSample chatSample(List<MenuEntry> entries, IntFunction<ItemStack> stacks, String username) {
+        Map<Integer, Component> styles = styles(entries, stacks);
+        return new ChatSample(styles.getOrDefault(NAME_GRADIENT, Component.literal(username)),
+                Optional.ofNullable(styles.get(NAME_PLATE)).flatMap(sample -> plate(sample, username)),
+                styles.getOrDefault(CHAT_COLOR, Component.literal(SAMPLE_MESSAGE)));
+    }
+
+    /** A plate sample on a card shows its fill and border colour as two swatches. */
+    static Optional<NamePlates.Plate> plate(Component sample, String username) {
+        int[] colors = swatches(sample);
+        return colors.length == 2 ? Optional.of(new NamePlates.Plate(colors[0], colors[1], username)) : Optional.empty();
+    }
+
+    /** The colours of the swatch characters in a line. */
+    static int[] swatches(Component line) {
+        IntStream.Builder colors = IntStream.builder();
+        line.visit((style, text) -> {
+            if (style.getColor() != null) {
+                int color = style.getColor().getValue();
+                text.chars().filter(symbol -> symbol == SWATCH).forEach(symbol -> colors.add(color));
+            }
+            return Optional.empty();
+        }, Style.EMPTY);
+        return colors.build().toArray();
+    }
+
+    // The worn style of every tab seen so far, with the previewed one in place of the open tab's.
+    private Map<Integer, Component> styles(List<MenuEntry> entries, IntFunction<ItemStack> stacks) {
+        int category = category(entries, stacks);
+        if (category >= TITLE && category <= NAME_GRADIENT || category == CHAT_COLOR || category == NAME_PLATE) {
+            remember(category, entries, stacks);
+        }
+        Map<Integer, Component> styles = new HashMap<>();
+        worn.forEach((tab, cosmetic) -> styles.put(tab, cosmetic.style()));
+        if (selected != null && view.category() == category) {
+            style(stacks.apply(selected.entry().slot())).ifPresent(style -> styles.put(category, style));
+        }
+        return styles;
     }
 
     // The equipped cosmetic can be on another page, so its absence only counts where it would be listed.

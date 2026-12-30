@@ -55,6 +55,7 @@ A small window uses every button one step smaller. The width follows from the te
 | `MenuView.tooltipSlot` | the container slot whose real item tooltip a cell shows, so enchantments and other stats stay visible |
 | `MenuView.offerCard` | the `OfferTooltip` of a shop offer: the item with its mod, wear and effects, the price, stock and seller, and what a click does on this page. It stands clear of its card and the cursor, compact when room is short; Shift shows the normal item tooltip |
 | `ShopArt.cube` | the head of a player who is a side of a scene; `ShopArt.head` is for lists |
+| `NamePlates` | the plate behind a chat name: `frame`, then the name `TEXT_OFFSET` in; `readable` turns a name color that would vanish on it white or black. Chat and the Wardrobe draw the same one |
 
 ## Shop listings
 

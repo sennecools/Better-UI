@@ -207,10 +207,12 @@ class DressRoomTest {
 
     @Test
     void railTabsSendTheirServerSlotUnlessTheyAreOpen() {
+        put(8, "Chat color");
+        put(47, "Name plate");
         update("");
 
         List<Integer> sent = room.layout().tabs().stream().map(this::click).toList();
-        assertEquals(List.of(-1, 1, 2, 3, 4, 7), sent);
+        assertEquals(List.of(-1, 1, 2, 3, 4, 7, 8, 47), sent);
         assertTrue(room.layout().messages().isEmpty());
     }
 
@@ -229,7 +231,7 @@ class DressRoomTest {
         entries.keySet().removeIf(slot -> slot >= 1);
         update("");
 
-        assertEquals(List.of(-1, -1, -1, -1, -1, -1), room.layout().tabs().stream().map(this::click).toList());
+        assertEquals(List.of(-1, -1, -1, -1, -1, -1, -1, -1), room.layout().tabs().stream().map(this::click).toList());
         assertEquals(-1, click(room.layout().options()));
         assertFalse(room.drawerOpen());
     }

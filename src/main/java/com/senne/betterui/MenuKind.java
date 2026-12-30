@@ -67,7 +67,7 @@ public enum MenuKind {
         view(LEVELING, "Level", "....S....", "..C.C.C..", "..S.C.S..");
         view(LEVELING, "Today", "K...K....", ".C.C.C.C.", CARDS, CARDS, "....K....");
         view(LEVELING, "Daily Challenges", "K...S....", CARDS, CARDS, CARDS, CARDS);
-        view(LEVELING, "Wardrobe", "SSSSSSSS.", CARDS, CARDS, CARDS, CARDS, "KK.SSSS.K");
+        view(LEVELING, "Wardrobe", "SSSSSSSSS", CARDS, CARDS, CARDS, CARDS, "KKSSSSS.K");
 
         view(RTP, "RTP Hub", CARDS, CARDS, CARDS, CARDS, CARDS, "KK.KKK.SK");
 

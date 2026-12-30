@@ -2,16 +2,15 @@ package com.senne.betterui;
 
 import com.senne.betterui.HubLayout.Rect;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.IntStream;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.StringSplitter;
@@ -35,7 +34,6 @@ final class DressRoom {
     static final int SAMPLE_LINES = 3;
     private static final int CARD_PAD = 6;
     private static final String ELLIPSIS = "...";
-    private static final char SWATCH = '█';
     private static final int NONE = -1;
     private static final int OPTIONS = -2;
     private static final int MESSAGES = -3;
@@ -53,7 +51,8 @@ final class DressRoom {
     private static final int SCROLL_STEP = (DressLayout.CARD_HEIGHT + DressLayout.GAP) / 2;
     private static final List<Tab> TABS = List.of(new Tab(WardrobeModel.TITLE, "Title"), new Tab(WardrobeModel.BADGE, "Badge"),
             new Tab(WardrobeModel.NAME_GRADIENT, "Name"), new Tab(WardrobeModel.TRAIL, "Trail"),
-            new Tab(MESSAGES, "Msgs"), new Tab(LEVEL_UP, "Level"));
+            new Tab(MESSAGES, "Msgs"), new Tab(LEVEL_UP, "Level"), new Tab(WardrobeModel.CHAT_COLOR, "Chat"),
+            new Tab(WardrobeModel.NAME_PLATE, "Plate"));
     private static final List<String> MESSAGE_LABELS = List.of("Join", "Leave", "Death");
     private static final Pattern PAGE = Pattern.compile("Page (\\d{1,9}) / (\\d{1,9})");
     private static final Pattern INSTRUCTION = Pattern.compile("(?i)(?:(.+) - )?click .+");
@@ -83,6 +82,8 @@ final class DressRoom {
     @Nullable
     private Component nameplate;
     private String nameplateRank = "";
+    @Nullable
+    private WardrobeModel.ChatSample chatSample;
     @Nullable
     private GuiParticles.Burst burst;
 
@@ -218,7 +219,9 @@ final class DressRoom {
     void draw(GuiGraphics g, Font font, int mouseX, int mouseY, HeaderStats stats) {
         if (nameplate == null || !nameplateRank.equals(stats.rankPrefix())) {
             nameplateRank = stats.rankPrefix();
-            nameplate = model.nameplate(all, stacks, nameplateRank, Minecraft.getInstance().getUser().getName());
+            String username = Minecraft.getInstance().getUser().getName();
+            nameplate = model.nameplate(all, stacks, nameplateRank, username);
+            chatSample = model.chatSample(all, stacks, username);
         }
         new Painter(g, UiFonts.select(font), mouseX, mouseY).draw(stats);
     }
@@ -472,18 +475,8 @@ final class DressRoom {
     /** The colours of the firework swatches of a level up effect, empty when it has no fireworks. */
     static int[] fireworks(ItemStack effect) {
         List<Component> lore = lore(effect);
-        if (lore.size() < 2) {
-            return new int[0];
-        }
-        IntStream.Builder colors = IntStream.builder();
-        lore.get(1).visit((style, text) -> {
-            if (style.getColor() != null) {
-                int color = MenuPainter.alpha(style.getColor().getValue(), 0xFF);
-                text.chars().filter(symbol -> symbol == SWATCH).forEach(symbol -> colors.add(color));
-            }
-            return Optional.empty();
-        }, Style.EMPTY);
-        return colors.build().toArray();
+        return lore.size() < 2 ? new int[0]
+                : Arrays.stream(WardrobeModel.swatches(lore.get(1))).map(color -> MenuPainter.alpha(color, 0xFF)).toArray();
     }
 
     /** Wraps a preview over at most the given number of lines; only what still does not fit ends in an ellipsis. */
@@ -563,6 +556,9 @@ final class DressRoom {
             PlayerStage.render(g, stage.x(), stage.y(), stage.width(), stage.height(), mouseX, mouseY, nameplate,
                     trail(hovered == null ? NONE : hovered.id(), stats), burst);
             action();
+            if (chatSample != null && (category == WardrobeModel.CHAT_COLOR || category == WardrobeModel.NAME_PLATE)) {
+                chatLine(stage, chatSample);
+            }
             rail();
             header();
             for (int i = 0; i < layout.messages().size(); i++) {
@@ -613,6 +609,29 @@ final class DressRoom {
             // The button itself can be cyan, so its focus ring needs a gap.
             focusRing(ACTION, new Rect(area.x() - 2, area.y() - 2, area.width() + 4, area.height() + 4));
             centered(label, area, room, textY, filled ? UiPalette.BACKDROP : UiPalette.TEXT);
+        }
+
+        // The open chat tabs show their choice the way a chat line will.
+        private void chatLine(Rect stage, WardrobeModel.ChatSample sample) {
+            int room = stage.width() - 2 * PAD;
+            int nameRoom = sample.plate().isPresent() ? room - NamePlates.EXTRA_WIDTH : room;
+            FormattedText name = WardrobePreview.fit(font.getSplitter(), sample.name(), nameRoom);
+            int nameWidth = font.width(name);
+            int taken = sample.plate().isPresent() ? nameWidth + NamePlates.EXTRA_WIDTH : nameWidth;
+            Component after = Component.literal(": ").append(sample.message());
+            // Too little room cuts the message between two words.
+            FormattedText message = font.getSplitter().splitLines(after, Math.max(1, room - taken), Style.EMPTY).getFirst();
+            int x = stage.x() + (stage.width() - taken - font.width(message)) / 2;
+            int y = layout.action().y() - 26;
+            if (sample.plate().isPresent()) {
+                NamePlates.Plate plate = sample.plate().get();
+                NamePlates.frame(g, plate, x, y, nameWidth, 0xFF);
+                g.drawString(font, NamePlates.readable(Language.getInstance().getVisualOrder(name), plate),
+                        x + NamePlates.TEXT_OFFSET, y, UiPalette.TEXT);
+            } else {
+                g.drawString(font, Language.getInstance().getVisualOrder(name), x, y, UiPalette.TEXT);
+            }
+            g.drawString(font, Language.getInstance().getVisualOrder(message), x + taken, y, UiPalette.TEXT);
         }
 
         private void rail() {
@@ -718,6 +737,8 @@ final class DressRoom {
             }
             if (category == WardrobeModel.TRAIL || category == LEVEL_UP) {
                 effect(item.entry(), area, room, locked, raised ? UiPalette.HOVER : UiPalette.RAISED);
+            } else if (category == WardrobeModel.NAME_PLATE) {
+                plateSample(item.entry().slot(), area, room, locked);
             } else {
                 sample(item.entry().slot(), area, room, locked);
             }
@@ -767,6 +788,28 @@ final class DressRoom {
             if (locked) {
                 g.fill(area.x(), area.y(), area.right(), area.bottom(), DIMMED_Z, MenuPainter.alpha(background, 0xA0));
             }
+        }
+
+        private void plateSample(int slot, Rect area, int room, boolean locked) {
+            List<Component> lore = lore(stacks.apply(slot));
+            String username = Minecraft.getInstance().getUser().getName();
+            NamePlates.Plate plate = lore.isEmpty() ? null : WardrobeModel.plate(lore.getFirst(), username).orElse(null);
+            if (plate == null) {
+                return;
+            }
+            if (locked) {
+                plate = new NamePlates.Plate(grey(plate.fill()), grey(plate.border()), username);
+            }
+            FormattedText name = WardrobePreview.fit(font.getSplitter(), Component.literal(username), room - NamePlates.EXTRA_WIDTH);
+            int width = font.width(name);
+            int scale = 2 * (width + NamePlates.EXTRA_WIDTH) <= room ? 2 : 1;
+            g.pose().pushPose();
+            g.pose().translate(area.x() + (area.width() - scale * (width + NamePlates.EXTRA_WIDTH)) / 2, area.y() + 14, 0);
+            g.pose().scale(scale, scale, 1);
+            NamePlates.frame(g, plate, 0, 0, width, 0xFF);
+            FormattedCharSequence line = NamePlates.readable(Language.getInstance().getVisualOrder(name), plate);
+            g.drawString(font, locked ? desaturated(line) : line, NamePlates.TEXT_OFFSET, 0, UiPalette.TEXT);
+            g.pose().popPose();
         }
 
         private void sample(int slot, Rect area, int room, boolean locked) {
@@ -922,12 +965,16 @@ final class DressRoom {
             g.drawString(font, Language.getInstance().getVisualOrder(shown), x, y, color, false);
         }
 
+        private static int grey(int color) {
+            int light = ((color >> 16 & 0xFF) * 30 + (color >> 8 & 0xFF) * 59 + (color & 0xFF) * 11) / 100;
+            int grey = 0x30 + light * 0x60 / 0xFF;
+            return grey << 16 | grey << 8 | grey;
+        }
+
         private FormattedCharSequence desaturated(FormattedCharSequence text) {
             return sink -> text.accept((index, style, codePoint) -> {
                 int color = style.getColor() == null ? UiPalette.TEXT : style.getColor().getValue();
-                int light = ((color >> 16 & 0xFF) * 30 + (color >> 8 & 0xFF) * 59 + (color & 0xFF) * 11) / 100;
-                int grey = 0x30 + light * 0x60 / 0xFF;
-                return sink.accept(index, style.withColor(grey << 16 | grey << 8 | grey), codePoint);
+                return sink.accept(index, style.withColor(grey(color)), codePoint);
             });
         }
     }

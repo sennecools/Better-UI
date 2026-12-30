@@ -65,7 +65,7 @@ class MenuKindTest {
             "Level              | 3 | LEVELING | 11 13 15 22             | 4 20 24        | -",
             "Today              | 5 | LEVELING | 10 12 14 16 18-35       | -              | 0 4 40",
             "Daily Challenges   | 5 | LEVELING | 9-44                    | 4              | 0",
-            "Wardrobe           | 6 | LEVELING | 9-44                    | 0-7 48-51      | 45 46 53",
+            "Wardrobe           | 6 | LEVELING | 9-44                    | 0-8 47-51      | 45 46 53",
             "RTP Hub            | 6 | RTP      | 0-44                    | 52             | 45 46 48-50 53",
             "Block limits       | 6 | LIMITS   | 0-44                    | 46             | 45 48-50 52 53"
     })

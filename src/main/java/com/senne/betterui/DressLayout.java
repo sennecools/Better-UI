@@ -7,7 +7,7 @@ import java.util.stream.IntStream;
 /** Places the stage, tab rail, card grid and options popup of the wardrobe in absolute coordinates. */
 record DressLayout(Rect stage, Rect action, List<Rect> tabs, Rect options, Rect search, Rect owned, List<Rect> messages, Rect cards,
         Rect previous, Rect page, Rect next, Rect drawer, Rect close, List<Rect> toggles, int columns, int cardCount) {
-    static final int TABS = 6;
+    static final int TABS = 8;
     static final int MESSAGES = 3;
     static final int CARD_HEIGHT = 62;
     static final int GAP = 6;
