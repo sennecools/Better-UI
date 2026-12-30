@@ -35,6 +35,21 @@ public final class Notices {
         return NoticeKind.find(kind) == null ? fallback : choice(player).wants(kind, fallback);
     }
 
+    /**
+     * Shows a notice with the JSON object in the mod of the player. False when the mod cannot draw it or the player turned the
+     * kind off, so a caller checks {@link #wants} before it sends its vanilla version instead.
+     */
+    public static boolean show(ServerPlayer player, String kind, String json) {
+        if (NoticeKind.find(kind) == null || !wants(player, kind, true)) {
+            return false;
+        }
+        if (json.length() > Network.MAX_NOTICE_LENGTH || NoticeHandlers.parse(json) == null) {
+            LOGGER.warn("Not sending a {} notice: it is not a JSON object of at most {} characters", kind, Network.MAX_NOTICE_LENGTH);
+            return false;
+        }
+        return Network.sendNotice(player, kind, json);
+    }
+
     /** Saves a choice for this kind; a kind that this version does not know is ignored. */
     public static void set(ServerPlayer player, String kind, boolean on) {
         if (NoticeKind.find(kind) != null) {

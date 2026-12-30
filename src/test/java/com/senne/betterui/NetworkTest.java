@@ -75,6 +75,15 @@ class NetworkTest {
         assertEncodeRejected(Network.ServerVersionPayload.STREAM_CODEC, new Network.ServerVersionPayload("9".repeat(MAX_VERSION + 1)));
     }
 
+    @Test
+    void aNoticeIsBoundedInItsKindAndItsText() {
+        String kind = "k".repeat(NoticeChoice.MAX_ID_LENGTH);
+        String json = "x".repeat(Network.MAX_NOTICE_LENGTH);
+        assertRoundTrip(Network.ShowNoticePayload.STREAM_CODEC, new Network.ShowNoticePayload(kind, json));
+        assertEncodeRejected(Network.ShowNoticePayload.STREAM_CODEC, new Network.ShowNoticePayload(kind + "k", "{}"));
+        assertEncodeRejected(Network.ShowNoticePayload.STREAM_CODEC, new Network.ShowNoticePayload(kind, json + "x"));
+    }
+
     // A payload that is not optional would keep out everybody with another version of the mod, or without it.
     @Test
     void everyPayloadIsOptionalAndKeepsItsProtocolVersion() throws ReflectiveOperationException {

@@ -28,6 +28,7 @@ public final class Network {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String VERSION = "v1";
     private static final int MAX_TAB_LENGTH = 32;
+    static final int MAX_NOTICE_LENGTH = 8192;
     private static final int MAX_ACTION_LENGTH = 64;
     private static final int MAX_ARG_LENGTH = 256;
     private static final int MAX_VERSION_LENGTH = 64;
@@ -63,6 +64,8 @@ public final class Network {
                         (payload, context) -> ChatConfig.setServerApiBaseUrl(payload.url()))
                 .playToClient(ServerVersionPayload.TYPE, ServerVersionPayload.STREAM_CODEC,
                         (payload, context) -> Updates.onServerVersion(payload.version()))
+                .playToClient(ShowNoticePayload.TYPE, ShowNoticePayload.STREAM_CODEC,
+                        (payload, context) -> NoticeHandlers.receive(payload.kind(), payload.json()))
                 .playToServer(RequestSnapshotPayload.TYPE, RequestSnapshotPayload.STREAM_CODEC, Network::onRequest)
                 .playToServer(UiActionPayload.TYPE, UiActionPayload.STREAM_CODEC, Network::onAction);
     }
@@ -94,6 +97,15 @@ public final class Network {
         }
         PacketDistributor.sendToPlayer(player, new OpenUiPayload(Tab.TODAY.id()));
         PacketDistributor.sendToPlayer(player, payload);
+        return true;
+    }
+
+    /** False for a player whose mod has no notices yet. */
+    static boolean sendNotice(ServerPlayer player, String kind, String json) {
+        if (player.isFakePlayer() || !player.connection.hasChannel(ShowNoticePayload.TYPE)) {
+            return false;
+        }
+        PacketDistributor.sendToPlayer(player, new ShowNoticePayload(kind, json));
         return true;
     }
 
@@ -317,6 +329,20 @@ public final class Network {
     }
 
     /** The address of the bot that provides the emotes, stickers and GIFs of this server. */
+    /** A notice for this player: a {@link NoticeKind} id and the JSON object that the mod draws it from. */
+    public record ShowNoticePayload(String kind, String json) implements CustomPacketPayload {
+        public static final Type<ShowNoticePayload> TYPE = Network.type("show_notice");
+        public static final StreamCodec<ByteBuf, ShowNoticePayload> STREAM_CODEC = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(NoticeChoice.MAX_ID_LENGTH), ShowNoticePayload::kind,
+                ByteBufCodecs.stringUtf8(MAX_NOTICE_LENGTH), ShowNoticePayload::json,
+                ShowNoticePayload::new);
+
+        @Override
+        public Type<ShowNoticePayload> type() {
+            return TYPE;
+        }
+    }
+
     public record ApiBasePayload(String url) implements CustomPacketPayload {
         public static final Type<ApiBasePayload> TYPE = Network.type("api_base");
         public static final StreamCodec<ByteBuf, ApiBasePayload> STREAM_CODEC = StreamCodec.composite(

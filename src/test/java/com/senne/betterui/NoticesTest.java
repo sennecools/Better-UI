@@ -16,6 +16,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import sun.misc.Unsafe;
@@ -91,6 +92,19 @@ class NoticesTest {
         EventNotices.asked = null;
         OddNotices.answer = null;
         OddNotices.failure = null;
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"event.not_known_yet | {}", "shop.sales | [1]", "shop.sales | {", "shop.sales | ''"})
+    void aNoticeThatNoModCanDrawIsNotSent(String kind, String json) {
+        assertFalse(Notices.show(player, kind, json));
+    }
+
+    @Test
+    void aNoticeThatIsSwitchedOffIsNotSent() {
+        Notices.set(player, "shop.sales", false);
+
+        assertFalse(Notices.show(player, "shop.sales", "{}"));
     }
 
     static ServerPlayer player() throws ReflectiveOperationException {
