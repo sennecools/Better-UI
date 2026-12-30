@@ -48,7 +48,20 @@ record PlateArt(Kind kind, int rim, int top, int bottom, int dark, String[] ends
                 mix(plate.fill(), 0, 0.6), NEUTRAL_ENDS);
     }
 
-    /** The colour a name has to stand out against. */
+    /** The same shape and rim with a deep inside, for a coloured name; royal is deep already. */
+    PlateArt deep() {
+        if (kind == Kind.ROYAL) {
+            return this;
+        }
+        int inside = mix(top, dark, 0.66);
+        // A light plate of its own colours goes deeper, until white reaches a contrast of 4 on it.
+        while (BadgeRenderer.Look.luminance(inside) > 0.2125F) {
+            inside = mix(inside, 0, 0.1);
+        }
+        return new PlateArt(kind, mix(rim, top, 0.35), inside, mix(bottom, dark, 0.8), mix(dark, 0, 0.25), ends);
+    }
+
+    /** The colour a plain name has to stand out against. */
     int body() {
         return kind == Kind.NEUTRAL ? top : bottom;
     }
@@ -131,7 +144,7 @@ record PlateArt(Kind kind, int rim, int top, int bottom, int dark, String[] ends
         return lit ? mix(color, light, 0.3) : color;
     }
 
-    private static int mix(int from, int to, double share) {
+    static int mix(int from, int to, double share) {
         int mixed = 0;
         for (int shift = 16; shift >= 0; shift -= 8) {
             int a = from >> shift & 0xFF;

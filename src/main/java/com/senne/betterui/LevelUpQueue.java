@@ -42,7 +42,7 @@ final class LevelUpQueue {
             return milestone() ? MILESTONE_OUT_MILLIS : OUT_MILLIS;
         }
 
-        private long endMillis() {
+        long endMillis() {
             return milestone() ? MILESTONE_END_MILLIS : END_MILLIS;
         }
 
@@ -189,6 +189,13 @@ final class LevelUpQueue {
             started = now;
         }
         return new Frame(current, (now - started) / 1000F);
+    }
+
+    /** What is on the screen at that moment while no screen is open, or null; it changes nothing. */
+    @Nullable
+    Frame showing(long now) {
+        boolean shown = current != null && started >= 0 && now - started < current.endMillis();
+        return shown ? new Frame(current, (now - started) / 1000F) : null;
     }
 
     void clear() {

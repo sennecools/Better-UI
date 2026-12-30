@@ -20,6 +20,8 @@ public final class EventOverlay {
     private static final int WIDTH = 206;
     private static final int TOP = 5;
     private static final int FRAME = 26;
+    /** Where the closed bar ends. */
+    static final int BAR_BOTTOM = TOP + FRAME;
     private static final int BAR_X = 6;
     private static final int BAR_Y = 3;
     private static final int BAR_HEIGHT = 20;
@@ -115,7 +117,7 @@ public final class EventOverlay {
             g.drawString(font, bar.time(), right - timeWidth, TOP + TEXT_Y,
                     FastColor.ARGB32.lerp(bar.pulse(), WHITE, PULSE));
         }
-        if (bar.body()) {
+        if (bar.body() && levelFold(data, bar.briefing(), width) == 0) {
             body(g, font, data, bar, x + BODY_X, bodyWidth(width));
         }
         icon(g, data.icon(), bar, x);
@@ -201,8 +203,17 @@ public final class EventOverlay {
 
     // From the top of the box, which starts behind the bar, to its lower edge; 0 while it is folded in.
     private static int panelHeight(long now, int width) {
-        float out = STATE.panel(now, (data, briefing) -> bodyHeight(data, briefing, bodyWidth(width))
-                + BODY_Y - PANEL_Y - PANEL_CLOSED);
+        float out = STATE.panel(now, (data, briefing) -> Math.round(
+                foldOut(data, briefing, width) * (1 - levelFold(data, briefing, width))));
         return out <= 0 ? 0 : PANEL_CLOSED + Math.round(out);
+    }
+
+    private static int foldOut(EventHudData data, boolean briefing, int width) {
+        return bodyHeight(data, briefing, bodyWidth(width)) + BODY_Y - PANEL_Y - PANEL_CLOSED;
+    }
+
+    // Measured with the box fully out, so it does not start to open below a level-up either.
+    private static float levelFold(EventHudData data, boolean briefing, int width) {
+        return LevelUpOverlay.foldsEvent(TOP + PANEL_Y + PANEL_CLOSED + foldOut(data, briefing, width));
     }
 }

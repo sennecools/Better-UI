@@ -19,7 +19,8 @@ final class NamePlates {
     static final int TEXT_OFFSET = 9;
     private static final Pattern MARKER = Pattern.compile("betterleveling:plate:([0-9a-f]{6}):([0-9a-f]{6}):(.+)");
     private static final int WHITE = 0xFFFFFF;
-    private static final float READABLE = 3;
+    private static final float PLAIN_READABLE = 3;
+    private static final float READABLE = 4;
     // Between the drop shadow of a name and the name itself, which the font draws 0.03 apart.
     private static final float SHADOW_DEPTH = 0.015F;
 
@@ -58,19 +59,44 @@ final class NamePlates {
     }
 
     static void frame(GuiGraphics g, Plate plate, int x, int y, int textWidth, int alpha, IntUnaryOperator tone) {
-        PlateArt art = PlateArt.of(plate);
+        paint(g, PlateArt.of(plate), x, y, textWidth, alpha, tone);
+    }
+
+    /** The frame behind a name as {@link #readable} returns it: deep inside unless the name is plain. */
+    static void frame(GuiGraphics g, Plate plate, int x, int y, int textWidth, int alpha, FormattedCharSequence name) {
+        frame(g, plate, x, y, textWidth, alpha, IntUnaryOperator.identity(), name);
+    }
+
+    static void frame(GuiGraphics g, Plate plate, int x, int y, int textWidth, int alpha, IntUnaryOperator tone,
+            FormattedCharSequence name) {
+        paint(g, art(plate, name), x, y, textWidth, alpha, tone);
+    }
+
+    private static void paint(GuiGraphics g, PlateArt art, int x, int y, int textWidth, int alpha, IntUnaryOperator tone) {
         double seconds = ChatConfig.chatAnimations() ? Util.getMillis() / 1000.0 : 0;
         g.drawManaged(() -> art.paint(textWidth + EXTRA_WIDTH, seconds, (from, to, row, rgb) -> g.fill(
                 x + from, y - 1 + row, x + to, y + row, MenuPainter.alpha(tone.applyAsInt(rgb), alpha))));
     }
 
-    /** The shadow of a name on a plate; draw it first, then the name at {@code x} and {@code y}. */
-    static void shadow(GuiGraphics g, Font font, FormattedCharSequence name, Plate plate, int x, int y, int alpha) {
-        shadow(g, font, name, plate, x, y, alpha, IntUnaryOperator.identity());
+    /** A name on a plate with its shadow behind it; pass it as {@link #readable} returns it. */
+    static void drawName(GuiGraphics g, Font font, FormattedCharSequence name, Plate plate, int x, int y, int alpha) {
+        drawName(g, font, name, plate, x, y, alpha, IntUnaryOperator.identity());
     }
 
-    static void shadow(GuiGraphics g, Font font, FormattedCharSequence name, Plate plate, int x, int y, int alpha,
+    static void drawName(GuiGraphics g, Font font, FormattedCharSequence name, Plate plate, int x, int y, int alpha,
             IntUnaryOperator tone) {
+        drawName(g, font, name, plate, x, y, alpha, tone,
+                (text, textX) -> g.drawString(font, text, textX, y, MenuPainter.alpha(WHITE, alpha)));
+    }
+
+    /** For the chat, whose drawer draws at {@code y} with the font's drop shadow, which keeps the letters in front. */
+    static void drawName(GuiGraphics g, Font font, FormattedCharSequence name, Plate plate, int x, int y, int alpha,
+            ChatLine.TextDrawer drawer) {
+        drawName(g, font, name, plate, x, y, alpha, IntUnaryOperator.identity(), drawer);
+    }
+
+    private static void drawName(GuiGraphics g, Font font, FormattedCharSequence name, Plate plate, int x, int y, int alpha,
+            IntUnaryOperator tone, ChatLine.TextDrawer drawer) {
         // The font draws an almost transparent color fully opaque.
         if (alpha < 4) {
             return;
@@ -82,20 +108,56 @@ final class NamePlates {
         g.pose().translate(0, 0, SHADOW_DEPTH);
         g.drawString(font, flat, x + 1, y + 1, MenuPainter.alpha(dark, alpha), false);
         g.pose().popPose();
+        drawer.draw(name, x);
     }
 
-    /** The name in its own colours, except where one would vanish on the plate. */
+    /** The plate a name stands on: bright for a plain one, the same shape with a deep inside for a coloured one. */
+    static PlateArt art(Plate plate, FormattedCharSequence name) {
+        PlateArt art = PlateArt.of(plate);
+        return coloured(name, ink(art)) ? art.deep() : art;
+    }
+
+    /** A plain name in the plate's ink; a coloured one mixed with white until it can be read. */
     static FormattedCharSequence readable(FormattedCharSequence name, Plate plate) {
-        int body = PlateArt.of(plate).body();
-        return sink -> name.accept((index, style, codePoint) -> sink.accept(index, readable(style, body), codePoint));
+        PlateArt art = PlateArt.of(plate);
+        int ink = ink(art);
+        if (!coloured(name, ink)) {
+            return recolor(name, color -> ink);
+        }
+        int body = art.deep().top();
+        return recolor(name, color -> soften(color, body));
     }
 
-    static Style readable(Style style, int fill) {
-        int color = style.getColor() == null ? WHITE : style.getColor().getValue();
-        if (contrast(color, fill) >= READABLE) {
-            return style;
+    // White, or black on a plate too light for it.
+    private static int ink(PlateArt art) {
+        return contrast(WHITE, art.body()) >= PLAIN_READABLE ? WHITE : 0;
+    }
+
+    // The ink counts as plain too, so a name that was made readable is still told apart.
+    private static boolean coloured(FormattedCharSequence name, int ink) {
+        return !name.accept((index, style, codePoint) -> color(style) == WHITE || color(style) == ink);
+    }
+
+    private static int color(Style style) {
+        return style.getColor() == null ? WHITE : style.getColor().getValue();
+    }
+
+    private static FormattedCharSequence recolor(FormattedCharSequence name, IntUnaryOperator colors) {
+        return sink -> name.accept((index, style, codePoint) -> {
+            int color = color(style);
+            int changed = colors.applyAsInt(color);
+            return sink.accept(index, changed == color ? style : style.withColor(changed), codePoint);
+        });
+    }
+
+    private static int soften(int color, int body) {
+        for (int step = 0; step < 20; step++) {
+            int mixed = PlateArt.mix(color, WHITE, step / 20.0);
+            if (contrast(mixed, body) >= READABLE) {
+                return mixed;
+            }
         }
-        return style.withColor(contrast(WHITE, fill) >= contrast(0, fill) ? WHITE : 0);
+        return WHITE;
     }
 
     private static float contrast(int first, int second) {

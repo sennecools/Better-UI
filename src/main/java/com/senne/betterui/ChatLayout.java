@@ -258,27 +258,30 @@ public final class ChatLayout implements ChatLine {
                 Minecraft.getInstance().options.chatColors().get(), vanilla);
     }
 
-    static List<FormattedCharSequence> wrap(Component message, int maxWidth, int lineHeight, StringSplitter splitter, boolean colors,
+    static List<FormattedCharSequence> wrap(Component original, int maxWidth, int lineHeight, StringSplitter splitter, boolean colors,
             Function<FormattedText, List<FormattedCharSequence>> vanilla) {
         if (!ChatConfig.overridesEnabled()) {
-            return vanilla.apply(message);
+            return vanilla.apply(original);
         }
-        List<WelcomeBanner> welcome = WelcomeBanner.lines(message, maxWidth, lineHeight);
+        List<WelcomeBanner> welcome = WelcomeBanner.lines(original, maxWidth, lineHeight);
         if (!welcome.isEmpty()) {
             return new ArrayList<>(welcome);
         }
-        List<LevelLine> level = LevelLine.lines(message, maxWidth, splitter, colors);
+        List<LevelLine> level = LevelLine.lines(original, maxWidth, splitter, colors);
         if (!level.isEmpty()) {
             return new ArrayList<>(level);
         }
+        boolean senders = ChatConfig.chatHeads() || ChatConfig.rankBadges();
+        DiscordReply answer = senders && ChatConfig.replyBanners() ? DiscordReply.of(original).orElse(null) : null;
+        Component message = answer == null ? original : answer.message();
         String text = message.getString();
         ChatReply.Match reply = ChatReply.parse(text);
         int body = reply == null ? 0 : reply.bodyStart();
         ChatReply.Match banner = ChatConfig.replyBanners() ? reply : null;
         List<ChatReactions.Reaction> reactions = ChatConfig.discordEmotes() ? ChatReactions.parse(text) : List.of();
-        boolean senders = ChatConfig.chatHeads() || ChatConfig.rankBadges();
         List<RankBadges.Badge> found = senders ? RankBadges.find(message, body, text.length()) : List.of();
-        ChatTokens.Sender sender = senders ? ChatTokens.sender(text, found) : null;
+        // Its name can no longer be read from the text, where "to Author" follows it.
+        ChatTokens.Sender sender = answer != null ? answer.sender() : senders ? ChatTokens.sender(text, found) : null;
         List<Span> spans = spans(text, sender, banner, reactions, maxWidth, splitter);
         NamePlates.Plate plate = NamePlates.find(message).orElse(null);
         // Without heads and badges the line keeps its vanilla brackets, so this sender is only for the plate and the glint.
@@ -588,9 +591,10 @@ public final class ChatLayout implements ChatLine {
                 case EARNED -> draw(graphics, part.picture.earned, at, y, alpha);
                 case ICON -> ChatIcons.draw(graphics, part.picture.icon, at, y - 1, alpha);
                 case PLATE -> {
-                    NamePlates.frame(graphics, part.picture.plate, at, y, Mth.ceil(part.width) - NamePlates.EXTRA_WIDTH, alpha);
-                    NamePlates.shadow(graphics, selected, part.text, part.picture.plate, at + NamePlates.TEXT_OFFSET, y, alpha);
-                    drawer.draw(part.text, at + NamePlates.TEXT_OFFSET);
+                    NamePlates.frame(graphics, part.picture.plate, at, y, Mth.ceil(part.width) - NamePlates.EXTRA_WIDTH, alpha,
+                            part.text);
+                    NamePlates.drawName(graphics, selected, part.text, part.picture.plate, at + NamePlates.TEXT_OFFSET, y, alpha,
+                            drawer);
                     glint(graphics, selected, part.text, at + NamePlates.TEXT_OFFSET, y, alpha);
                 }
                 case EMOTE -> part.frame.draw(graphics, at, y - 1, EMOTE_SIZE, EMOTE_SIZE, alpha);

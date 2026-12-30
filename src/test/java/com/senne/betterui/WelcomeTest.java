@@ -1,29 +1,49 @@
 package com.senne.betterui;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.StringSplitter;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.util.FormattedCharSequence;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 class WelcomeTest {
     private static final String DISCORD = "https://discord.gg/example";
     private static final String WEBSITE = "https://example.org";
-    private static final Welcome WELCOME = new Welcome("Sen's Network", DISCORD, WEBSITE);
+    private static final String PATREON = "https://patreon.com/example";
+    private static final Welcome WELCOME = new Welcome("Sen's Network", WEBSITE, PATREON, "");
     private static final StringSplitter SPLITTER = new StringSplitter((codePoint, style) -> 6);
 
+    @BeforeAll
+    static void readTheFontFromTheClasspath() {
+        WelcomeBanner.fontSheet = () -> Objects.requireNonNull(
+                Minecraft.class.getResourceAsStream("/assets/minecraft/textures/font/ascii.png"));
+    }
+
     @Test
-    void thePlainMessageNamesTheNetworkAndLinksBoth() {
+    void thePlainMessageHasALineForEveryLink() {
         Component message = WELCOME.message();
 
-        assertEquals("Sen's Network\n[Discord\u200c]  [Website\u200c]   click one", message.getString());
-        assertEquals(List.of(DISCORD, WEBSITE), links(message));
+        assertEquals("Sen's Network\nVisit our website (click)\nSupport us on Patreon (click)", message.getString());
+        assertEquals(List.of(WEBSITE, PATREON), links(message));
+        assertEquals(List.of(), RankBadges.find(message, 0, message.getString().length()));
+    }
+
+    @Test
+    void discordComesLastAndOnlyWhenItIsSet() {
+        Component message = new Welcome("Sen's Network", "", PATREON, DISCORD).message();
+
+        assertEquals("Sen's Network\nSupport us on Patreon (click)\nJoin our Discord (click)", message.getString());
+        assertEquals(List.of(PATREON, DISCORD), links(message));
     }
 
     @Test
@@ -35,60 +55,50 @@ class WelcomeTest {
     }
 
     @Test
-    void anOlderClientDoesNotTurnTheDiscordLinkIntoItsLogo() {
-        Component message = WELCOME.message();
-
-        assertEquals(1, RankBadges.find(Component.literal("[Discord]"), 0, 9).size());
-        assertEquals(List.of(), RankBadges.find(message, 0, message.getString().length()));
-    }
-
-    @Test
-    void aMissingLinkIsLeftOut() {
-        Component message = new Welcome("Sen's Network", "", WEBSITE).message();
-
-        assertEquals("Sen's Network\n[Website\u200c]", message.getString());
-        assertEquals(List.of(WEBSITE), links(message));
-    }
-
-    @Test
-    void thePictureTakesFourLinesWithButtonsThatOpenTheLinks() {
+    void theNameHasRoomAboveAndTheLinksALineEachWithAnEmptyLineBelow() {
         List<FormattedCharSequence> lines = wrap(WelcomeBanner.remember(WELCOME), 320);
 
-        assertEquals(4, lines.size());
-        WelcomeBanner name = assertInstanceOf(WelcomeBanner.class, lines.getFirst());
-        WelcomeBanner buttons = assertInstanceOf(WelcomeBanner.class, lines.getLast());
-        WelcomeBanner.Art art = WelcomeBanner.art(WELCOME, 320);
-        WelcomeBanner.Button discord = art.buttons().getFirst();
-        WelcomeBanner.Button website = art.buttons().getLast();
-        assertNull(name.styleAt(SPLITTER, discord.left()));
-        assertEquals(DISCORD, buttons.styleAt(SPLITTER, discord.right() - 1).getClickEvent().getValue());
-        assertNull(buttons.styleAt(SPLITTER, discord.right()));
-        assertEquals(WEBSITE, buttons.styleAt(SPLITTER, website.left()).getClickEvent().getValue());
+        assertEquals(7, lines.size());
+        lines.forEach(line -> assertInstanceOf(WelcomeBanner.class, line));
+        List<ChatReply.Box> boxes = WelcomeBanner.art(WELCOME, 320).boxes();
+        assertEquals(9, boxes.stream().mapToInt(ChatReply.Box::top).min().orElseThrow());
+        assertEquals(4, boxes.stream().mapToInt(ChatReply.Box::left).min().orElseThrow());
     }
 
     @Test
-    void theLinesTogetherDrawTheWholePicture() {
-        List<WelcomeBanner> lines = WelcomeBanner.lines(WelcomeBanner.remember(WELCOME), 320, 9);
+    void theWholeTextOfALinkLineOpensIt() {
+        List<FormattedCharSequence> lines = wrap(WelcomeBanner.remember(WELCOME), 320);
+        WelcomeBanner name = (WelcomeBanner) lines.get(1);
+        WelcomeBanner website = (WelcomeBanner) lines.get(4);
+        WelcomeBanner patreon = (WelcomeBanner) lines.get(5);
+        int end = WelcomeBanner.INDENT + "Visit our website (click)".length() * 6;
 
-        assertEquals(area(WelcomeBanner.art(WELCOME, 320).boxes()), lines.stream().mapToInt(line -> area(line.slice())).sum());
+        assertNull(name.styleAt(SPLITTER, WelcomeBanner.INDENT));
+        assertNull(website.styleAt(SPLITTER, WelcomeBanner.INDENT - 1));
+        assertEquals(WEBSITE, website.styleAt(SPLITTER, WelcomeBanner.INDENT).getClickEvent().getValue());
+        assertEquals(WEBSITE, website.styleAt(SPLITTER, end - 1).getClickEvent().getValue());
+        assertNull(website.styleAt(SPLITTER, end));
+        assertEquals(PATREON, patreon.styleAt(SPLITTER, WelcomeBanner.INDENT).getClickEvent().getValue());
+    }
+
+    @Test
+    void theNameKeepsItsSmallLetters() {
+        Welcome small = new Welcome("sen", "", "", "");
+        Welcome capitals = new Welcome("SEN", "", "", "");
+
+        assertNotEquals(WelcomeBanner.art(small, 320).boxes(), WelcomeBanner.art(capitals, 320).boxes());
     }
 
     @Test
     void theNameShrinksToTheChatAndTooNarrowAChatGetsText() {
-        Welcome named = new Welcome("Sen's Network", "", "");
-        assertEquals(21, height(named, 320));
-        assertEquals(7, height(named, 90));
-        assertNull(WelcomeBanner.art(WELCOME, 100));
-        assertNull(WelcomeBanner.art(new Welcome("\u00dcber Craft", DISCORD, ""), 320));
+        Welcome named = new Welcome("Sen's Network", "", "", "");
+
+        assertEquals(27, WelcomeBanner.art(named, 320).titleBottom());
+        assertEquals(18, WelcomeBanner.art(named, 100).titleBottom());
+        assertNull(WelcomeBanner.art(named, 80));
+        assertNull(WelcomeBanner.art(WELCOME, 120));
+        assertNull(WelcomeBanner.art(new Welcome("\u00dcber Craft", "", "", DISCORD), 320));
         assertEquals(List.of(), WelcomeBanner.lines(WELCOME.message(), 320, 9));
-    }
-
-    private static int height(Welcome welcome, int width) {
-        return WelcomeBanner.art(welcome, width).height();
-    }
-
-    private static int area(List<ChatReply.Box> boxes) {
-        return boxes.stream().mapToInt(box -> (box.right() - box.left()) * (box.bottom() - box.top())).sum();
     }
 
     private static List<String> links(Component message) {

@@ -41,7 +41,7 @@ final class LevelUpOverlay {
 
     private static final String WORD = "Level";
     // The letters of the glyph texture, one column each.
-    private static final String LETTERS = "Levl0123456789";
+    private static final String LETTERS = "Levl0123456789MIESTON";
     private static final int CELL = 16;
     private static final int LABEL_ROW = 0;
     private static final int OLD_ROW = 1;
@@ -60,6 +60,18 @@ final class LevelUpOverlay {
     static final int SHADE_HEIGHT = 64;
     // How much higher the shade of a milestone is.
     private static final float MILESTONE_STRETCH = 1.8F;
+    // Mock-up pixels from the middle of the level to the lower edge of the cards.
+    private static final int CARDS_REACH = 180;
+    // From there to the upper edge of the letters without a title.
+    private static final int LETTERS_REACH = 73;
+    private static final int SCREEN_EDGE = 4;
+    // How long the box of an event takes to make room, and to come back at the end.
+    private static final float FOLD_SECONDS = 0.25F;
+    /** Without animations a milestone stands as it is after this many seconds, its letters before their wave starts. */
+    static final float STILL = 5.9F;
+    static final float STILL_LETTERS = 2;
+    // The hotbar with the hearts above it.
+    private static final int HOTBAR = 42;
     // Just above what the soft edge still has at the border of its grid, so that border is fully clear.
     private static final float SHADE_FLOOR = 0.045F;
 
@@ -116,24 +128,57 @@ final class LevelUpOverlay {
         }
     }
 
-    static void draw(GuiGraphics g, Font font, LevelUpQueue.Notice notice, float t) {
+    /** How far the box of an event that reaches down to {@code bottom} folds in for the level-up, from 0 to 1. */
+    static float foldsEvent(int bottom) {
+        Minecraft client = Minecraft.getInstance();
+        LevelUpQueue.Frame frame = client.screen != null ? null : QUEUE.showing(Util.getMillis());
+        if (frame == null) {
+            return 0;
+        }
+        float fold = foldsEvent(frame, client.getWindow().getGuiScaledHeight(), unit(), bottom);
+        return ChatConfig.chatAnimations() ? fold : (float) Math.ceil(fold);
+    }
+
+    static float foldsEvent(LevelUpQueue.Frame frame, int guiHeight, float unit, int bottom) {
+        LevelUpQueue.Notice notice = frame.notice();
+        int reach = notice.milestone() ? MilestoneTitle.REACH : LETTERS_REACH;
+        if (bottom <= middle(notice, guiHeight, unit) - (int) Math.ceil(reach * unit)) {
+            return 0;
+        }
+        float left = notice.endMillis() / 1000F - frame.seconds();
+        return LevelUpMotion.clamp(Math.min(frame.seconds(), left) / FOLD_SECONDS);
+    }
+
+    // A font pixel is a whole number of screen pixels; on GUI scale 3 the mock-up is matched exactly.
+    private static float unit() {
+        float scale = (float) Minecraft.getInstance().getWindow().getGuiScale();
+        return Math.round(scale * FONT_SIZE / 3) / (FONT_SIZE * scale);
+    }
+
+    // The room for the bar of an event is always kept, so one that comes or goes never moves the level-up.
+    private static int middle(LevelUpQueue.Notice notice, int guiHeight, float unit) {
+        return notice.milestone() ? milestoneMiddle(guiHeight, EventOverlay.BAR_BOTTOM, unit)
+                : Math.max(40, guiHeight / 2 - 62);
+    }
+
+    static void draw(GuiGraphics g, Font font, LevelUpQueue.Notice notice, float seconds) {
+        boolean still = notice.milestone() && !ChatConfig.chatAnimations();
+        float t = still ? STILL : seconds;
+        float letters = still ? STILL_LETTERS : seconds;
         if (!notice.effectColors().equals(effectColors)) {
             effectColors = notice.effectColors();
             palette = LevelPalette.of(effectColors);
         }
         int[] width = glyphs(palette);
         LevelUpMotion.Pace pace = LevelUpMotion.Pace.of(notice);
-        float scale = (float) Minecraft.getInstance().getWindow().getGuiScale();
-        // A font pixel is a whole number of screen pixels; on GUI scale 3 the mock-up is matched exactly.
-        float unit = Math.round(scale * FONT_SIZE / 3) / (FONT_SIZE * scale);
+        float unit = unit();
         int cx = g.guiWidth() / 2;
-        // A milestone has its ribbon above the word and its cards below it.
-        int cy = Math.max(notice.milestone() ? 52 : 40, g.guiHeight() / 2 - 62);
+        int cy = middle(notice, g.guiHeight(), unit);
         float left = 1 - LevelUpMotion.leaving(t, pace);
         float dark = 50 * LevelUpMotion.clamp(t / 0.4F) * left;
         if (notice.milestone()) {
-            shade(g, cx, cy + Math.round(54 * unit), dark, MILESTONE_STRETCH);
-            if (notice.rewards().fireworks()) {
+            shade(g, cx, cy - Math.round(6 * unit), dark, MILESTONE_STRETCH);
+            if (!still && notice.rewards().fireworks()) {
                 LevelMilestoneOverlay.fireworks(g, font, cx, cy, unit, notice, palette, t, left);
             }
         } else {
@@ -157,7 +202,7 @@ final class LevelUpOverlay {
         for (int i = 0; i < WORD.length(); i++) {
             float step = advance(width[LETTERS.indexOf(WORD.charAt(i))]);
             letter(g, WORD.charAt(i), LABEL_ROW, width,
-                    LevelUpMotion.word(i, x + step / 2, x + step / 2 - first, t, pace));
+                    LevelUpMotion.word(i, x + step / 2, x + step / 2 - first, letters, pace));
             x += step;
         }
         float oldX = number - width(width, old) / 2F;
@@ -170,10 +215,12 @@ final class LevelUpOverlay {
         for (int i = 0; i < now.length(); i++) {
             float step = advance(width[LETTERS.indexOf(now.charAt(i))]);
             letter(g, now.charAt(i), NEW_ROW, width,
-                    LevelUpMotion.newDigit(i, WORD.length() + 1 + i, x + step / 2, x + step / 2 - first, t, pace));
+                    LevelUpMotion.newDigit(i, WORD.length() + 1 + i, x + step / 2, x + step / 2 - first, letters, pace));
             x += step;
         }
-        sparks(g, number, t, pace);
+        if (!still) {
+            sparks(g, number, t, pace);
+        }
         g.pose().popPose();
         g.flush();
         if (notice.milestone()) {
@@ -181,6 +228,25 @@ final class LevelUpOverlay {
         } else if (!notice.unlocks().isEmpty()) {
             unlockPlate(g, font, cx, cy + Math.round(92 * unit), notice, t);
         }
+    }
+
+    /** The middle of a milestone: its title stays below the event, unless that puts the cards over the hotbar. */
+    static int milestoneMiddle(int guiHeight, int eventBottom, float unit) {
+        int above = SCREEN_EDGE + (int) Math.ceil(MilestoneTitle.REACH * unit);
+        int free = Math.max(above, guiHeight / 2 - 62);
+        int lowest = guiHeight - HOTBAR - (int) Math.ceil(CARDS_REACH * unit);
+        return Math.max(free, Math.min(eventBottom + above, lowest));
+    }
+
+    /** How far the title of a milestone moves on after a letter, in font pixels. */
+    static int titleAdvance(char c) {
+        return glyphs.widths()[LETTERS.indexOf(c)] + 1;
+    }
+
+    /** A letter in the colors of the level number, {@code size} units for each font pixel. */
+    static void titleLetter(GuiGraphics g, char c, float size, LevelUpMotion.Letter at) {
+        letter(g, c, NEW_ROW, glyphs.widths(), new LevelUpMotion.Letter(at.x(), at.y(), at.scale() * size / FONT_SIZE,
+                at.angle(), at.alpha(), at.flash()));
     }
 
     private static int advance(int width) {
@@ -303,6 +369,12 @@ final class LevelUpOverlay {
             int cell = sheet.getWidth() / 16;
             for (int column = 0; column < LETTERS.length(); column++) {
                 char c = LETTERS.charAt(column);
+                boolean[][] shape = MilestoneTitle.shape(c);
+                if (shape != null) {
+                    measured[column] = shape.length;
+                    inks[column] = shape;
+                    continue;
+                }
                 boolean[][] ink = new boolean[9][8];
                 int right = 0;
                 for (int x = 0; x < 8; x++) {

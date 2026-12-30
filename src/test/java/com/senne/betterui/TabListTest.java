@@ -24,6 +24,20 @@ class TabListTest {
     }
 
     @Test
+    void thePlateMarkerStaysOnTheNameWithoutTagAndHours() {
+        Component name = Component.literal("Nova").withStyle(style -> style.withInsertion("betterleveling:plate:5a2fb0:b48cff:Nova"));
+        Component line = Component.empty().append("[Mons] [Owner] ").append(name).append("  12h");
+        Component shown = TabPlaytime.of(TabList.untag(line).line()).name();
+        assertEquals(new NamePlates.Plate(0x5A2FB0, 0xB48CFF, "Nova"), NamePlates.find(shown).orElseThrow());
+    }
+
+    @Test
+    void everyServerTintsItsRowsAfterItsAccent() {
+        assertEquals(List.of(0xBE5C430A, 0xBE443208), List.of(TabList.Server.ATM10.rowLight, TabList.Server.ATM10.rowDark));
+        assertEquals(List.of(0xBE5C1619, 0xBE441112), List.of(TabList.Server.MONS.rowLight, TabList.Server.MONS.rowDark));
+    }
+
+    @Test
     void bothSpellingsOfMonsAreOneServer() {
         assertEquals(TabList.Server.MONS, TabList.untag(Component.literal("[Mons] Pip")).server());
         assertEquals(TabList.Server.MONS, TabList.untag(Component.literal("[ATMons] Pip")).server());

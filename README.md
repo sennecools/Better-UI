@@ -55,8 +55,8 @@ makes the menu bigger until it fills the available space.
 | ![Level progress and upcoming rewards](docs/screenshots/level.png) | ![Event countdown and prizes](docs/screenshots/events.png) |
 
 Pick a title, badge, name color or trail in the Wardrobe. With Better-Leveling 1.4.0 it also has a **Chat** tab for the
-color of your messages and a **Plate** tab for a plate behind your name. Players without Better-UI see the chat color, but
-not the plate. Open Events during a game to see live scores. You can also
+color of your messages and a **Plate** tab for a plate behind your name. A colored name keeps its colors on the plate.
+Players without Better-UI see the chat color, but not the plate. Open Events during a game to see live scores. You can also
 check block limits and server performance. Commands such as `/today` and `/dailies` open the same style of menu.
 
 ### Shops, trading and travel
@@ -92,8 +92,8 @@ Trading, Pig race and Connect four need SimpleEconomy 2.4.0 or newer on the serv
 With SimpleEconomy 2.6.0 on the server, sales, buy orders, new inbox items, your daily reward, trade requests and game
 invites slide in at the top right. At most three show at once, and they wait while a menu is open. With Better-Leveling
 1.4.0, a new level and what you unlocked appear above the crosshair for a few seconds, in the colors of your level-up
-effect or in gold. A milestone level also shows its rewards, and every 25th level adds big fireworks unless you turned off
-**Level-up effects**.
+effect or in gold. A milestone level also shows its rewards, without repeating their coins above the hotbar, and every
+25th level adds big fireworks unless you turned off **Level-up effects**.
 
 Gold notices show rewards and deliveries. Blue notices show invitations. The frames come from the game's Advancements
 screen, so your resource pack can change them. Details such as stock left and time to answer appear when the server
@@ -115,13 +115,13 @@ the result. Players without Better-UI, or with an older version, keep the boss b
 - Rank badges in chat, in the player list, in the Wardrobe and above players
 - Your equipped badge cosmetic after the rank badge in chat, in the player list and in the Wardrobe
 - The icon of the server or Discord before every player's chat line
-- A welcome with the server's name and Discord and website buttons, on servers that set one up
+- A welcome with the server's name and links to its website, Patreon page and, if set, Discord, on servers that set one up
 - Level-up messages in their own colors, and item and coin icons in server messages
 - Chat colors and animated name plates from the Wardrobe
-- A player list grouped per server
+- A player list grouped per server, with a color for each server and the same name plates as chat
 - GIFs and images in the chat itself, and a still picture for many Discord videos
 - A picker for GIFs, stickers and emotes, with GIF search and trending GIFs, on servers that offer it
-- Discord messages with emotes, replies and reactions
+- Discord messages with the sender's picture, emotes, replies and reactions
 
 ![Chat with player faces, rank badges, emotes and a GIF, next to the GIF picker](docs/screenshots/chat.png)
 

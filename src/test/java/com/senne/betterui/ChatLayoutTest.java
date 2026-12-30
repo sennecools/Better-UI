@@ -185,6 +185,59 @@ class ChatLayoutTest {
     }
 
     @Test
+    void aDiscordReplyNamesWhomItAnswersAndKeepsTheQuoteAsItsHover() throws Exception {
+        useConfig(legacy(true, true));
+        show(AVATAR);
+        HoverEvent quote = tooltip("Replying to Zuri\nwho is in?");
+
+        ChatLayout line = line(quoted(quote).append(discord("me")));
+
+        assertEquals("[Discord] Ally to Zuri: me", text(line));
+        // The server icon, then the head, then the name.
+        assertEquals(List.of("122 Ally to Zuri: me", "end 218"), draw(line));
+        Style to = line.styleAt(SPLITTER, 22 + 5 * CHAR);
+        assertEquals(TextColor.fromRgb(DiscordReply.GREY), to.getColor());
+        assertEquals(quote, to.getHoverEvent());
+        assertEquals(name.getHoverEvent(), line.styleAt(SPLITTER, 22).getHoverEvent());
+    }
+
+    @Test
+    void aDiscordReplyInBracketsReadsTheSameWay() throws Exception {
+        useConfig(legacy(true, true));
+        Component message = Component.literal("[Discord] ").append(Component.literal("Ally").withStyle(name))
+                .append(" (replying to Zuri): ").append(Component.literal("me").withStyle(BODY));
+
+        assertEquals("[Discord] Ally to Zuri: me", text(line(message)));
+    }
+
+    @Test
+    void aQuoteWithoutAnAuthorOrWithoutBannersStays() throws Exception {
+        useConfig(legacy(true, true));
+        Component nameless = quoted(tooltip("Replying to:\nwho is in?")).append(discord("me"));
+        assertEquals(List.of("┌─ Reply: who?", "[Discord] Ally: me"), texts(wrap(nameless, WIDE)));
+
+        useConfig(new ChatConfig.Values(true, true, "", UiStyle.MINECRAFT_PLUS, true, true, true, false));
+        Component named = quoted(tooltip("Replying to Zuri\nwho?")).append(discord("me"));
+        assertEquals(List.of("┌─ Reply: who?", "[Discord] Ally: me"), texts(wrap(named, WIDE)));
+    }
+
+    @Test
+    void aDiscordReplyKeepsItsLinksAndReactions() throws Exception {
+        useConfig(legacy(true, true));
+        ClickEvent link = open("https://example.com/a");
+        Component body = DiscordChat.marked(DiscordChat.MARKER + "1")
+                .append(Component.literal("see ").append(Component.literal(link.getValue()).withStyle(BODY.withClickEvent(link))));
+        Component message = quoted(tooltip("Replying to Zuri\nwho?")).append("[Discord] ")
+                .append(Component.literal("Ally").withStyle(name)).append(": ").append(body);
+
+        List<FormattedCharSequence> lines = wrap(DiscordChat.reacted("1", List.of("👍"), List.of(2)).apply(message), WIDE);
+
+        assertEquals(List.of("[Discord] Ally to Zuri: see https://example.com/a", "Reactions: 👍 2"),
+                texts(lines).stream().map(text -> text.replace('\u00A0', ' ')).toList());
+        assertTrue(cells(lines.getFirst()).stream().anyMatch(cell -> link.equals(cell.getValue().getClickEvent())));
+    }
+
+    @Test
     void ordinaryLinesAreTheOnesVanillaMade() {
         Component message = Component.literal("The server restarts §csoon§r, see https://example.com/cat.png");
         List<FormattedCharSequence> vanilla = vanilla(message, 120);
@@ -1455,6 +1508,15 @@ class ChatLayoutTest {
 
     private static MutableComponent reply(String marker, String quote, String body) {
         return Component.literal(marker).append(Component.literal(quote).withStyle(QUOTE)).append("\n").append(discord(body));
+    }
+
+    private static HoverEvent tooltip(String text) {
+        return new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal(text));
+    }
+
+    // As Better Discord Link puts a quote above a reply.
+    private static MutableComponent quoted(HoverEvent quote) {
+        return Component.empty().append(Component.literal("┌─ Reply: who?").withStyle(style -> style.withHoverEvent(quote))).append("\n");
     }
 
     private static MutableComponent discord(String body) {

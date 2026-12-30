@@ -68,8 +68,9 @@ A dedicated server creates `config/betterui-server.json` when it first starts. R
   "apiBaseUrl": "",
   "downloadReminder": false,
   "networkName": "",
-  "discordUrl": "",
-  "websiteUrl": ""
+  "websiteUrl": "",
+  "patreonUrl": "",
+  "discordUrl": ""
 }
 ```
 
@@ -78,11 +79,12 @@ A dedicated server creates `config/betterui-server.json` when it first starts. R
 | `apiBaseUrl` | The address of the bot with the emotes, stickers and GIFs, sent to players. |
 | `downloadReminder` | Reminds players without the current mod to install or update it. See [the server guide](server.md#remind-players-to-install-or-update-the-mod). |
 | `networkName` | The name in the welcome for joining players, at most 32 characters. Empty turns the welcome off. |
-| `discordUrl` | The Discord button or link in the welcome. Empty leaves it out. |
-| `websiteUrl` | The website button or link in the welcome. Empty leaves it out. |
+| `websiteUrl` | The **Visit our website** line in the welcome. Empty leaves it out. |
+| `patreonUrl` | The **Support us on Patreon** line, below the website. Empty leaves it out. |
+| `discordUrl` | Optional: the **Join our Discord** line, last. Empty leaves it out, for example when players are already in your Discord before they join. |
 
-The three addresses must start with `https://` and use a public domain name. An existing file needs the three welcome keys
-added by hand.
+The four addresses must start with `https://` and use a public domain name. An existing file needs the welcome keys added
+by hand.
 
 ### Updates
 

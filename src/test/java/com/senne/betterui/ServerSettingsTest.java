@@ -65,8 +65,9 @@ class ServerSettingsTest {
     void readsTheWelcomeAndLeavesOutWhatItCannotUse() throws IOException {
         Path file = directory.resolve("betterui-server.json");
         Files.writeString(file,
-                "{\"networkName\":\" Sen's Network \",\"discordUrl\":\"https://discord.gg/example/\",\"websiteUrl\":\"http://example.org\"}");
-        assertEquals(new Welcome("Sen's Network", "https://discord.gg/example", ""), ServerSettings.load(file).welcome());
+                "{\"networkName\":\" Sen's Network \",\"discordUrl\":\"http://discord.gg/example\","
+                        + "\"websiteUrl\":\"https://example.org/\",\"patreonUrl\":\"https://patreon.com/example\"}");
+        assertEquals(new Welcome("Sen's Network", "https://example.org", "https://patreon.com/example", ""), ServerSettings.load(file).welcome());
         Files.writeString(file, "{\"networkName\":\"" + "x".repeat(Welcome.MAX_NAME_LENGTH + 1) + "\"}");
         assertEquals(Welcome.NONE, ServerSettings.load(file).welcome());
     }

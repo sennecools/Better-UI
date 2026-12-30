@@ -46,11 +46,13 @@ public final class TabList {
     private static final int PING_GAP = 5;
     private static final int SPACE = 4;
 
-    private static final int BACKGROUND = 0xC4261814;
+    private static final int BACKGROUND = 0xC8181418;
+    private static final int ROW_ALPHA = 0xBE000000;
     private static final int ROW_DARK = 0x96140C0A;
     private static final int ROW_LIGHT = 0x5F140C0A;
     private static final int BAR_LIGHT = 0xFFFFFFFF;
     private static final int BAR_DARK = 0xFF2A0F10;
+    private static final int BAR_SHADOW = 0xFF1A0C04;
     private static final int HOURS = 0xFFC4A78E;
     private static final int FOOTER = 0xFFE8D3BD;
     private static final int PING_GOOD = 0xFF6FE86A;
@@ -60,24 +62,42 @@ public final class TabList {
 
     /** A server that Better-TabList names in front of its players. */
     enum Server {
-        ATM10("All The Mods 10", "ATM10", "atm10", 0xFFD9822B),
-        MONS("All The Mons", "Mons", "mons", 0xFFC23B3F);
+        ATM10("All The Mods 10", "ATM10", "atm10", 0xFFDBA11C, 0xFFE6CF8E),
+        MONS("All The Mons", "Mons", "mons", 0xFFC8373C, 0xFFEAB0AE);
 
         private final String title;
         private final String shortTitle;
         private final ResourceLocation icon;
-        private final int accent;
+        final int accent;
+        final int hours;
+        final int rowLight;
+        final int rowDark;
 
-        Server(String title, String shortTitle, String icon, int accent) {
+        Server(String title, String shortTitle, String icon, int accent, int hours) {
             this.title = title;
             this.shortTitle = shortTitle;
             this.icon = ResourceLocation.fromNamespaceAndPath(BetterUi.MOD_ID, "textures/icons/" + icon + ".png");
             this.accent = accent;
+            this.hours = hours;
+            this.rowLight = shade(accent, 92);
+            this.rowDark = shade(accent, 68);
         }
     }
 
     private static final Pattern TAG = Pattern.compile(
             "\\[(?:(?<atm10>ATM10|All The Mods 10)|(?<mons>ATMons|Mons|All The Mons))]\\s*", Pattern.CASE_INSENSITIVE);
+
+    /** A row colour: the accent of a server, darkened until its strongest channel is {@code peak}. */
+    private static int shade(int accent, int peak) {
+        int red = FastColor.ARGB32.red(accent);
+        int green = FastColor.ARGB32.green(accent);
+        int blue = FastColor.ARGB32.blue(accent);
+        // Taking a little of the grey out keeps the hue when it gets this dark.
+        float grey = 0.15F * Math.min(red, Math.min(green, blue));
+        float scale = peak / (Math.max(red, Math.max(green, blue)) - grey);
+        return ROW_ALPHA | Math.round((red - grey) * scale) << 16 | Math.round((green - grey) * scale) << 8
+                | Math.round((blue - grey) * scale);
+    }
 
     /** A tab list line without the tag of its server. */
     record Tagged(@Nullable Server server, Component line) {
@@ -86,7 +106,8 @@ public final class TabList {
     record Group<T>(@Nullable Server server, List<T> members) {
     }
 
-    private record Entry(PlayerInfo info, @Nullable Server server, Component name, @Nullable Component hours, @Nullable Component score) {
+    private record Entry(PlayerInfo info, @Nullable Server server, Component name, @Nullable NamePlates.Plate plate,
+            @Nullable Component hours, @Nullable Component score) {
     }
 
     /** The room around the panel, its columns and what is in a row. */
@@ -143,9 +164,12 @@ public final class TabList {
         List<Entry> entries = new ArrayList<>(players.size());
         Server own = null;
         for (PlayerInfo player : players) {
-            Tagged tagged = untag(names.apply(player));
+            Component line = names.apply(player);
+            Tagged tagged = untag(line);
             TabPlaytime playtime = TabPlaytime.of(tagged.line());
+            // Rebuilding the line can lose the plate, so it is read first.
             Entry entry = new Entry(player, tagged.server(), playtime == null ? tagged.line() : playtime.name(),
+                    NamePlates.find(line).orElse(null),
                     playtime == null ? null : playtime.hours(), score(player, scoreboard, objective));
             entries.add(entry);
             if (minecraft.player != null && player.getProfile().getId().equals(minecraft.player.getUUID())) {
@@ -369,8 +393,10 @@ public final class TabList {
         for (int index = 0; index < group.members().size(); index++) {
             int rowX = x + index / perColumn * (columnWidth + COLUMN_GAP);
             int rowY = y + index % perColumn * mode.pitch;
-            int background = index % perColumn % 2 == 0 ? ROW_DARK : ROW_LIGHT;
-            drawRow(g, font, group.members().get(index), background, mode, rowX, rowY, columnWidth);
+            boolean first = index % perColumn % 2 == 0;
+            int background = server == null ? first ? ROW_DARK : ROW_LIGHT : first ? server.rowLight : server.rowDark;
+            drawRow(g, font, group.members().get(index), background, server == null ? HOURS : server.hours, mode, rowX, rowY,
+                    columnWidth);
         }
     }
 
@@ -380,7 +406,7 @@ public final class TabList {
         g.fill(x, y + BAR - 1, x + width, y + BAR, FastColor.ARGB32.lerp(0.42F, server.accent, BAR_DARK));
         RenderSystem.enableBlend();
         g.blit(server.icon, x + 3, y + 2, 11, 11, 0, 0, 16, 16, 16, 16);
-        int shadow = FastColor.ARGB32.lerp(0.55F, server.accent, BAR_DARK);
+        int shadow = FastColor.ARGB32.lerp(0.6F, server.accent, BAR_SHADOW);
         String number = Integer.toString(count);
         int room = width - 18 - font.width(number) - 2 * edge;
         String title = font.width(server.title) <= room ? server.title : server.shortTitle;
@@ -395,7 +421,13 @@ public final class TabList {
         g.drawString(font, text, x, y, 0xFFFFFFFF, false);
     }
 
-    private static void drawRow(GuiGraphics g, Font font, Entry entry, int background, Mode mode, int x, int y, int width) {
+    /** The plate of a row, which a name that does not fit with it goes without. */
+    static @Nullable NamePlates.Plate fitting(Font font, Component name, @Nullable NamePlates.Plate plate, int room) {
+        return plate != null && NameBadges.width(font, name, plate) <= room ? plate : null;
+    }
+
+    private static void drawRow(GuiGraphics g, Font font, Entry entry, int background, int hours, Mode mode, int x, int y,
+            int width) {
         int height = mode.pitch;
         g.fill(x, y, x + width, y + height, background);
         int textY = y + (height - 7) / 2;
@@ -404,15 +436,16 @@ public final class TabList {
         GameProfile profile = entry.info().getProfile();
         int color = entry.info().getGameMode() == GameType.SPECTATOR ? SPECTATOR : 0xFFFFFFFF;
         int room = width - nameX - SPACE - trailing(font, entry) - mode.spacing.edge();
-        Component name = NameBadges.fit(font, entry.name(), profile.getName(), room);
-        if (!NameBadges.draw(g, font, name, x + nameX, textY, color)) {
+        NamePlates.Plate plate = fitting(font, entry.name(), entry.plate(), room);
+        Component name = plate == null ? NameBadges.fit(font, entry.name(), profile.getName(), room) : entry.name();
+        if (!NameBadges.draw(g, font, name, x + nameX, textY, color, plate)) {
             g.drawString(font, name, x + nameX, textY, color);
         }
         int pingX = x + width - mode.spacing.edge() - PING_WIDTH;
         int right = pingX;
         if (entry.hours() != null) {
             right -= PING_GAP + font.width(entry.hours());
-            g.drawString(font, entry.hours().getString(), right, textY, HOURS);
+            g.drawString(font, entry.hours().getString(), right, textY, hours);
         }
         if (entry.score() != null) {
             g.drawString(font, entry.score(), right - SPACE - font.width(entry.score()), textY, 0xFFFFFFFF);

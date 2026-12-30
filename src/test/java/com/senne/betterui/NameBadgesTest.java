@@ -188,6 +188,46 @@ class NameBadgesTest {
     }
 
     @Test
+    void theNameStandsOnItsPlateBetweenTheRankAndTheRest() throws Exception {
+        Component name = Component.literal("[Owner] Ally AFK");
+        NamePlates.Plate plate = new NamePlates.Plate(0x5A2FB0, 0xB48CFF, "Ally");
+        int rank = badgeWidth(name);
+        int at = 100 + rank + GAP;
+        int plateWidth = 4 * CHAR + NamePlates.EXTRA_WIDTH;
+        Canvas canvas = canvas();
+        assertTrue(NameBadges.draw(canvas, font, name, 100, 20, -1, plate));
+        assertEquals(List.of("badge 100.." + (100 + rank + 1), "badge " + at + ".." + (at + plateWidth),
+                (at + NamePlates.TEXT_OFFSET + 1) + " Ally", (at + NamePlates.TEXT_OFFSET) + " Ally",
+                (at + plateWidth) + "  AFK"), canvas.events);
+        assertEquals(rank + GAP + plateWidth + 4 * CHAR, NameBadges.width(font, name, plate));
+        assertEquals(NameBadges.width(font, name) + NamePlates.EXTRA_WIDTH, NameBadges.width(font, name, plate));
+    }
+
+    @Test
+    void aPlateNeedsNoBadgesButNeedsItsName() throws Exception {
+        Component name = Component.literal("Ally");
+        NamePlates.Plate plate = new NamePlates.Plate(0x5A2FB0, 0xB48CFF, "Ally");
+        assertEquals(4 * CHAR + NamePlates.EXTRA_WIDTH, NameBadges.width(font, name, plate));
+        useConfig(NO_BADGES);
+        assertEquals(4 * CHAR + NamePlates.EXTRA_WIDTH, NameBadges.width(font, name, plate));
+        assertEquals(4 * CHAR, NameBadges.width(font, name));
+        Component nick = Component.literal("Sally");
+        assertEquals(5 * CHAR, NameBadges.width(font, nick, plate));
+        assertFalse(NameBadges.draw(canvas(), font, nick, 100, 20, -1, plate));
+    }
+
+    @Test
+    void theTabListDropsThePlateBeforeItCutsAName() {
+        Component name = Component.literal("Ally")
+                .withStyle(style -> style.withInsertion("betterleveling:plate:5a2fb0:b48cff:Ally"));
+        int plated = 4 * CHAR + NamePlates.EXTRA_WIDTH;
+        NamePlates.Plate plate = NamePlates.find(name).orElseThrow();
+        assertEquals(plate, TabList.fitting(font, name, plate, plated));
+        assertNull(TabList.fitting(font, name, plate, plated - 1));
+        assertSame(name, NameBadges.fit(font, name, "Ally", plated - 1));
+    }
+
+    @Test
     void nameTagKeepsTheGlyphOfTheCosmetic() {
         Component name = Component.empty().append(Component.literal("\u265B").withColor(0xFFD700)).append(" Ally");
         assertEquals(6 * CHAR, NameBadges.worldWidth(font, name));

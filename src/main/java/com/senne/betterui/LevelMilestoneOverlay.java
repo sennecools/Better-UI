@@ -11,13 +11,12 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.util.FastColor;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.joml.Matrix4f;
 
-/** What a milestone adds to the level-up: the ribbon, one framed card per reward and the fireworks on screen. */
+/** What a milestone adds to the level-up: its title, one framed card per reward and the fireworks on screen. */
 final class LevelMilestoneOverlay {
     static final int CARD_HEIGHT = 28;
     static final int CARD_MIN = 86;
@@ -28,7 +27,6 @@ final class LevelMilestoneOverlay {
 
     private static final int FRAME = 26;
     private static final int TEXT_X = 29;
-    private static final String RIBBON = "MILESTONE";
     private static final int WHITE = 0xFFFFFF;
     private static final int GOLD = 0xFFD257;
     private static final ResourceLocation FRAME_SPRITE =
@@ -83,8 +81,7 @@ final class LevelMilestoneOverlay {
         // A card pixel is three mock-up pixels, rounded to whole screen pixels so the sprites stay sharp.
         float pixel = Math.max(1, Math.round(3 * unit * screen)) / screen;
         float leave = LevelUpMotion.clamp((1 - alpha) / 0.6F);
-        ribbon(g, font, cx, cy - 138 * unit, pixel, Math.max(1, Math.round(4 * unit * screen)) / screen, palette, t,
-                leave);
+        MilestoneTitle.draw(g, cx, cy, unit, screen, palette, t, leave);
         rewards(g, font, cx, cy + 138 * unit, pixel, notice, t, leave);
     }
 
@@ -180,40 +177,6 @@ final class LevelMilestoneOverlay {
 
     private static String plus(long amount, String thing) {
         return "+" + String.format(Locale.ROOT, "%,d", amount) + " " + thing + (amount == 1 ? "" : "s");
-    }
-
-    private static void ribbon(GuiGraphics g, Font font, int cx, float top, float pixel, float textSize,
-            LevelPalette palette, float t, float leave) {
-        float open = LevelUpMotion.clamp((t - LevelUpMotion.SLAM - 0.25F) / 0.35F);
-        if (open <= 0) {
-            return;
-        }
-        float scale = textSize / pixel;
-        float full = font.width(RIBBON) * scale + 22;
-        int half = Math.round(full * LevelUpMotion.back(open, 1.4F) * (1 - leave) / 2);
-        if (half <= 5) {
-            return;
-        }
-        int color = palette.primary() & WHITE;
-        g.pose().pushPose();
-        g.pose().translate(cx, top, 0);
-        g.pose().scale(pixel, pixel, 1);
-        int tail = shade(color, 0, 0.5F);
-        g.fill(-half - 6, 4, -half, 17, tail);
-        g.fill(half, 4, half + 6, 17, tail);
-        g.fill(-half - 1, -1, half + 1, 15, 0xFF000000 | palette.dark() & WHITE);
-        g.fill(-half, 0, half, 8, shade(color, WHITE, 0.12F));
-        g.fill(-half, 8, half, 14, shade(color, 0, 0.22F));
-        if (open >= 1 && leave == 0) {
-            g.pose().translate(0.5F, 2, 0);
-            g.pose().scale(scale, scale, 1);
-            g.drawString(font, RIBBON, -font.width(RIBBON) / 2, 0, 0xFF000000 | WHITE);
-        }
-        g.pose().popPose();
-    }
-
-    private static int shade(int from, int to, float amount) {
-        return 0xFF000000 | FastColor.ARGB32.lerp(amount, 0xFF000000 | from, 0xFF000000 | to) & WHITE;
     }
 
     private static void rewards(GuiGraphics g, Font font, int cx, float middle, float pixel,

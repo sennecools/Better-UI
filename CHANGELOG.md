@@ -22,9 +22,11 @@ Notes for older versions are on the [releases page](https://github.com/sennecool
 - **A new level-up.** Above the crosshair the letters tumble in, experience orbs fly to the number and your new level
   knocks the old one away, followed by what you unlocked. It takes the colors of your level-up effect, or gold without
   one; very dark colors are made lighter.
-- **Milestone levels.** A milestone shows a **MILESTONE** ribbon and a card for each real reward, with "+n" for those
-  that do not fit. Every 25th level adds big fireworks and a harder slam, other milestones one small burst. Turning off
-  **Level-up effects** still hides the fireworks. Several levels at once become one animation with the rewards added up.
+- **Milestone levels.** The **MILESTONE** letters land between two diamonds in your effect colors. Each reward
+  gets a card, with "+n" for those
+  that do not fit. Coins shown on a card are not repeated in the small text above the hotbar. Every 25th level adds big
+  fireworks and a harder slam, other milestones one small burst. Turning off **Level-up effects** still hides the
+  fireworks. Several levels at once become one animation with the rewards added up.
 - **A new event bar.** An event starts with a tumbling title, its icon and the first prize, which flies up and becomes
   the bar. The bar itself is the time left. A box below it opens at the start, when your score or place changes and in
   the last seconds. It fits the event: the leader and your place, a list with ticks, the question or letter tiles. The
@@ -32,21 +34,29 @@ Notes for older versions are on the [releases page](https://github.com/sennecool
   move below it, and your event notification choices still apply. Players without Better-UI, or with an older version,
   keep the boss bar and title.
 - **Servers in the player list.** Players are grouped per server with their rank, playtime and ping, in the order the
-  server gives them. The server's text above and below the list stays. **Vanilla** keeps the normal list.
+  server gives them, and each server has its own color. The server's text above and below the list stays. **Vanilla** keeps
+  the normal list.
+- **Name plates in the player list.** Plates look and move there as they do in chat, for players on every server in the
+  list. A plate gets shorter or goes before a name is cut off. A player on a server that does not send plates yet has none.
 - **New rank badges.** Badges are as high as a capital letter, in two tones, and Owner and Insanium wear a ribbon. Now
   and then a glint runs over those two and over names with a gradient color. Chat, the player list and the Wardrobe show
   the same badges, and a rank Better-UI does not know gets a plain one.
 - **Your badge cosmetic.** The small round icon is now only the badge you equipped. It follows the rank badge in chat, the
   player list and the Wardrobe.
-- **A welcome when you join.** A server can show its name in large gold letters with buttons for its Discord and website.
-  Players without the mod get the same as colored text with links. It is off until the server owner sets `networkName`,
-  and optionally `discordUrl` and `websiteUrl` (both `https`), in `config/betterui-server.json`.
+- **A welcome when you join.** A server can show its name in large gold letters, with **Visit our website** and **Support us
+  on Patreon** lines you can click. A **Join our Discord** line can follow them. Players without the mod get the same texts
+  in the same order. It is off until the server owner sets `networkName`, and optionally `websiteUrl`, `patreonUrl` and
+  `discordUrl` (all `https`), in `config/betterui-server.json`.
 - **Clearer chat lines.** Every player line starts with the icon of its server or Discord, your own server included.
   "Alex reached Level 25" gets its own colors and an experience bottle, the line that starts an event has an icon and
   **Open**, and server messages can show item and coin icons.
+- **Discord messages line up.** The Discord icon stands in the same column as the server icons, followed by the round
+  profile picture and the name. A reply reads "Robin to Zuri", with "to Zuri" in grey.
 - **Your own look in chat.** The Wardrobe has two new tabs, **Chat** for the color of your messages and **Plate** for a
   plate behind your name, both with a preview. The plates have their own shapes that move slowly: Amethyst crystals,
   Ocean waves, Ember flames, an Emerald gem and a Royal gold frame. Other plates get a plain shape in their own colors.
+- **Your name color on a plate.** A white name keeps the bright plate. A colored or gradient name keeps its colors on a
+  deeper version of the same plate, made lighter only when it would be hard to read.
 
 Updating by itself starts with the first update after this version.
 

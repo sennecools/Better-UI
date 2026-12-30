@@ -28,6 +28,7 @@ final class ServerSettings {
     private static final String NETWORK_NAME = "networkName";
     private static final String DISCORD_URL = "discordUrl";
     private static final String WEBSITE_URL = "websiteUrl";
+    private static final String PATREON_URL = "patreonUrl";
     static final Values DEFAULTS = new Values("", false, Welcome.NONE);
     // Clients open this address, so it has to be a public name and never an address in their own network.
     private static final Pattern PUBLIC_HOST = Pattern.compile("(?i)([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z][a-z0-9-]*[a-z0-9]");
@@ -74,8 +75,9 @@ final class ServerSettings {
                           "apiBaseUrl": "",
                           "downloadReminder": false,
                           "networkName": "",
-                          "discordUrl": "",
-                          "websiteUrl": ""
+                          "websiteUrl": "",
+                          "patreonUrl": "",
+                          "discordUrl": ""
                         }
                         """);
                 return DEFAULTS;
@@ -100,7 +102,8 @@ final class ServerSettings {
             LOGGER.warn("Ignoring {}, it can have at most {} characters", NETWORK_NAME, Welcome.MAX_NAME_LENGTH);
             name = "";
         }
-        Welcome welcome = new Welcome(name, address(root, DISCORD_URL), address(root, WEBSITE_URL));
+        Welcome welcome = new Welcome(name,
+                address(root, WEBSITE_URL), address(root, PATREON_URL), address(root, DISCORD_URL));
         return new Values(address(root, API_BASE), reminder.getAsBoolean(), welcome);
     }
 
