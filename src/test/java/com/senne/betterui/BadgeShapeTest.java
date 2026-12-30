@@ -1,20 +1,13 @@
 package com.senne.betterui;
 
-import com.mojang.blaze3d.font.GlyphInfo;
-import com.mojang.blaze3d.font.SheetGlyphInfo;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.senne.betterui.BadgeRenderer.Look;
 import com.senne.betterui.RankBadges.Badge;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
-import java.util.function.Function;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.font.FontSet;
-import net.minecraft.client.gui.font.GlyphRenderTypes;
-import net.minecraft.client.gui.font.glyphs.BakedGlyph;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.network.chat.Component;
@@ -35,13 +28,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class ModernBadgeTest {
+class BadgeShapeTest {
     private static final int LIGHT = 0x00A00050;
-    private static final int ADVANCE = 5;
-    private static final int GLYPH_WIDTH = 4;
     private static final int HEIGHT = 8;
-    private static final ResourceLocation MODERN = ResourceLocation.parse("betterui:modern");
-    private static final GlyphRenderTypes GLYPHS = GlyphRenderTypes.createForIntensityTexture(MODERN);
     private static final String SERVER_OWNER = "<gradient:#F6A6D8:#8F7CFF>[Owner]</gradient> Ally";
     private static final String CHAMPION = "<gradient:#FFAA00:#FFFF55>Champion</gradient> Ally";
 
@@ -68,17 +57,11 @@ class ModernBadgeTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"[VIP], 16", "[Owner], 23", "[Prudentium], 42"})
-    void aLabelIsMeasuredWithTheFontThatDrawsIt(String text, int width) {
-        assertEquals(width, RankBadges.width(font().getSplitter(), badge(Component.literal(text))));
-    }
-
-    @ParameterizedTest
     @EnumSource(UiStyle.class)
     void iconsKeepTheirSizeInEveryStyle(UiStyle style) {
         use(style);
         Badge badge = badge(Component.literal("[Discord]"));
-        assertEquals(HEIGHT, RankBadges.width(font().getSplitter(), badge));
+        assertEquals(HEIGHT, RankBadges.width(badge));
         List<Quad> quads = draw(badge, Font.DisplayMode.NORMAL, -1);
         assertEquals(1, quads.size());
         assertEquals(RenderType.text(ResourceLocation.parse("betterui:textures/icons/discord.png")), quads.getFirst().type);
@@ -91,7 +74,7 @@ class ModernBadgeTest {
     void theBoxOnlyMissesThePixelInEveryCorner(UiStyle style, String text) {
         use(style);
         Badge badge = badge(ColoredText.parse(text));
-        int width = RankBadges.width(font().getSplitter(), badge);
+        int width = RankBadges.width(badge);
         List<Quad> box = box(draw(badge, Font.DisplayMode.NORMAL, -1));
         assertTrue(box.stream().allMatch(quad -> quad.solid(Look.of(badge).opacity())));
         for (int x = -1; x <= width; x++) {
@@ -111,7 +94,7 @@ class ModernBadgeTest {
     void everyStopOfTheGradientIsAtItsPlaceInItsOwnColor(UiStyle style) {
         use(style);
         Badge badge = new Badge("SUPREMIUM", 0, 11, new int[] {0x800000, 0x008000, 0x000080, 0x606000, 0x006060}, Style.EMPTY, null, false);
-        int width = RankBadges.width(font().getSplitter(), badge);
+        int width = RankBadges.width(badge);
         for (Quad quad : box(draw(badge, Font.DisplayMode.NORMAL, -1))) {
             for (Vertex corner : quad.corners) {
                 float place = corner.x / width * 4;
@@ -129,40 +112,6 @@ class ModernBadgeTest {
         }
     }
 
-    @ParameterizedTest
-    @CsvSource({"NORMAL, 128", "NORMAL, 255", "SEE_THROUGH, 32"})
-    void theLabelIsCenteredNativeTextWithTheAlphaOfTheName(Font.DisplayMode mode, int alpha) {
-        Badge badge = badge(Component.literal("[Owner]"));
-        List<Quad> quads = draw(badge, mode, alpha << 24 | 0xFFFFFF);
-        List<Quad> letters = quads.stream().filter(quad -> quad.type != quads.getFirst().type).toList();
-        List<Quad> shadow = letters.subList(0, 5);
-        List<Quad> label = letters.subList(5, letters.size());
-        boolean seeThrough = mode == Font.DisplayMode.SEE_THROUGH;
-        assertEquals(seeThrough ? RenderType.textBackgroundSeeThrough() : RenderType.textBackground(), quads.getFirst().type);
-        assertEquals(5, label.size());
-        assertTrue(letters.stream().allMatch(quad -> quad.type == GLYPHS.select(seeThrough ? mode : Font.DisplayMode.POLYGON_OFFSET)));
-        assertTrue(quads.stream().flatMap(quad -> quad.corners.stream()).allMatch(corner -> corner.light == LIGHT));
-        assertTrue(label.stream().flatMap(quad -> quad.corners.stream()).allMatch(corner -> corner.color == (alpha << 24 | 0xFFFFFF)));
-        assertTrue(shadow.stream().flatMap(quad -> quad.corners.stream()).allMatch(corner -> corner.color == (alpha << 24 | 0x3F3F3F)));
-        assertEquals(alpha, box(quads).stream().flatMap(quad -> quad.corners.stream()).mapToInt(corner -> corner.color >>> 24).max().orElseThrow());
-        double scale = 0.75;
-        double left = (23 - 5 * ADVANCE * scale) / 2;
-        for (int letter = 0; letter < label.size(); letter++) {
-            Quad quad = label.get(letter);
-            assertEquals(left + letter * ADVANCE * scale, quad.left(), 0.001);
-            assertEquals(GLYPH_WIDTH * scale, quad.right() - quad.left(), 0.001);
-            assertEquals(4, (quad.top() + quad.bottom()) / 2, 0.001);
-        }
-    }
-
-    @Test
-    void aLabelOnALightGradientIsWhiteWithAShadowToo() {
-        List<Quad> quads = draw(badge(ColoredText.parse(SERVER_OWNER)), Font.DisplayMode.NORMAL, -1);
-        List<Integer> letters = quads.stream().filter(quad -> quad.type != quads.getFirst().type).map(quad -> quad.corners.getFirst().color).toList();
-        assertEquals(Collections.nCopies(5, 0xFF3F3F3F), letters.subList(0, 5));
-        assertEquals(Collections.nCopies(5, 0xFFFFFFFF), letters.subList(5, letters.size()));
-    }
-
     @Test
     void aTitleSeenThroughAWallIsNotDroppedByTheTextShader() {
         List<Quad> box = box(draw(badge(ColoredText.parse(CHAMPION)), Font.DisplayMode.SEE_THROUGH, 0x20FFFFFF));
@@ -177,46 +126,14 @@ class ModernBadgeTest {
         return RankBadges.find(text, 0, text.getString().length()).getFirst();
     }
 
-    private static Font font() {
-        Glyphs glyphs = new Glyphs();
-        return new Font(id -> glyphs, false);
-    }
-
     private static List<Quad> draw(Badge badge, Font.DisplayMode mode, int color) {
         Recorder recorder = new Recorder();
-        BadgeRenderer.drawInWorld(font(), badge, 0, 0, color, new Matrix4f(), recorder, mode, LIGHT);
+        BadgeRenderer.drawInWorld(badge, 0, 0, color, new Matrix4f(), recorder, mode, LIGHT);
         return recorder.quads();
     }
 
     private static List<Quad> box(List<Quad> quads) {
         return quads.stream().filter(quad -> quad.type == quads.getFirst().type).toList();
-    }
-
-    /** Letters that are as high as the capitals of the modern font. */
-    private static final class Glyphs extends FontSet {
-        private Glyphs() {
-            super(null, MODERN);
-        }
-
-        @Override
-        public GlyphInfo getGlyphInfo(int character, boolean filterFishyGlyphs) {
-            return new GlyphInfo() {
-                @Override
-                public float getAdvance() {
-                    return ADVANCE;
-                }
-
-                @Override
-                public BakedGlyph bake(Function<SheetGlyphInfo, BakedGlyph> stitcher) {
-                    throw new UnsupportedOperationException();
-                }
-            };
-        }
-
-        @Override
-        public BakedGlyph getGlyph(int character) {
-            return new BakedGlyph(GLYPHS, 0, 1, 0, 1, 0, GLYPH_WIDTH, 0.25F, 6.75F);
-        }
     }
 
     private static final class Vertex {
@@ -246,22 +163,6 @@ class ModernBadgeTest {
 
         boolean solid(int alpha) {
             return corners.stream().allMatch(corner -> corner.color >>> 24 == alpha);
-        }
-
-        double left() {
-            return corners.stream().mapToDouble(corner -> corner.x).min().orElseThrow();
-        }
-
-        double right() {
-            return corners.stream().mapToDouble(corner -> corner.x).max().orElseThrow();
-        }
-
-        double top() {
-            return corners.stream().mapToDouble(corner -> corner.y).min().orElseThrow();
-        }
-
-        double bottom() {
-            return corners.stream().mapToDouble(corner -> corner.y).max().orElseThrow();
         }
     }
 

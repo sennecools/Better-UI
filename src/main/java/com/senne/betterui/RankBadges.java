@@ -14,20 +14,16 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
-import net.minecraft.client.StringSplitter;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.TextColor;
-import net.minecraft.util.Mth;
 import org.jetbrains.annotations.Nullable;
 
 /** Finds the known rank labels and wardrobe titles in a text and the gradient to draw each one on. */
 final class RankBadges {
     private static final int ICON_WIDTH = 8;
     private static final int TEXT_PADDING = 4;
-    /** The size of a modern label next to the text around it. */
-    static final float LABEL_SCALE = 0.75F;
     // How far rounding can put the colors of three letters in a row out of step.
     private static final int ROUNDING = 2;
     private static final Map<String, Title> TITLES = Arrays.stream(Title.values())
@@ -173,20 +169,12 @@ final class RankBadges {
         return color >> shift & 0xFF;
     }
 
-    static boolean modern() {
-        return ChatConfig.modern();
-    }
-
-    /** The whole pixels that a badge takes up, for the splitter of the font that it is drawn with. */
-    static int width(StringSplitter splitter, Badge badge) {
+    /** The whole pixels that a badge takes up. */
+    static int width(Badge badge) {
         if (badge.icon() != null) {
             return ICON_WIDTH;
         }
-        return TEXT_PADDING + (modern() ? Mth.ceil(labelWidth(splitter, badge)) : BadgeFont.width(badge.label()));
-    }
-
-    static float labelWidth(StringSplitter splitter, Badge badge) {
-        return splitter.stringWidth(badge.label()) * LABEL_SCALE;
+        return TEXT_PADDING + BadgeFont.width(badge.label());
     }
 
     private static List<Style> styles(Component text, int from, int to) {

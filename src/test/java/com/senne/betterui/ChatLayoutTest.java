@@ -1160,7 +1160,7 @@ class ChatLayoutTest {
     }
 
     private static List<Integer> widths(Component message) {
-        return RankBadges.find(message, 0, message.getString().length()).stream().map(badge -> RankBadges.width(SPLITTER, badge)).toList();
+        return RankBadges.find(message, 0, message.getString().length()).stream().map(RankBadges::width).toList();
     }
 
     /** The columns of the badges of a message that starts with all of them, the first one at {@code x}. */

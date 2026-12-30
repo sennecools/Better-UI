@@ -6,7 +6,6 @@ import com.senne.betterui.RankBadges.Badge;
 import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -25,17 +24,15 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.util.FastColor;
 import org.joml.Matrix4f;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -43,22 +40,6 @@ class BadgeFontTest {
     private static final String CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     private static final int LIGHT = 0x00A00050;
     private static final int ALPHA = 0x80;
-
-    @TempDir
-    Path directory;
-
-    private ChatConfig.Values original;
-
-    @BeforeEach
-    void useTheOriginalLook() {
-        original = ChatConfig.current();
-        ChatConfig.set(directory.resolve("legacy.json"), ChatConfig.DEFAULTS.withStyle(UiStyle.MINECRAFT_PLUS));
-    }
-
-    @AfterEach
-    void restoreConfig() {
-        ChatConfig.set(directory.resolve("restore.json"), original);
-    }
 
     @BeforeAll
     static void prepareClient() {
@@ -82,6 +63,14 @@ class BadgeFontTest {
     }
 
     @Test
+    void noPrintableCharacterIsDrawnAsMissing() {
+        String missing = shape("\u00e9");
+        for (char character = '!'; character <= '~'; character++) {
+            assertNotEquals(missing, shape(String.valueOf(character)), String.valueOf(character));
+        }
+    }
+
+    @Test
     void noGlyphHasASolidBlock() {
         for (String character : CHARACTERS.split("")) {
             BitSet[] rows = BadgeFont.rows(character, 0);
@@ -96,15 +85,15 @@ class BadgeFontTest {
     @Test
     void wideLettersHaveRoomForTheirDiagonals() {
         assertEquals(String.join("\n",
-                "#...#.#...#.###.",
-                "##.##.#...#.#..#",
-                "#.#.#.#.#.#.###.",
-                "#...#.##.##.#.#.",
-                "#...#.#...#.#..#"), shape("MWR"));
+                "#...#.#...#.####.",
+                "##.##.#...#.#...#",
+                "#.#.#.#.#.#.####.",
+                "#...#.##.##.#..#.",
+                "#...#.#...#.#...#"), shape("MWR"));
     }
 
     @ParameterizedTest
-    @CsvSource({"'', 0", "I, 3", "MOD, 15", "OWNER, 24", "Owner, 24", "A1, 8", "A A, 12", "?, 3"})
+    @CsvSource({"'', 0", "I, 3", "MOD, 17", "OWNER, 29", "Owner, 29", "A1, 9", "A A, 15", "\u00e9, 3"})
     void widthCountsOnePixelBetweenGlyphsAndNoneBehindTheLast(String text, int width) {
         assertEquals(width, BadgeFont.width(text));
     }
@@ -112,11 +101,11 @@ class BadgeFontTest {
     @Test
     void aTextIsItsGlyphsNextToEachOther() {
         assertEquals(String.join("\n",
-                ".##..#..#",
-                "#..#.##.#",
-                "####.#.##",
-                "#..#.#..#",
-                "#..#.#..#"), shape("An"));
+                ".###..#...#",
+                "#...#.##..#",
+                "#####.#.#.#",
+                "#...#.#..##",
+                "#...#.#...#"), shape("An"));
         BitSet[] rows = BadgeFont.rows("AN", 0);
         BitSet[] moved = BadgeFont.rows("AN", 2);
         for (int row = 0; row < BadgeFont.HEIGHT; row++) {
@@ -160,7 +149,7 @@ class BadgeFontTest {
         List<Quad> quads = draw(badge, mode, ALPHA << 24 | 0xFFFFFF);
         assertTrue(quads.stream().allMatch(quad -> quad.light == LIGHT));
         assertTrue(pill(quads).stream().allMatch(quad -> quad.alpha() == ALPHA));
-        assertCovers(pill(quads), 0, 0, 28, 8, 28 * 8 - 4);
+        assertCovers(pill(quads), 0, 0, 33, 8, 33 * 8 - 4);
         BitSet[] rows = BadgeFont.rows("OWNER", 2);
         List<Quad> white = label(quads).stream().filter(quad -> quad.color == (ALPHA << 24 | 0xFFFFFF)).toList();
         Set<Long> ink = IntStream.range(0, rows.length).boxed()
@@ -225,7 +214,7 @@ class BadgeFontTest {
 
     private static List<Quad> draw(Badge badge, Font.DisplayMode mode, int color) {
         Recorder recorder = new Recorder();
-        BadgeRenderer.drawInWorld(new Font(location -> null, false), badge, 0, 0, color, new Matrix4f(), recorder, mode, LIGHT);
+        BadgeRenderer.drawInWorld(badge, 0, 0, color, new Matrix4f(), recorder, mode, LIGHT);
         return recorder.quads();
     }
 

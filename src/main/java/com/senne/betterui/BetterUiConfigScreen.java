@@ -383,9 +383,9 @@ final class BetterUiConfigScreen extends Screen {
         }
         int after = font.width(name) + (emote ? FACE + 3 : 0);
         if (badge != null && state.shows(ChatConfig.Feature.RANK_BADGES)) {
-            int width = RankBadges.width(font.getSplitter(), badge) + 4;
+            int width = RankBadges.width(badge) + 4;
             if (at + width + after + font.width(texts[texts.length - 1]) <= right) {
-                draw(g, font, badge, at, y);
+                draw(g, badge, at, y);
                 at += width;
             }
         }
@@ -401,8 +401,8 @@ final class BetterUiConfigScreen extends Screen {
         }
     }
 
-    private static void draw(GuiGraphics g, Font font, RankBadges.Badge badge, int x, int y) {
-        BadgeRenderer.draw(g, font, badge, x, y, 255, (text, at) -> { });
+    private static void draw(GuiGraphics g, RankBadges.Badge badge, int x, int y) {
+        BadgeRenderer.draw(g, badge, x, y, 255, (text, at) -> { });
     }
 
     /** The line from a reply up to the message that it quotes. */
@@ -634,7 +634,7 @@ final class BetterUiConfigScreen extends Screen {
                     Speaker.ARI.face(g, 3, 3, 18);
                     Speaker.STEVE.face(g, 18, 5, 18);
                 }
-                case RANK_BADGES -> draw(g, font(), VIP, (PICTURE_WIDTH - RankBadges.width(font().getSplitter(), VIP)) / 2, 8);
+                case RANK_BADGES -> draw(g, VIP, (PICTURE_WIDTH - RankBadges.width(VIP)) / 2, 8);
                 case DISCORD_EMOTES -> pixels(g, SMILE, 9, 2, 2);
                 case INLINE_IMAGES -> Scenery.draw(g, Scenery.Kind.OVERWORLD, new Rect(1, 1, 36, 22));
                 case CHAT_ANIMATIONS -> together(g, () -> {

@@ -11,7 +11,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.StringSplitter;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -595,7 +594,7 @@ class RankBadgesTest {
     }
 
     private static int width(Badge badge) {
-        return RankBadges.width(new StringSplitter((codePoint, style) -> 6), badge);
+        return RankBadges.width(badge);
     }
 
     /** A name decorated like Better-Leveling does it, with one sibling per letter and uncolored spaces. */

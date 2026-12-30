@@ -189,23 +189,11 @@ class UiRenderingTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"MODERN, true, true", "MINECRAFT_PLUS, false, true", "VANILLA, false, false"})
-    void badgesFollowTheStyle(UiStyle style, boolean modern, boolean shown) {
+    @CsvSource({"MODERN, true", "MINECRAFT_PLUS, true", "VANILLA, false"})
+    void badgesFollowTheStyle(UiStyle style, boolean shown) {
         use(style);
 
-        assertEquals(modern, RankBadges.modern());
         assertEquals(shown, ChatConfig.rankBadges());
-    }
-
-    @ParameterizedTest
-    @CsvSource({"MODERN, betterui:modern", "MINECRAFT_PLUS,"})
-    void badgeLabelsUseTheFontOfTheStyle(UiStyle style, String expected) {
-        use(style);
-        Badge badge = RankBadges.find(Component.literal("[Owner]"), 0, 7).getFirst();
-        Font selected = UiFonts.select(fonts.font(false));
-        BadgeRenderer.drawInWorld(selected, badge, 0, 0, -1, new Matrix4f(), type -> new Sink(), Font.DisplayMode.NORMAL, LIGHT);
-
-        assertEquals(expected == null ? Set.of() : Set.of(ResourceLocation.parse(expected)), fonts.takeUsed());
     }
 
     @Test

@@ -94,7 +94,7 @@ public final class ChatLayout implements ChatLine {
             return switch (kind) {
                 case HEAD -> HEAD_ADVANCE;
                 case REPLY -> REPLY_ADVANCE;
-                case BADGE -> RankBadges.width(splitter, badge) + number;
+                case BADGE -> RankBadges.width(badge) + number;
                 case EMOTE -> EMOTE_ADVANCE;
                 case REACTION, PILL -> ChatReactions.width(splitter, frame, emote, number);
                 case COLON -> Mth.ceil(splitter.stringWidth(colon(style)));
@@ -317,7 +317,7 @@ public final class ChatLayout implements ChatLine {
         List<Span> badges = new ArrayList<>();
         for (RankBadges.Badge badge : found) {
             int before = head != null && badge.start() >= head.start && badge.start() < head.end ? HEAD_ADVANCE : 0;
-            if (taken.get(badge.start(), badge.end()).isEmpty() && before + RankBadges.width(splitter, badge) <= maxWidth) {
+            if (taken.get(badge.start(), badge.end()).isEmpty() && before + RankBadges.width(badge) <= maxWidth) {
                 taken.set(badge.start(), badge.end());
                 badges.add(new Span(Picture.badge(badge, 0), badge.start(), badge.end()));
             }
@@ -393,7 +393,7 @@ public final class ChatLayout implements ChatLine {
                     // A head is already drawn to find out whether it is available.
                 }
                 case REPLY -> ChatReply.draw(graphics, at, y, REPLY_ADVANCE, alpha);
-                case BADGE -> BadgeRenderer.draw(graphics, selected, part.picture.badge, at, y, alpha, drawer);
+                case BADGE -> BadgeRenderer.draw(graphics, part.picture.badge, at, y, alpha, drawer);
                 case EMOTE -> part.frame.draw(graphics, at, y - 1, EMOTE_SIZE, EMOTE_SIZE, alpha);
                 case REACTION, PILL -> ChatReactions.draw(graphics, selected, part.frame, part.picture.emote, part.picture.number, at, y, alpha, drawer);
                 case COLON -> drawer.draw(colon(part.style), at);

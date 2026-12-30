@@ -287,7 +287,7 @@ class NameBadgesTest {
 
         Buffers expected = new Buffers();
         RankBadges.Badge badge = badges(name).getFirst();
-        BadgeRenderer.drawInWorld(font, badge, x, y, color, pose, expected, mode, LIGHT);
+        BadgeRenderer.drawInWorld(badge, x, y, color, pose, expected, mode, LIGHT);
         int textX = badgeWidth(name) + GAP;
         float width = textX + text.length() * advance;
         font.drawInBatch(Component.literal(text), x + textX, y, color, false, pose, expected, mode, 0, LIGHT);
@@ -859,12 +859,12 @@ class NameBadgesTest {
     }
 
     private static int badgeWidth(Component name) {
-        return RankBadges.width(font.getSplitter(), badges(name).getFirst());
+        return RankBadges.width(badges(name).getFirst());
     }
 
     private static int badgeWidth(Component name, String label) {
         RankBadges.Badge labelled = badges(name).stream().filter(badge -> badge.label().equals(label)).findFirst().orElseThrow();
-        return RankBadges.width(font.getSplitter(), labelled);
+        return RankBadges.width(labelled);
     }
 
     private static List<RankBadges.Badge> badges(Component name) {

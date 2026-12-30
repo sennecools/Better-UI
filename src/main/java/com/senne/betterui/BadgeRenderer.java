@@ -22,15 +22,13 @@ final class BadgeRenderer {
     private static final ResourceLocation BLANK = ResourceLocation.withDefaultNamespace("textures/misc/white.png");
     // Far enough in front of the text background, which the font puts at 0.01, for the depth buffer to tell them apart.
     private static final float LIFT = 0.1F;
-    // The middle of the capitals of the modern font, below the top of their line.
-    private static final float CAPITAL_MIDDLE = 3.5F;
 
     private BadgeRenderer() {
     }
 
     /** Draws the badge on a text line at {@code y}. */
-    static void draw(GuiGraphics g, Font font, RankBadges.Badge badge, int x, int y, int alpha, ChatLine.TextDrawer drawer) {
-        int width = RankBadges.width(font.getSplitter(), badge);
+    static void draw(GuiGraphics g, RankBadges.Badge badge, int x, int y, int alpha, ChatLine.TextDrawer drawer) {
+        int width = RankBadges.width(badge);
         Matrix4f pose = g.pose().last().pose();
         RenderType type = badge.icon() == null ? RenderType.gui() : RenderType.text(logo(badge));
         Brush brush = new Brush(g.bufferSource().getBuffer(type), pose, LightTexture.FULL_BRIGHT, x, y, width, alpha);
@@ -38,22 +36,18 @@ final class BadgeRenderer {
             brush.logo();
         } else {
             brush.box(badge);
-            if (RankBadges.modern()) {
-                brush.text(font, badge, g.bufferSource(), Font.DisplayMode.NORMAL);
-            } else {
-                brush.label(badge);
-            }
+            brush.label(badge);
         }
         // A scissor only cuts off what is flushed before it ends.
         g.flush();
     }
 
-    static void drawInWorld(Font font, RankBadges.Badge badge, float x, float y, int color, Matrix4f pose,
+    static void drawInWorld(RankBadges.Badge badge, float x, float y, int color, Matrix4f pose,
             MultiBufferSource buffers, Font.DisplayMode mode, int light) {
         boolean seeThrough = mode == Font.DisplayMode.SEE_THROUGH;
         // Sneaking names only have the translucent NORMAL pass, whose final background has to cover the badge like the glyphs.
         Matrix4f lifted = mode == Font.DisplayMode.NORMAL ? pose : new Matrix4f(pose).translate(0, 0, LIFT);
-        int width = RankBadges.width(font.getSplitter(), badge);
+        int width = RankBadges.width(badge);
         int alpha = fontAlpha(color);
         if (badge.icon() != null) {
             RenderType type = seeThrough ? RenderType.textSeeThrough(logo(badge)) : RenderType.text(logo(badge));
@@ -64,10 +58,6 @@ final class BadgeRenderer {
         Brush brush = new Brush(buffers.getBuffer(background), lifted, light, x, y, width, alpha);
         brush.box(badge);
         // The label lies in the plane of the box, so it needs the polygon offset to win the depth test at any distance.
-        if (RankBadges.modern()) {
-            brush.text(font, badge, buffers, seeThrough ? Font.DisplayMode.SEE_THROUGH : Font.DisplayMode.POLYGON_OFFSET);
-            return;
-        }
         RenderType text = seeThrough ? RenderType.textSeeThrough(BLANK) : RenderType.textPolygonOffset(BLANK);
         new Brush(buffers.getBuffer(text), lifted, light, x, y, width, alpha).label(badge);
     }
@@ -149,13 +139,6 @@ final class BadgeRenderer {
                 }
                 pixels(shadow, LABEL_TOP + row + 1, shade);
             }
-        }
-
-        void text(Font font, RankBadges.Badge badge, MultiBufferSource buffers, Font.DisplayMode mode) {
-            float left = (width - RankBadges.labelWidth(font.getSplitter(), badge)) / 2;
-            float scale = RankBadges.LABEL_SCALE;
-            Matrix4f scaled = new Matrix4f(pose).translate(x + left, y + HEIGHT / 2F - CAPITAL_MIDDLE * scale, 0).scale(scale, scale, 1);
-            font.drawInBatch(badge.label(), 0, 0, FastColor.ARGB32.color(alpha, Look.WHITE), true, scaled, buffers, mode, 0, light);
         }
 
         private void pixels(BitSet row, int top, int color) {

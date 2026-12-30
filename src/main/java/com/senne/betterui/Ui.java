@@ -5,11 +5,14 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.Style;
+import net.minecraft.util.FastColor;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -224,6 +227,61 @@ final class Ui {
             }
         }
         return false;
+    }
+
+    /** The width in GUI pixels of {@link #small}, without its shadow. */
+    static int smallWidth(String text) {
+        return BadgeFont.width(text);
+    }
+
+    /**
+     * The wide small letters, one GUI pixel per pixel and 5 high, with their shadow. The colors are ARGB; more than one
+     * makes a gradient over the text, with one color per letter.
+     */
+    static void small(GuiGraphics g, String text, int x, int y, int... colors) {
+        String capitals = text.toUpperCase(Locale.ROOT);
+        int width = smallWidth(capitals);
+        g.drawManaged(() -> {
+            int left = 0;
+            for (int codePoint : capitals.codePoints().toArray()) {
+                String letter = Character.toString(codePoint);
+                smallLetter(g, letter, x + left, y, gradient(colors, (float) left / Math.max(1, width)));
+                left += BadgeFont.width(letter) + BadgeFont.SPACING;
+            }
+        });
+    }
+
+    private static int gradient(int[] stops, float place) {
+        int last = stops.length - 1;
+        if (last == 0) {
+            return stops[0];
+        }
+        int stop = Math.min((int) (place * last), last - 1);
+        return FastColor.ARGB32.lerp(place * last - stop, stops[stop], stops[stop + 1]);
+    }
+
+    // The shadow leaves out the pixels of the letter itself, so a faded text does not add up where they meet.
+    private static void smallLetter(GuiGraphics g, String letter, int x, int y, int color) {
+        int shadow = color & 0xFF000000 | (color & 0xFCFCFC) >> 2;
+        BitSet[] rows = BadgeFont.rows(letter, 0);
+        for (int row = 0; row <= rows.length; row++) {
+            BitSet ink = row < rows.length ? rows[row] : new BitSet();
+            fillRow(g, ink, x, y + row, color);
+            if (row > 0) {
+                BitSet shade = new BitSet();
+                rows[row - 1].stream().forEach(pixel -> shade.set(pixel + 1));
+                shade.andNot(ink);
+                fillRow(g, shade, x, y + row, shadow);
+            }
+        }
+    }
+
+    private static void fillRow(GuiGraphics g, BitSet row, int x, int y, int color) {
+        int end;
+        for (int start = row.nextSetBit(0); start >= 0; start = row.nextSetBit(end)) {
+            end = row.nextClearBit(start);
+            g.fill(x + start, y, x + end, y + 1, color);
+        }
     }
 
     /** The text, cut with dots when it is too wide; nothing when not even the dots fit. */

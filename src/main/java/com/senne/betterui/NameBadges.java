@@ -152,7 +152,7 @@ public final class NameBadges {
             if (piece.badge == null) {
                 drawer.draw(piece.text, x + at);
             } else {
-                BadgeRenderer.draw(g, font, piece.badge, x + at, y, visible >>> 24, drawer);
+                BadgeRenderer.draw(g, piece.badge, x + at, y, visible >>> 24, drawer);
             }
         });
         return true;
@@ -171,7 +171,7 @@ public final class NameBadges {
             if (piece.badge == null) {
                 font.drawInBatch(piece.text, x + at, y, visible, false, pose, buffers, mode, 0, light);
             } else {
-                BadgeRenderer.drawInWorld(font, piece.badge, x + at, y, visible, pose, buffers, mode, light);
+                BadgeRenderer.drawInWorld(piece.badge, x + at, y, visible, pose, buffers, mode, light);
             }
         });
         if (background != 0) {
@@ -193,7 +193,7 @@ public final class NameBadges {
         for (Piece piece : pieces) {
             int x = Mth.ceil(end) + piece.gap;
             placer.place(piece, x);
-            end = x + (piece.badge == null ? splitter.stringWidth(piece.text) : RankBadges.width(splitter, piece.badge));
+            end = x + (piece.badge == null ? splitter.stringWidth(piece.text) : RankBadges.width(piece.badge));
         }
         return end;
     }
@@ -400,7 +400,7 @@ public final class NameBadges {
             }
             List<TabPlaytime.Cell> part = cells.subList(line.codePointCount(0, from), line.codePointCount(0, to));
             boolean drawn = badge != null && ChatConfig.rankBadges();
-            parts.add(new Part(part, keep, drawn ? RankBadges.width(splitter, badge) + GAP
+            parts.add(new Part(part, keep, drawn ? RankBadges.width(badge) + GAP
                     : Mth.ceil(splitter.stringWidth(TabPlaytime.join(part)))));
         }
     }
