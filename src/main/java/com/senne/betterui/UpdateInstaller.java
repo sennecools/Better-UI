@@ -40,8 +40,12 @@ final class UpdateInstaller {
 
     /** The release needs another version of NeoForge or Minecraft, so the game would not start with it. */
     static final class UnsupportedGameException extends IOException {
-        UnsupportedGameException() {
-            super("The release does not run with this version of the game");
+        /** The release also needs a mod that is not known here. */
+        final boolean missing;
+
+        UnsupportedGameException(boolean missing) {
+            super(missing ? "The release needs another mod" : "The release does not run with this version of the game");
+            this.missing = missing;
         }
     }
 
@@ -77,6 +81,11 @@ final class UpdateInstaller {
             // Before the jar itself, so that no start with it goes unnoticed.
             UpdateTrial.load(mods).installed(release.version(), running.getFileName().toString()).save(mods);
             Files.move(partial, target, StandardCopyOption.ATOMIC_MOVE);
+        } catch (UnsupportedGameException unsupported) {
+            if (!unsupported.missing) {
+                UpdateTrial.load(mods).refuse(release.version(), neoForge()).save(mods);
+            }
+            throw unsupported;
         } finally {
             Files.deleteIfExists(partial);
         }
@@ -105,7 +114,7 @@ final class UpdateInstaller {
             throw new IOException("The download holds " + mod.id() + " " + mod.version() + " instead of " + release.version());
         }
         if (!mod.runsWith(installed)) {
-            throw new UnsupportedGameException();
+            throw new UnsupportedGameException(mod.requirements().stream().anyMatch(needed -> installed.apply(needed.id()) == null));
         }
     }
 
@@ -121,19 +130,24 @@ final class UpdateInstaller {
     void pass() throws IOException {
         UpdateTrial trial = UpdateTrial.load(mods);
         UpdateTrial passed = trial.passed(version);
-        if (version.equals(trial.version())) {
-            trial.deletePrevious(mods);
-        }
         if (!passed.equals(trial)) {
             passed.save(mods);
+        }
+        // Only after the verdict is safe, and a file that cannot go never changes that verdict.
+        if (passed.version() == null) {
+            UpdateTrial.deleteKept(mods);
         }
         deleteOlder();
     }
 
-    /** The version that did not start here, or null. */
-    @Nullable
-    ModVersion failed() throws IOException {
-        return UpdateTrial.load(mods).failed();
+    /** False for a version that did not start here, or that needs another NeoForge. */
+    boolean mayOffer(ModVersion release) throws IOException {
+        return UpdateTrial.load(mods).mayOffer(release, neoForge());
+    }
+
+    String neoForge() {
+        ArtifactVersion found = installed.apply("neoforge");
+        return found == null ? "" : found.toString();
     }
 
     /** Deletes older jars of this mod and downloads that never finished, but never the running jar; what stays does no harm. */

@@ -46,6 +46,12 @@ final class UpdateStart {
         void progress(Release release, int received);
     }
 
+    private static final class TooSlowException extends IOException {
+        TooSlowException(Duration limit) {
+            super("GitHub took longer than " + limit.toSeconds() + "s");
+        }
+    }
+
     private record Installed(Path jar, ModVersion version) {
     }
 
@@ -115,10 +121,11 @@ final class UpdateStart {
         UpdateTrial trial = UpdateTrial.load(mods);
         if (trial.version() != null) {
             if (!trial.version().equals(newest.version())) {
-                // The player put another jar in the folder, or the install stopped halfway.
-                trial.deletePrevious(mods);
-                trial = trial.ended();
+                // The player put another jar in the folder, or the install stopped halfway. An older jar means that it did not work.
+                boolean downgraded = trial.started() && trial.version().isNewerThan(newest.version());
+                trial = downgraded ? trial.fail(clock.getAsLong()) : trial.ended();
                 trial.save(mods);
+                UpdateTrial.deleteKept(mods);
             } else if (!trial.started()) {
                 begin(trial);
                 return;
@@ -129,9 +136,29 @@ final class UpdateStart {
                 trial.save(mods);
             }
         }
-        if (wanted()) {
-            update(newest, trial);
+        if (!wanted()) {
+            return;
         }
+        if (trial.isPaused(clock.getAsLong())) {
+            LOGGER.info("Better-UI does not look for an update at the start today, because the last time took too long");
+            return;
+        }
+        try {
+            update(newest, trial);
+        } catch (TooSlowException slow) {
+            pause();
+            throw slow;
+        } catch (UpdateInstaller.UnsupportedGameException unsupported) {
+            // The other mods are not known here, so the game itself has to look at this one.
+            if (unsupported.missing) {
+                pause();
+            }
+            throw unsupported;
+        }
+    }
+
+    private void pause() throws IOException {
+        UpdateTrial.load(mods).pause(clock.getAsLong()).save(mods);
     }
 
     private void begin(UpdateTrial trial) throws IOException {
@@ -163,7 +190,7 @@ final class UpdateStart {
             return;
         }
         Release release = await(github::latest, ANSWER_LIMIT);
-        if (!release.version().isNewerThan(current.version()) || !trial.mayInstall(release.version(), clock.getAsLong())) {
+        if (!release.version().isNewerThan(current.version()) || !trial.mayInstall(release.version(), installer.neoForge(), clock.getAsLong())) {
             LOGGER.info("Better-UI {} stays, the newest release is {}", current.version(), release.version());
             return;
         }
@@ -185,7 +212,7 @@ final class UpdateStart {
                     screen.tick();
                 }
             }
-            throw new IOException("GitHub took longer than " + limit.toSeconds() + "s");
+            throw new TooSlowException(limit);
         } catch (ExecutionException failed) {
             throw new IOException(failed.getCause().getMessage(), failed.getCause());
         } catch (InterruptedException interrupted) {

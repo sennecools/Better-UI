@@ -8,6 +8,8 @@ import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
@@ -49,9 +51,9 @@ final class Updates {
     private static volatile ModVersion running;
     @Nullable
     private static volatile UpdateInstaller installer;
-    // The version that never got to the title screen here, so nothing offers it again.
+    // A version that did not start here or needs another NeoForge, so nothing offers it.
     @Nullable
-    private static volatile ModVersion failed;
+    private static volatile ModVersion withheld;
     private static volatile boolean prepared;
     private static volatile UpdateMemory memory = UpdateMemory.EMPTY;
     private static volatile Status status = NOT_STARTED;
@@ -108,19 +110,18 @@ final class Updates {
                     id -> mods.getModContainerById(id).map(mod -> mod.getModInfo().getVersion()).orElse(null);
             Path jar = mods.getModFileById(BetterUi.MOD_ID).getFile().getFilePath();
             installer = UpdateInstaller.of(FMLPaths.MODSDIR.get(), jar, running, versions);
-            failed = installer == null ? null : failedBefore(installer);
+            withholdUnusable(memory.latest());
             prepared = true;
             check(false);
         });
     }
 
-    @Nullable
-    private static ModVersion failedBefore(UpdateInstaller installer) {
+    private static void withholdUnusable(@Nullable ModVersion latest) {
+        UpdateInstaller target = installer;
         try {
-            return installer.failed();
+            withheld = target != null && latest != null && !target.mayOffer(latest) ? latest : null;
         } catch (IOException unreadable) {
-            LOGGER.debug("Could not read which version failed", unreadable);
-            return null;
+            LOGGER.debug("Could not read which versions do not work here", unreadable);
         }
     }
 
@@ -136,6 +137,15 @@ final class Updates {
             LOGGER.warn("Could not note that this version works", unwritable);
         }
         applySetting();
+    }
+
+    /**
+     * Screens that only a game that works can show. A launcher can go straight to a server, which may be down. Any other
+     * screen can be the list of loading errors.
+     */
+    static boolean provesStart(@Nullable Screen screen) {
+        return screen instanceof TitleScreen || screen instanceof JoinMultiplayerScreen || screen instanceof ConnectScreen
+                || screen instanceof DisconnectedScreen || screen instanceof UpdateJoinScreen;
     }
 
     /** Adds or removes the updater in the mods folder, as the player set it. */
@@ -171,8 +181,7 @@ final class Updates {
         }
         save();
         try {
-            ModVersion latest = new GitHubReleases().latest().version();
-            remember(known -> known.found(latest));
+            found(new GitHubReleases().latest().version());
         } catch (IOException | RuntimeException failed) {
             LOGGER.debug("Could not look for a new version", failed);
         }
@@ -198,6 +207,12 @@ final class Updates {
         if (event.getScreen() instanceof JoinMultiplayerScreen) {
             lookAgain();
         }
+    }
+
+    private static void found(ModVersion latest) {
+        // First, so that it is not on screen for a moment.
+        withholdUnusable(latest);
+        remember(known -> known.found(latest));
     }
 
     private static void remember(UnaryOperator<UpdateMemory> change) {
@@ -241,7 +256,7 @@ final class Updates {
     static ModVersion offer() {
         ModVersion newest = newest();
         boolean open = status.phase() == Phase.NOT_STARTED || status.phase() == Phase.FAILED;
-        return ChatConfig.updateCheck() && open && newest != null && !newest.equals(failed)
+        return ChatConfig.updateCheck() && open && newest != null && !newest.equals(withheld)
                 && !memory.isPostponed(newest, System.currentTimeMillis()) ? newest : null;
     }
 
@@ -315,7 +330,7 @@ final class Updates {
         try {
             GitHubReleases github = new GitHubReleases();
             Release release = github.latest();
-            remember(known -> known.found(release.version()));
+            found(release.version());
             if (!release.version().isNewerThan(running)) {
                 return new Status(Phase.FAILED, 0, text("up_to_date"));
             }
@@ -327,6 +342,7 @@ final class Updates {
             LOGGER.info("Installed {}, it runs after a restart", release.fileName());
             return new Status(Phase.READY, 1, text("ready"));
         } catch (UpdateInstaller.UnsupportedGameException unsupported) {
+            withholdUnusable(memory.latest());
             return new Status(Phase.FAILED, 0, text("unsupported"));
         } catch (IOException | RuntimeException failed) {
             LOGGER.warn("Could not update Better-UI", failed);
@@ -350,9 +366,7 @@ final class Updates {
     @SubscribeEvent
     static void onClientTick(ClientTickEvent.Post event) {
         Minecraft minecraft = Minecraft.getInstance();
-        // A world counts as well, because a launcher can go straight to a server.
-        if (!reached && prepared && minecraft.getOverlay() == null
-                && (minecraft.screen instanceof TitleScreen || minecraft.player != null)) {
+        if (!reached && prepared && minecraft.getOverlay() == null && (minecraft.player != null || provesStart(minecraft.screen))) {
             reached = true;
             inBackground(Updates::onStarted);
         }

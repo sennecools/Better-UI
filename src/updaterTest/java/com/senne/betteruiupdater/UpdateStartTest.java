@@ -41,6 +41,7 @@ class UpdateStartTest {
     private final FakeGitHub web = new FakeGitHub();
     private Path mods;
     private Path config;
+    private String neoForge = "21.1.268";
     private long now = 1_800_000_000_000L;
 
     @BeforeEach
@@ -56,7 +57,7 @@ class UpdateStartTest {
     void thisStartAlreadyUsesTheNewVersion() throws Exception {
         start();
         assertJars(NEW);
-        assertEquals(new UpdateTrial(new ModVersion(4, 3, 0), OLD, true, null, 0, 0), UpdateTrial.load(mods));
+        assertEquals(UpdateTrial.NONE.installed(new ModVersion(4, 3, 0), OLD).start(), UpdateTrial.load(mods));
     }
 
     @Test
@@ -99,7 +100,7 @@ class UpdateStartTest {
     @Test
     void aVersionInstalledInTheGameIsOnTrialToo() throws Exception {
         byte[] file = jar("4.3.0");
-        UpdateInstaller.of(mods, mods.resolve(OLD), new ModVersion(4, 2, 0), UpdateStartTest::installed)
+        UpdateInstaller.of(mods, mods.resolve(OLD), new ModVersion(4, 2, 0), this::installed)
                 .install(new Release(new ModVersion(4, 3, 0), file.length, sha256(file)), file);
         assertJars(OLD, NEW);
         web.requests.clear();
@@ -120,14 +121,46 @@ class UpdateStartTest {
     }
 
     @Test
-    void aFileThatThePlayerRemovedDuringTheTrialIsNoFailure() throws Exception {
+    void aPlayerWhoPutsTheOldVersionBackDoesNotGetTheBrokenOneAgain() throws Exception {
         start();
         Files.delete(mods.resolve(NEW));
         Files.write(mods.resolve(OLD), jar("4.2.0"));
-        web.down = true;
         start();
         assertJars(OLD);
+        titleScreen("4.2.0", OLD);
+        start();
+        assertJars(OLD);
+        assertEquals(new ModVersion(4, 3, 0), UpdateTrial.load(mods).failed());
+        release("4.3.1");
+        start();
+        assertJars(FIXED);
+    }
+
+    @Test
+    void aPlayerWhoPutsAnEvenNewerVersionInGivesNoVerdict() throws Exception {
+        start();
+        Files.delete(mods.resolve(NEW));
+        Files.write(mods.resolve(FIXED), jar("4.3.1"));
+        start();
+        assertJars(FIXED);
         assertEquals(UpdateTrial.NONE, UpdateTrial.load(mods));
+    }
+
+    @Test
+    void anOldJarThatCannotBeDeletedDoesNotUndoTheVerdict() throws Exception {
+        start();
+        Path kept = mods.resolve(UpdateTrial.FOLDER).resolve(OLD + ".previous");
+        Files.delete(kept);
+        Path blocker = Files.createDirectories(kept).resolve("in use");
+        Files.createFile(blocker);
+        titleScreen("4.3.0", NEW);
+        start();
+        assertJars(NEW);
+        assertEquals(UpdateTrial.NONE, UpdateTrial.load(mods));
+
+        Files.delete(blocker);
+        titleScreen("4.3.0", NEW);
+        assertFalse(Files.exists(kept), "a later start cleans up");
     }
 
     @ParameterizedTest
@@ -146,10 +179,36 @@ class UpdateStartTest {
     }
 
     @Test
-    void aVersionForAnotherNeoForgeChangesNothing() throws Exception {
-        release("4.3.0", "[[dependencies.betterui]]\nmodId = \"neoforge\"\nversionRange = \"[21.1.900,)\"");
+    void aVersionForAnotherNeoForgeIsDownloadedOnceUntilOneOfThemChanges() throws Exception {
+        String needs = "[[dependencies.betterui]]\nmodId = \"neoforge\"\nversionRange = \"[21.1.900,)\"";
+        release("4.3.0", needs);
         start();
-        assertUntouched();
+        assertEquals(1, downloads("4.3.0"));
+        titleScreen("4.2.0", OLD);
+        start();
+        assertJars(OLD);
+        assertEquals(1, downloads("4.3.0"));
+        UpdateInstaller game = UpdateInstaller.of(mods, mods.resolve(OLD), new ModVersion(4, 2, 0), this::installed);
+        assertFalse(game.mayOffer(new ModVersion(4, 3, 0)));
+        assertTrue(game.mayOffer(new ModVersion(4, 3, 1)));
+
+        release("4.3.1", needs);
+        start();
+        assertEquals(1, downloads("4.3.1"));
+        neoForge = "21.1.900";
+        assertTrue(game.mayOffer(new ModVersion(4, 3, 1)));
+        start();
+        assertJars(FIXED);
+    }
+
+    @Test
+    void aVersionThatNeedsAnotherModIsLeftToTheGame() throws Exception {
+        release("4.3.0", "[[dependencies.betterui]]\nmodId = \"library\"\nversionRange = \"[1,)\"");
+        start();
+        start();
+        assertJars(OLD);
+        assertEquals(1, downloads("4.3.0"));
+        assertTrue(UpdateInstaller.of(mods, mods.resolve(OLD), new ModVersion(4, 2, 0), this::installed).mayOffer(new ModVersion(4, 3, 0)));
     }
 
     @Test
@@ -160,12 +219,35 @@ class UpdateStartTest {
     }
 
     @Test
-    void noAnswerDelaysTheStartForThreeSecondsAtMost() throws Exception {
+    void noAnswerDelaysOneStartADayForThreeSeconds() throws Exception {
         web.silent = true;
         long before = System.nanoTime();
         start();
         assertTrue(System.nanoTime() - before < Duration.ofSeconds(5).toNanos());
-        assertUntouched();
+        assertJars(OLD);
+        web.silent = false;
+        titleScreen("4.2.0", OLD);
+        web.requests.clear();
+        now += DAY - 1;
+        start();
+        assertJars(OLD);
+        assertTrue(web.requests.isEmpty());
+        now += 1;
+        start();
+        assertJars(NEW);
+    }
+
+    @Test
+    void afterASlowStartThePlayerCanStillUpdateInTheGame() throws Exception {
+        web.silent = true;
+        start();
+        web.silent = false;
+        byte[] file = jar("4.3.0");
+        UpdateInstaller game = UpdateInstaller.of(mods, mods.resolve(OLD), new ModVersion(4, 2, 0), this::installed);
+        assertTrue(game.mayOffer(new ModVersion(4, 3, 0)));
+        game.install(new Release(new ModVersion(4, 3, 0), file.length, sha256(file)), file);
+        start();
+        assertJars(NEW);
     }
 
     @ParameterizedTest
@@ -224,7 +306,7 @@ class UpdateStartTest {
 
     private FileChannel run() {
         GitHubReleases github = new GitHubReleases(web, URI.create("https://github.test/latest"), "https://github.test/files/", Set.of());
-        return new UpdateStart(mods, config, UpdateStartTest::installed, github, () -> now, new UpdateStart.Screen() {
+        return new UpdateStart(mods, config, this::installed, github, () -> now, new UpdateStart.Screen() {
             @Override
             public void tick() {
             }
@@ -236,7 +318,7 @@ class UpdateStartTest {
     }
 
     private void titleScreen(String version, String jar) throws IOException {
-        UpdateInstaller.of(mods, mods.resolve(jar), ModVersion.parse(version), UpdateStartTest::installed).pass();
+        UpdateInstaller.of(mods, mods.resolve(jar), ModVersion.parse(version), this::installed).pass();
     }
 
     private void release(String version, String... more) throws Exception {
@@ -246,6 +328,10 @@ class UpdateStartTest {
         web.serve("/latest", """
                 {"tag_name": "v%s", "draft": false, "prerelease": false,
                  "assets": [{"name": "%s", "size": %d, "digest": "sha256:%s"}]}""".formatted(version, name, file.length, sha256(file)).getBytes());
+    }
+
+    private long downloads(String version) {
+        return web.requests.stream().filter(path -> path.startsWith("/files/v" + version + "/")).count();
     }
 
     private void assertUntouched() throws IOException {
@@ -262,9 +348,9 @@ class UpdateStartTest {
         }
     }
 
-    private static DefaultArtifactVersion installed(String id) {
+    private DefaultArtifactVersion installed(String id) {
         return switch (id) {
-            case "neoforge" -> new DefaultArtifactVersion("21.1.268");
+            case "neoforge" -> new DefaultArtifactVersion(neoForge);
             case "minecraft" -> new DefaultArtifactVersion("1.21.1");
             default -> null;
         };

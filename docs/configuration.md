@@ -85,9 +85,11 @@ Better-UI installs a new version while the game starts, before the mods load, so
 does this: `betterui-updater.jar`, which Better-UI puts in your `mods` folder the first time you reach the title screen.
 
 - Without an answer from GitHub the game starts after about 3 seconds with the version you have. A download gets 20 seconds.
-- **A new version is on trial until you reach the title screen or a world.** If that does not happen, the next start goes
-  back to the version you had. The game cannot tell a crash from a player who closed the game while it loaded. So it tries
-  that version once more after a day. If it fails again, it waits for a newer one.
+  After a start that had to wait too long, the next starts do not try it for a day. You can still update in the game.
+- A version that needs a newer NeoForge is skipped until you update NeoForge or another version comes out.
+- **A new version is on trial until you reach the title screen, the multiplayer screen or a server.** If that does not
+  happen, the next start goes back to the version you had. The game cannot tell a crash from a player who closed the game
+  while it loaded. So it tries that version once more after a day. If it fails again, it waits for a newer one.
 - The old file is kept in the folder `mods/betterui-updater` during the trial, and deleted after it.
 - Nothing happens when the game cannot write to the `mods` folder, or while another game that uses the same folder is open.
 - A server never updates itself, even if `betterui-updater.jar` is in its `mods` folder.
@@ -107,7 +109,8 @@ cannot change that. The game compares the file with the checksum that GitHub giv
 different. GitHub gets no information about you or your game, except the internet address that every website sees.
 
 Turn off **Update Automatically**, or set `autoUpdate` to `false`, to only get the messages. This also removes
-`betterui-updater.jar`. Turn off **Update Check**, or set `updateCheck` to `false`, and Better-UI never looks for updates.
+`betterui-updater.jar`, and with it the way back: if a version that you installed in the game does not start, delete its file
+from the `mods` folder yourself. The version you had is still there. Turn off **Update Check**, or set `updateCheck` to `false`, and Better-UI never looks for updates.
 
 ### Emotes, stickers and GIFs
 
