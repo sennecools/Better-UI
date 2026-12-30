@@ -52,6 +52,7 @@ A small window uses every button one step smaller. The width follows from the te
 | `Ui.toggle` | on or off |
 | `MenuView.ownTooltip` | the tooltip of a slot is the view's `describe`, for when the item does not say what the card shows |
 | `MenuView.tooltipSlot` | the container slot whose real item tooltip a cell shows, so enchantments and other stats stay visible |
+| `MenuView.offerCard` | the `OfferTooltip` of a shop offer: the item with its mod, wear and effects, the price, stock and seller, and what a click does on this page. It stands clear of its card; Shift shows the normal item tooltip |
 | `ShopArt.cube` | the head of a player who is a side of a scene; `ShopArt.head` is for lists |
 
 ## Shop listings

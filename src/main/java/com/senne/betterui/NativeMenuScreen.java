@@ -1143,12 +1143,17 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         boolean itemText = isSlot(item) && (custom == null || !custom.ownTooltip(item));
         List<String> description = pointed == null || itemText ? List.of() : description(target);
         ItemStack carried = pendingSlot < 0 ? menu.getCarried() : ItemStack.EMPTY;
+        OfferTooltip.Card offer = pointed == null || custom == null || hasShiftDown() ? null : custom.offerCard(target, this::stack);
         if (!carried.isEmpty()) {
             g.pose().pushPose();
             g.pose().translate(0, 0, 232);
             g.renderItem(carried, mouseX - 8, mouseY - 8);
             g.renderItemDecorations(font, carried, mouseX - 8, mouseY - 8);
             g.pose().popPose();
+        } else if (offer != null && !stack(offer.slot()).isEmpty()) {
+            ItemStack stack = stack(offer.slot());
+            OfferTooltip.draw(g, font, offer, stack, OfferTooltip.mod(stack),
+                    new HubLayout.Rect(pointed.x(), pointed.y(), pointed.width(), pointed.height()), tooltipX, width, height);
         } else if (pointed != null && itemText && !stack(item).isEmpty()) {
             ItemStack stack = stack(item);
             g.renderTooltip(font, tooltip(item, stack), stack.getTooltipImage(), stack, tooltipX, tooltipY);

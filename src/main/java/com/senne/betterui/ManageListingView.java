@@ -218,6 +218,13 @@ final class ManageListingView implements MenuView {
     }
 
     @Override
+    @Nullable
+    public OfferTooltip.Card offerCard(int id, IntFunction<ItemStack> stacks) {
+        return id != StockDesk.ITEM || desk == null ? null
+                : OfferTooltip.sale(id, desk.item().name(), desk.item().terms(), "", "", "");
+    }
+
+    @Override
     public List<String> describe(int id, IntFunction<ItemStack> stacks) {
         if (desk == null) {
             return List.of();

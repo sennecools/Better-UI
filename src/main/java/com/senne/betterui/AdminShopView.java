@@ -228,6 +228,14 @@ final class AdminShopView implements MenuView {
     }
 
     @Override
+    @Nullable
+    public OfferTooltip.Card offerCard(int id, IntFunction<ItemStack> stacks) {
+        Listing listing = listing(id);
+        return listing == null ? null
+                : OfferTooltip.sale(id, listing.facts().name(), listing.facts().terms(), "", "", "to edit this listing");
+    }
+
+    @Override
     public List<String> describe(int id, IntFunction<ItemStack> stacks) {
         return switch (id) {
             case ADD -> List.of("Add listing", "Sell or buy back");

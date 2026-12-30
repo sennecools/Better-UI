@@ -362,6 +362,13 @@ final class OrderFillView implements MenuView {
     }
 
     @Override
+    @Nullable
+    public OfferTooltip.Card offerCard(int id, IntFunction<ItemStack> stacks) {
+        return id != ITEM || order == null ? null : OfferTooltip.order(ITEM, order.name(), order.price().text(), order.wanted(), 0,
+                order.held(), order.buyer(), "");
+    }
+
+    @Override
     public boolean ownTooltip(int slot) {
         return order != null && order.options().stream()
                 .anyMatch(option -> option.slot() == slot && (!option.available() || option.value() != null));

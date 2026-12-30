@@ -348,6 +348,13 @@ final class ListingView implements MenuView {
     }
 
     @Override
+    @Nullable
+    public OfferTooltip.Card offerCard(int id, IntFunction<ItemStack> stacks) {
+        ShopView.Offer listed = id == ITEM && item != null ? ShopView.Offer.of(item) : null;
+        return listed == null ? null : OfferTooltip.sale(ITEM, listed.name(), listed.terms(), listed.shop(), listed.seller(), "");
+    }
+
+    @Override
     public List<String> describe(int id, IntFunction<ItemStack> stacks) {
         return switch (id) {
             case BUY_TAB -> tab("Buy from this shop", !selling);

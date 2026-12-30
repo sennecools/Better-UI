@@ -102,6 +102,19 @@ class ShopViewTest {
     }
 
     @Test
+    void theTooltipOfACardSaysWhatItsClickReallyDoes() {
+        view.arrange(LARGE, sketch(), "", 0);
+        IntFunction<ItemStack> stacks = slot -> new ItemStack(Items.DIAMOND);
+
+        assertEquals("", view.offerCard(0, stacks).click(), "It is on the stall already");
+        assertEquals("", view.offerCard(ShopView.PICTURE, stacks).click());
+        assertEquals("to pick this offer", view.offerCard(1, stacks).click());
+        assertEquals(1, view.offerCard(1, stacks).slot());
+        assertNull(view.offerCard(ShopView.ACTION, stacks));
+        assertNull(view.offerCard(SEARCH, stacks));
+    }
+
+    @Test
     void theStallIsLeftOfTheGridAndTheFiltersStandAboveTheirColumns() {
         MenuLayout layout = view.arrange(LARGE, sketch(), "", 0);
         Rect action = rect(cell(layout, ShopView.ACTION));

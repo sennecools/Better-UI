@@ -417,6 +417,24 @@ class NativeMenuScreenTest {
     }
 
     @Test
+    void shopCardShowsItsOwnTooltipAndShiftTheNormalOne() throws Exception {
+        openShop("Marketplace", 960, 540);
+        enterLevel();
+        render(0, 0);
+        HubLayout.Rect card = box(cell(1));
+
+        TipCanvas own = render(card.x() + card.width() / 2, card.y() + card.height() / 2);
+        assertNull(own.tip);
+        assertTrue(own.texts.containsAll(List.of("Click", "Shift")), own.texts.toString());
+
+        HELD_KEYS.add(InputConstants.KEY_LSHIFT);
+        TipCanvas normal = render(card.x() + card.width() / 2, card.y() + card.height() / 2);
+        HELD_KEYS.clear();
+        assertTrue(normal.tip.lines().contains("Price: $7.00 each"), normal.tip.lines().toString());
+        assertFalse(normal.texts.contains("Click"));
+    }
+
+    @Test
     void heldEnterDoesNotConfirmAListing() throws Exception {
         openShop("Marketplace", 960, 540);
         click(0, 0);
@@ -3955,7 +3973,10 @@ class NativeMenuScreenTest {
         assertNull(cell(1), "a variant that is gone is no card");
         enterLevel();
         MenuLayout.Cell picture = cell(ShopView.PICTURE);
+        assertNull(render(picture.x() + picture.width() / 2, picture.y() + picture.height() / 2).tip, "it has its own tooltip");
+        HELD_KEYS.add(InputConstants.KEY_LSHIFT);
         TipCanvas canvas = render(picture.x() + picture.width() / 2, picture.y() + picture.height() / 2);
+        HELD_KEYS.clear();
         assertTrue(canvas.tip.lines().containsAll(List.of("Diamond Sword", "Forged long ago", "Sold one at a time")), canvas.tip.toString());
         click(ShopView.ACTION, 0);
         assertEquals(List.of(), sent);

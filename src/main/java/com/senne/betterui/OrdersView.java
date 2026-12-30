@@ -326,6 +326,14 @@ final class OrdersView implements MenuView {
     }
 
     @Override
+    @Nullable
+    public OfferTooltip.Card offerCard(int id, IntFunction<ItemStack> stacks) {
+        Order order = orders.stream().filter(candidate -> candidate.slot() == id).findFirst().orElse(null);
+        return order == null ? null : OfferTooltip.order(id, order.name(), order.price(), order.left(), order.got(),
+                owned(order, stacks), order.own() ? "" : order.buyer(), order.own() ? "to cancel your order" : "to sell to this order");
+    }
+
+    @Override
     public List<String> describe(int id, IntFunction<ItemStack> stacks) {
         if (id == MINE) {
             return List.of("My orders only", mineOnly ? "On" : "Off");

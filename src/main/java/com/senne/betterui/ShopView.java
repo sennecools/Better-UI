@@ -366,6 +366,18 @@ final class ShopView implements MenuView {
         return id == PICTURE && selected != null ? selected.slot() : id;
     }
 
+    // A click on a card only puts it on the stall, so the card already there has nothing to click.
+    @Override
+    @Nullable
+    public OfferTooltip.Card offerCard(int id, IntFunction<ItemStack> stacks) {
+        Offer offer = id == PICTURE ? selected : offers.get(id);
+        if (offer == null) {
+            return null;
+        }
+        boolean chosen = selected != null && selected.slot() == offer.slot();
+        return OfferTooltip.sale(offer.slot(), offer.name(), offer.terms(), offer.shop(), offer.seller(), chosen ? "" : "to pick this offer");
+    }
+
     @Override
     public List<String> describe(int id, IntFunction<ItemStack> stacks) {
         if (id == PICTURE && selected != null) {

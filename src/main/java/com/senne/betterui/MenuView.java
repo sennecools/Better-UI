@@ -65,6 +65,12 @@ interface MenuView {
         return true;
     }
 
+    /** The shop offer behind a cell, drawn as its own tooltip unless Shift asks for the item's. */
+    @Nullable
+    default OfferTooltip.Card offerCard(int id, IntFunction<ItemStack> stacks) {
+        return null;
+    }
+
     /** What the narrator says about a cell, also the tooltip of a view-local id. Empty keeps the usual label. */
     default List<String> describe(int id, IntFunction<ItemStack> stacks) {
         return List.of();

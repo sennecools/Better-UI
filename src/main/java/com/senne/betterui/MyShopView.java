@@ -142,6 +142,16 @@ final class MyShopView implements MenuView {
     }
 
     @Override
+    @Nullable
+    public OfferTooltip.Card offerCard(int id, IntFunction<ItemStack> stacks) {
+        Tile tile = tiles.get(id);
+        if (tile == null || tile.kind() != Kind.LISTING || tile.facts() == null) {
+            return null;
+        }
+        return OfferTooltip.sale(id, tile.facts().name(), tile.facts().terms(), "", "", "to manage this listing");
+    }
+
+    @Override
     public List<String> describe(int id, IntFunction<ItemStack> stacks) {
         Tile tile = tiles.get(id);
         if (board == null) {
