@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.List;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import org.junit.jupiter.api.Test;
 
@@ -26,6 +27,18 @@ class ChatIconsTest {
 
         assertEquals(List.of(new ChatIcons.Spot(0, 2, "emerald"), new ChatIcons.Spot(11, 11, "pearl"),
                 new ChatIcons.Spot(27, 27, "coin")), ChatIcons.find(line));
+    }
+
+    @Test
+    void boundsWhatAServerCanMakeTheChatDraw() {
+        MutableComponent line = Component.empty()
+                .append(marked("big", "betterui:icon:" + "x".repeat(ChatIcons.MAX_ICON_LENGTH + 1)));
+        for (int i = 0; i < ChatIcons.MAX_SPOTS + 5; i++) {
+            line.append(marked("a", "betterui:icon:" + i));
+        }
+
+        assertEquals(ChatIcons.MAX_SPOTS, ChatIcons.find(line).size());
+        assertEquals("0", ChatIcons.find(line).getFirst().icon());
     }
 
     @Test

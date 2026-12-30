@@ -7,6 +7,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.senne.betterui.ChatAnimation;
 import com.senne.betterui.ChatConfig;
+import com.senne.betterui.ChatIcons;
 import com.senne.betterui.ChatLayout;
 import com.senne.betterui.ChatLine;
 import com.senne.betterui.DiscordChat;
@@ -113,6 +114,6 @@ abstract class ChatComponentMixin {
 
     @ModifyReturnValue(method = "getClickedComponentStyleAt", at = @At("RETURN"))
     private Style betterui$hideMarker(Style style) {
-        return DiscordChat.withoutMarker(style);
+        return ChatIcons.withoutMarker(DiscordChat.withoutMarker(style));
     }
 }

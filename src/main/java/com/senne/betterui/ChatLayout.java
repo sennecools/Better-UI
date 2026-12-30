@@ -33,7 +33,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.util.StringDecomposer;
 import org.jetbrains.annotations.Nullable;
 
-/** A wrapped chat line that keeps its literal text and draws a head, a reply connector, rank badges, emotes and reactions in place of it. */
+/** A wrapped chat line that keeps its literal text and draws heads, reply connectors, badges, icons, emotes and reactions in it. */
 public final class ChatLayout implements ChatLine {
     static final int HEAD_ADVANCE = 10;
     static final int REPLY_ADVANCE = 16;
@@ -61,33 +61,38 @@ public final class ChatLayout implements ChatLine {
 
     /** A reaction needs its image and stays text without it; a pill is always drawn, with its emoji as text when there is no image. */
     private enum Kind {
-        HEAD, REPLY, BADGE, EMOTE, REACTION, PILL, COLON, GAP, INDENT
+        HEAD, REPLY, BADGE, ICON, EMOTE, REACTION, PILL, COLON, GAP, INDENT
     }
 
-    /** What is drawn instead of text; the number is the count of a reaction, or the width of an empty space or the one behind a badge. */
-    private record Picture(Kind kind, @Nullable ChatTokens.Token emote, int number, @Nullable RankBadges.Badge badge) {
-        static final Picture HEAD = new Picture(Kind.HEAD, null, 0, null);
-        static final Picture REPLY = new Picture(Kind.REPLY, null, 0, null);
-        static final Picture COLON = new Picture(Kind.COLON, null, 0, null);
+    /** What is drawn for text; the number is the count of a reaction, or the width of an empty space or the one behind a badge. */
+    private record Picture(Kind kind, @Nullable ChatTokens.Token emote, int number, @Nullable RankBadges.Badge badge,
+            @Nullable String icon) {
+        static final Picture HEAD = new Picture(Kind.HEAD, null, 0, null, null);
+        static final Picture REPLY = new Picture(Kind.REPLY, null, 0, null, null);
+        static final Picture COLON = new Picture(Kind.COLON, null, 0, null, null);
 
         static Picture gap(int width) {
-            return new Picture(Kind.GAP, null, width, null);
+            return new Picture(Kind.GAP, null, width, null, null);
         }
 
         static Picture indent(int width) {
-            return new Picture(Kind.INDENT, null, width, null);
+            return new Picture(Kind.INDENT, null, width, null, null);
         }
 
         static Picture emote(ChatTokens.Token token) {
-            return new Picture(Kind.EMOTE, token, 0, null);
+            return new Picture(Kind.EMOTE, token, 0, null, null);
         }
 
         static Picture reaction(ChatReactions.Reaction reaction) {
-            return new Picture(reaction.emoji().named() ? Kind.REACTION : Kind.PILL, reaction.emoji(), reaction.count(), null);
+            return new Picture(reaction.emoji().named() ? Kind.REACTION : Kind.PILL, reaction.emoji(), reaction.count(), null, null);
         }
 
         static Picture badge(RankBadges.Badge badge, int gap) {
-            return new Picture(Kind.BADGE, null, gap, badge);
+            return new Picture(Kind.BADGE, null, gap, badge, null);
+        }
+
+        static Picture icon(String icon) {
+            return new Picture(Kind.ICON, null, 0, null, icon);
         }
 
         int advance(StringSplitter splitter, Style style, @Nullable ChatMedia.Frame frame) {
@@ -95,6 +100,7 @@ public final class ChatLayout implements ChatLine {
                 case HEAD -> HEAD_ADVANCE;
                 case REPLY -> REPLY_ADVANCE;
                 case BADGE -> RankBadges.width(badge) + number;
+                case ICON -> ChatIcons.ADVANCE;
                 case EMOTE -> EMOTE_ADVANCE;
                 case REACTION, PILL -> ChatReactions.width(splitter, frame, emote, number);
                 case COLON -> Mth.ceil(splitter.stringWidth(colon(style)));
@@ -116,8 +122,8 @@ public final class ChatLayout implements ChatLine {
     private record Span(Picture picture, int start, int end) {
     }
 
-    /** One character as it was, the span it is part of, whether the head goes in front of its line, and the width that wrapping reserves. */
-    private record Mark(@Nullable Span span, boolean head, int codePoint, Style style, float width) {
+    /** One character as it was, its span, the head in front of its line, the icon in front of it, and the width that wrapping reserves. */
+    private record Mark(@Nullable Span span, boolean head, @Nullable String icon, int codePoint, Style style, float width) {
     }
 
     /** A picture and the code points of this line it takes the place of. */
@@ -150,6 +156,13 @@ public final class ChatLayout implements ChatLine {
         });
         if (marked.stream().anyMatch(mark -> mark != null && mark.head)) {
             inlines.add(new Inline(Picture.HEAD, 0, 0, senderStyle));
+        }
+        // Takes no text, so it has to come before whatever replaces the same character.
+        for (int at = 0; at < marked.size(); at++) {
+            Mark mark = marked.get(at);
+            if (mark != null && mark.icon != null) {
+                inlines.add(new Inline(Picture.icon(mark.icon), at, at, styles.get(at)));
+            }
         }
         addMarked(marked, marks);
         if (ChatConfig.discordEmotes()) {
@@ -218,11 +231,17 @@ public final class ChatLayout implements ChatLine {
         List<InlineImages.Image> images = ChatConfig.inlineImages()
                 ? InlineImages.find(message, text, links).stream().filter(image -> image.start() >= body).toList()
                 : List.of();
+        List<ChatIcons.Spot> icons = maxWidth < ChatIcons.ADVANCE ? List.of() : ChatIcons.find(message);
+        spans.addAll(replacingIcons(icons, spans, images));
         if (ChatConfig.rankBadges()) {
             spans.addAll(spaced(text, badges(found, spans, links, images, head, maxWidth, splitter), sender));
         }
         spans.sort(Comparator.comparingInt(Span::start));
-        if (head == null && spans.isEmpty() && links.isEmpty() && images.isEmpty()) {
+        List<ChatIcons.Spot> inserted = icons.stream()
+                .filter(icon -> icon.start() == icon.end())
+                .filter(icon -> spans.stream().noneMatch(span -> span.start < icon.start() && icon.start() < span.end))
+                .toList();
+        if (head == null && spans.isEmpty() && links.isEmpty() && images.isEmpty() && inserted.isEmpty()) {
             return decorate(vanilla.apply(message), message, null, Style.EMPTY, new IdentityHashMap<>(), Set.of());
         }
         Set<String> failed = new HashSet<>();
@@ -237,7 +256,7 @@ public final class ChatLayout implements ChatLine {
                 slots.put(image.url(), slot);
             }
         }
-        Restyler restyler = new Restyler(head, sender, spans, banner, links, shown, colors, splitter);
+        Restyler restyler = new Restyler(head, sender, spans, inserted, banner, links, shown, colors, splitter);
         message.visit(restyler, Style.EMPTY);
         FormattedText restyled = restyler.finish();
         List<FormattedCharSequence> lines =
@@ -279,6 +298,15 @@ public final class ChatLayout implements ChatLine {
             end = reaction.end();
         }
         return spans;
+    }
+
+    private static List<Span> replacingIcons(List<ChatIcons.Spot> icons, List<Span> spans, List<InlineImages.Image> images) {
+        return icons.stream()
+                .filter(icon -> icon.start() < icon.end())
+                .filter(icon -> spans.stream().noneMatch(span -> span.start < icon.end() && icon.start() < span.end))
+                .filter(icon -> images.stream().noneMatch(image -> image.start() < icon.end() && icon.start() < image.end()))
+                .map(icon -> new Span(Picture.icon(icon.icon()), icon.start(), icon.end()))
+                .toList();
     }
 
     // Only the last character gets the width, because a line that breaks at the gap drops that one.
@@ -402,6 +430,7 @@ public final class ChatLayout implements ChatLine {
                 }
                 case REPLY -> ChatReply.draw(graphics, at, y, REPLY_ADVANCE, alpha);
                 case BADGE -> BadgeRenderer.draw(graphics, part.picture.badge, at, y, alpha, drawer);
+                case ICON -> ChatIcons.draw(graphics, part.picture.icon, at, y - 1, alpha);
                 case EMOTE -> part.frame.draw(graphics, at, y - 1, EMOTE_SIZE, EMOTE_SIZE, alpha);
                 case REACTION, PILL -> ChatReactions.draw(graphics, selected, part.frame, part.picture.emote, part.picture.number, at, y, alpha, drawer);
                 case COLON -> drawer.draw(colon(part.style), at);
@@ -450,7 +479,7 @@ public final class ChatLayout implements ChatLine {
             ChatMedia.Frame frame = picture.emote == null ? null : frame(picture.emote);
             boolean available = switch (picture.kind) {
                 case HEAD -> showHead.getAsBoolean();
-                case REPLY, BADGE, PILL, COLON, GAP, INDENT -> true;
+                case REPLY, BADGE, ICON, PILL, COLON, GAP, INDENT -> true;
                 case EMOTE, REACTION -> frame != null;
             };
             if (!available) {
@@ -495,6 +524,7 @@ public final class ChatLayout implements ChatLine {
         @Nullable
         private final ChatTokens.Sender sender;
         private final List<Span> spans;
+        private final List<ChatIcons.Spot> inserted;
         @Nullable
         private final ChatReply.Match reply;
         private final List<Link> links;
@@ -508,13 +538,16 @@ public final class ChatLayout implements ChatLine {
         private Style senderStyle = Style.EMPTY;
         private int offset;
         private int nextSpan;
+        private int nextIcon;
         private float reserved;
 
-        private Restyler(@Nullable Span head, @Nullable ChatTokens.Sender sender, List<Span> spans, @Nullable ChatReply.Match reply,
-                List<Link> links, List<InlineImages.Image> shown, boolean colors, StringSplitter splitter) {
+        private Restyler(@Nullable Span head, @Nullable ChatTokens.Sender sender, List<Span> spans, List<ChatIcons.Spot> inserted,
+                @Nullable ChatReply.Match reply, List<Link> links, List<InlineImages.Image> shown, boolean colors,
+                StringSplitter splitter) {
             this.head = head;
             this.sender = sender;
             this.spans = spans;
+            this.inserted = inserted;
             this.reply = reply;
             this.links = links;
             this.shown = shown;
@@ -553,20 +586,26 @@ public final class ChatLayout implements ChatLine {
             if (first) {
                 head = null;
             }
-            if (span == null && !first) {
+            // Goes to the next character that is still there, when a removed image or color code was in its place.
+            String icon = null;
+            while (nextIcon < inserted.size() && index >= inserted.get(nextIcon).start()) {
+                icon = inserted.get(nextIcon++).icon();
+            }
+            if (span == null && !first && icon == null) {
                 append(style, codePoint);
             } else {
                 boolean breakable = span == null || span.picture.kind == Kind.GAP;
-                append(mark(span, first, index, style, codePoint), codePoint == ' ' && !breakable ? UNBREAKABLE_SPACE : codePoint);
+                append(mark(span, first, icon, index, style, codePoint),
+                        codePoint == ' ' && !breakable ? UNBREAKABLE_SPACE : codePoint);
             }
         }
 
         // ClientLanguage merges adjacent equal styles. Give each mark a distinct value
         // and look it up by identity so server-provided insertions cannot claim it.
-        private Style mark(@Nullable Span span, boolean head, int index, Style style, int codePoint) {
+        private Style mark(@Nullable Span span, boolean head, @Nullable String icon, int index, Style style, int codePoint) {
             String id = "betterui:mark" + marks.size();
-            float width = (head ? HEAD_ADVANCE : 0) + width(span, index, style, codePoint);
-            marks.put(id, new Mark(span, head, codePoint, style, width));
+            float width = (head ? HEAD_ADVANCE : 0) + (icon == null ? 0 : ChatIcons.ADVANCE) + width(span, index, style, codePoint);
+            marks.put(id, new Mark(span, head, icon, codePoint, style, width));
             return style.withInsertion(id);
         }
 
@@ -583,7 +622,7 @@ public final class ChatLayout implements ChatLine {
             int advance = span.picture.reserved(splitter, style);
             float width = switch (span.picture.kind) {
                 case REPLY, COLON, GAP -> 0;
-                case BADGE, PILL -> reserved == 0 ? advance : 0;
+                case BADGE, ICON, PILL -> reserved == 0 ? advance : 0;
                 default -> literal;
             };
             reserved += width;

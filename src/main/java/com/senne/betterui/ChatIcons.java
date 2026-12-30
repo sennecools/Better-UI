@@ -22,12 +22,15 @@ import org.jetbrains.annotations.Nullable;
 
 /** The icons that a server marks in a chat line with an insertion, which a game without this mod does not show. */
 @EventBusSubscriber(modid = "betterui", value = Dist.CLIENT)
-final class ChatIcons {
+public final class ChatIcons {
     static final String BEFORE = "betterui:icon:";
     static final String INSTEAD = "betterui:icon-instead:";
     static final String COIN = "coin";
     static final int SIZE = 9;
     static final int ADVANCE = 11;
+    // Bounds on what a server can make the chat parse and draw.
+    static final int MAX_ICON_LENGTH = 2048;
+    static final int MAX_SPOTS = 32;
     private static final int MAX_STACKS = 128;
     private static final Map<String, ItemStack> STACKS = new LinkedHashMap<>(16, 0.75F, true) {
         @Override
@@ -64,12 +67,12 @@ final class ChatIcons {
             }
             return Optional.empty();
         }, Style.EMPTY);
-        return spots;
+        return spots.stream().filter(spot -> spot.icon().length() <= MAX_ICON_LENGTH).limit(MAX_SPOTS).toList();
     }
 
     /** Keeps the mark out of the text box, where a click with Shift would put it. */
     @Nullable
-    static Style withoutMarker(@Nullable Style style) {
+    public static Style withoutMarker(@Nullable Style style) {
         String mark = style == null ? null : style.getInsertion();
         return mark != null && (mark.startsWith(BEFORE) || mark.startsWith(INSTEAD)) ? style.withInsertion(null) : style;
     }

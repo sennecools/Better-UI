@@ -164,6 +164,40 @@ class ChatLayoutTest {
     }
 
     @Test
+    void markedIconsTakeTheirRoomAndKeepTheTextAndItsHover() {
+        ChatLayout line = line(sale());
+        assertEquals("+ Sold Pearl for 180 coins", text(line));
+        assertEquals((24 * CHAR) + 3 * ChatIcons.ADVANCE, line.width(SPLITTER));
+        assertEquals(RANK.getClickEvent(), line.styleAt(SPLITTER, 0).getClickEvent());
+        // The pearl icon stands between "Sold " and its name and belongs to the name.
+        assertEquals("betterui:icon:pearl", line.styleAt(SPLITTER, ChatIcons.ADVANCE + 5 * CHAR).getInsertion());
+    }
+
+    @Test
+    void aCoinIsDrawnInFrontOfTheAmount() throws Exception {
+        List<ChatReply.Box> boxes = new ArrayList<>();
+        ChatLayout line = line(Component.literal("for ").append(marked("180 coins", "betterui:icon:coin")));
+        assertEquals(List.of("100 for ", "135 180 coins", "end 189"), draw(line, boxes));
+        assertTrue(!boxes.isEmpty() && boxes.stream().allMatch(box -> box.left() >= 124 && box.right() <= 133), boxes.toString());
+    }
+
+    @Test
+    void iconsNeverMakeAWrappedLineTooWide() {
+        for (int width = 60; width <= 200; width++) {
+            for (FormattedCharSequence line : wrap(sale(), width)) {
+                assertTrue(assertInstanceOf(ChatLayout.class, line).width(SPLITTER) <= width + CHAR, "width " + width);
+            }
+        }
+    }
+
+    @Test
+    void anIconKeepsItsWordWhenAnImageInFrontOfItIsRemoved() {
+        List<FormattedCharSequence> lines = wrap(Component.literal(IMAGE + " ").append(marked("Pearl", "betterui:icon:pearl")), WIDE);
+        ChatLayout line = assertInstanceOf(ChatLayout.class, lines.getFirst());
+        assertEquals("betterui:icon:pearl", line.styleAt(SPLITTER, line.width(SPLITTER) - 5 * CHAR - 1).getInsertion());
+    }
+
+    @Test
     void anAvailableHeadTakesTenPixelsAtTheLeftEdge() throws Exception {
         ChatLayout line = line(discord("hi"));
         show(AVATAR);
@@ -1297,6 +1331,19 @@ class ChatLayoutTest {
 
     private static List<String> draw(ChatLayout line) throws Exception {
         return draw(line, new ArrayList<>());
+    }
+
+    private static MutableComponent marked(String text, String mark) {
+        return Component.literal(text).withStyle(style -> style.withInsertion(mark));
+    }
+
+    private static MutableComponent sale() {
+        return Component.empty().withStyle(RANK)
+                .append(marked("+ ", "betterui:icon-instead:emerald"))
+                .append("Sold ")
+                .append(marked("Pearl", "betterui:icon:pearl"))
+                .append(" for ")
+                .append(marked("180 coins", "betterui:icon:coin"));
     }
 
     private static List<String> draw(ChatLayout line, List<ChatReply.Box> boxes) throws Exception {
