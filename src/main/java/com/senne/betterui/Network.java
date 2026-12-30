@@ -29,6 +29,7 @@ public final class Network {
     private static final String VERSION = "v1";
     private static final int MAX_TAB_LENGTH = 32;
     static final int MAX_NOTICE_LENGTH = 8192;
+    static final int MAX_EVENT_HUD_LENGTH = 32_768;
     private static final int MAX_ACTION_LENGTH = 64;
     private static final int MAX_ARG_LENGTH = 256;
     private static final int MAX_VERSION_LENGTH = 64;
@@ -68,6 +69,10 @@ public final class Network {
                         (payload, context) -> NoticeHandlers.receive(payload.kind(), payload.json()))
                 .playToClient(Welcome.TYPE, Welcome.STREAM_CODEC,
                         (payload, context) -> WelcomeBanner.show(payload))
+                .playToClient(EventHudPayload.TYPE, EventHudPayload.STREAM_CODEC,
+                        (payload, context) -> EventHudData.parse(payload.json()).ifPresentOrElse(
+                                data -> EventOverlay.receive(data),
+                                () -> LOGGER.warn("Ignoring an event HUD message that this version cannot read")))
                 .playToServer(RequestSnapshotPayload.TYPE, RequestSnapshotPayload.STREAM_CODEC, Network::onRequest)
                 .playToServer(UiActionPayload.TYPE, UiActionPayload.STREAM_CODEC, Network::onAction);
     }
@@ -117,6 +122,24 @@ public final class Network {
             return false;
         }
         PacketDistributor.sendToPlayer(player, welcome);
+        return true;
+    }
+
+    /** False for a player whose mod cannot draw the event HUD, who keeps the vanilla boss bar and title. */
+    public static boolean canShowEvent(ServerPlayer player) {
+        return !player.isFakePlayer() && player.connection.hasChannel(EventHudPayload.TYPE);
+    }
+
+    /** False when nothing was sent. Server thread only. */
+    public static boolean showEvent(ServerPlayer player, String json) {
+        if (!canShowEvent(player)) {
+            return false;
+        }
+        if (json.length() > MAX_EVENT_HUD_LENGTH) {
+            LOGGER.error("Not sending an event HUD message of {} characters, the limit is {}", json.length(), MAX_EVENT_HUD_LENGTH);
+            return false;
+        }
+        PacketDistributor.sendToPlayer(player, new EventHudPayload(json));
         return true;
     }
 
@@ -350,6 +373,18 @@ public final class Network {
 
         @Override
         public Type<ShowNoticePayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** The JSON object that {@link EventHudData} reads. */
+    public record EventHudPayload(String json) implements CustomPacketPayload {
+        public static final Type<EventHudPayload> TYPE = Network.type("event_hud");
+        public static final StreamCodec<ByteBuf, EventHudPayload> STREAM_CODEC =
+                ByteBufCodecs.stringUtf8(MAX_EVENT_HUD_LENGTH).map(EventHudPayload::new, EventHudPayload::json);
+
+        @Override
+        public Type<EventHudPayload> type() {
             return TYPE;
         }
     }

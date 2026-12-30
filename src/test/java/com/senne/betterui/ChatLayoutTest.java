@@ -10,6 +10,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import net.minecraft.ChatFormatting;
@@ -97,6 +99,8 @@ class ChatLayoutTest {
     private static Object originalConfig;
     private static Object originalMinecraft;
     private static Language originalLanguage;
+    private static Supplier<RankBadges.Badge> originalServer;
+    private static Predicate<String> originalOnline;
 
     @BeforeAll
     static void prepareMedia() throws Exception {
@@ -118,6 +122,10 @@ class ChatLayoutTest {
         originalEmotes = field(EmoteCatalog.class, "emotes").get(null);
         field(EmoteCatalog.class, "emotes").set(null, Map.of("lul", EMOTE, "pepeheart", EMOTE, "catjam", EMOTE, "tnt", EMOTE));
         originalConfig = field(ChatConfig.class, "values").get(null);
+        originalServer = ChatLayout.ownServer;
+        originalOnline = RankBadges.online;
+        ChatLayout.ownServer = () -> null;
+        RankBadges.online = player -> false;
         useConfig(NO_BADGES);
         Object spacing = allocator.allocateInstance(OptionInstance.class);
         field(OptionInstance.class, "value").set(spacing, SPACING);
@@ -132,6 +140,8 @@ class ChatLayoutTest {
     @AfterAll
     static void restoreMedia() throws Exception {
         Language.inject(originalLanguage);
+        ChatLayout.ownServer = originalServer;
+        RankBadges.online = originalOnline;
         field(Minecraft.class, "instance").set(null, originalMinecraft);
         field(ChatConfig.class, "values").set(null, originalConfig);
         field(EmoteCatalog.class, "emotes").set(null, originalEmotes);
@@ -143,6 +153,8 @@ class ChatLayoutTest {
     void forgetImages() throws Exception {
         images().clear();
         InlineImages.onLoggingOut(null);
+        ChatLayout.ownServer = () -> null;
+        RankBadges.online = player -> false;
         useConfig(NO_BADGES);
     }
 
@@ -151,16 +163,16 @@ class ChatLayoutTest {
         Component message = plated("Alex", "hello there");
         ChatLayout line = line(message);
         assertEquals("<Alex> hello there", text(line));
-        assertEquals(List.of("105 Alex", "134 :", "140  hello there", "end 212"), draw(line));
-        assertEquals(112, line.width(SPLITTER));
+        assertEquals(List.of("109 Alex", "142 :", "148  hello there", "end 220"), draw(line));
+        assertEquals(120, line.width(SPLITTER));
         assertEquals(name, line.styleAt(SPLITTER, 0));
-        assertEquals(name, line.styleAt(SPLITTER, 33));
-        assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 34));
+        assertEquals(name, line.styleAt(SPLITTER, 41));
+        assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 42));
         // Wrapping reserves the head on top, so no width lets the plate overflow.
-        assertEquals(1, wrap(message, 122).size());
-        assertTrue(wrap(message, 121).size() > 1);
+        assertEquals(1, wrap(message, 131).size());
+        assertTrue(wrap(message, 130).size() > 1);
         useConfig(legacy(false, false));
-        assertEquals(List.of("100 <", "111 Alex", "140 > hello there", "end 218"), draw(line(message)));
+        assertEquals(List.of("100 <", "115 Alex", "148 > hello there", "end 226"), draw(line(message)));
     }
 
     @Test
@@ -231,21 +243,21 @@ class ChatLayoutTest {
     }
 
     @Test
-    void anAvailableHeadTakesTenPixelsAtTheLeftEdge() throws Exception {
+    void anAvailableHeadStandsAtTheLeftEdge() throws Exception {
         ChatLayout line = line(discord("hi"));
         show(AVATAR);
-        assertEquals(List.of("110 [Discord] Ally: hi", "end 218"), draw(line));
-        assertEquals(118, line.width(SPLITTER));
+        assertEquals(List.of("111 [Discord] Ally: hi", "end 219"), draw(line));
+        assertEquals(119, line.width(SPLITTER));
         assertEquals("[Discord] Ally: hi", text(line));
         assertEquals(name, line.styleAt(SPLITTER, 0));
-        assertEquals(name, line.styleAt(SPLITTER, 9));
-        assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 10));
-        assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 69));
-        assertEquals(name, line.styleAt(SPLITTER, 70));
-        assertEquals(name, line.styleAt(SPLITTER, 93));
-        assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 94));
-        assertEquals(BODY, line.styleAt(SPLITTER, 117));
-        assertNull(line.styleAt(SPLITTER, 118));
+        assertEquals(name, line.styleAt(SPLITTER, 10));
+        assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 11));
+        assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 70));
+        assertEquals(name, line.styleAt(SPLITTER, 71));
+        assertEquals(name, line.styleAt(SPLITTER, 94));
+        assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 95));
+        assertEquals(BODY, line.styleAt(SPLITTER, 118));
+        assertNull(line.styleAt(SPLITTER, 119));
     }
 
     @Test
@@ -276,8 +288,8 @@ class ChatLayoutTest {
     void wrappingReservesTheHeadBeforeItIsAvailable() throws Exception {
         Component message = Component.literal("<Steve> yo");
         int text = "Steve: yo".length() * CHAR;
-        assertEquals(List.of("<Steve>", " yo"), texts(wrap(message, text + 9)));
-        assertEquals(List.of("<Steve> yo"), texts(wrap(message, text + 10)));
+        assertEquals(List.of("<Steve>", " yo"), texts(wrap(message, text + 10)));
+        assertEquals(List.of("<Steve> yo"), texts(wrap(message, text + 11)));
         useConfig(legacy(false, true));
         assertEquals(List.of("<Steve>", " yo"), texts(wrap(message, text - 1)));
         assertEquals(List.of("<Steve> yo"), texts(wrap(message, text)));
@@ -310,7 +322,7 @@ class ChatLayoutTest {
         List<FormattedCharSequence> lines = wrap(message, WIDE);
         assertEquals(List.of("┌─ Bob: hey", "[Discord] Ally: yo"), texts(lines));
         assertEquals(List.of("116 Bob: hey", "end 164"), draw(assertInstanceOf(ChatLayout.class, lines.getFirst())));
-        assertEquals(List.of("110 [Discord] Ally: yo", "end 218"), draw(assertInstanceOf(ChatLayout.class, lines.get(1))));
+        assertEquals(List.of("111 [Discord] Ally: yo", "end 219"), draw(assertInstanceOf(ChatLayout.class, lines.get(1))));
     }
 
     @Test
@@ -527,7 +539,7 @@ class ChatLayoutTest {
         Component message = discord("").append(Component.literal("Bob: yo").withStyle(forged));
         ChatLayout line = line(message);
         assertEquals(cells(vanilla(message, WIDE).getFirst()), cells(line));
-        assertEquals(List.of("110 [Discord] Ally: Bob: yo", "end 248"), draw(line));
+        assertEquals(List.of("111 [Discord] Ally: Bob: yo", "end 249"), draw(line));
     }
 
     @ParameterizedTest
@@ -730,7 +742,7 @@ class ChatLayoutTest {
         ChatLayout line = line(message);
         assertEquals(cells(vanilla), cells(line));
         int owner = widths(message).getFirst();
-        int ally = owner + 2;
+        int ally = owner + 3;
         List<ChatReply.Box> boxes = new ArrayList<>();
         assertEquals(List.of((100 + ally) + " Ally: hi", "end " + (148 + ally)), draw(line, boxes));
         assertBadges(message, leading(100, message), boxes);
@@ -775,17 +787,17 @@ class ChatLayoutTest {
         assertEquals(cells(vanilla(message, WIDE).getFirst()), cells(line));
         int owner = widths(message).getFirst();
         List<ChatReply.Box> boxes = new ArrayList<>();
-        assertEquals(sender(102 + owner, "Ally", " look <here>"), draw(line, boxes));
+        assertEquals(sender(103 + owner, "Ally", " look <here>"), draw(line, boxes));
         assertBadges(message, drawn(100, badges(message).getFirst()), boxes);
         show(ChatUrls.head("Ally"));
         boxes.clear();
-        assertEquals(sender(112 + owner, "Ally", " look <here>"), draw(line, boxes));
-        assertBadges(message, drawn(110, badges(message).getFirst()), boxes);
-        int ally = owner + 12;
-        for (int x = 0; x < 10; x++) {
+        assertEquals(sender(114 + owner, "Ally", " look <here>"), draw(line, boxes));
+        assertBadges(message, drawn(111, badges(message).getFirst()), boxes);
+        int ally = owner + 14;
+        for (int x = 0; x < 11; x++) {
             assertEquals(name, line.styleAt(SPLITTER, x), "x " + x);
         }
-        assertEquals(RANK.getClickEvent(), line.styleAt(SPLITTER, 10).getClickEvent());
+        assertEquals(RANK.getClickEvent(), line.styleAt(SPLITTER, 11).getClickEvent());
         assertEquals(Style.EMPTY, line.styleAt(SPLITTER, ally - 1));
         assertEquals(name, line.styleAt(SPLITTER, ally));
         assertEquals(name, line.styleAt(SPLITTER, ally + 23));
@@ -801,9 +813,9 @@ class ChatLayoutTest {
         useConfig(BADGES);
         Component message = Component.literal("[Mons]  [Owner]   [VIP] Ally: hi [VIP]  yo");
         List<Integer> widths = widths(message);
-        int owner = 100 + widths.getFirst() + 2;
-        int vip = owner + widths.get(1) + 2;
-        int ally = vip + widths.get(2) + 2;
+        int owner = 100 + widths.getFirst() + 3;
+        int vip = owner + widths.get(1) + 3;
+        int ally = vip + widths.get(2) + 3;
         int last = ally + 9 * CHAR;
         int rest = last + widths.get(3);
         ChatLayout line = line(message);
@@ -823,14 +835,14 @@ class ChatLayoutTest {
         ChatLayout line = line(message);
         assertEquals(cells(vanilla(message, WIDE).getFirst()), cells(line));
         List<Integer> widths = widths(message);
-        int ally = 100 + widths.getFirst() + 2 + widths.get(1) + 2;
+        int ally = 100 + widths.getFirst() + 3 + widths.get(1) + 3;
         List<ChatReply.Box> boxes = new ArrayList<>();
         assertTrue(draw(line, boxes).getFirst().startsWith(ally + " Ally"));
         assertBadges(message, leading(100, message), boxes);
         show(ChatUrls.head("Ally"));
         boxes.clear();
-        assertTrue(draw(line, boxes).getFirst().startsWith((ally + 10) + " Ally"));
-        assertBadges(message, leading(110, message), boxes);
+        assertTrue(draw(line, boxes).getFirst().startsWith((ally + 11) + " Ally"));
+        assertBadges(message, leading(111, message), boxes);
         for (int width = ally - 100; width <= 200; width++) {
             for (FormattedCharSequence wrapped : wrap(message, width)) {
                 assertFits(wrapped, width);
@@ -853,7 +865,7 @@ class ChatLayoutTest {
     void aLineBreaksAtTheGapBetweenBadges() throws Exception {
         useConfig(BADGES);
         Component message = Component.literal("[Owner] [VIP]");
-        int width = widths(message).stream().mapToInt(Integer::intValue).sum() + 2;
+        int width = widths(message).stream().mapToInt(Integer::intValue).sum() + 3;
         assertEquals(List.of("[Owner]", " [VIP]"), texts(wrap(message, width - 1)));
         assertEquals(List.of("[Owner] [VIP]"), texts(wrap(message, width)));
         assertEquals(width, line(message).width(SPLITTER));
@@ -867,9 +879,9 @@ class ChatLayoutTest {
         Component message = ColoredText.parse(labels + "&fSteve&7: &fhi");
         ChatLayout line = line(message);
         List<ChatReply.Box> boxes = new ArrayList<>();
-        int text = 110 + widths(message).stream().mapToInt(width -> width + 2).sum();
+        int text = 111 + widths(message).stream().mapToInt(width -> width + 3).sum();
         assertEquals(List.of(text + " Steve: hi", "end " + (text + 54)), draw(line, boxes));
-        assertBadges(-1, message, leading(110, message), boxes);
+        assertBadges(-1, message, aroundHead(message), boxes);
         assertEquals(cells(vanilla(message, WIDE).getFirst()), cells(line));
     }
 
@@ -909,14 +921,111 @@ class ChatLayoutTest {
     private static void assertHead(FormattedCharSequence line, Component message) throws Exception {
         ChatLayout layout = assertInstanceOf(ChatLayout.class, line, message.getString());
         draw(layout);
-        assertEquals(name, layout.styleAt(SPLITTER, 0), message.getString());
-        assertEquals(name, layout.styleAt(SPLITTER, 9), message.getString());
+        int head = text(layout).contains("[ATM10]") ? 11 : 0;
+        assertEquals(name, layout.styleAt(SPLITTER, head), message.getString());
+        assertEquals(name, layout.styleAt(SPLITTER, head + 10), message.getString());
+    }
+
+    private static void playOnMons() {
+        RankBadges.Badge mons = badges(Component.literal("[Mons]")).getFirst();
+        ChatLayout.ownServer = () -> mons;
+    }
+
+    @Test
+    void aLineFromTheOwnServerStartsWithItsLogoInFrontOfTheHead() throws Exception {
+        useConfig(BADGES);
+        playOnMons();
+        ChatLayout line = line(Component.literal("<Ally> hi"));
+        List<ChatReply.Box> boxes = new ArrayList<>();
+        assertEquals(sender(111, "Ally", " hi"), draw(line, boxes));
+        assertEquals(List.of("100-108"), columns(boxes));
+        show(ChatUrls.head("Ally"));
+        assertEquals(sender(122, "Ally", " hi"), draw(line));
+        assertEquals("<Ally> hi", text(line));
+        useConfig(NO_BADGES);
+        assertEquals(sender(111, "Ally", " hi"), draw(line(Component.literal("<Ally> hi"))));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"[ATM10] Ally: hi, atm10", "[Mons] Ally: hi, mons", "[Discord] Ally: hi, discord"})
+    void aLineWithItsOwnServerLabelShowsOnlyThatLogo(String text, String icon) throws Exception {
+        useConfig(BADGES);
+        playOnMons();
+        RankBadges.online = "Ally"::equals;
+        Component message = Component.literal(text);
+        assertEquals(icon, badges(message).getFirst().icon());
+        List<ChatReply.Box> boxes = new ArrayList<>();
+        assertEquals(List.of("111 Ally: hi", "end 159"), draw(line(message), boxes));
+        assertEquals(List.of("100-108"), columns(boxes));
+    }
+
+    @Test
+    void outsideTheVanillaFormatOnlyAListedPlayerGetsTheOwnLogo() throws Exception {
+        useConfig(BADGES);
+        playOnMons();
+        Component message = Component.literal("[Owner] Ally: hi");
+        List<ChatReply.Box> boxes = new ArrayList<>();
+        draw(line(message), boxes);
+        assertBadges(message, leading(100, message), boxes);
+        RankBadges.online = "Ally"::equals;
+        boxes.clear();
+        draw(line(message), boxes);
+        assertBadges(message, runs(List.of("100-108"), leading(111, message)), boxes);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"&#FFFF55✦&r " + OWNER + "&r ", OWNER + "&r &#FFFF55✦&r ", "&8[ATM10]&r &#FFFF55✦&r " + OWNER + "&r "})
+    void anEarnedBadgeStandsBetweenTheRankAndTheNameInItsOwnColor(String labels) throws Exception {
+        useConfig(BADGES);
+        Component message = Component.empty().append(ColoredText.parse(labels)).append("Ally: hi");
+        ChatLayout line = line(message);
+        List<ChatReply.Box> boxes = new ArrayList<>();
+        int badge = 100 + widths(message).stream().mapToInt(width -> width + 3).sum();
+        assertEquals(List.of((badge + 10) + " Ally: hi", "end " + (badge + 58)), draw(line, boxes));
+        assertEquals(runs(leading(100, message), List.of(badge + "-" + (badge + 8))), columns(boxes));
+        List<ChatReply.Box> expected = new ArrayList<>();
+        CosmeticBadges.paint((left, top, right, bottom, color) -> expected.add(new ChatReply.Box(left, top, right, bottom, color)),
+                '✦', 0xFFFF55, badge, 0, 255);
+        assertTrue(boxes.containsAll(expected), boxes.toString());
+        assertEquals(cells(vanilla(message, WIDE).getFirst()), cells(line));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"<♞ Ally> hi", "<✦12 Ally> hi", "<✦ 12 Ally> hi", "<Ally> hi ✦ all"})
+    void otherGlyphsStayInTheTextFont(String text) throws Exception {
+        useConfig(BADGES);
+        ChatLayout line = line(Component.literal(text));
+        List<ChatReply.Box> boxes = new ArrayList<>();
+        draw(line, boxes);
+        assertEquals(List.of(), boxes);
+        // Only the opening bracket goes away.
+        assertEquals((text.length() - 1) * CHAR, line.width(SPLITTER));
+    }
+
+    @Test
+    void theLogoTheHeadAndTheEarnedBadgeNeverOverflow() throws Exception {
+        useConfig(BADGES);
+        playOnMons();
+        Component message = Component.literal("<").append(ColoredText.parse("&#FFD700♛&r " + MYTHIC + OWNER + "&r "))
+                .append(Component.literal("Ally").withStyle(name)).append("> some words that have to wrap");
+        String everything = message.getString().replace(" ", "");
+        for (int width = 60; width <= 400; width++) {
+            images().clear();
+            List<String> before = texts(wrap(message, width));
+            show(ChatUrls.head("Ally"));
+            List<FormattedCharSequence> lines = wrap(message, width);
+            assertEquals(before, texts(lines), "width " + width);
+            assertEquals(everything, String.join("", before).replace(" ", ""), "width " + width);
+            for (FormattedCharSequence line : lines) {
+                assertFits(line, width);
+            }
+        }
     }
 
     @Test
     void aTitleNeedsItsColorButNotItsBadgeToMarkASender() throws Exception {
         show(ChatUrls.head("Steve"));
-        assertEquals(List.of("110 Mythic Steve: hi", "end 206"), draw(line(ColoredText.parse(MYTHIC + "&fSteve&7: &fhi"))));
+        assertEquals(List.of("111 Mythic Steve: hi", "end 207"), draw(line(ColoredText.parse(MYTHIC + "&fSteve&7: &fhi"))));
         useConfig(BADGES);
         assertFalse(wrap(Component.literal("Mythic Steve: hi"), WIDE).getFirst() instanceof ChatLayout);
     }
@@ -929,42 +1038,39 @@ class ChatLayoutTest {
         Component message = showcase().get(index);
         ChatLayout line = line(message);
         List<ChatReply.Box> boxes = new ArrayList<>();
-        String crown = message.getString().contains("♛ ") ? "♛ " : "";
-        int badges = 10 + crown.length() * CHAR;
-        int text = badges + widths(message).stream().mapToInt(width -> width + 2).sum();
+        boolean crown = message.getString().contains("♛ ");
+        int behind = 11 + widths(message).stream().mapToInt(width -> width + 3).sum();
+        int text = behind + (crown ? 10 : 0);
         String body = message.getString().substring(message.getString().indexOf('>') + 1);
-        List<String> drawn = new ArrayList<>(sender(100 + text, player, body));
-        if (!crown.isEmpty()) {
-            drawn.addFirst("110 " + crown);
-        }
-        assertEquals(drawn, draw(line, boxes));
-        assertEquals(leading(100 + badges, message), columns(boxes));
+        assertEquals(sender(100 + text, player, body), draw(line, boxes));
+        List<String> badge = crown ? List.of((100 + behind) + "-" + (108 + behind)) : List.of();
+        assertEquals(runs(leading(111, message), badge), columns(boxes));
         List<Map.Entry<String, Style>> cells = cells(vanilla(message, WIDE).getFirst());
         assertEquals(cells, cells(line));
         int first = message.getString().indexOf(player);
         Style last = cells.get(first + player.length() - 1).getValue();
         assertEquals(last, line.styleAt(SPLITTER, 0));
-        assertEquals(last, line.styleAt(SPLITTER, 9));
+        assertEquals(last, line.styleAt(SPLITTER, 10));
         assertEquals(cells.get(first).getValue(), line.styleAt(SPLITTER, text));
         assertEquals(last, line.styleAt(SPLITTER, text + player.length() * CHAR - 1));
     }
 
     @ParameterizedTest
     @CsvSource({"10, Milo, ★128", "11, Robin, ★57"})
-    void serverShowcaseSendersStandBehindTheirHeadLogoLevelAndRank(int index, String player, String level) throws Exception {
+    void serverShowcaseSendersStandBehindTheirLogoHeadLevelAndRank(int index, String player, String level) throws Exception {
         useConfig(BADGES);
         show(ChatUrls.head(player));
         Component message = showcase().get(index);
         List<Integer> widths = widths(message);
-        int text = 110 + widths.getFirst();
-        int rank = text + (level.length() + 2) * CHAR;
-        int name = rank + widths.get(1) + 2;
+        int text = 122;
+        int rank = text + (level.length() + 1) * CHAR;
+        int name = rank + widths.get(1) + 3;
         String literal = message.getString().lines().findFirst().orElseThrow();
         String rest = literal.substring(literal.indexOf(player));
         List<ChatReply.Box> boxes = new ArrayList<>();
         ChatLayout line = assertInstanceOf(ChatLayout.class, wrap(message, WIDE).getFirst());
-        assertEquals(List.of(text + " " + " " + level + " ", name + " " + rest, "end " + (name + rest.length() * CHAR)), draw(line, boxes));
-        assertBadges(message, runs(List.of("110-" + text), drawn(rank, badges(message).get(1))), boxes);
+        assertEquals(List.of(text + " " + level + " ", name + " " + rest, "end " + (name + rest.length() * CHAR)), draw(line, boxes));
+        assertBadges(message, runs(List.of("100-108"), drawn(rank, badges(message).get(1))), boxes);
     }
 
     @Test
@@ -973,9 +1079,9 @@ class ChatLayoutTest {
         show(EMOTE);
         List<FormattedCharSequence> reply = wrap(showcase().get(12), WIDE);
         assertEquals(List.of("116 Where do I start?", "end 218"), draw(assertInstanceOf(ChatLayout.class, reply.getFirst())));
-        assertEquals("110 Jamie: The wiki has a good guide", draw(assertInstanceOf(ChatLayout.class, reply.get(1))).getFirst());
+        assertEquals("111 Jamie: The wiki has a good guide", draw(assertInstanceOf(ChatLayout.class, reply.get(1))).getFirst());
         List<FormattedCharSequence> reactions = wrap(showcase().get(13), WIDE);
-        assertEquals("110 Charlie: We beat the final boss!", draw(assertInstanceOf(ChatLayout.class, reactions.getFirst())).getFirst());
+        assertEquals("111 Charlie: We beat the final boss!", draw(assertInstanceOf(ChatLayout.class, reactions.getFirst())).getFirst());
         List<ChatReply.Box> boxes = new ArrayList<>();
         int second = 106 + ChatReactions.width(SPLITTER, 12) + CHAR;
         int third = second + ChatReactions.width(SPLITTER, 3) + CHAR;
@@ -1017,19 +1123,19 @@ class ChatLayoutTest {
         ChatLayout line = line(message);
         assertEquals(cells(vanilla(message, WIDE).getFirst()), cells(line));
         int owner = widths(message).getFirst();
-        int ally = owner + 12;
+        int ally = owner + 14;
         int emote = ally + 9 * CHAR;
         int vip = emote + 10 + CHAR;
         int rest = vip + widths(message).get(1);
         List<ChatReply.Box> boxes = new ArrayList<>();
         assertEquals(List.of((100 + ally) + " Ally: hi ", (110 + emote) + "  ", (100 + rest) + "  yo", "end " + (118 + rest)), draw(line, boxes));
-        assertBadges(message, runs(drawn(110, badges(message).getFirst()), drawn(100 + vip, badges(message).get(1))), boxes);
+        assertBadges(message, runs(drawn(111, badges(message).getFirst()), drawn(100 + vip, badges(message).get(1))), boxes);
         assertEquals(rest + 18, line.width(SPLITTER));
-        for (int x = 0; x < 10; x++) {
+        for (int x = 0; x < 11; x++) {
             assertEquals(name, line.styleAt(SPLITTER, x), "x " + x);
         }
-        assertEquals(RANK.getClickEvent(), line.styleAt(SPLITTER, 10).getClickEvent());
-        assertEquals(RANK.getClickEvent(), line.styleAt(SPLITTER, owner + 9).getClickEvent());
+        assertEquals(RANK.getClickEvent(), line.styleAt(SPLITTER, 11).getClickEvent());
+        assertEquals(RANK.getClickEvent(), line.styleAt(SPLITTER, owner + 10).getClickEvent());
         assertEquals(Style.EMPTY, line.styleAt(SPLITTER, ally - 1));
         assertEquals(name, line.styleAt(SPLITTER, ally));
         assertEquals(name, line.styleAt(SPLITTER, ally + 23));
@@ -1046,19 +1152,19 @@ class ChatLayoutTest {
     }
 
     @Test
-    void aDiscordAvatarStandsInFrontOfTheLogo() throws Exception {
+    void aDiscordAvatarStandsBehindTheLogo() throws Exception {
         useConfig(BADGES);
         show(AVATAR);
         ChatLayout line = line(discord("hi"));
         List<ChatReply.Box> boxes = new ArrayList<>();
-        assertEquals(List.of("120 Ally: hi", "end 168"), draw(line, boxes));
-        assertBadges(discord("hi"), List.of("110-118"), boxes);
+        assertEquals(List.of("122 Ally: hi", "end 170"), draw(line, boxes));
+        assertBadges(discord("hi"), List.of("100-108"), boxes);
         assertEquals("[Discord] Ally: hi", text(line));
-        assertEquals(name, line.styleAt(SPLITTER, 0));
-        assertEquals(name, line.styleAt(SPLITTER, 9));
+        assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 0));
         assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 10));
-        assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 19));
-        assertEquals(name, line.styleAt(SPLITTER, 20));
+        assertEquals(name, line.styleAt(SPLITTER, 11));
+        assertEquals(name, line.styleAt(SPLITTER, 21));
+        assertEquals(name, line.styleAt(SPLITTER, 22));
     }
 
     @ParameterizedTest
@@ -1073,7 +1179,7 @@ class ChatLayoutTest {
             List<FormattedCharSequence> lines = wrap(message, width);
             List<Integer> expected = new ArrayList<>();
             for (FormattedCharSequence line : lines) {
-                expected.add(drawnWidth(line) + (text(line).startsWith("[") ? 10 : 0));
+                expected.add(drawnWidth(line) + (text(line).startsWith("[") ? 11 : 0));
             }
             show(AVATAR);
             List<Integer> widths = new ArrayList<>();
@@ -1091,9 +1197,10 @@ class ChatLayoutTest {
         useConfig(badges ? BADGES : NO_BADGES);
         show(AVATAR);
         ChatLayout line = line(Component.literal("[12:34] ").append(discord("hi")));
-        assertTrue(draw(line).getFirst().startsWith("110 [12:34] "));
-        assertEquals(name, line.styleAt(SPLITTER, 0));
-        assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 10));
+        int head = badges ? 11 : 0;
+        assertTrue(draw(line).getFirst().startsWith((111 + head) + " [12:34] "));
+        assertEquals(name, line.styleAt(SPLITTER, head));
+        assertEquals(Style.EMPTY, line.styleAt(SPLITTER, head + 11));
     }
 
     @Test
@@ -1102,11 +1209,11 @@ class ChatLayoutTest {
         ChatLayout line = line(Component.literal("[\u05e9\u05e8\u05ea] ").append(Component.literal("Ally").withStyle(name))
                 .append(": \u05e9\u05dc\u05d5\u05dd"));
         String visual = "\u05dd\u05d5\u05dc\u05e9 :Ally [\u05ea\u05e8\u05e9]";
-        assertEquals(List.of("110 " + visual, "end 206"), draw(line));
+        assertEquals(List.of("111 " + visual, "end 207"), draw(line));
         assertEquals(name, line.styleAt(SPLITTER, 0));
-        assertEquals(name, line.styleAt(SPLITTER, 9));
-        assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 10));
-        assertEquals(name, line.styleAt(SPLITTER, 10 + 6 * CHAR));
+        assertEquals(name, line.styleAt(SPLITTER, 10));
+        assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 11));
+        assertEquals(name, line.styleAt(SPLITTER, 11 + 6 * CHAR));
     }
 
     @Test
@@ -1121,24 +1228,24 @@ class ChatLayoutTest {
         assertEquals("[Discord] [Owner] Ally: hi", text(line));
         int owner = widths(message).get(1);
         List<ChatReply.Box> boxes = new ArrayList<>();
-        assertEquals(List.of((112 + owner) + " Ally: hi", "end " + (160 + owner)), draw(line, boxes));
-        assertBadges(message, runs(List.of("100-108"), drawn(110, badges(message).get(1))), boxes);
+        assertEquals(List.of((114 + owner) + " Ally: hi", "end " + (162 + owner)), draw(line, boxes));
+        assertBadges(message, runs(List.of("100-108"), drawn(111, badges(message).get(1))), boxes);
         show(AVATAR);
         boxes.clear();
-        assertEquals(List.of((122 + owner) + " Ally: hi", "end " + (170 + owner)), draw(line, boxes));
-        assertBadges(message, runs(List.of("110-118"), drawn(120, badges(message).get(1))), boxes);
-        assertEquals(70 + owner, line.width(SPLITTER));
-        assertEquals(name, line.styleAt(SPLITTER, 0));
-        assertEquals(name, line.styleAt(SPLITTER, 9));
+        assertEquals(List.of((125 + owner) + " Ally: hi", "end " + (173 + owner)), draw(line, boxes));
+        assertBadges(message, runs(List.of("100-108"), drawn(122, badges(message).get(1))), boxes);
+        assertEquals(73 + owner, line.width(SPLITTER));
+        assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 0));
         assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 10));
-        assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 19));
-        for (int x = 20; x < 20 + owner; x++) {
+        assertEquals(name, line.styleAt(SPLITTER, 11));
+        assertEquals(name, line.styleAt(SPLITTER, 21));
+        for (int x = 22; x < 22 + owner; x++) {
             assertEquals(RANK, line.styleAt(SPLITTER, x), "x " + x);
         }
-        assertEquals(name, line.styleAt(SPLITTER, 20 + owner));
-        assertEquals(name, line.styleAt(SPLITTER, 45 + owner));
-        assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 46 + owner));
-        assertNull(line.styleAt(SPLITTER, 70 + owner));
+        assertEquals(name, line.styleAt(SPLITTER, 22 + owner));
+        assertEquals(name, line.styleAt(SPLITTER, 48 + owner));
+        assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 49 + owner));
+        assertNull(line.styleAt(SPLITTER, 73 + owner));
     }
 
     @Test
@@ -1155,11 +1262,11 @@ class ChatLayoutTest {
         }
         ChatLayout body = assertInstanceOf(ChatLayout.class, lines.get(1));
         boxes.clear();
-        int end = 146 + widths(Component.literal("[Admin]")).getFirst();
-        assertEquals(List.of("110 Ally: ", end + "  yo", "end " + (end + 18)), draw(body, boxes));
-        assertBadges(Component.literal("[Admin]"), runs(List.of("100-108"), drawn(146, badges(Component.literal("[Admin]")).getFirst())), boxes);
-        assertEquals(Style.EMPTY, body.styleAt(SPLITTER, 45));
-        assertEquals(BODY, body.styleAt(SPLITTER, 46));
+        int end = 147 + widths(Component.literal("[Admin]")).getFirst();
+        assertEquals(List.of("111 Ally: ", end + "  yo", "end " + (end + 18)), draw(body, boxes));
+        assertBadges(Component.literal("[Admin]"), runs(List.of("100-108"), drawn(147, badges(Component.literal("[Admin]")).getFirst())), boxes);
+        assertEquals(Style.EMPTY, body.styleAt(SPLITTER, 46));
+        assertEquals(BODY, body.styleAt(SPLITTER, 47));
         assertEquals(BODY, body.styleAt(SPLITTER, end - 83));
         assertNull(body.styleAt(SPLITTER, end - 82));
     }
@@ -1248,16 +1355,13 @@ class ChatLayoutTest {
         return badges(message).stream().map(RankBadges::width).toList();
     }
 
-    /** The columns a badge at {@code x} covers: a rank casts a shadow one column wide, and its icon tile stands free. */
+    /** The columns a badge at {@code x} covers: a rank casts a shadow one column wide. */
     private static List<String> drawn(int x, RankBadges.Badge badge) {
         int end = x + RankBadges.width(badge);
         if (badge.title() || badge.icon() != null) {
             return List.of(x + "-" + end);
         }
-        if (RankBadges.art(badge) == null) {
-            return List.of(x + "-" + (end + 1));
-        }
-        return List.of(x + "-" + (x + 8), (x + 9) + "-" + (end + 1));
+        return List.of(x + "-" + (end + 1));
     }
 
     @SafeVarargs
@@ -1271,7 +1375,23 @@ class ChatLayoutTest {
         int left = x;
         for (RankBadges.Badge badge : badges(message)) {
             columns.addAll(drawn(left, badge));
-            left += RankBadges.width(badge) + 2;
+            left += RankBadges.width(badge) + 3;
+        }
+        return columns;
+    }
+
+    /** The columns of the badges of a line with a head, which stands between the logo of a server and the rest. */
+    private static List<String> aroundHead(Component message) {
+        List<String> columns = new ArrayList<>();
+        int left = 100;
+        boolean headed = false;
+        for (RankBadges.Badge badge : badges(message)) {
+            if (!headed && badge.icon() == null) {
+                left += 11;
+                headed = true;
+            }
+            columns.addAll(drawn(left, badge));
+            left += RankBadges.width(badge) + 3;
         }
         return columns;
     }
@@ -1526,6 +1646,12 @@ class ChatLayoutTest {
         @Override
         public MultiBufferSource.BufferSource bufferSource() {
             return new Quads(boxes);
+        }
+
+        // The shadow of a name on a plate.
+        @Override
+        public int drawString(Font font, FormattedCharSequence text, int x, int y, int color, boolean shadow) {
+            return 0;
         }
 
         // Only the glint over a gradient name draws like this, and whether it shows depends on the clock.

@@ -22,7 +22,7 @@ public record Welcome(String name, String discord, String website) implements Cu
             ByteBufCodecs.stringUtf8(ServerSettings.MAX_LENGTH), Welcome::website,
             Welcome::new);
     static final Welcome NONE = new Welcome("", "", "");
-    static final int[] NAME_COLORS = {0xFF8FD2, 0xC58BFF, 0x5CE1FF};
+    static final int[] NAME_COLORS = {0xF59E0B, 0xFDE68A};
 
     record Link(String label, int textColor, int buttonColor, String url) {
         Style click() {

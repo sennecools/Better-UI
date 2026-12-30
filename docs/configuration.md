@@ -47,12 +47,17 @@ choice. These switches also cover what Better-UI 4.2.0 draws on your screen:
 
 | Switch | What it turns off |
 |---|---|
+| **Event pop-up** | The title, sounds and countdown of an event |
+| **Event bar** | The bar at the top during an event |
 | **Level-up pop-up** | Your new level, on screen and in chat |
+| **Level-up effects** | The level-up sound and fireworks, also those on your screen |
 | **Sales in your shop** | Who bought what, and what you earned |
 | **Buy orders** | Items that arrived for your order |
 | **New inbox items** | The notice for a new item; you still hear about it when you join |
 | **Daily reward** | The reminder that your reward is ready |
 | **Trade requests**, **Coinflip invites**, **Game invites** | The notice for a request or invite |
+
+**Only the important ones** turns all of these off for now.
 
 ### Server settings
 

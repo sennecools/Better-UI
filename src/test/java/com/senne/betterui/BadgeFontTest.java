@@ -174,7 +174,7 @@ class BadgeFontTest {
         Badge badge = badge(Component.literal("[Mod]"));
         List<Quad> quads = draw(badge, mode, ALPHA << 24 | 0xFFFFFF);
         assertTrue(quads.stream().allMatch(quad -> quad.light == LIGHT));
-        int width = 9 + BadgeFont.width("MOD") + 4;
+        int width = BadgeFont.width("MOD") + 4;
         assertEquals(width, RankBadges.width(badge));
         Map<Long, Integer> painted = painted(quads);
         int soft = 0x96 * ALPHA / 255 << 24;
@@ -185,9 +185,9 @@ class BadgeFontTest {
             assertEquals(shadow ? soft >>> 24 : ALPHA, color >>> 24);
             assertTrue(x >= 0 && x < width + (shadow ? 1 : 0) && y >= 0 && y < (shadow ? 8 : 7), x + ", " + y);
         });
-        Set<Long> ink = ink("MOD", 11);
+        Set<Long> ink = ink("MOD", 2);
         assertEquals(ink, painted.keySet().stream()
-                .filter(pixel -> pixel >> 32 >= 9 && painted.get(pixel) == (ALPHA << 24 | 0xFFFFFF)).collect(Collectors.toSet()));
+                .filter(pixel -> painted.get(pixel) == (ALPHA << 24 | 0xFFFFFF)).collect(Collectors.toSet()));
         int shadow = ALPHA << 24 | RankBadges.art(badge).shadow();
         ink.stream().map(pixel -> pixel + 1).filter(pixel -> !ink.contains(pixel))
                 .forEach(pixel -> assertEquals(shadow, painted.get(pixel)));
@@ -241,9 +241,7 @@ class BadgeFontTest {
                 : width - tail - badge.shape().padding - BadgeFont.width(badge.label());
         Set<Long> ink = ink(badge.label(), left);
         Map<Long, Integer> painted = painted(draw(badge, Font.DisplayMode.NORMAL, -1));
-        // The icon in front of a rank is white too.
-        int tile = art == null ? 0 : 9;
-        assertEquals(ink, painted.keySet().stream().filter(pixel -> pixel >> 32 >= tile && painted.get(pixel) == -1)
+        assertEquals(ink, painted.keySet().stream().filter(pixel -> painted.get(pixel) == -1)
                 .collect(Collectors.toSet()), badge.label());
         // The shadow of a title falls to the side as well.
         long below = badge.title() ? pixel(1, 1) : pixel(0, 1);

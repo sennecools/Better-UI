@@ -91,7 +91,9 @@ Trading, Pig race and Connect four need SimpleEconomy 2.4.0 or newer on the serv
 
 With SimpleEconomy 2.6.0 on the server, sales, buy orders, new inbox items, your daily reward, trade requests and game
 invites slide in at the top right. At most three show at once, and they wait while a menu is open. With Better-Leveling
-1.4.0, a new level and what you unlocked appear above the crosshair for a few seconds.
+1.4.0, a new level and what you unlocked appear above the crosshair for a few seconds, in the colors of your level-up
+effect or in gold. A milestone level also shows its rewards, and every 25th level adds big fireworks unless you turned off
+**Level-up effects**.
 
 Gold notices show rewards and deliveries. Blue notices show invitations. The frames come from the game's Advancements
 screen, so your resource pack can change them. Details such as stock left and time to answer appear when the server
@@ -101,13 +103,21 @@ An invitation shows the keys to accept or decline it, **Y** and **N** unless you
 while the notice is on screen with no menu or chat open, and answer the notice on top. A key press alone never spends
 coins: an answer that costs coins first opens the confirm screen.
 
+### Events
+
+With a version of Better-Events on the server that supports it, a running event has its own bar at the top. The bar shows
+the time left, and a box below it opens when your score or place changes and near the end. When the event ends you see
+the result. Players without Better-UI, or with an older version, keep the boss bar and title.
+
 ### Chat and player list
 
 - Player faces next to messages
-- Rank badges with their own icon in chat, in the player list, in the Wardrobe and above players
+- Rank badges in chat, in the player list, in the Wardrobe and above players
+- Your equipped badge cosmetic after the rank badge in chat, in the player list and in the Wardrobe
+- The icon of the server or Discord before every player's chat line
 - A welcome with the server's name and Discord and website buttons, on servers that set one up
 - Level-up messages in their own colors, and item and coin icons in server messages
-- Chat colors and name plates from the Wardrobe
+- Chat colors and animated name plates from the Wardrobe
 - A player list grouped per server
 - GIFs and images in the chat itself, and a still picture for many Discord videos
 - A picker for GIFs, stickers and emotes, with GIF search and trending GIFs, on servers that offer it

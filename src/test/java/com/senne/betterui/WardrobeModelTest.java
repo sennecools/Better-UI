@@ -286,10 +286,10 @@ class WardrobeModelTest {
         style(9, "Legend", "Legend", 0xFF55FF, EQUIPPED);
         style(10, "Knight", "Knight", 0x5555FF, "Requires level 15");
         update("");
-        assertEquals(List.of("✦#FFFF55", " ", "Legend#FF55FF", " ", "[VIP] gold", "Alex#2193B0"), nameplate("&6[VIP] &r"));
+        assertEquals(List.of("[VIP] gold", "✦#FFFF55", " ", "Legend#FF55FF", " ", "Alex#2193B0"), nameplate("&6[VIP] &r"));
 
         model.preview(10);
-        assertEquals(List.of("✦#FFFF55", " ", "Knight#5555FF", " ", "[VIP] gold", "Alex#2193B0"), nameplate("&6[VIP] &r"));
+        assertEquals(List.of("[VIP] gold", "✦#FFFF55", " ", "Knight#5555FF", " ", "Alex#2193B0"), nameplate("&6[VIP] &r"));
         assertEquals(-1, model.actionSlot());
 
         model.preview(-1);

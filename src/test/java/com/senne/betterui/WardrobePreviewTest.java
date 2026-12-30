@@ -65,6 +65,17 @@ class WardrobePreviewTest {
     }
 
     @Test
+    void previewedBadgeTakesTheRoomOfItsIcon() {
+        tabs(BADGE);
+        put(9, "Spark", gradient("✦", 0xFFFF55), "Price: $5", "Click to buy");
+        WardrobeModel model = new WardrobeModel();
+        model.update(entries, WardrobeModel.category(entries, stacks::get), "");
+        model.preview(9);
+
+        assertTrue(NameBadges.badged(model.nameplate(entries, stacks::get, "", PLAYER)));
+    }
+
+    @Test
     void hoveredGradientIsTheNameItself() {
         tabs(GRADIENT);
         put(9, "Ocean", gradient("Al", 0x2193B0, 0x6DD5ED), "Requires level 15");
@@ -92,16 +103,16 @@ class WardrobePreviewTest {
     }
 
     @Test
-    void rankStandsBetweenTheTitleOrBadgeAndTheName() {
+    void rankStandsInFrontOfTheTitleOrBadge() {
         for (int tab : List.of(TITLE, BADGE)) {
             clear();
             tabs(tab);
             put(9, "Legend", gradient("Hi", 0xFF55FF, 0x5555FF), "Owned - click to equip");
             put(10, "Crown", gradient("♛", 0xFFD700), "Equipped - click to unequip");
 
-            assertEquals(List.of("H#FF55FF", "i#5555FF", " ", "[Patreon] light_purple", PLAYER),
+            assertEquals(List.of("[Patreon] light_purple", "H#FF55FF", "i#5555FF", " ", PLAYER),
                     spans(9, "&d[Patreon] &r"));
-            assertEquals(List.of("♛#FFD700", " ", "[Patreon] light_purple", PLAYER), spans(NONE, "&d[Patreon] &r"));
+            assertEquals(List.of("[Patreon] light_purple", "♛#FFD700", " ", PLAYER), spans(NONE, "&d[Patreon] &r"));
         }
     }
 
@@ -120,6 +131,12 @@ class WardrobePreviewTest {
 
         assertEquals(List.of(PLAYER + "gray"), spans(NONE, "&7"));
         assertEquals(List.of("[VIP] gold", PLAYER + "white"), spans(NONE, "§6[VIP] §f"));
+
+        clear();
+        tabs(BADGE);
+        put(9, "Crown", gradient("♛", 0xFFD700), "Equipped - click to unequip");
+        assertEquals(List.of("♛#FFD700", " ", PLAYER + "gray"), spans(NONE, "&7"));
+        assertEquals(List.of("[VIP] gold", "♛#FFD700", " ", PLAYER + "white"), spans(NONE, "§6[VIP] §f"));
     }
 
     @Test

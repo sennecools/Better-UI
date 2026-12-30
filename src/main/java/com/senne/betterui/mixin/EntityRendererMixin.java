@@ -44,7 +44,7 @@ abstract class EntityRendererMixin {
 
     @WrapOperation(method = "renderNameTag", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/Font;width(Lnet/minecraft/network/chat/FormattedText;)I"))
     private int betterui$width(Font font, FormattedText text, Operation<Integer> original) {
-        return text == betterui$playerName ? NameBadges.width(font, betterui$playerName) : original.call(font, text);
+        return text == betterui$playerName ? NameBadges.worldWidth(font, betterui$playerName) : original.call(font, text);
     }
 
     @WrapOperation(method = "renderNameTag", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/Font;drawInBatch(Lnet/minecraft/network/chat/Component;FFIZLorg/joml/Matrix4f;Lnet/minecraft/client/renderer/MultiBufferSource;Lnet/minecraft/client/gui/Font$DisplayMode;II)I"))
@@ -52,7 +52,7 @@ abstract class EntityRendererMixin {
             MultiBufferSource buffers, Font.DisplayMode mode, int background, int light, Operation<Integer> original) {
         return text == betterui$playerName
                         && NameBadges.drawInWorld(font, text, x, y, color, pose, buffers, mode, background, light)
-                ? (int) x + NameBadges.width(font, text)
+                ? (int) x + NameBadges.worldWidth(font, text)
                 : original.call(font, text, x, y, color, shadow, pose, buffers, mode, background, light);
     }
 }

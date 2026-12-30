@@ -59,7 +59,8 @@ class NameBadgesTest {
     private static final int CHAR = 6;
     private static final float UNEVEN = 4.5F;
     private static final String HALF_PIXEL = "|";
-    private static final int GAP = 2;
+    private static final int GAP = 3;
+    private static final int NAME_TAG_GAP = 2;
     private static final int LIGHT = 0x00A00050;
     private static final ChatConfig.Values BADGES = legacy(true);
     private static final ChatConfig.Values NO_BADGES = legacy(false);
@@ -122,33 +123,33 @@ class NameBadgesTest {
     @Test
     void badgesTakeThePlaceOfTheirLabels() throws Exception {
         assertLayout("[Owner]", "<OWNER>");
-        assertLayout("[Owner] Ally 12h", "<OWNER>", "+2", "Ally 12h");
-        assertLayout("Ally [Owner] 12h", "Ally ", "<OWNER>", "+2", "12h");
+        assertLayout("[Owner] Ally 12h", "<OWNER>", "+3", "Ally 12h");
+        assertLayout("Ally [Owner] 12h", "Ally ", "<OWNER>", "+3", "12h");
         assertLayout("Ally [Owner]", "Ally ", "<OWNER>");
-        assertLayout("[x] [VIP] Ally", "[x] ", "<VIP>", "+2", "Ally");
-        assertLayout("[All The Mods 10] Ally", "<ATM10>", "+2", "Ally");
-        assertLayout("\uD83D\uDE00[VIP]\uD83D\uDE00", "\uD83D\uDE00", "<VIP>", "+2", "\uD83D\uDE00");
+        assertLayout("[x] [VIP] Ally", "[x] ", "<VIP>", "+3", "Ally");
+        assertLayout("[All The Mods 10] Ally", "<ATM10>", "+3", "Ally");
+        assertLayout("\uD83D\uDE00[VIP]\uD83D\uDE00", "\uD83D\uDE00", "<VIP>", "+3", "\uD83D\uDE00");
     }
 
     @Test
-    void everyBadgeHasTwoPixelsBehindIt() throws Exception {
-        assertLayout("[VIP] [Mod] Ally", "<VIP>", "+2", "<MOD>", "+2", "Ally");
-        assertLayout("[VIP]   [Mod]  Ally Cat", "<VIP>", "+2", "<MOD>", "+2", "Ally Cat");
-        assertLayout("[ATM10] [Discord] [Mons] Ally", "<ATM10>", "+2", "<DISCORD>", "+2", "<MONS>", "+2", "Ally");
-        assertLayout("\u00A7c[VIP]\u00A7r \u00A77 [Mod] \u00A7fAlly", "<VIP>", "+2", "<MOD>", "+2", "Ally");
-        assertLayout("[VIP][Mod] Ally", "<VIP>", "+2", "<MOD>", "+2", "Ally");
-        assertLayout("[VIP]Ally", "<VIP>", "+2", "Ally");
-        assertLayout("[VIP][Mod]Ally", "<VIP>", "+2", "<MOD>", "+2", "Ally");
-        assertLayout("\u00A7c[VIP]\u00A79[Mod]\u00A7f Ally", "<VIP>", "+2", "<MOD>", "+2", "Ally");
+    void everyBadgeHasThreePixelsBehindIt() throws Exception {
+        assertLayout("[VIP] [Mod] Ally", "<VIP>", "+3", "<MOD>", "+3", "Ally");
+        assertLayout("[VIP]   [Mod]  Ally Cat", "<VIP>", "+3", "<MOD>", "+3", "Ally Cat");
+        assertLayout("[ATM10] [Discord] [Mons] Ally", "<ATM10>", "+3", "<DISCORD>", "+3", "<MONS>", "+3", "Ally");
+        assertLayout("\u00A7c[VIP]\u00A7r \u00A77 [Mod] \u00A7fAlly", "<VIP>", "+3", "<MOD>", "+3", "Ally");
+        assertLayout("[VIP][Mod] Ally", "<VIP>", "+3", "<MOD>", "+3", "Ally");
+        assertLayout("[VIP]Ally", "<VIP>", "+3", "Ally");
+        assertLayout("[VIP][Mod]Ally", "<VIP>", "+3", "<MOD>", "+3", "Ally");
+        assertLayout("\u00A7c[VIP]\u00A79[Mod]\u00A7f Ally", "<VIP>", "+3", "<MOD>", "+3", "Ally");
         assertLayout("Ally[VIP]", "Ally", "<VIP>");
         assertLayout("[VIP]  ", "<VIP>");
     }
 
     @Test
     void titleIsABadgeInANameWithoutBrackets() throws Exception {
-        assertLayout(title("").append("Ally"), "<CHAMPION>", "+2", "Ally");
-        assertLayout(title("\u265B ").append("Ally"), "\u265B ", "<CHAMPION>", "+2", "Ally");
-        assertLayout(title("").append("[Insanium] Ally"), "<CHAMPION>", "+2", "<INSANIUM>", "+2", "Ally");
+        assertLayout(title("").append("Ally"), "<CHAMPION>", "+3", "Ally");
+        assertLayout(title("\u265B ").append("Ally"), "*\u265B", "+3", "<CHAMPION>", "+3", "Ally");
+        assertLayout(title("").append("[Insanium] Ally"), "<CHAMPION>", "+3", "<INSANIUM>", "+3", "Ally");
     }
 
     private static MutableComponent title(String crown) {
@@ -159,10 +160,45 @@ class NameBadgesTest {
     }
 
     @Test
+    void equippedCosmeticBecomesAnIconBetweenRankAndName() throws Exception {
+        Component name = wardrobeLine("\u265B", "", Component.literal("Ally"));
+        assertLayout(name, "<ATM10>", "+3", "<OWNER>", "+3", "*\u265B", "+3", "Ally  12h");
+        assertLayout(Component.empty().append(Component.literal("\u2726").withColor(0xFFFF55)).append(" Ally"),
+                "*\u2726", "+3", "Ally");
+    }
+
+    @Test
+    void crownWithAColoredSpaceInFrontOfTheLabelsStandsBehindTheRank() throws Exception {
+        Component crown = Component.literal("\u265B ").withColor(0xFFD700);
+        Component name = Component.empty().append("[ATM10] ").append(crown).append(title("")).append("[Insanium] Ally");
+        assertLayout(name, "<ATM10>", "+3", "<INSANIUM>", "+3", "*\u265B", "+3", "<CHAMPION>", "+3", "Ally");
+        Component fitted = NameBadges.fit(font, name, "Ally", NameBadges.width(font, name) - 1);
+        assertLayout(fitted, "<ATM10>", "+3", "<INSANIUM>", "+3", "*\u265B", "+3", "Ally");
+        assertTrue(NameBadges.width(font, fitted) < NameBadges.width(font, name));
+        assertLayout(Component.empty().append(crown).append("[Owner] Ally"), "<OWNER>", "+3", "*\u265B", "+3", "Ally");
+        Component unknown = Component.literal("\u25C6 ").withColor(0xFFD700);
+        assertLayout(Component.empty().append(unknown).append("[Owner] Ally"), "\u25C6 ", "<OWNER>", "+3", "Ally");
+    }
+
+    @Test
+    void unknownOrUnmarkedGlyphStaysInTheFont() throws Exception {
+        assertLayout(wardrobeLine("\u25C6", "", Component.literal("Ally")), "<ATM10>", "+3", "<OWNER>", "+3", "\u25C6 Ally  12h");
+        assertVanilla(Component.literal("\u265B Ally"));
+        assertVanilla(Component.literal("\u265B Ally").withColor(0xFFD700));
+    }
+
+    @Test
+    void nameTagKeepsTheGlyphOfTheCosmetic() {
+        Component name = Component.empty().append(Component.literal("\u265B").withColor(0xFFD700)).append(" Ally");
+        assertEquals(6 * CHAR, NameBadges.worldWidth(font, name));
+        assertEquals(CosmeticBadges.SIZE - 1 + GAP + 4 * CHAR, NameBadges.width(font, name));
+    }
+
+    @Test
     void labelSplitOverStyledLettersIsOneBadge() throws Exception {
         Component name = Component.literal("[").append(Component.literal("O").withColor(0xFF0000)).append("wne")
                 .append(Component.literal("r").withColor(0x0000FF)).append("] Ally");
-        assertLayout(name, "<OWNER>", "+2", "Ally");
+        assertLayout(name, "<OWNER>", "+3", "Ally");
     }
 
     @Test
@@ -199,7 +235,7 @@ class NameBadgesTest {
     void insertionFromTheServerIsNeverTakenForABadge() throws Exception {
         Component name = Component.literal("[Owner] ")
                 .append(Component.literal("Ally").withStyle(Style.EMPTY.withInsertion("betterui:badge0")));
-        assertLayout(name, "<OWNER>", "+2", "Ally");
+        assertLayout(name, "<OWNER>", "+3", "Ally");
     }
 
     @Test
@@ -213,8 +249,8 @@ class NameBadgesTest {
 
     @Test
     void badgeFollowsTheTextDirection() throws Exception {
-        assertLayout("[Owner] \u05D0\u05D1\u05D2", "<OWNER>", "+2", "\u05D2\u05D1\u05D0");
-        assertLayout("\u05D0\u05D1\u05D2 [Owner]", "<OWNER>", "+2", "\u05D2\u05D1\u05D0");
+        assertLayout("[Owner] \u05D0\u05D1\u05D2", "<OWNER>", "+3", "\u05D2\u05D1\u05D0");
+        assertLayout("\u05D0\u05D1\u05D2 [Owner]", "<OWNER>", "+3", "\u05D2\u05D1\u05D0");
     }
 
     @Test
@@ -222,7 +258,7 @@ class NameBadgesTest {
         Component name = Component.literal("\u05D0\u05D1 [Owner]");
         assertEquals(badgeWidth(name) + GAP + 2 * CHAR, NameBadges.width(font, name));
         assertEquals(badgeWidth(name) + GAP + 2 * UNEVEN, NameBadges.width(font(UNEVEN), name));
-        assertLayout(name, "<OWNER>", "+2", "\u05D1\u05D0");
+        assertLayout(name, "<OWNER>", "+3", "\u05D1\u05D0");
         Language.inject(originalLanguage);
         assertLayout(name, "\u05D0\u05D1 ", "<OWNER>");
     }
@@ -267,15 +303,15 @@ class NameBadgesTest {
         assertTrue(NameBadges.drawInWorld(font, name, 0, 0, -1, new Matrix4f(), drawn, mode, 0, LIGHT));
         RenderType type = mode == Font.DisplayMode.NORMAL ? RenderType.textBackground() : RenderType.textBackgroundSeeThrough();
         assertTrue(drawn.vertices.stream().allMatch(vertex -> vertex.type == type && vertex.light == LIGHT));
-        // Only the plate reaches the first row right of the icon; the ribbon tails start below it.
+        // Only the plate reaches the first row; the ribbon tails start below it.
         List<Vertex> rim = IntStream.range(0, drawn.vertices.size() / 4)
                 .mapToObj(quad -> drawn.vertices.subList(quad * 4, quad * 4 + 4))
-                .filter(quad -> max(quad, vertex -> vertex.y) == 1 && min(quad, vertex -> vertex.x) >= RankBadges.TILE_ADVANCE)
+                .filter(quad -> max(quad, vertex -> vertex.y) == 1)
                 .flatMap(List::stream)
                 .toList();
         double left = min(rim, vertex -> vertex.x);
         double right = max(rim, vertex -> vertex.x);
-        assertEquals(RankBadges.TILE_ADVANCE + RankBadges.RIBBON_TAIL, left);
+        assertEquals(RankBadges.RIBBON_TAIL, left);
         assertEquals(width - RankBadges.RIBBON_TAIL, right);
         List<Vertex> ink = drawn.vertices.stream().filter(vertex -> vertex.color == -1 && vertex.x >= left).toList();
         assertEquals(1, min(ink, vertex -> vertex.y));
@@ -304,7 +340,7 @@ class NameBadgesTest {
     private static void assertNameTag(Font font, float advance, String text, Font.DisplayMode mode, int color, int background) {
         Component name = Component.literal("[Owner] " + text);
         Matrix4f pose = new Matrix4f().translate(3, 5, -7).rotateY(0.5F).scale(0.025F, -0.025F, 0.025F);
-        float x = -NameBadges.width(font, name) / 2;
+        float x = -NameBadges.worldWidth(font, name) / 2;
         float y = -10;
         Buffers drawn = new Buffers();
         assertTrue(NameBadges.drawInWorld(font, name, x, y, color, pose, drawn, mode, background, LIGHT));
@@ -312,7 +348,7 @@ class NameBadgesTest {
         Buffers expected = new Buffers();
         RankBadges.Badge badge = badges(name).getFirst();
         BadgeRenderer.drawInWorld(badge, x, y, color, pose, expected, mode, LIGHT);
-        int textX = badgeWidth(name) + GAP;
+        int textX = badgeWidth(name) + NAME_TAG_GAP;
         float width = textX + text.length() * advance;
         font.drawInBatch(Component.literal(text), x + textX, y, color, false, pose, expected, mode, 0, LIGHT);
         if (background != 0) {
@@ -385,10 +421,10 @@ class NameBadgesTest {
     void tightNameGivesUpItsTitleThenTheCrownThenItsRanksAndIsCutLast() throws Exception {
         Component name = tabLine("AllyCatDog", "");
         String[][] steps = {
-                {"<ATM10>", "+2", "<OWNER>", "+2", "\u265B ", "<CHAMPION>", "+2", "AllyCatDog"},
-                {"<ATM10>", "+2", "<OWNER>", "+2", "\u265B AllyCatDog"},
-                {"<ATM10>", "+2", "<OWNER>", "+2", "AllyCatDog"},
-                {"<OWNER>", "+2", "AllyCatDog"}};
+                {"<ATM10>", "+3", "<OWNER>", "+3", "*\u265B", "+3", "<CHAMPION>", "+3", "AllyCatDog"},
+                {"<ATM10>", "+3", "<OWNER>", "+3", "*\u265B", "+3", "AllyCatDog"},
+                {"<ATM10>", "+3", "<OWNER>", "+3", "AllyCatDog"},
+                {"<OWNER>", "+3", "AllyCatDog"}};
         int room = NameBadges.width(font, name);
         for (String[] step : steps) {
             Component fitted = NameBadges.fit(font, name, "AllyCatDog", room);
@@ -472,7 +508,7 @@ class NameBadgesTest {
         Component name = vanillaTag("Ally", null);
         Component shown = nameTag(name, null, wardrobeLine("\u265B", "Mythic", gradient("Ally")));
         assertEquals("\u265B Mythic Ally", shown.getString());
-        assertLayout(shown, "\u265B ", "<MYTHIC>", "+2", "Ally");
+        assertLayout(shown, "*\u265B", "+3", "<MYTHIC>", "+3", "Ally");
         assertEquals(tagCells(gradient("Ally"), Style.EMPTY), lastCells(shown, 4));
         assertEquals("\u265B Ally", nameTag(name, null, wardrobeLine("\u265B", "", Component.literal("Ally"))).getString());
         assertEquals("Mythic Ally", nameTag(name, null, wardrobeLine("", "Mythic", Component.literal("Ally"))).getString());
@@ -598,7 +634,7 @@ class NameBadgesTest {
 
         tag.follow(line);
         shown = tag.show(font, vanillaTag("Ally", null), "Ally", null);
-        assertLayout(shown, "\u265B ", "<MYTHIC>", "+2", "Ally");
+        assertLayout(shown, "*\u265B", "+3", "<MYTHIC>", "+3", "Ally");
         useConfig(NO_BADGES);
         assertVanillaInWorld(tag.show(font, vanillaTag("Ally", null), "Ally", null));
     }
@@ -716,7 +752,7 @@ class NameBadgesTest {
         assertLayout(Component.literal(text), parts);
     }
 
-    /** The parts are {@code <LABEL>} for a badge, {@code +2} for free pixels, or else text. */
+    /** The parts are {@code <LABEL>} for a badge, {@code *} and a glyph for its icon, {@code +3} for free pixels, or else text. */
     private static void assertLayout(Component name, String... parts) throws Exception {
         List<String> events = new ArrayList<>();
         int x = 100;
@@ -727,6 +763,9 @@ class NameBadgesTest {
                 x += RankBadges.width(badge);
                 // A rank casts a shadow one column past its width.
                 events.add("badge " + start + ".." + (badge.title() || badge.icon() != null ? x : x + 1));
+            } else if (part.startsWith("*")) {
+                events.add("badge " + x + ".." + (x + CosmeticBadges.SIZE));
+                x += CosmeticBadges.SIZE - 1;
             } else if (part.startsWith("+")) {
                 x += Integer.parseInt(part.substring(1));
             } else {
@@ -762,7 +801,8 @@ class NameBadgesTest {
         canvas.events = new ArrayList<>();
         canvas.texts = new ArrayList<>();
         canvas.badge = List.of();
-        canvas.pose = new PoseStack();
+        field(GuiGraphics.class, "pose").set(canvas, new PoseStack());
+        field(GuiGraphics.class, "bufferSource").set(canvas, canvas.buffers);
         return canvas;
     }
 
@@ -914,21 +954,10 @@ class NameBadgesTest {
         private List<String> events;
         private List<Drawn> texts;
         private List<Vertex> badge;
-        private PoseStack pose;
         private boolean clipped;
 
         private Canvas() {
             super(null, null);
-        }
-
-        @Override
-        public PoseStack pose() {
-            return pose;
-        }
-
-        @Override
-        public MultiBufferSource.BufferSource bufferSource() {
-            return buffers;
         }
 
         @Override
@@ -944,6 +973,9 @@ class NameBadgesTest {
         // Every badge is flushed at once, so the vertices since the last flush are one badge.
         @Override
         public void flush() {
+            if (buffers.vertices.isEmpty()) {
+                return;
+            }
             badge = List.copyOf(buffers.vertices);
             buffers.vertices.clear();
             events.add("badge " + (int) min(badge, vertex -> vertex.x) + ".." + (int) max(badge, vertex -> vertex.x));
@@ -955,7 +987,7 @@ class NameBadgesTest {
             if (clipped) {
                 return 0;
             }
-            Matrix4f matrix = pose.last().pose();
+            Matrix4f matrix = pose().last().pose();
             Vector3f at = matrix.transformPosition(x, y, 0, new Vector3f());
             events.add((int) at.x + " " + cells(text).stream().map(Map.Entry::getKey).collect(Collectors.joining()));
             texts.add(new Drawn(text, at.y, color, shadow));

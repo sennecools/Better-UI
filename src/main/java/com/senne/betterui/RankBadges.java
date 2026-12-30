@@ -27,8 +27,6 @@ import org.jetbrains.annotations.Nullable;
 final class RankBadges {
     static final int LOGO = 8;
     private static final int TITLE_PADDING = 8;
-    /** The icon tile in front of a rank and the space behind it. */
-    static final int TILE_ADVANCE = 9;
     static final int RIBBON_TAIL = 5;
     // How far rounding can put the colors of three letters in a row out of step.
     private static final int ROUNDING = 2;
@@ -69,33 +67,24 @@ final class RankBadges {
         }
     }
 
-    /** The two hard tones of a rank from left to right, its letter shadow, its rim or 0, and the five rows of its icon. */
-    record Art(int lightFrom, int lightTo, int darkFrom, int darkTo, int shadow, int rim, String icon) {
-        Art(int light, int dark, int shadow, int rim, String icon) {
-            this(light, light, dark, dark, shadow, rim, icon);
+    /** The two hard tones of a rank from left to right, its letter shadow and its rim or 0. */
+    record Art(int lightFrom, int lightTo, int darkFrom, int darkTo, int shadow, int rim) {
+        Art(int light, int dark, int shadow, int rim) {
+            this(light, light, dark, dark, shadow, rim);
         }
     }
 
     /** The constant names are the labels; the colors are used when the text has no gradient of its own. */
     private enum Rank {
-        OWNER(Shape.RIBBON, 0xD6409F, 0x7C5CFF, new Art(0xFF4F7B, 0xFFA02E, 0xE01F5A, 0xF0701A, 0x8F1040, 0xFFF08A,
-                "#.#.# #.#.# ##### ##### .....")),
-        ADMIN(Shape.BOX, 0xD92D45, 0xDB5F1F, new Art(0xFF6F61, 0xEC2F42, 0x99122F, 0,
-                "##### ##### ##### .###. ..#..")),
-        MOD(Shape.BOX, 0x1F83C9, 0x6460F0, new Art(0x3FE3FF, 0x12A0EA, 0x0B569C, 0,
-                "##### ##### ..#.. ..#.. ..#.."), "moderator"),
-        INFERIUM(Shape.BOX, 0x2C8A56, 0x3A9470, new Art(0x38E0A0, 0x14A87C, 0x0A6250, 0,
-                "..... ..#.. .###. ..#.. .....")),
-        PRUDENTIUM(Shape.BOX, 0x5EDB55, 0xC7F55A, new Art(0xB6F53A, 0x5CC822, 0x22801F, 0,
-                "..#.. .###. .###. .###. ..#..")),
-        TERTIUM(Shape.BOX, 0xE0B53B, 0xFFE06A, new Art(0xFFD23A, 0xF79A0C, 0xB05204, 0xFFF3A8,
-                "..#.. .###. ##### .###. ..#..")),
-        IMPERIUM(Shape.POINTED, 0x2F6FED, 0x6D4AEF, new Art(0x5CC4FF, 0x2B78FF, 0x173DBD, 0xD8F3FF,
-                "..#.. .#.#. #...# .#.#. ..#..")),
-        SUPREMIUM(Shape.SLANTED, 0xDC5A1B, 0xE02F70, new Art(0xFFA03A, 0xFF5B88, 0xFA6416, 0xEE2A72, 0xA3124C, 0xFFE9B8,
-                "#.#.# .###. ##### .###. #.#.#")),
-        INSANIUM(Shape.RIBBON, 0xD92F78, 0x6B45E8, new Art(0xFF62D8, 0xA596FF, 0xE63CC4, 0x745CFF, 0x5A1CC0, 0xFFDCF8,
-                "..#.. ..#.. ##### .###. .#.#.")),
+        OWNER(Shape.RIBBON, 0xD6409F, 0x7C5CFF, new Art(0xFF4F7B, 0xFFA02E, 0xE01F5A, 0xF0701A, 0x8F1040, 0xFFF08A)),
+        ADMIN(Shape.BOX, 0xD92D45, 0xDB5F1F, new Art(0xFF6F61, 0xEC2F42, 0x99122F, 0)),
+        MOD(Shape.BOX, 0x1F83C9, 0x6460F0, new Art(0x3FE3FF, 0x12A0EA, 0x0B569C, 0), "moderator"),
+        INFERIUM(Shape.BOX, 0x2C8A56, 0x3A9470, new Art(0x38E0A0, 0x14A87C, 0x0A6250, 0)),
+        PRUDENTIUM(Shape.BOX, 0x5EDB55, 0xC7F55A, new Art(0xB6F53A, 0x5CC822, 0x22801F, 0)),
+        TERTIUM(Shape.BOX, 0xE0B53B, 0xFFE06A, new Art(0xFFD23A, 0xF79A0C, 0xB05204, 0xFFF3A8)),
+        IMPERIUM(Shape.POINTED, 0x2F6FED, 0x6D4AEF, new Art(0x5CC4FF, 0x2B78FF, 0x173DBD, 0xD8F3FF)),
+        SUPREMIUM(Shape.SLANTED, 0xDC5A1B, 0xE02F70, new Art(0xFFA03A, 0xFF5B88, 0xFA6416, 0xEE2A72, 0xA3124C, 0xFFE9B8)),
+        INSANIUM(Shape.RIBBON, 0xD92F78, 0x6B45E8, new Art(0xFF62D8, 0xA596FF, 0xE63CC4, 0x745CFF, 0x5A1CC0, 0xFFDCF8)),
         VIP(0x0B8F83, 0x1C84C6),
         ATM10(0x7A3FE0, 0xC23AC0, "all the mods 10"),
         MONS(0xD63A3A, 0x9B3FC4, "all the mons"),
@@ -261,7 +250,7 @@ final class RankBadges {
         if (art(badge) == null) {
             return body;
         }
-        return TILE_ADVANCE + body + (badge.shape() == Shape.RIBBON ? 2 * RIBBON_TAIL : 0);
+        return body + (badge.shape() == Shape.RIBBON ? 2 * RIBBON_TAIL : 0);
     }
 
     private static List<Style> styles(Component text, int from, int to) {

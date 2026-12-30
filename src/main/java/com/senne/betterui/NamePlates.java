@@ -1,8 +1,11 @@
 package com.senne.betterui;
 
 import java.util.Optional;
+import java.util.function.IntUnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import net.minecraft.Util;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
@@ -12,11 +15,13 @@ import net.minecraft.util.FormattedCharSequence;
 /** The name plate behind a chat name. Better-Leveling marks the sender name with it; vanilla clients see only the name. */
 final class NamePlates {
     /** What a plate adds to the width of its name. */
-    static final int EXTRA_WIDTH = 10;
-    static final int TEXT_OFFSET = 5;
+    static final int EXTRA_WIDTH = 18;
+    static final int TEXT_OFFSET = 9;
     private static final Pattern MARKER = Pattern.compile("betterleveling:plate:([0-9a-f]{6}):([0-9a-f]{6}):(.+)");
     private static final int WHITE = 0xFFFFFF;
     private static final float READABLE = 3;
+    // Between the drop shadow of a name and the name itself, which the font draws 0.03 apart.
+    private static final float SHADOW_DEPTH = 0.015F;
 
     record Plate(int fill, int border, String name) {
     }
@@ -49,17 +54,40 @@ final class NamePlates {
 
     /** The frame of a plate for a name of the given width; {@code y} is the top of the text, drawn at {@link #TEXT_OFFSET}. */
     static void frame(GuiGraphics g, Plate plate, int x, int y, int textWidth, int alpha) {
-        int right = x + textWidth + EXTRA_WIDTH;
-        g.fill(x, y - 1, right, y + 9, MenuPainter.alpha(plate.border(), alpha));
-        g.fill(x + 1, y, right - 1, y + 8, MenuPainter.alpha(plate.fill(), alpha));
-        int dot = MenuPainter.alpha(WHITE, alpha);
-        g.fill(x + 2, y + 2, x + 4, y + 4, dot);
-        g.fill(right - 4, y + 2, right - 2, y + 4, dot);
+        frame(g, plate, x, y, textWidth, alpha, IntUnaryOperator.identity());
+    }
+
+    static void frame(GuiGraphics g, Plate plate, int x, int y, int textWidth, int alpha, IntUnaryOperator tone) {
+        PlateArt art = PlateArt.of(plate);
+        double seconds = ChatConfig.chatAnimations() ? Util.getMillis() / 1000.0 : 0;
+        g.drawManaged(() -> art.paint(textWidth + EXTRA_WIDTH, seconds, (from, to, row, rgb) -> g.fill(
+                x + from, y - 1 + row, x + to, y + row, MenuPainter.alpha(tone.applyAsInt(rgb), alpha))));
+    }
+
+    /** The shadow of a name on a plate; draw it first, then the name at {@code x} and {@code y}. */
+    static void shadow(GuiGraphics g, Font font, FormattedCharSequence name, Plate plate, int x, int y, int alpha) {
+        shadow(g, font, name, plate, x, y, alpha, IntUnaryOperator.identity());
+    }
+
+    static void shadow(GuiGraphics g, Font font, FormattedCharSequence name, Plate plate, int x, int y, int alpha,
+            IntUnaryOperator tone) {
+        // The font draws an almost transparent color fully opaque.
+        if (alpha < 4) {
+            return;
+        }
+        int dark = tone.applyAsInt(PlateArt.of(plate).dark());
+        FormattedCharSequence flat = sink -> name.accept(
+                (index, style, codePoint) -> sink.accept(index, style.withColor(dark), codePoint));
+        g.pose().pushPose();
+        g.pose().translate(0, 0, SHADOW_DEPTH);
+        g.drawString(font, flat, x + 1, y + 1, MenuPainter.alpha(dark, alpha), false);
+        g.pose().popPose();
     }
 
     /** The name in its own colours, except where one would vanish on the plate. */
     static FormattedCharSequence readable(FormattedCharSequence name, Plate plate) {
-        return sink -> name.accept((index, style, codePoint) -> sink.accept(index, readable(style, plate.fill()), codePoint));
+        int body = PlateArt.of(plate).body();
+        return sink -> name.accept((index, style, codePoint) -> sink.accept(index, readable(style, body), codePoint));
     }
 
     static Style readable(Style style, int fill) {

@@ -436,11 +436,11 @@ class RankBadgesTest {
         }
     }
 
-    // The padding holds the icon tile, both sides of the plate and the ribbon tails.
+    // The padding holds both sides of the plate and the ribbon tails.
     @ParameterizedTest
-    @CsvSource({"[Owner], OWNER, RIBBON, 25", "[Insanium], INSANIUM, RIBBON, 25", "[Imperium], IMPERIUM, POINTED, 19",
-        "[Supremium], SUPREMIUM, SLANTED, 21", "[Moderator], MOD, BOX, 13", "[Admin], ADMIN, BOX, 13",
-        "[Inferium], INFERIUM, BOX, 13", "[Prudentium], PRUDENTIUM, BOX, 13", "[Tertium], TERTIUM, BOX, 13", "[vip], VIP, BOX, 4"})
+    @CsvSource({"[Owner], OWNER, RIBBON, 16", "[Insanium], INSANIUM, RIBBON, 16", "[Imperium], IMPERIUM, POINTED, 10",
+        "[Supremium], SUPREMIUM, SLANTED, 12", "[Moderator], MOD, BOX, 4", "[Admin], ADMIN, BOX, 4",
+        "[Inferium], INFERIUM, BOX, 4", "[Prudentium], PRUDENTIUM, BOX, 4", "[Tertium], TERTIUM, BOX, 4", "[vip], VIP, BOX, 4"})
     void ranksHaveTheShapeOfTheirTierAroundTheirShortLabel(String text, String label, RankBadges.Shape shape, int padding) {
         Badge badge = only(Component.literal(text).withStyle(ChatFormatting.BOLD));
         assertNull(badge.icon());

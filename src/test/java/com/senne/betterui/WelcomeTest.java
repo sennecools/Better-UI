@@ -27,6 +27,14 @@ class WelcomeTest {
     }
 
     @Test
+    void theNameRunsThroughTheGoldOfTheTabHeader() {
+        List<Component> letters = WELCOME.message().getSiblings().getFirst().getSiblings();
+
+        assertEquals(0xF59E0B, letters.getFirst().getStyle().getColor().getValue());
+        assertEquals(0xFDE68A, letters.getLast().getStyle().getColor().getValue());
+    }
+
+    @Test
     void anOlderClientDoesNotTurnTheDiscordLinkIntoItsLogo() {
         Component message = WELCOME.message();
 
@@ -68,8 +76,8 @@ class WelcomeTest {
     @Test
     void theNameShrinksToTheChatAndTooNarrowAChatGetsText() {
         Welcome named = new Welcome("Sen's Network", "", "");
-        assertEquals(18, height(named, 320));
-        assertEquals(6, height(named, 90));
+        assertEquals(21, height(named, 320));
+        assertEquals(7, height(named, 90));
         assertNull(WelcomeBanner.art(WELCOME, 100));
         assertNull(WelcomeBanner.art(new Welcome("\u00dcber Craft", DISCORD, ""), 320));
         assertEquals(List.of(), WelcomeBanner.lines(WELCOME.message(), 320, 9));

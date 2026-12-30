@@ -20,24 +20,39 @@ Notes for older versions are on the [releases page](https://github.com/sennecool
   The notice shows your keys, which you can change in Controls, and a shared key does nothing else on that press. An answer
   that costs coins first opens the confirm screen.
 - **A new level-up.** Above the crosshair the letters tumble in, experience orbs fly to the number and your new level
-  knocks the old one away, followed by what you unlocked.
+  knocks the old one away, followed by what you unlocked. It takes the colors of your level-up effect, or gold without
+  one; very dark colors are made lighter.
+- **Milestone levels.** A milestone shows a **MILESTONE** ribbon and a card for each real reward, with "+n" for those
+  that do not fit. Every 25th level adds big fireworks and a harder slam, other milestones one small burst. Turning off
+  **Level-up effects** still hides the fireworks. Several levels at once become one animation with the rewards added up.
+- **A new event bar.** An event starts with a tumbling title, its icon and the first prize, which flies up and becomes
+  the bar. The bar itself is the time left. A box below it opens at the start, when your score or place changes and in
+  the last seconds. It fits the event: the leader and your place, a list with ticks, the question or letter tiles. The
+  last ten seconds are red, and an event ends with the top three and their prizes, or the result that fits it. Boss bars
+  move below it, and your event notification choices still apply. Players without Better-UI, or with an older version,
+  keep the boss bar and title.
 - **Servers in the player list.** Players are grouped per server with their rank, playtime and ping, in the order the
   server gives them. The server's text above and below the list stays. **Vanilla** keeps the normal list.
-- **New rank badges.** Badges are as high as a capital letter, in two tones with a small icon per rank, and Owner and
-  Insanium wear a ribbon. Now and then a glint runs over those two and over names with a gradient color. Chat, the player
-  list and the Wardrobe show the same badges, and a rank Better-UI does not know gets a plain one.
-- **A welcome when you join.** A server can show its name in large letters with buttons for its Discord and website.
+- **New rank badges.** Badges are as high as a capital letter, in two tones, and Owner and Insanium wear a ribbon. Now
+  and then a glint runs over those two and over names with a gradient color. Chat, the player list and the Wardrobe show
+  the same badges, and a rank Better-UI does not know gets a plain one.
+- **Your badge cosmetic.** The small round icon is now only the badge you equipped. It follows the rank badge in chat, the
+  player list and the Wardrobe.
+- **A welcome when you join.** A server can show its name in large gold letters with buttons for its Discord and website.
   Players without the mod get the same as colored text with links. It is off until the server owner sets `networkName`,
   and optionally `discordUrl` and `websiteUrl` (both `https`), in `config/betterui-server.json`.
-- **Clearer chat lines.** "Alex reached Level 25" gets its own colors and an experience bottle, and server messages can show
-  item and coin icons.
+- **Clearer chat lines.** Every player line starts with the icon of its server or Discord, your own server included.
+  "Alex reached Level 25" gets its own colors and an experience bottle, the line that starts an event has an icon and
+  **Open**, and server messages can show item and coin icons.
 - **Your own look in chat.** The Wardrobe has two new tabs, **Chat** for the color of your messages and **Plate** for a
-  plate behind your name, both with a preview.
+  plate behind your name, both with a preview. The plates have their own shapes that move slowly: Amethyst crystals,
+  Ocean waves, Ember flames, an Emerald gem and a Royal gold frame. Other plates get a plain shape in their own colors.
 
 Updating by itself starts with the first update after this version.
 
 The welcome needs Better-UI 4.2.0 on the server. The notices and the icons in chat need SimpleEconomy 2.6.0, and the new
-level-up and the two Wardrobe tabs need Better-Leveling 1.4.0. Without these, everything else works as before.
+level-up and the two Wardrobe tabs need Better-Leveling 1.4.0. The event bar needs a version of Better-Events on the
+server that supports it. Without these, everything else works as before.
 
 ## 4.1.0
 

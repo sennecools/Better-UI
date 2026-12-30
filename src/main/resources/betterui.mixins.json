@@ -4,6 +4,7 @@
   "package": "com.senne.betterui.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
+    "BossHealthOverlayMixin",
     "ChatComponentAccessor",
     "ChatComponentMixin",
     "ClientHooksMixin",

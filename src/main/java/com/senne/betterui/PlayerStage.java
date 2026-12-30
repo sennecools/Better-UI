@@ -140,9 +140,9 @@ final class PlayerStage {
         g.pose().popPose();
     }
 
-    /** The name in at most {@code room} pixels; one with rank badges stays a component and gives up labels before the name. */
+    /** The name in at most {@code room} pixels; one with badges or icons stays a component and gives up labels before the name. */
     static FormattedText fit(Font font, Component name, String player, int room) {
-        boolean ranked = ChatConfig.rankBadges() && !RankBadges.find(name, 0, name.getString().length()).isEmpty();
-        return ranked ? NameBadges.fit(font, name, player, room) : WardrobePreview.fit(font.getSplitter(), name, room);
+        return NameBadges.badged(name) ? NameBadges.fit(font, name, player, room)
+                : WardrobePreview.fit(font.getSplitter(), name, room);
     }
 }

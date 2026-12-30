@@ -77,10 +77,9 @@ class BadgeShapeTest {
     void everyTierHasItsOwnShape(String text, String left, String right) {
         Badge badge = badge(Component.literal(text));
         int width = RankBadges.width(badge);
-        int tile = RankBadges.art(badge) == null ? 0 : RankBadges.TILE_ADVANCE;
         List<Quad> quads = draw(badge, Font.DisplayMode.NORMAL, -1);
         for (int row = 0; row < 7; row++) {
-            assertEquals(tile + left.charAt(row) - '0', first(quads, row, tile, width), "left " + row);
+            assertEquals(left.charAt(row) - '0', first(quads, row, 0, width), "left " + row);
             assertEquals(width - 1 - (right.charAt(row) - '0'), last(quads, row, width), "right " + row);
         }
     }
@@ -100,13 +99,12 @@ class BadgeShapeTest {
         }
     }
 
-    // Colors as they stand in v3-badges-groot.png.
+    // Colors as they stand in v3-badges-groot.png, right of its icon tiles.
     @ParameterizedTest
     @CsvSource({
-        "[Admin], 3, 4, FFFFFFFF", "[Admin], 9, 1, FFFF6F61", "[Admin], 9, 5, FFEC2F42", "[Admin], 3, 3, FFFFFFFF",
-        "[Admin], 0, 6, 00000000", "[Admin], 8, 0, 00000000", "[Tertium], 10, 0, FFFFF3A8", "[Owner], 1, 2, FFFFFFFF",
-        "[Owner], 14, 0, FFFFF7C4", "[Owner], 9, 2, FFFFF08A", "[Owner], 9, 4, 00000000", "[Owner], 10, 7, FFBF194F",
-        "[Owner], 10, 8, 96000000", "[Imperium], 9, 3, FFD8F3FF"
+        "[Admin], 0, 1, FFFF6F61", "[Admin], 0, 5, FFEC2F42", "[Admin], 0, 0, 00000000", "[Admin], 0, 6, 00000000",
+        "[Tertium], 1, 0, FFFFF3A8", "[Owner], 5, 0, FFFFF7C4", "[Owner], 0, 2, FFFFF08A", "[Owner], 0, 4, 00000000",
+        "[Owner], 1, 7, FFBF194F", "[Owner], 1, 8, 96000000", "[Imperium], 0, 3, FFD8F3FF"
     })
     void aRankLooksLikeTheMockUp(String text, int x, int y, String color) {
         List<Quad> quads = draw(badge(Component.literal(text)), Font.DisplayMode.NORMAL, -1);

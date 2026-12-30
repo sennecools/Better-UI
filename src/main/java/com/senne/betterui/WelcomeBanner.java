@@ -24,6 +24,7 @@ public final class WelcomeBanner implements ChatLine {
     private static final int BUTTON_BOTTOM = BUTTON_TOP + 13;
     private static final int BUTTON_PADDING = 6;
     private static final int BUTTON_GAP = 5;
+    private static final int OUTLINE = 0x2A1704;
     // Keyed by the message itself, so that the picture comes back when the chat is wrapped again.
     private static final Map<Component, Welcome> SHOWN = new MapMaker().weakKeys().makeMap();
 
@@ -74,13 +75,14 @@ public final class WelcomeBanner implements ChatLine {
         if (!BadgeFont.covers(name)) {
             return null;
         }
-        int letters = BadgeFont.width(name) + 1;
+        // One font pixel of outline on either side.
+        int letters = BadgeFont.width(name) + 2;
         int scale = Math.min(LARGEST_NAME, maxWidth / letters);
         if (scale == 0) {
             return null;
         }
         List<ChatReply.Box> boxes = new ArrayList<>();
-        letters(boxes, name, 0, 0, scale, Welcome.NAME_COLORS);
+        title(boxes, name, scale);
         List<Button> buttons = new ArrayList<>();
         int end = 0;
         for (Welcome.Link link : welcome.links()) {
@@ -92,41 +94,54 @@ public final class WelcomeBanner implements ChatLine {
             boxes.add(new ChatReply.Box(left, BUTTON_TOP, end, BUTTON_TOP + 1, light));
             boxes.add(new ChatReply.Box(left, BUTTON_TOP + 1, end, BUTTON_BOTTOM - 2, face));
             boxes.add(new ChatReply.Box(left, BUTTON_BOTTOM - 2, end, BUTTON_BOTTOM, shade));
-            letters(boxes, link.label(), left + BUTTON_PADDING, BUTTON_TOP + 3, 1, 0xFFFFFF, 0xFFFFFF);
+            label(boxes, link.label(), left + BUTTON_PADDING, BUTTON_TOP + 3);
             buttons.add(new Button(left, end, link.click()));
         }
         int width = Math.max(letters * scale, end);
         if (width > maxWidth) {
             return null;
         }
-        int height = buttons.isEmpty() ? (BadgeFont.HEIGHT + 1) * scale : BUTTON_BOTTOM;
+        int height = buttons.isEmpty() ? (BadgeFont.HEIGHT + 2) * scale : BUTTON_BOTTOM;
         return new Art(List.copyOf(boxes), List.copyOf(buttons), width, height);
     }
 
-    // Like the small letters of Ui, with a color for every letter and a shadow one font pixel away.
-    private static void letters(List<ChatReply.Box> boxes, String text, int x, int y, int scale, int... stops) {
-        int[] points = text.codePoints().toArray();
-        int left = 0;
-        for (int index = 0; index < points.length; index++) {
-            String letter = Character.toString(points[index]);
-            int color = ColoredText.blend(stops, index, Math.max(1, points.length - 1));
-            BitSet[] rows = BadgeFont.rows(letter, left);
-            for (int line = 0; line < rows.length; line++) {
-                for (int column = rows[line].nextSetBit(0); column >= 0; column = rows[line].nextSetBit(column + 1)) {
-                    boxes.add(pixel(x, y, column, line, scale, color));
-                    if (line + 1 == rows.length || !rows[line + 1].get(column + 1)) {
-                        boxes.add(pixel(x, y, column + 1, line + 1, scale, (color & 0xFCFCFC) >> 2));
-                    }
-                }
+    // One colour for each row from light at the top to dark at the bottom, inside an outline.
+    private static void title(List<ChatReply.Box> boxes, String name, int scale) {
+        BitSet[] ink = BadgeFont.rows(name, 1);
+        for (int row = 0; row < ink.length + 2; row++) {
+            BitSet around = new BitSet();
+            for (int near = Math.max(0, row - 2); near <= Math.min(ink.length - 1, row); near++) {
+                ink[near].stream().forEach(column -> around.set(column - 1, column + 2));
             }
-            left += BadgeFont.width(letter) + BadgeFont.SPACING;
+            runs(boxes, around, row, scale, OUTLINE);
+        }
+        int[] stops = {Welcome.NAME_COLORS[1], Welcome.NAME_COLORS[0]};
+        for (int row = 0; row < ink.length; row++) {
+            runs(boxes, ink[row], row + 1, scale, ColoredText.blend(stops, row, ink.length - 1));
         }
     }
 
-    private static ChatReply.Box pixel(int x, int y, int column, int line, int scale, int color) {
-        int left = x + column * scale;
-        int top = y + line * scale;
-        return new ChatReply.Box(left, top, left + scale, top + scale, color);
+    private static void runs(List<ChatReply.Box> boxes, BitSet columns, int row, int scale, int color) {
+        for (int from = columns.nextSetBit(0); from >= 0; from = columns.nextSetBit(columns.nextClearBit(from))) {
+            boxes.add(new ChatReply.Box(from * scale, row * scale, columns.nextClearBit(from) * scale, (row + 1) * scale, color));
+        }
+    }
+
+    // Like the small letters of Ui, white with a shadow one font pixel away.
+    private static void label(List<ChatReply.Box> boxes, String text, int x, int y) {
+        BitSet[] rows = BadgeFont.rows(text, 0);
+        for (int line = 0; line < rows.length; line++) {
+            for (int column = rows[line].nextSetBit(0); column >= 0; column = rows[line].nextSetBit(column + 1)) {
+                boxes.add(pixel(x + column, y + line, 0xFFFFFF));
+                if (line + 1 == rows.length || !rows[line + 1].get(column + 1)) {
+                    boxes.add(pixel(x + column + 1, y + line + 1, 0x3F3F3F));
+                }
+            }
+        }
+    }
+
+    private static ChatReply.Box pixel(int x, int y, int color) {
+        return new ChatReply.Box(x, y, x + 1, y + 1, color);
     }
 
     /** The part of the picture that this line draws, with its top at the top of the picture. */

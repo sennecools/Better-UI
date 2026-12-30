@@ -55,7 +55,7 @@ A small window uses every button one step smaller. The width follows from the te
 | `MenuView.tooltipSlot` | the container slot whose real item tooltip a cell shows, so enchantments and other stats stay visible |
 | `MenuView.offerCard` | the `OfferTooltip` of a shop offer: the item with its mod, wear and effects, the price, stock and seller, and what a click does on this page. It stands clear of its card and the cursor, compact when room is short; Shift shows the normal item tooltip |
 | `ShopArt.cube` | the head of a player who is a side of a scene; `ShopArt.head` is for lists |
-| `NamePlates` | the plate behind a chat name: `frame`, then the name `TEXT_OFFSET` in; `readable` turns a name color that would vanish on it white or black. Chat and the Wardrobe draw the same one |
+| `NamePlates` | the plate behind a chat name: `frame`, then the name `TEXT_OFFSET` in; `readable` turns a name color that would vanish on it white or black. Chat and the Wardrobe draw the same one. Each known plate has its own shape, others a neutral one in their two colors. Movement builds no textures per frame and stops when the chat line has faded |
 
 ## Shop listings
 
@@ -82,7 +82,7 @@ server bars and the large first line of the tab list. Never write a sentence or 
 | Part | Rules |
 |---|---|
 | `NoticeOverlay` | Shows up to three notices below toasts, boss bars and effect icons. Menus, the player list and the debug screen hide them. With no menu or chat open, Y and N answer the top invitation. Players can rebind both keys. A paid invitation opens a confirmation screen. The server sends notices with `Notices.show`. |
-| `LevelUpOverlay` | the level-up above the crosshair for a few seconds; level-ups close together become one, and one that a screen held back for 30 seconds is dropped |
+| `LevelUpOverlay` | the level-up above the crosshair for a few seconds, in the colors of the level-up effect or gold. A milestone adds a ribbon and reward cards from what the server sends, never guessed. Level-ups close together become one with their rewards added up, and one that a screen held back for 30 seconds is dropped |
 | `TabList` | every style but `vanilla`; the server's header and footer as sent, one group per server, own server first. It adds columns, then lowers the rows, and only then shrinks the whole panel |
 
 ## Places

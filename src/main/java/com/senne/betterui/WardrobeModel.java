@@ -152,16 +152,24 @@ final class WardrobeModel {
     /** The ranked name in the previewed style and whatever is known to be equipped on the other tabs. */
     Component nameplate(List<MenuEntry> entries, IntFunction<ItemStack> stacks, String rankPrefix, String username) {
         Map<Integer, Component> styles = styles(entries, stacks);
-        MutableComponent name = Component.empty();
+        MutableComponent labels = Component.empty();
         for (int tab : new int[]{BADGE, TITLE}) {
             if (styles.containsKey(tab)) {
-                name.append(styles.get(tab)).append(" ");
+                labels.append(styles.get(tab)).append(" ");
             }
         }
+        Component rank = ColoredText.parse(rankPrefix);
+        if (styles.containsKey(NAME_GRADIENT)) {
+            return Component.empty().append(rank).append(labels).append(styles.get(NAME_GRADIENT));
+        }
         // Without a gradient the name continues in the last colour of the prefix, so both are parsed together.
-        return styles.containsKey(NAME_GRADIENT)
-                ? name.append(ColoredText.parse(rankPrefix)).append(styles.get(NAME_GRADIENT))
-                : name.append(ColoredText.parse(rankPrefix + username));
+        Component ranked = ColoredText.parse(rankPrefix + username);
+        if (labels.getSiblings().isEmpty()) {
+            return ranked;
+        }
+        List<TabPlaytime.Cell> cells = TabPlaytime.cells(ranked);
+        Component name = TabPlaytime.join(cells.subList(TabPlaytime.cells(rank).size(), cells.size()));
+        return Component.empty().append(rank).append(labels).append(name);
     }
 
     /** The sender and a message as chat shows them with the chosen name plate and text colour. */

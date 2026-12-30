@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
+import java.util.function.IntUnaryOperator;
 import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -626,8 +627,9 @@ final class DressRoom {
             if (sample.plate().isPresent()) {
                 NamePlates.Plate plate = sample.plate().get();
                 NamePlates.frame(g, plate, x, y, nameWidth, 0xFF);
-                g.drawString(font, NamePlates.readable(Language.getInstance().getVisualOrder(name), plate),
-                        x + NamePlates.TEXT_OFFSET, y, UiPalette.TEXT);
+                FormattedCharSequence line = NamePlates.readable(Language.getInstance().getVisualOrder(name), plate);
+                NamePlates.shadow(g, font, line, plate, x + NamePlates.TEXT_OFFSET, y, 0xFF);
+                g.drawString(font, line, x + NamePlates.TEXT_OFFSET, y, UiPalette.TEXT, false);
             } else {
                 g.drawString(font, Language.getInstance().getVisualOrder(name), x, y, UiPalette.TEXT);
             }
@@ -797,18 +799,18 @@ final class DressRoom {
             if (plate == null) {
                 return;
             }
-            if (locked) {
-                plate = new NamePlates.Plate(grey(plate.fill()), grey(plate.border()), username);
-            }
+            // The shape is told by the plate's colors, so a locked one is greyed while drawing.
+            IntUnaryOperator tone = locked ? Painter::grey : IntUnaryOperator.identity();
             FormattedText name = WardrobePreview.fit(font.getSplitter(), Component.literal(username), room - NamePlates.EXTRA_WIDTH);
             int width = font.width(name);
             int scale = 2 * (width + NamePlates.EXTRA_WIDTH) <= room ? 2 : 1;
             g.pose().pushPose();
             g.pose().translate(area.x() + (area.width() - scale * (width + NamePlates.EXTRA_WIDTH)) / 2, area.y() + 14, 0);
             g.pose().scale(scale, scale, 1);
-            NamePlates.frame(g, plate, 0, 0, width, 0xFF);
+            NamePlates.frame(g, plate, 0, 0, width, 0xFF, tone);
             FormattedCharSequence line = NamePlates.readable(Language.getInstance().getVisualOrder(name), plate);
-            g.drawString(font, locked ? desaturated(line) : line, NamePlates.TEXT_OFFSET, 0, UiPalette.TEXT);
+            NamePlates.shadow(g, font, line, plate, NamePlates.TEXT_OFFSET, 0, 0xFF, tone);
+            g.drawString(font, locked ? desaturated(line) : line, NamePlates.TEXT_OFFSET, 0, UiPalette.TEXT, false);
             g.pose().popPose();
         }
 

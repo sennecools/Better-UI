@@ -138,17 +138,15 @@ final class BadgeRenderer {
         return canvas.sprite(0, width);
     }
 
-    /** The icon tile, the ribbon tails and the plate of a rank, as the mock-up of the badges draws them. */
+    /** The ribbon tails and the plate of a rank, as the mock-up of the badges draws them. */
     private static Sprite rank(RankBadges.Badge badge, RankBadges.Art art) {
         boolean ribbon = badge.shape() == RankBadges.Shape.RIBBON;
         int body = BadgeFont.width(badge.label()) + 2 * badge.shape().padding;
-        int tail = ribbon ? RankBadges.RIBBON_TAIL : 0;
-        int left = RankBadges.TILE_ADVANCE + tail;
+        int left = ribbon ? RankBadges.RIBBON_TAIL : 0;
         Canvas canvas = new Canvas(RankBadges.width(badge) + 1);
-        canvas.tile(art);
         if (ribbon) {
-            canvas.tail(art, left - tail, 1, FastColor.ARGB32.opaque(art.darkFrom()));
-            canvas.tail(art, left + body + tail - 1, -1, FastColor.ARGB32.opaque(art.darkTo()));
+            canvas.tail(art, 0, 1, FastColor.ARGB32.opaque(art.darkFrom()));
+            canvas.tail(art, body + 2 * left - 1, -1, FastColor.ARGB32.opaque(art.darkTo()));
         }
         IntUnaryOperator light = x -> blend((float) x / (body - 1), art.lightFrom(), art.lightTo());
         IntUnaryOperator dark = x -> blend((float) x / (body - 1), art.darkFrom(), art.darkTo());
@@ -223,28 +221,6 @@ final class BadgeRenderer {
         void put(int x, int y, int color) {
             colors[y * width + x] = color;
             glinting.clear(y * width + x);
-        }
-
-        void tile(RankBadges.Art art) {
-            for (int y = 0; y < CAPITAL; y++) {
-                int color = blend(Math.clamp((y - 1) / 4F, 0, 1), art.lightFrom(), art.darkFrom());
-                for (int x = 0; x < CAPITAL; x++) {
-                    if ((x != 0 && x != CAPITAL - 1) || (y != 0 && y != CAPITAL - 1)) {
-                        put(x, y, color);
-                    }
-                }
-            }
-            String[] icon = art.icon().split(" ");
-            for (int shadow = 1; shadow >= 0; shadow--) {
-                int color = shadow == 1 ? FastColor.ARGB32.opaque(art.shadow()) : WHITE;
-                for (int y = 0; y < icon.length; y++) {
-                    for (int x = 0; x < icon[y].length(); x++) {
-                        if (icon[y].charAt(x) == '#') {
-                            put(x + 1, y + 1 + shadow, color);
-                        }
-                    }
-                }
-            }
         }
 
         /** A notched ribbon end that starts at {@code outer} and runs behind the plate towards {@code step}. */
