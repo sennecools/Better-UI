@@ -1,6 +1,7 @@
 package com.senne.betterui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -10,7 +11,7 @@ import net.minecraft.network.chat.Component;
 import org.junit.jupiter.api.Test;
 
 class TabListTest {
-    private static final TabList.Measure CHROME = (room, tight) -> tight ? new TabList.Chrome(40, 30, 0) : new TabList.Chrome(60, 40, 0);
+    private static final TabList.Measure CHROME = (room, tight, pixel) -> tight ? new TabList.Chrome(40, 30, 0) : new TabList.Chrome(60, 40, 0);
 
     @Test
     void theTagNamesTheServerAndLeavesTheNameWithItsColors() {
@@ -64,13 +65,13 @@ class TabListTest {
 
     @Test
     void theListOfThePictureIsRoomyInTwoColumns() {
-        TabList.Layout layout = TabList.plan(640, 360, 3, List.of(6, 5), true, 150, CHROME);
+        TabList.Layout layout = TabList.plan(640, 360, 3, List.of(6, 5), true, 150, 160, CHROME);
         assertEquals(new TabList.Layout(1, TabList.Mode.ROOMY, 640, List.of(1, 1), 224), layout);
     }
 
     @Test
     void manyPlayersTakeMoreColumnsBeforeSmallerRows() {
-        TabList.Layout layout = TabList.plan(640, 360, 3, List.of(25, 19), true, 150, CHROME);
+        TabList.Layout layout = TabList.plan(640, 360, 3, List.of(25, 19), true, 150, 160, CHROME);
         assertEquals(TabList.Mode.ROOMY, layout.mode());
         assertEquals(1, layout.scale());
         assertEquals(List.of(2, 2), layout.columns());
@@ -81,7 +82,7 @@ class TabListTest {
         int[][] windows = {{960, 540, 2}, {640, 360, 3}, {480, 270, 4}, {427, 240, 2}, {320, 240, 4}};
         for (int[] window : windows) {
             for (List<Integer> sizes : List.of(List.of(1), List.of(25, 19), List.of(80))) {
-                TabList.Layout layout = TabList.plan(window[0], window[1], window[2], sizes, true, 150, CHROME);
+                TabList.Layout layout = TabList.plan(window[0], window[1], window[2], sizes, true, 150, 160, CHROME);
                 String at = window[0] + "x" + window[1] + " " + sizes + " " + layout;
                 int rows = 0;
                 int width = 0;
@@ -89,12 +90,31 @@ class TabListTest {
                     rows = Math.max(rows, Math.ceilDiv(sizes.get(index), layout.columns().get(index)));
                     width += layout.columns().get(index) * layout.columnWidth();
                 }
-                TabList.Chrome chrome = CHROME.measure(0, layout.mode() != TabList.Mode.ROOMY);
+                TabList.Chrome chrome = CHROME.measure(0, layout.mode() != TabList.Mode.ROOMY, false);
                 int height = 10 + chrome.header() + 17 + rows * layout.mode().pitch + chrome.footer();
                 assertTrue(height <= window[1] / layout.scale(), at);
                 assertTrue(width < window[0] / layout.scale(), at);
             }
         }
+    }
+
+    @Test
+    void aFullServerNeverGetsLessThanOneScreenPixel() {
+        int[][] windows = {{640, 480, 2}, {854, 480, 2}, {1280, 720, 3}, {1920, 1080, 4}};
+        for (int[] window : windows) {
+            for (List<Integer> sizes : List.of(List.of(28, 16), List.of(35, 19), List.of(54))) {
+                TabList.Layout layout = TabList.plan(window[0] / window[2], window[1] / window[2], window[2], sizes, true, 150, 160, CHROME);
+                assertTrue(layout.scale() * window[2] > 0.99F, window[0] + "x" + window[1] + " " + sizes + " " + layout);
+            }
+        }
+    }
+
+    @Test
+    void onlyOneScreenPixelTakesTheMinecraftFont() {
+        TabList.Layout small = TabList.plan(320, 240, 2, List.of(35, 19), true, 150, 160, CHROME);
+        TabList.Layout large = TabList.plan(640, 360, 3, List.of(6, 5), true, 150, 160, CHROME);
+        assertTrue(TabList.onePixel(small.scale(), 2));
+        assertFalse(TabList.onePixel(large.scale(), 3));
     }
 
     @Test

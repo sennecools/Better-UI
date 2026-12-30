@@ -120,7 +120,7 @@ public final class TabList {
 
     @FunctionalInterface
     interface Measure {
-        Chrome measure(int room, boolean tight);
+        Chrome measure(int room, boolean tight, boolean pixel);
     }
 
     /** The scale of the panel on top of the GUI scale, and how the list is packed in the window of that scale. */
@@ -142,30 +142,42 @@ public final class TabList {
     public static void render(GuiGraphics g, List<PlayerInfo> players, Scoreboard scoreboard, @Nullable Objective objective,
             @Nullable Component header, @Nullable Component footer, Function<PlayerInfo, Component> names) {
         Minecraft minecraft = Minecraft.getInstance();
-        Font font = UiFonts.select(minecraft.font);
+        Font smooth = UiFonts.select(minecraft.font);
+        Font pixel = UiFonts.pixel(minecraft.font);
+        int guiScale = (int) minecraft.getWindow().getGuiScale();
         List<Entry> entries = new ArrayList<>(players.size());
         Server own = null;
-        int widest = 0;
         for (PlayerInfo player : players) {
             Tagged tagged = untag(names.apply(player));
             TabPlaytime playtime = TabPlaytime.of(tagged.line());
             Entry entry = new Entry(player, tagged.server(), playtime == null ? tagged.line() : playtime.name(),
                     playtime == null ? null : playtime.hours(), score(player, scoreboard, objective));
             entries.add(entry);
-            widest = Math.max(widest, NAME_X + NameBadges.width(font, entry.name()) + SPACE + trailing(font, entry));
             if (minecraft.player != null && player.getProfile().getId().equals(minecraft.player.getUUID())) {
                 own = tagged.server();
             }
         }
         List<Group<Entry>> groups = group(entries, Entry::server, own);
         boolean titled = groups.stream().anyMatch(group -> group.server() != null);
-        Layout layout = plan(g.guiWidth(), g.guiHeight(), (int) minecraft.getWindow().getGuiScale(),
-                groups.stream().map(group -> group.members().size()).toList(), titled, widest,
-                (room, tight) -> chrome(font, header, footer, room, tight));
+        Layout layout = plan(g.guiWidth(), g.guiHeight(), guiScale, groups.stream().map(group -> group.members().size()).toList(),
+                titled, widest(smooth, entries), widest(pixel, entries),
+                (room, tight, small) -> chrome(small ? pixel : smooth, header, footer, room, tight));
+        Font font = onePixel(layout.scale(), guiScale) ? pixel : smooth;
         g.pose().pushPose();
         g.pose().scale(layout.scale(), layout.scale(), 1);
         draw(g, font, layout, groups, titled, header, footer);
         g.pose().popPose();
+    }
+
+    private static int widest(Font font, List<Entry> entries) {
+        return entries.stream()
+                .mapToInt(entry -> NAME_X + NameBadges.width(font, entry.name()) + SPACE + trailing(font, entry))
+                .max().orElse(0);
+    }
+
+    /** Whether a GUI pixel of the panel is one screen pixel or less, where the smooth font cannot be read. */
+    static boolean onePixel(float scale, int guiScale) {
+        return scale <= 1F / Math.max(1, guiScale);
     }
 
     static Tagged untag(Component line) {
@@ -198,7 +210,8 @@ public final class TabList {
     }
 
     /** More columns first, then smaller rows, and only then a smaller panel, in steps that keep whole screen pixels. */
-    static Layout plan(int screenWidth, int screenHeight, int guiScale, List<Integer> sizes, boolean titled, int widest, Measure measure) {
+    static Layout plan(int screenWidth, int screenHeight, int guiScale, List<Integer> sizes, boolean titled, int widest,
+            int pixelWidest, Measure measure) {
         int steps = Math.max(1, guiScale);
         List<Float> scales = new ArrayList<>();
         for (int step = steps; step > 0; step--) {
@@ -210,15 +223,16 @@ public final class TabList {
         for (float scale : scales) {
             int width = (int) (screenWidth / scale);
             int height = (int) (screenHeight / scale);
+            boolean pixel = onePixel(scale, guiScale);
             for (Mode mode : Mode.values()) {
                 int room = width - 2 * (MARGIN + PAD);
-                Chrome chrome = measure.measure(room, mode.tight());
+                Chrome chrome = measure.measure(room, mode.tight(), pixel);
                 int list = height - TOP - BOTTOM - chrome.header() - chrome.footer() - (titled ? BAR + BAR_GAP : 0);
                 int rows = Math.max(1, Math.min(MAX_ROWS, list / mode.pitch));
                 List<Integer> columns = sizes.stream().map(size -> Math.max(1, Math.ceilDiv(size, rows))).toList();
                 int columnWidth = Math.min(COLUMN, (room - between(columns)) / Math.max(1, total(columns)));
                 last = new Layout(scale, mode, width, columns, Math.max(NAME_X, columnWidth));
-                if (list >= mode.pitch && columnWidth >= Math.min(widest, mode.narrowest)) {
+                if (list >= mode.pitch && columnWidth >= Math.min(pixel ? pixelWidest : widest, mode.narrowest)) {
                     return last;
                 }
             }
