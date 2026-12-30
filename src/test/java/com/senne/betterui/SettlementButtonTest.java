@@ -37,6 +37,7 @@ class SettlementButtonTest {
             "Feature listing?, 3, 11, Shift-click to feature listing, Confirm",
             "Cancel buy order?, 3, 11, Shift-click to cancel buy order, Confirm",
             "Remove listing?, 3, 11, Shift-click to remove listing, Confirm",
+            "Accept request?, 3, 11, Shift-click to accept, Confirm",
             "Sell an item, 6, 49, Shift-click to list for sale, List for sale",
             "New buy order, 4, 31, Shift-click to place buy order: 16 items for 80 coins, Place buy order",
             "Confirm purchase, 3, 11, Shift-click to buy 32 items for 40 coins, Confirm",

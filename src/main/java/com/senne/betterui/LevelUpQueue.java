@@ -9,22 +9,23 @@ import org.jetbrains.annotations.Nullable;
 /** Which level-up is on the screen and how far it is: level-ups close together become one, shown when no screen is open. */
 final class LevelUpQueue {
     /** When the animation starts to fade out, and when it is gone. */
-    static final long OUT_MILLIS = 2800;
-    static final long END_MILLIS = 3200;
+    static final long OUT_MILLIS = 4100;
+    static final long END_MILLIS = 4700;
+    /** When the new level lands; a later level-up goes back to here. */
+    static final long SLAM_MILLIS = 1450;
     /** A level-up that a screen kept back longer than this is old news. */
     static final long OLD_MILLIS = 30_000;
     // A screen opened this early hid nearly all of it, so it starts again afterwards.
-    private static final long REPLAY_MILLIS = 1000;
-    private static final long HOLD_AFTER_MERGE_MILLIS = 1300;
+    private static final long REPLAY_MILLIS = 2000;
 
     record Unlock(String label, String name, List<Integer> colors) {
     }
 
-    record Notice(int level, List<Unlock> unlocks) {
+    record Notice(int oldLevel, int level, List<Unlock> unlocks) {
         private Notice then(Notice later) {
             List<Unlock> all = new ArrayList<>(unlocks);
             all.addAll(later.unlocks);
-            return new Notice(later.level, List.copyOf(all));
+            return new Notice(oldLevel, later.level, List.copyOf(all));
         }
     }
 
@@ -55,7 +56,10 @@ final class LevelUpQueue {
                 unlocks.add(new Unlock(unlock.get("label").getAsString(), unlock.get("name").getAsString(), colors));
             }
         }
-        return new Notice(data.get("level").getAsInt(), List.copyOf(unlocks));
+        int level = data.get("level").getAsInt();
+        // Servers before this field send only the new level.
+        int oldLevel = data.has("oldLevel") ? data.get("oldLevel").getAsInt() : Math.max(1, level - 1);
+        return new Notice(oldLevel, level, List.copyOf(unlocks));
     }
 
     void add(Notice notice, long now) {
@@ -70,7 +74,7 @@ final class LevelUpQueue {
             if (started < 0) {
                 arrived = now;
             } else {
-                started = Math.max(started, now - (OUT_MILLIS - HOLD_AFTER_MERGE_MILLIS));
+                started = Math.max(started, now - SLAM_MILLIS);
             }
         }
     }

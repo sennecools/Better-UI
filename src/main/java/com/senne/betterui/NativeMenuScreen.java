@@ -91,7 +91,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     static final int DOUBLE_CLICK_MILLIS = 250;
     private static final int DOUBLE_CLICK_REACH = 4;
     private static final String DAILY_TITLE = "Daily Rewards";
-    private static final Set<String> DECISIONS = Set.of("Remove listing?", "Feature listing?", "Buy a slot?", "Cancel buy order?");
+    private static final Set<String> DECISIONS = Set.of("Remove listing?", "Feature listing?", "Buy a slot?", "Cancel buy order?",
+            "Accept request?");
     // The server asks again under the same title when the price changed.
     private static final Set<String> CONFIRMATIONS = Set.of(CONFIRM_BUY_TITLE, CONFIRM_SELL_TITLE);
     // A double-click may neither open nor answer these by accident.

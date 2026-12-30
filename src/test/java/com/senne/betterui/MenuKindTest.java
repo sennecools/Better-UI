@@ -47,6 +47,7 @@ class MenuKindTest {
             "Feature listing?   | 3 | SHOP     | 13                      | -              | 11 15",
             "Buy a slot?        | 3 | SHOP     | 13                      | -              | 11 15",
             "Cancel buy order?  | 3 | SHOP     | 13                      | -              | 11 15",
+            "Accept request?    | 3 | SHOP     | 13                      | -              | 11 15",
             "Trade              | 6 | SHOP     | 1 7 9-11 15-20 24-29 33-35 | 0 8 12-14 21-23 30-32 | 48-50",
             "Confirm trade      | 6 | SHOP     | 1 7 9-11 15-20 24-29 33-35 | 0 8 12-14 21-23 30-32 | 45 49 50",
             "Economy Menu       | 3 | ECONOMY  | 10-14 16                | 4              | 22",

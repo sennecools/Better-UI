@@ -35,7 +35,7 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * A wrapped chat line that keeps its literal text and draws heads, reply connectors, badges, icons, emotes and reactions in it,
- * and a name plate behind the sender.
+ * a name plate behind the sender and a glint over a sender name with a gradient.
  */
 public final class ChatLayout implements ChatLine {
     static final int HEAD_ADVANCE = 10;
@@ -54,6 +54,9 @@ public final class ChatLayout implements ChatLine {
     private final IntList codePoints = new IntArrayList();
     private final List<Style> styles = new ArrayList<>();
     private final List<Inline> inlines = new ArrayList<>();
+    // The code points of the sender name, none without a gradient on it.
+    private final int nameFrom;
+    private final int nameTo;
     // Images that failed, which this line shows as a link.
     private final Set<String> waiting = new HashSet<>();
     // Hit tests follow the last drawn frame, because only drawing tells whether the head is available.
@@ -163,6 +166,12 @@ public final class ChatLayout implements ChatLine {
             text.appendCodePoint(literal);
             return true;
         });
+        int named = sender == null ? -1 : text.indexOf(sender.name());
+        int first = named < 0 ? 0 : text.codePointCount(0, named);
+        int end = named < 0 ? 0 : first + sender.name().codePointCount(0, sender.name().length());
+        boolean gradient = NameGlint.gradient(slice(first, end));
+        nameFrom = gradient ? first : 0;
+        nameTo = gradient ? end : 0;
         if (marked.stream().anyMatch(mark -> mark != null && mark.head)) {
             inlines.add(new Inline(Picture.HEAD, 0, 0, senderStyle));
         }
@@ -236,9 +245,9 @@ public final class ChatLayout implements ChatLine {
                 : new Span(Picture.HEAD, text.lastIndexOf('\n', sender.start()) + 1, sender.end());
         List<Span> spans = spans(text, sender, banner, reactions, maxWidth, splitter);
         NamePlates.Plate plate = NamePlates.find(message).orElse(null);
+        // Without heads and badges the line keeps its vanilla brackets, so this sender is only for the plate and the glint.
+        ChatTokens.Sender named = sender != null ? sender : ChatTokens.sender(text);
         if (plate != null) {
-            // Without heads and badges the line keeps its vanilla brackets, so the sender is only looked up for the plate.
-            ChatTokens.Sender named = sender != null ? sender : ChatTokens.sender(text);
             if (named != null && named.name().equals(plate.name())) {
                 spans.add(new Span(Picture.plate(plate), named.start(), named.end()));
             }
@@ -259,7 +268,7 @@ public final class ChatLayout implements ChatLine {
                 .filter(icon -> spans.stream().noneMatch(span -> span.start < icon.start() && icon.start() < span.end))
                 .toList();
         if (head == null && spans.isEmpty() && links.isEmpty() && images.isEmpty() && inserted.isEmpty()) {
-            return decorate(vanilla.apply(message), message, null, Style.EMPTY, new IdentityHashMap<>(), Set.of());
+            return decorate(vanilla.apply(message), message, named, Style.EMPTY, new IdentityHashMap<>(), Set.of());
         }
         Set<String> failed = new HashSet<>();
         List<InlineImages.Image> shown = new ArrayList<>();
@@ -278,7 +287,7 @@ public final class ChatLayout implements ChatLine {
         FormattedText restyled = restyler.finish();
         List<FormattedCharSequence> lines =
                 restyler.marks.isEmpty() ? vanilla.apply(restyled) : split(restyled, maxWidth, splitter, restyler.marks);
-        List<FormattedCharSequence> decorated = decorate(lines, message, sender, restyler.senderStyle, restyler.marks, failed);
+        List<FormattedCharSequence> decorated = decorate(lines, message, named, restyler.senderStyle, restyler.marks, failed);
         if (!shown.isEmpty()) {
             decorated.removeIf(ChatLayout::isBlank);
             slots.forEach((url, slot) -> decorated.addAll(slot.lines(url, maxWidth, lineHeight)));
@@ -408,7 +417,8 @@ public final class ChatLayout implements ChatLine {
         List<FormattedCharSequence> decorated = new ArrayList<>(lines.size());
         for (FormattedCharSequence line : lines) {
             ChatLayout layout = new ChatLayout(line, message, sender, senderStyle, marks, failed);
-            decorated.add(marks.isEmpty() && layout.inlines.isEmpty() && layout.waiting.isEmpty() ? line : layout);
+            boolean plain = marks.isEmpty() && layout.inlines.isEmpty() && layout.waiting.isEmpty() && layout.nameTo == 0;
+            decorated.add(plain ? line : layout);
         }
         return decorated;
     }
@@ -439,6 +449,7 @@ public final class ChatLayout implements ChatLine {
             int at = x + part.x;
             if (part.picture == null) {
                 drawer.draw(part.text, at);
+                glint(graphics, selected, part.text, at, y, alpha);
                 continue;
             }
             switch (part.picture.kind) {
@@ -451,6 +462,7 @@ public final class ChatLayout implements ChatLine {
                 case PLATE -> {
                     NamePlates.frame(graphics, part.picture.plate, at, y, Mth.ceil(part.width) - NamePlates.EXTRA_WIDTH, alpha);
                     drawer.draw(part.text, at + NamePlates.TEXT_OFFSET);
+                    glint(graphics, selected, part.text, at + NamePlates.TEXT_OFFSET, y, alpha);
                 }
                 case EMOTE -> part.frame.draw(graphics, at, y - 1, EMOTE_SIZE, EMOTE_SIZE, alpha);
                 case REACTION, PILL -> ChatReactions.draw(graphics, selected, part.frame, part.picture.emote, part.picture.number, at, y, alpha, drawer);
@@ -458,6 +470,17 @@ public final class ChatLayout implements ChatLine {
             }
         }
         return x + end(parts);
+    }
+
+    private void glint(GuiGraphics graphics, Font font, FormattedCharSequence text, int x, int y, int alpha) {
+        if (nameTo == 0) {
+            return;
+        }
+        FormattedCharSequence before = sink -> text.accept(
+                (index, style, codePoint) -> index >= nameFrom || sink.accept(index, style, codePoint));
+        FormattedCharSequence name = sink -> text.accept(
+                (index, style, codePoint) -> index < nameFrom || index >= nameTo || sink.accept(index, style, codePoint));
+        NameGlint.draw(graphics, font, name, x + font.getSplitter().stringWidth(before), y, alpha);
     }
 
     @Override

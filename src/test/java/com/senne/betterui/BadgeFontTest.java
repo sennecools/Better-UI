@@ -10,8 +10,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
@@ -24,6 +28,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.util.FastColor;
 import org.joml.Matrix4f;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -34,6 +39,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BadgeFontTest {
@@ -41,10 +47,19 @@ class BadgeFontTest {
     private static final int LIGHT = 0x00A00050;
     private static final int ALPHA = 0x80;
 
+    private static final LongSupplier CLOCK = BadgeRenderer.clock;
+
     @BeforeAll
     static void prepareClient() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+        // No glint runs at this time.
+        BadgeRenderer.clock = () -> 0;
+    }
+
+    @AfterAll
+    static void restoreClock() {
+        BadgeRenderer.clock = CLOCK;
     }
 
     @Test
@@ -133,33 +148,49 @@ class BadgeFontTest {
     }
 
     @Test
+    void anUnknownRankIsWhiteWithADarkShadow() {
+        Predicate<String> online = RankBadges.online;
+        RankBadges.online = name -> true;
+        try {
+            assertWhiteWithADarkShadow(badge(Component.literal("[Helper] Ally")));
+        } finally {
+            RankBadges.online = online;
+        }
+    }
+
+    @Test
     void aTitleIsWhiteOnTranslucentDarkGlass() {
         Badge title = badge(ColoredText.parse("<gradient:#FFAA00:#FFFF55>Champion</gradient> Ally"));
         assertTrue(title.title());
         assertWhiteWithADarkShadow(title);
-        List<Quad> quads = draw(title, Font.DisplayMode.NORMAL, -1);
-        assertTrue(pill(quads).stream().allMatch(quad -> quad.alpha() < 255 && Look.luminance(quad.color) < 0.2F));
+        List<Quad> glass = draw(title, Font.DisplayMode.NORMAL, -1).stream().filter(quad -> quad.color != -1).toList();
+        assertTrue(glass.stream().allMatch(quad -> quad.alpha() < 255 && Look.luminance(quad.color) < 0.2F));
         assertTrue(draw(title, Font.DisplayMode.SEE_THROUGH, 0x20FFFFFF).stream().allMatch(quad -> quad.alpha() / 255F >= 0.1F));
     }
 
     @ParameterizedTest
     @EnumSource(value = Font.DisplayMode.class, names = {"NORMAL", "SEE_THROUGH"})
-    void theLabelIsMadeOfWholePixelsInsideThePill(Font.DisplayMode mode) {
+    void theLabelIsMadeOfWholePixelsInsideThePlate(Font.DisplayMode mode) {
         Badge badge = badge(Component.literal("[Mod]"));
         List<Quad> quads = draw(badge, mode, ALPHA << 24 | 0xFFFFFF);
         assertTrue(quads.stream().allMatch(quad -> quad.light == LIGHT));
-        assertTrue(pill(quads).stream().allMatch(quad -> quad.alpha() == ALPHA));
-        int width = BadgeFont.width("MOD") + 8;
-        assertCovers(pill(quads), 0, -1, width, 8, width * 9 - 4);
-        BitSet[] rows = BadgeFont.rows("MOD", 4);
-        List<Quad> white = label(quads).stream().filter(quad -> quad.color == (ALPHA << 24 | 0xFFFFFF)).toList();
-        Set<Long> ink = IntStream.range(0, rows.length).boxed()
-                .flatMap(row -> rows[row].stream().mapToObj(x -> pixel(x, row + 1))).collect(Collectors.toSet());
-        assertEquals(ink, pixels(white));
-        Set<Long> shadow = ink.stream().map(pixel -> pixel + pixel(1, 1)).filter(pixel -> !ink.contains(pixel)).collect(Collectors.toSet());
-        List<Quad> dark = label(quads).stream().filter(quad -> !white.contains(quad)).toList();
-        assertTrue(dark.stream().allMatch(quad -> quad.color == ALPHA * 0xDD / 255 << 24));
-        assertEquals(shadow, pixels(dark));
+        int width = 9 + BadgeFont.width("MOD") + 4;
+        assertEquals(width, RankBadges.width(badge));
+        Map<Long, Integer> painted = painted(quads);
+        int soft = 0x96 * ALPHA / 255 << 24;
+        painted.forEach((pixel, color) -> {
+            int x = (int) (pixel >> 32);
+            int y = pixel.intValue();
+            boolean shadow = color == soft;
+            assertEquals(shadow ? soft >>> 24 : ALPHA, color >>> 24);
+            assertTrue(x >= 0 && x < width + (shadow ? 1 : 0) && y >= 0 && y < (shadow ? 8 : 7), x + ", " + y);
+        });
+        Set<Long> ink = ink("MOD", 11);
+        assertEquals(ink, painted.keySet().stream()
+                .filter(pixel -> pixel >> 32 >= 9 && painted.get(pixel) == (ALPHA << 24 | 0xFFFFFF)).collect(Collectors.toSet()));
+        int shadow = ALPHA << 24 | RankBadges.art(badge).shadow();
+        ink.stream().map(pixel -> pixel + 1).filter(pixel -> !ink.contains(pixel))
+                .forEach(pixel -> assertEquals(shadow, painted.get(pixel)));
     }
 
     @ParameterizedTest
@@ -203,10 +234,33 @@ class BadgeFontTest {
     }
 
     private static void assertWhiteWithADarkShadow(Badge badge) {
-        List<Quad> label = label(draw(badge, Font.DisplayMode.NORMAL, -1));
-        assertEquals(Set.of(0xFFFFFFFF, 0xDD000000), label.stream().map(Quad::color).collect(Collectors.toSet()), badge.label());
-        int ink = Arrays.stream(BadgeFont.rows(badge.label(), 0)).mapToInt(BitSet::cardinality).sum();
-        assertEquals(ink, pixels(label.stream().filter(quad -> quad.color == 0xFFFFFFFF).toList()).size(), badge.label());
+        RankBadges.Art art = RankBadges.art(badge);
+        int tail = art != null && badge.shape() == RankBadges.Shape.RIBBON ? RankBadges.RIBBON_TAIL : 0;
+        int width = RankBadges.width(badge);
+        int left = badge.title() ? (width - BadgeFont.width(badge.label())) / 2
+                : width - tail - badge.shape().padding - BadgeFont.width(badge.label());
+        Set<Long> ink = ink(badge.label(), left);
+        Map<Long, Integer> painted = painted(draw(badge, Font.DisplayMode.NORMAL, -1));
+        // The icon in front of a rank is white too.
+        int tile = art == null ? 0 : 9;
+        assertEquals(ink, painted.keySet().stream().filter(pixel -> pixel >> 32 >= tile && painted.get(pixel) == -1)
+                .collect(Collectors.toSet()), badge.label());
+        // The shadow of a title falls to the side as well.
+        long below = badge.title() ? pixel(1, 1) : pixel(0, 1);
+        ink.stream().map(pixel -> pixel + below).filter(pixel -> !ink.contains(pixel)).forEach(pixel -> {
+            int color = painted.get(pixel);
+            assertTrue(Look.luminance(color) < 0.2F, badge.label());
+            if (art != null) {
+                assertEquals(0xFF000000 | art.shadow(), color, badge.label());
+            }
+        });
+    }
+
+    /** The pixels of the letters of a label that starts in column {@code left}. */
+    private static Set<Long> ink(String label, int left) {
+        BitSet[] rows = BadgeFont.rows(label, left);
+        return IntStream.range(0, rows.length).boxed()
+                .flatMap(row -> rows[row].stream().mapToObj(x -> pixel(x, row + 1))).collect(Collectors.toSet());
     }
 
     private static Badge badge(Component text) {
@@ -219,32 +273,17 @@ class BadgeFontTest {
         return recorder.quads();
     }
 
-    private static List<Quad> pill(List<Quad> quads) {
-        return quads.stream().filter(quad -> quad.type == quads.getFirst().type).toList();
-    }
-
-    private static List<Quad> label(List<Quad> quads) {
-        return quads.stream().filter(quad -> quad.type != quads.getFirst().type).toList();
-    }
-
-    private static void assertCovers(List<Quad> quads, int left, int top, int right, int bottom, int count) {
-        Set<Long> pixels = pixels(quads);
-        assertEquals(count, pixels.size());
-        assertTrue(pixels.stream().allMatch(pixel -> pixel >> 32 >= left && pixel >> 32 < right && pixel.intValue() >= top
-                && pixel.intValue() < bottom));
-    }
-
-    /** The pixels that the quads cover, each of them exactly once. */
-    private static Set<Long> pixels(List<Quad> quads) {
-        Set<Long> pixels = new HashSet<>();
+    /** The color of every pixel that the quads cover, each of them exactly once. */
+    private static Map<Long, Integer> painted(List<Quad> quads) {
+        Map<Long, Integer> painted = new HashMap<>();
         for (Quad quad : quads) {
             for (int x = (int) Math.ceil(quad.left - 0.5); x + 0.5 < quad.right; x++) {
                 for (int y = (int) quad.top; y < quad.bottom; y++) {
-                    assertTrue(pixels.add(pixel(x, y)), x + ", " + y);
+                    assertNull(painted.put(pixel(x, y), quad.color), x + ", " + y);
                 }
             }
         }
-        return pixels;
+        return painted;
     }
 
     private static long pixel(int x, int y) {

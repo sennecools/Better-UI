@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Locale;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import org.junit.jupiter.api.Test;
@@ -72,14 +73,44 @@ class TabListTest {
     }
 
     @Test
-    void theWideLettersHaveTheDotOfTheServerHeader() {
-        assertTrue("Sen's Network · ATM10".codePoints().allMatch(BadgeFont::has));
+    void theTitleInBlockLettersDoesNotNameTheServer() {
+        String line = "Sen's Network · ATM10";
+        String title = line.substring(0, line.length() - TabHeader.suffix(line));
+        assertEquals("Sen's Network", title);
+        assertTrue(TabHeader.hasBlockLetters(title.toUpperCase(Locale.ROOT)));
+        assertEquals(0, TabHeader.suffix("Sen's Network · Season 2"));
+    }
+
+    @Test
+    void theNumbersOfTheServerHeaderAreRecognised() {
+        assertEquals(List.of(new TabHeader.Stat(TabHeader.Kind.COINS, "14,669"), new TabHeader.Stat(TabHeader.Kind.LEVEL, "65"),
+                new TabHeader.Stat(TabHeader.Kind.TPS, "20.0"), new TabHeader.Stat(TabHeader.Kind.ONLINE, "11")),
+                TabHeader.stats("Coins 14,669 coins  |  Lv. 65  |  20.0 TPS  |  11 Online"));
+        assertTrue(TabHeader.stats("Coins 5  |  Lv.   |  20.0 TPS").isEmpty());
+        assertTrue(TabHeader.stats("Welcome | 11 Online").isEmpty());
+    }
+
+    @Test
+    void theWaveOfTheTitleRestsBetweenItsPasses() {
+        for (int letter = 0; letter < 13; letter++) {
+            assertEquals(0, TabHeader.lift(0, letter));
+            assertEquals(0, TabHeader.lift(3400, letter));
+        }
+        assertEquals(3, TabHeader.lift(825, 0));
+    }
+
+    @Test
+    void theWidestBadgeFitsBesideALongNameOnAGuiScaleThreeScreen() {
+        // A ribbon badge with its icon is about 60 wide, a name of 16 wide letters about 96 and the hours 30.
+        TabList.Layout layout = TabList.plan(640, 360, 3, List.of(7, 4), true, 60 + 2 + 96 + 4 + 35 + 7, 200, CHROME);
+        assertEquals(TabList.Mode.ROOMY, layout.mode());
+        assertEquals(1, layout.scale());
     }
 
     @Test
     void theListOfThePictureIsRoomyInTwoColumns() {
         TabList.Layout layout = TabList.plan(640, 360, 3, List.of(6, 5), true, 150, 160, CHROME);
-        assertEquals(new TabList.Layout(1, TabList.Mode.ROOMY, 640, List.of(1, 1), 224), layout);
+        assertEquals(new TabList.Layout(1, TabList.Mode.ROOMY, 640, List.of(1, 1), 240), layout);
     }
 
     @Test
@@ -104,7 +135,7 @@ class TabListTest {
                     width += layout.columns().get(index) * layout.columnWidth();
                 }
                 TabList.Chrome chrome = CHROME.measure(0, layout.mode() != TabList.Mode.ROOMY, false);
-                int height = 10 + chrome.header() + 17 + rows * layout.mode().pitch + chrome.footer();
+                int height = 12 + chrome.header() + 16 + rows * layout.mode().pitch + chrome.footer();
                 assertTrue(height <= window[1] / layout.scale(), at);
                 assertTrue(width < window[0] / layout.scale(), at);
             }

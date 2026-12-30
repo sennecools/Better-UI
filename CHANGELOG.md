@@ -14,12 +14,18 @@ Notes for older versions are on the [releases page](https://github.com/sennecool
 - **See an offer at a glance.** Point at a shop offer for a card with the item, its mod and effects, the price, the stock,
   the seller and what a click does. Hold Shift for the normal item tooltip.
 - **News in the top right.** Sales, buy orders, new inbox items, your daily reward, trade requests and game invites slide
-  in there, at most three at once. They wait while a menu is open.
-- **A new level-up.** Your new level and what you unlocked appear above the crosshair for about three seconds.
+  in there, at most three at once. They wait while a menu is open. The frames match your Advancements screen.
+  A blue bar counts down the time left to answer an invitation when the server supplies its expiry.
+- **Answer with a key.** Press **Y** to accept or **N** to decline the invitation on top, while no menu or chat is open.
+  The notice shows your keys, which you can change in Controls, and a shared key does nothing else on that press. An answer
+  that costs coins first opens the confirm screen.
+- **A new level-up.** Above the crosshair the letters tumble in, experience orbs fly to the number and your new level
+  knocks the old one away, followed by what you unlocked.
 - **Servers in the player list.** Players are grouped per server with their rank, playtime and ping, in the order the
   server gives them. The server's text above and below the list stays. **Vanilla** keeps the normal list.
-- **A rank has its own shape.** Imperium and Supremium badges have pointed ends, Insanium and Owner badges are slanted,
-  and the other ranks keep a box. All badges are a little larger.
+- **New rank badges.** Badges are as high as a capital letter, in two tones with a small icon per rank, and Owner and
+  Insanium wear a ribbon. Now and then a glint runs over those two and over names with a gradient color. Chat, the player
+  list and the Wardrobe show the same badges, and a rank Better-UI does not know gets a plain one.
 - **A welcome when you join.** A server can show its name in large letters with buttons for its Discord and website.
   Players without the mod get the same as colored text with links. It is off until the server owner sets `networkName`,
   and optionally `discordUrl` and `websiteUrl` (both `https`), in `config/betterui-server.json`.

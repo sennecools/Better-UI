@@ -52,7 +52,7 @@ final class OfferTooltip {
 
     private static final int BODY = 0x141A29;
     private static final int ACCENT = 0xB48CFF;
-    private static final int SEE_THROUGH = 0xF0000000;
+    private static final int SEE_THROUGH = 0xFC000000;
     private static final int BACKING = 0xF005070C;
     private static final int WELL = 0xFF0B0F19;
     private static final int FOOT = 0xF00D121D;

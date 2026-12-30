@@ -1,12 +1,12 @@
 package com.senne.betterui;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.senne.betterui.BadgeRenderer.Look;
 import com.senne.betterui.RankBadges.Badge;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.SharedConstants;
+import net.minecraft.Util;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
@@ -24,6 +24,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -31,8 +32,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class BadgeShapeTest {
     private static final int LIGHT = 0x00A00050;
     private static final int ICON_SIZE = 8;
-    private static final int HEIGHT = 9;
-    private static final String SERVER_OWNER = "<gradient:#F6A6D8:#8F7CFF>[Owner]</gradient> Ally";
     private static final String CHAMPION = "<gradient:#FFAA00:#FFFF55>Champion</gradient> Ally";
 
     @TempDir
@@ -48,12 +47,14 @@ class BadgeShapeTest {
 
     @BeforeEach
     void useModern() {
+        BadgeRenderer.clock = () -> 0;
         original = ChatConfig.current();
         use(UiStyle.MODERN);
     }
 
     @AfterEach
     void restoreConfig() {
+        BadgeRenderer.clock = Util::getMillis;
         ChatConfig.set(directory.resolve("restore.json"), original);
     }
 
@@ -69,61 +70,115 @@ class BadgeShapeTest {
         assertTrue(quads.getFirst().covers(0.01F, 0.01F) && quads.getFirst().covers(7.99F, 7.99F));
     }
 
-    // Each row is what a plate of that rank leaves out on the left and on the right, from the top down.
+    // Rows of the pictures of bdg.py, each pixel 3 wide there: the left end of the plate and its shadow.
     @ParameterizedTest
-    @CsvSource({"MODERN, [VIP], 100000001, 100000001", "MODERN, [Mod], 100000001, 100000001",
-        "MODERN, [Supremium], 432101234, 432101234", "MODERN, [Imperium], 432101234, 432101234",
-        "MODERN, [Insanium], 001122334, 443322110", "MODERN, [Owner], 001122334, 443322110",
-        "MODERN, " + SERVER_OWNER + ", 001122334, 443322110", "MODERN, " + CHAMPION + ", 100000001, 100000001",
-        "MINECRAFT_PLUS, [Owner], 001122334, 443322110", "MINECRAFT_PLUS, " + CHAMPION + ", 100000001, 100000001"})
-    void everyTierHasItsOwnShapeAndNoPixelIsDrawnTwice(UiStyle style, String text, String left, String right) {
-        use(style);
-        Badge badge = badge(ColoredText.parse(text));
+    @CsvSource({"[Admin], 100000101, 100000101", "[Mod], 100000101, 100000101", "[VIP], 100000101, 100000101",
+        "[Imperium], 321012341, 321012341", "[Supremium], 001223451, 001223451"})
+    void everyTierHasItsOwnShape(String text, String left, String right) {
+        Badge badge = badge(Component.literal(text));
         int width = RankBadges.width(badge);
-        List<Quad> plate = plate(draw(badge, Font.DisplayMode.NORMAL, -1));
-        assertTrue(plate.stream().allMatch(quad -> quad.solid(Look.of(badge).opacity())));
-        // A plate starts one pixel above its text line.
-        for (int row = -1; row <= HEIGHT; row++) {
-            for (int x = -1; x <= width; x++) {
-                boolean inside = row >= 0 && row < HEIGHT && x >= left.charAt(row) - '0' && x < width - (right.charAt(row) - '0');
-                // Off the middle, because two stops can meet there.
-                float px = x + 0.37F;
-                float py = row - 1 + 0.37F;
-                assertEquals(inside ? 1 : 0, plate.stream().filter(quad -> quad.covers(px, py)).count(), x + ", " + row);
-            }
+        int tile = RankBadges.art(badge) == null ? 0 : RankBadges.TILE_ADVANCE;
+        List<Quad> quads = draw(badge, Font.DisplayMode.NORMAL, -1);
+        for (int row = 0; row < 7; row++) {
+            assertEquals(tile + left.charAt(row) - '0', first(quads, row, tile, width), "left " + row);
+            assertEquals(width - 1 - (right.charAt(row) - '0'), last(quads, row, width), "right " + row);
         }
     }
 
     @ParameterizedTest
-    @EnumSource(value = UiStyle.class, names = "VANILLA", mode = EnumSource.Mode.EXCLUDE)
-    void everyStopOfTheGradientIsAtItsPlaceInItsOwnColor(UiStyle style) {
-        use(style);
-        Badge badge = new Badge("SUPREMIUM", 0, 11, new int[] {0x800000, 0x008000, 0x000080, 0x606000, 0x006060}, Style.EMPTY, null, false,
-                RankBadges.Shape.BOX);
-        int width = RankBadges.width(badge);
-        // The rows between the lit top and the shaded bottom show the stops as they are.
-        List<Quad> flat = plate(draw(badge, Font.DisplayMode.NORMAL, -1)).stream()
-                .filter(quad -> quad.corners.stream().anyMatch(corner -> corner.y == 3)).toList();
-        for (Quad quad : flat) {
-            for (Vertex corner : quad.corners) {
-                float place = corner.x / width * 4;
-                int stop = Math.min((int) place, 3);
-                int expected = FastColor.ARGB32.lerp(place - stop, badge.stops()[stop], badge.stops()[stop + 1]);
-                for (int shift = 0; shift < 24; shift += 8) {
-                    assertEquals(expected >> shift & 255, corner.color >> shift & 255, 2, "at " + corner.x);
-                }
+    @ValueSource(strings = {"[Owner]", "[Admin]", "[Mod]", "[Inferium]", "[Prudentium]", "[Tertium]", "[Imperium]", "[Supremium]",
+        "[Insanium]", "[VIP]", "Champion Ally"})
+    void noPixelIsDrawnTwice(String text) {
+        Badge badge = badge(ColoredText.parse(text.startsWith("[") ? text : CHAMPION));
+        List<Quad> quads = draw(badge, Font.DisplayMode.NORMAL, -1);
+        for (int row = -1; row <= 9; row++) {
+            for (int x = -1; x <= RankBadges.width(badge) + 1; x++) {
+                float px = x + 0.5F;
+                float py = row + 0.5F;
+                assertTrue(quads.stream().filter(quad -> quad.covers(px, py)).count() <= 1, x + ", " + row);
             }
         }
-        for (int stop = 0; stop <= 4; stop++) {
-            float at = width * stop / 4F;
-            assertTrue(flat.stream().flatMap(quad -> quad.corners.stream())
-                    .anyMatch(corner -> Math.abs(corner.x - at) < 0.001F), "stop " + stop);
+    }
+
+    // Colors as they stand in v3-badges-groot.png.
+    @ParameterizedTest
+    @CsvSource({
+        "[Admin], 3, 4, FFFFFFFF", "[Admin], 9, 1, FFFF6F61", "[Admin], 9, 5, FFEC2F42", "[Admin], 3, 3, FFFFFFFF",
+        "[Admin], 0, 6, 00000000", "[Admin], 8, 0, 00000000", "[Tertium], 10, 0, FFFFF3A8", "[Owner], 1, 2, FFFFFFFF",
+        "[Owner], 14, 0, FFFFF7C4", "[Owner], 9, 2, FFFFF08A", "[Owner], 9, 4, 00000000", "[Owner], 10, 7, FFBF194F",
+        "[Owner], 10, 8, 96000000", "[Imperium], 9, 3, FFD8F3FF"
+    })
+    void aRankLooksLikeTheMockUp(String text, int x, int y, String color) {
+        List<Quad> quads = draw(badge(Component.literal(text)), Font.DisplayMode.NORMAL, -1);
+        int drawn = quads.stream().filter(quad -> quad.covers(x + 0.5F, y + 0.5F)).mapToInt(quad -> quad.corners.getFirst().color)
+                .findFirst().orElse(0);
+        assertEquals(color, String.format("%08X", drawn));
+    }
+
+    @Test
+    void aGlintRunsNowAndThenOverTheRibbonsOnly() {
+        for (String rank : List.of("[Owner]", "[Insanium]", "[Admin]", "[Supremium]")) {
+            Badge badge = badge(Component.literal(rank));
+            BadgeRenderer.clock = () -> 0;
+            List<Quad> still = draw(badge, Font.DisplayMode.NORMAL, -1);
+            BadgeRenderer.clock = () -> 1450;
+            List<Quad> lit = draw(badge, Font.DisplayMode.NORMAL, -1);
+            boolean ribbon = badge.shape() == RankBadges.Shape.RIBBON;
+            assertEquals(ribbon, !colors(still, badge).equals(colors(lit, badge)), rank);
         }
+    }
+
+    private static List<Integer> colors(List<Quad> quads, Badge badge) {
+        List<Integer> colors = new ArrayList<>();
+        for (int y = 0; y < 9; y++) {
+            for (int x = 0; x <= RankBadges.width(badge); x++) {
+                float px = x + 0.5F;
+                float py = y + 0.5F;
+                colors.add(quads.stream().filter(quad -> quad.covers(px, py)).mapToInt(quad -> quad.corners.getFirst().color)
+                        .findFirst().orElse(0));
+            }
+        }
+        return colors;
+    }
+
+    @Test
+    void anUnknownRankIsAPlainReadablePill() {
+        Badge badge = new Badge("HELPER", 0, 8, new int[] {0x800000, 0x000080}, Style.EMPTY, null, false, RankBadges.Shape.BOX);
+        int width = RankBadges.width(badge);
+        assertEquals(BadgeFont.width("HELPER") + 4, width);
+        List<Quad> quads = draw(badge, Font.DisplayMode.NORMAL, -1);
+        assertEquals(0, first(quads, 1, 0, width));
+        assertEquals(0xFF800000, quads.stream().filter(quad -> quad.covers(0.5F, 1.5F)).findFirst().orElseThrow()
+                .corners.getFirst().color);
+        assertTrue(quads.stream().anyMatch(quad -> quad.corners.getFirst().color == -1));
+    }
+
+    // The shadow reaches one column further than the plate, so it is left out here.
+    private static int first(List<Quad> quads, int row, int from, int width) {
+        for (int x = from; x < width; x++) {
+            if (plate(quads, x, row)) {
+                return x;
+            }
+        }
+        return -1;
+    }
+
+    private static int last(List<Quad> quads, int row, int width) {
+        for (int x = width - 1; x >= 0; x--) {
+            if (plate(quads, x, row)) {
+                return x;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean plate(List<Quad> quads, int x, int row) {
+        return quads.stream().anyMatch(quad -> quad.covers(x + 0.5F, row + 0.5F) && quad.corners.getFirst().color >>> 24 == 255);
     }
 
     @Test
     void aTitleSeenThroughAWallIsNotDroppedByTheTextShader() {
-        List<Quad> plate = plate(draw(badge(ColoredText.parse(CHAMPION)), Font.DisplayMode.SEE_THROUGH, 0x20FFFFFF));
+        List<Quad> plate = draw(badge(ColoredText.parse(CHAMPION)), Font.DisplayMode.SEE_THROUGH, 0x20FFFFFF);
         assertTrue(plate.stream().anyMatch(quad -> quad.corners.stream().allMatch(corner -> (corner.color >>> 24) / 255F >= 0.1F)));
     }
 
@@ -139,10 +194,6 @@ class BadgeShapeTest {
         Recorder recorder = new Recorder();
         BadgeRenderer.drawInWorld(badge, 0, 0, color, new Matrix4f(), recorder, mode, LIGHT);
         return recorder.quads();
-    }
-
-    private static List<Quad> plate(List<Quad> quads) {
-        return quads.stream().filter(quad -> quad.type == quads.getFirst().type).toList();
     }
 
     private static final class Vertex {
@@ -168,10 +219,6 @@ class BadgeShapeTest {
                 }
             }
             return true;
-        }
-
-        boolean solid(int alpha) {
-            return corners.stream().allMatch(corner -> corner.color >>> 24 == alpha);
         }
     }
 

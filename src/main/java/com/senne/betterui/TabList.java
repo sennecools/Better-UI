@@ -2,7 +2,6 @@ package com.senne.betterui;
 
 import com.mojang.authlib.GameProfile;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.VertexConsumer;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -16,7 +15,6 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.PlayerFaceRenderer;
 import net.minecraft.client.multiplayer.PlayerInfo;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.numbers.StyledFormat;
@@ -32,40 +30,38 @@ import net.minecraft.world.scores.ScoreHolder;
 import net.minecraft.world.scores.Scoreboard;
 import net.minecraft.world.scores.criteria.ObjectiveCriteria;
 import org.jetbrains.annotations.Nullable;
-import org.joml.Matrix4f;
 
 /** The tab list of every style but vanilla: one group per server, between the header and footer of the server. */
 public final class TabList {
-    private static final int TOP = 10;
+    private static final int TOP = 12;
     private static final int BOTTOM = 4;
     private static final int COLUMN_GAP = 2;
-    private static final int COLUMN = 224;
+    private static final int COLUMN = 240;
     private static final int CUT_COLUMN = 112;
     private static final int MAX_ROWS = 20;
     private static final int BAR = 15;
-    private static final int BAR_GAP = 2;
+    private static final int BAR_GAP = 1;
     private static final int LINE = 10;
-    private static final int PING_WIDTH = 9;
+    private static final int PING_WIDTH = 7;
+    private static final int PING_GAP = 5;
     private static final int SPACE = 4;
 
-    private static final int BACKGROUND = 0xF00E1320;
-    private static final int RIM = 0xF005070C;
-    private static final int PINK = 0xFFFF8FD2;
-    private static final int PURPLE = 0xFFC58BFF;
-    private static final int CYAN = 0xFF5CE1FF;
-    private static final int DIVIDER = 0xFF232C42;
-    private static final int HOURS = 0xFF9AA6BF;
-    private static final int PING_GOOD = 0xFF4BE36A;
-    private static final int PING_BAD = 0xFFFFC23D;
-    private static final int PING_EMPTY = 0xFF2B3348;
+    private static final int BACKGROUND = 0xC4261814;
+    private static final int ROW_DARK = 0x96140C0A;
+    private static final int ROW_LIGHT = 0x5F140C0A;
+    private static final int BAR_LIGHT = 0xFFFFFFFF;
+    private static final int BAR_DARK = 0xFF2A0F10;
+    private static final int HOURS = 0xFFC4A78E;
+    private static final int FOOTER = 0xFFE8D3BD;
+    private static final int PING_GOOD = 0xFF6FE86A;
+    private static final int PING_BAD = 0xFFFFC93C;
+    private static final int PING_EMPTY = 0xFF5B463C;
     private static final int SPECTATOR = 0x90FFFFFF;
-    private static final int ROW_ALPHA = 0xE6000000;
-    private static final int UNTAGGED = 0xFF5A6788;
 
     /** A server that Better-TabList names in front of its players. */
     enum Server {
-        ATM10("All the Mods 10", "ATM10", "atm10", 0xFFD9A520),
-        MONS("All the Mons", "Mons", "mons", 0xFFD64545);
+        ATM10("All The Mods 10", "ATM10", "atm10", 0xFFD9822B),
+        MONS("All The Mons", "Mons", "mons", 0xFFC23B3F);
 
         private final String title;
         private final String shortTitle;
@@ -95,7 +91,7 @@ public final class TabList {
 
     /** The room around the panel, its columns and what is in a row. */
     record Spacing(int margin, int pad, int groupGap, int nameX, int edge) {
-        static final Spacing OPEN = new Spacing(4, 6, 10, 16, 5);
+        static final Spacing OPEN = new Spacing(4, 10, 8, 15, 5);
         static final Spacing CLOSE = new Spacing(2, 3, 4, 14, 2);
     }
 
@@ -133,15 +129,6 @@ public final class TabList {
     }
 
     private record Pass(List<Float> scales, List<Mode> modes) {
-    }
-
-    /** The header of the server: a first line in the wide letters when they have all of it, and the other lines. */
-    private record Header(List<TabPlaytime.Cell> title, int titleScale, List<FormattedCharSequence> lines) {
-        int height(boolean tight) {
-            int gap = tight ? 3 : 7;
-            int titled = titleScale == 0 ? 0 : (BadgeFont.HEIGHT + 1) * titleScale + (lines.isEmpty() ? 0 : tight ? 1 : 3);
-            return gap + titled + lines.size() * LINE + gap + 1 + gap;
-        }
     }
 
     private TabList() {
@@ -258,48 +245,28 @@ public final class TabList {
     }
 
     private static Chrome chrome(Font font, @Nullable Component header, @Nullable Component footer, int room, boolean tight) {
-        int top = tight ? 3 : 6;
-        int bottom = tight ? 3 : 6;
-        int width = 0;
-        if (header != null) {
-            Header parts = header(font, header, room, tight);
-            top = parts.height(tight);
-            width = parts.titleScale() == 0 ? 0 : Ui.smallWidth(plain(parts.title())) * parts.titleScale();
-            for (FormattedCharSequence line : parts.lines()) {
-                width = Math.max(width, font.width(line));
-            }
+        TabHeader top = TabHeader.of(font, header, room, tight);
+        List<FormattedCharSequence> lines = footerLines(font, footer, room);
+        int width = top.width(font);
+        for (FormattedCharSequence line : lines) {
+            width = Math.max(width, font.width(line));
         }
-        if (footer != null) {
-            List<FormattedCharSequence> lines = font.split(footer, room);
-            bottom = footerHeight(lines.size(), tight);
-            for (FormattedCharSequence line : lines) {
-                width = Math.max(width, font.width(line));
-            }
+        return new Chrome(top.height(tight), footerHeight(lines.size(), tight), width);
+    }
+
+    private static List<FormattedCharSequence> footerLines(Font font, @Nullable Component footer, int room) {
+        List<FormattedCharSequence> split = new ArrayList<>();
+        for (List<TabPlaytime.Cell> line : footer == null ? List.<List<TabPlaytime.Cell>>of() : lines(footer)) {
+            split.addAll(line.isEmpty() ? List.of(FormattedCharSequence.EMPTY) : font.split(TabPlaytime.join(line), room));
         }
-        return new Chrome(top, bottom, width);
+        return split;
     }
 
     private static int footerHeight(int lines, boolean tight) {
-        int gap = tight ? 3 : 7;
-        return gap + 1 + gap + lines * LINE + (tight ? 1 : 4);
-    }
-
-    private static Header header(Font font, Component header, int room, boolean tight) {
-        List<List<TabPlaytime.Cell>> lines = lines(header);
-        if (lines.isEmpty()) {
-            return new Header(List.of(), 0, List.of());
+        if (lines == 0) {
+            return tight ? 3 : 10;
         }
-        List<TabPlaytime.Cell> first = lines.getFirst();
-        String title = plain(first);
-        int scale = 0;
-        if (title.codePoints().allMatch(BadgeFont::has)) {
-            scale = Math.min(tight ? 2 : 3, room / Math.max(1, Ui.smallWidth(title)));
-        }
-        List<FormattedCharSequence> rest = new ArrayList<>();
-        for (List<TabPlaytime.Cell> line : lines.subList(scale == 0 ? 0 : 1, lines.size())) {
-            rest.addAll(line.isEmpty() ? List.of(FormattedCharSequence.EMPTY) : font.split(TabPlaytime.join(line), room));
-        }
-        return new Header(first, scale, rest);
+        return lines * LINE + (tight ? 7 : 18);
     }
 
     /** The lines of a text, without the empty ones that only keep space above and below it. */
@@ -328,7 +295,7 @@ public final class TabList {
         return line.stream().allMatch(cell -> Character.isWhitespace(cell.codePoint()));
     }
 
-    private static String plain(List<TabPlaytime.Cell> cells) {
+    static String plain(List<TabPlaytime.Cell> cells) {
         StringBuilder text = new StringBuilder();
         cells.forEach(cell -> text.appendCodePoint(cell.codePoint()));
         return text.toString();
@@ -348,7 +315,7 @@ public final class TabList {
 
     /** The width of what is behind the name in a row, without the room at the edge. */
     private static int trailing(Font font, Entry entry) {
-        int hours = entry.hours() == null ? 0 : font.width(entry.hours()) + SPACE;
+        int hours = entry.hours() == null ? 0 : font.width(entry.hours()) + PING_GAP;
         int score = entry.score() == null ? 0 : font.width(entry.score()) + SPACE;
         return score + hours + PING_WIDTH;
     }
@@ -368,14 +335,12 @@ public final class TabList {
         for (int index = 0; index < groups.size(); index++) {
             rows = Math.max(rows, Math.ceilDiv(groups.get(index).members().size(), layout.columns().get(index)));
         }
-        int list = (titled ? BAR + BAR_GAP : 0) + rows * layout.mode().pitch - 1;
+        int list = (titled ? BAR + BAR_GAP : 0) + rows * layout.mode().pitch;
         int height = chrome.header() + list + chrome.footer();
         int x = (layout.width() - width) / 2;
         int y = TOP;
-        frame(g, x, y, width, height);
-        if (header != null) {
-            drawHeader(g, font, header(font, header, room, tight), x, y, width, tight);
-        }
+        g.fill(x, y, x + width, y + height, BACKGROUND);
+        TabHeader.of(font, header, room, tight).draw(g, font, x, y, width, room, tight);
         int left = x + spacing.pad() + (wanted - columns * columnWidth - between) / 2;
         for (int index = 0; index < groups.size(); index++) {
             int count = layout.columns().get(index);
@@ -383,79 +348,16 @@ public final class TabList {
             drawGroup(g, font, groups.get(index), titled, layout.mode(), left, y + chrome.header(), columnWidth, count);
             left += groupWidth + spacing.groupGap();
         }
-        if (footer != null) {
-            int gap = tight ? 3 : 7;
-            int line = y + chrome.header() + list + gap;
-            g.fill(x + 1, line, x + width - 1, line + 1, DIVIDER);
-            int textY = line + 1 + gap;
-            for (FormattedCharSequence text : font.split(footer, room)) {
-                g.drawString(font, text, x + (width - font.width(text)) / 2, textY, 0xFFFFFFFF);
-                textY += LINE;
-            }
-        }
-    }
-
-    private static void frame(GuiGraphics g, int x, int y, int width, int height) {
-        g.fill(x, y, x + width, y + height, BACKGROUND);
-        g.fill(x - 1, y - 1, x + width + 1, y, RIM);
-        g.fill(x - 1, y + height, x + width + 1, y + height + 1, RIM);
-        g.fill(x - 1, y, x, y + height, RIM);
-        g.fill(x + width, y, x + width + 1, y + height, RIM);
-        fillAcross(g, x, y, width, 1, PINK, CYAN);
-        fillAcross(g, x, y + height - 1, width, 1, PINK, CYAN);
-        g.fill(x, y + 1, x + 1, y + height - 1, PINK);
-        g.fill(x + width - 1, y + 1, x + width, y + height - 1, CYAN);
-    }
-
-    private static void fillAcross(GuiGraphics g, int x, int y, int width, int height, int from, int to) {
-        VertexConsumer buffer = g.bufferSource().getBuffer(RenderType.gui());
-        Matrix4f pose = g.pose().last().pose();
-        buffer.addVertex(pose, x, y, 0).setColor(from);
-        buffer.addVertex(pose, x, y + height, 0).setColor(from);
-        buffer.addVertex(pose, x + width, y + height, 0).setColor(to);
-        buffer.addVertex(pose, x + width, y, 0).setColor(to);
-        g.flush();
-    }
-
-    private static void drawHeader(GuiGraphics g, Font font, Header header, int x, int y, int width, boolean tight) {
-        int gap = tight ? 3 : 7;
-        int top = y + gap;
-        if (header.titleScale() > 0) {
-            int scale = header.titleScale();
-            int titleWidth = Ui.smallWidth(plain(header.title()));
-            g.pose().pushPose();
-            g.pose().translate(x + (width - titleWidth * scale) / 2, top, 0);
-            g.pose().scale(scale, scale, 1);
-            if (header.title().stream().allMatch(cell -> cell.style().getColor() == null)) {
-                Ui.small(g, plain(header.title()), 0, 0, PINK, PURPLE, CYAN);
-            } else {
-                drawColored(g, header.title());
-            }
-            g.pose().popPose();
-            top += (BadgeFont.HEIGHT + 1) * scale + (header.lines().isEmpty() ? 0 : tight ? 1 : 3);
-        }
-        for (FormattedCharSequence line : header.lines()) {
-            g.drawString(font, line, x + (width - font.width(line)) / 2, top, 0xFFFFFFFF);
-            top += LINE;
-        }
-        int line = y + header.height(tight) - gap - 1;
-        g.fill(x + 1, line, x + width - 1, line + 1, DIVIDER);
-    }
-
-    private static void drawColored(GuiGraphics g, List<TabPlaytime.Cell> title) {
-        int x = 0;
-        for (TabPlaytime.Cell cell : title) {
-            String letter = Character.toString(cell.codePoint());
-            int color = cell.style().getColor() == null ? 0xFFFFFF : cell.style().getColor().getValue();
-            Ui.small(g, letter, x, 0, 0xFF000000 | color);
-            x += Ui.smallWidth(letter) + BadgeFont.SPACING;
+        int textY = y + chrome.header() + list + (tight ? 4 : 9);
+        for (FormattedCharSequence text : footerLines(font, footer, room)) {
+            g.drawString(font, text, x + (width - font.width(text)) / 2, textY, FOOTER);
+            textY += LINE;
         }
     }
 
     private static void drawGroup(GuiGraphics g, Font font, Group<Entry> group, boolean titled, Mode mode, int x, int y,
             int columnWidth, int columns) {
         Server server = group.server();
-        int accent = server == null ? UNTAGGED : server.accent;
         int width = columns * columnWidth + (columns - 1) * COLUMN_GAP;
         if (titled) {
             if (server != null) {
@@ -467,32 +369,35 @@ public final class TabList {
         for (int index = 0; index < group.members().size(); index++) {
             int rowX = x + index / perColumn * (columnWidth + COLUMN_GAP);
             int rowY = y + index % perColumn * mode.pitch;
-            drawRow(g, font, group.members().get(index), accent, mode, rowX, rowY, columnWidth);
+            int background = index % perColumn % 2 == 0 ? ROW_DARK : ROW_LIGHT;
+            drawRow(g, font, group.members().get(index), background, mode, rowX, rowY, columnWidth);
         }
     }
 
     private static void drawBar(GuiGraphics g, Font font, Server server, int count, int x, int y, int width, int edge) {
-        g.fill(x, y, x + width, y + BAR, ROW_ALPHA | shade(server.accent, 0.55F));
-        g.fill(x, y, x + width, y + 1, server.accent);
+        g.fill(x, y, x + width, y + BAR, server.accent);
+        g.fill(x, y, x + width, y + 1, FastColor.ARGB32.lerp(0.42F, server.accent, BAR_LIGHT));
+        g.fill(x, y + BAR - 1, x + width, y + BAR, FastColor.ARGB32.lerp(0.42F, server.accent, BAR_DARK));
         RenderSystem.enableBlend();
-        g.blit(server.icon, x + 4, y + 3, 10, 10, 0, 0, 16, 16, 16, 16);
+        g.blit(server.icon, x + 3, y + 2, 11, 11, 0, 0, 16, 16, 16, 16);
+        int shadow = FastColor.ARGB32.lerp(0.55F, server.accent, BAR_DARK);
         String number = Integer.toString(count);
         int room = width - 18 - font.width(number) - 2 * edge;
-        String title = Ui.smallWidth(server.title) <= room ? server.title : server.shortTitle;
-        if (Ui.smallWidth(title) <= room) {
-            Ui.small(g, title, x + 18, y + 5, 0xFFFFFFFF);
+        String title = font.width(server.title) <= room ? server.title : server.shortTitle;
+        if (font.width(title) <= room) {
+            raised(g, font, title, x + 18, y + 4, shadow);
         }
-        g.drawString(font, number, x + width - edge - font.width(number), y + 4, 0xFFFFFFFF);
+        raised(g, font, number, x + width - edge - font.width(number), y + 4, shadow);
     }
 
-    private static int shade(int accent, float towardsPanel) {
-        return FastColor.ARGB32.lerp(towardsPanel, accent, BACKGROUND) & 0xFFFFFF;
+    private static void raised(GuiGraphics g, Font font, String text, int x, int y, int shadow) {
+        g.drawString(font, text, x + 1, y + 1, shadow, false);
+        g.drawString(font, text, x, y, 0xFFFFFFFF, false);
     }
 
-    private static void drawRow(GuiGraphics g, Font font, Entry entry, int accent, Mode mode, int x, int y, int width) {
-        int height = mode.pitch - 1;
-        fillAcross(g, x, y, width, height, ROW_ALPHA | shade(accent, 0.72F), ROW_ALPHA | shade(accent, 0.9F));
-        g.fill(x, y, x + 1, y + height, accent);
+    private static void drawRow(GuiGraphics g, Font font, Entry entry, int background, Mode mode, int x, int y, int width) {
+        int height = mode.pitch;
+        g.fill(x, y, x + width, y + height, background);
         int textY = y + (height - 7) / 2;
         int nameX = mode.spacing.nameX();
         head(g, entry.info(), x + nameX - 12, y + (height - 8) / 2);
@@ -504,16 +409,15 @@ public final class TabList {
             g.drawString(font, name, x + nameX, textY, color);
         }
         int pingX = x + width - mode.spacing.edge() - PING_WIDTH;
-        int right = pingX - SPACE;
+        int right = pingX;
         if (entry.hours() != null) {
-            right -= font.width(entry.hours());
+            right -= PING_GAP + font.width(entry.hours());
             g.drawString(font, entry.hours().getString(), right, textY, HOURS);
-            right -= SPACE;
         }
         if (entry.score() != null) {
-            g.drawString(font, entry.score(), right - font.width(entry.score()), textY, 0xFFFFFFFF);
+            g.drawString(font, entry.score(), right - SPACE - font.width(entry.score()), textY, 0xFFFFFFFF);
         }
-        ping(g, entry.info().getLatency(), pingX, textY + 7);
+        ping(g, entry.info().getLatency(), pingX, textY + 8);
     }
 
     private static void head(GuiGraphics g, PlayerInfo info, int x, int y) {
@@ -525,7 +429,7 @@ public final class TabList {
         PlayerFaceRenderer.draw(g, info.getSkin().texture(), x, y, 8, hat, upsideDown);
     }
 
-    /** The bars of vanilla's thresholds, so that five means the same as its icon. */
+    /** The bars of vanilla's thresholds; the list draws four, so the best two look the same. */
     static int bars(int latency) {
         if (latency < 0) {
             return 0;
@@ -535,9 +439,9 @@ public final class TabList {
 
     private static void ping(GuiGraphics g, int latency, int x, int bottom) {
         int filled = bars(latency);
-        for (int bar = 0; bar < 5; bar++) {
-            int color = bar >= filled ? PING_EMPTY : filled > 2 ? PING_GOOD : PING_BAD;
-            g.fill(x + bar * 2, bottom - 2 - bar, x + bar * 2 + 1, bottom, color);
+        for (int bar = 0; bar < 4; bar++) {
+            int color = bar >= filled ? PING_EMPTY : filled > 3 ? PING_GOOD : PING_BAD;
+            g.fill(x + bar * 2, bottom - 1 - 2 * bar, x + bar * 2 + 1, bottom, color);
         }
     }
 }

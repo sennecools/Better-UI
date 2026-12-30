@@ -733,7 +733,7 @@ class ChatLayoutTest {
         int ally = owner + 2;
         List<ChatReply.Box> boxes = new ArrayList<>();
         assertEquals(List.of((100 + ally) + " Ally: hi", "end " + (148 + ally)), draw(line, boxes));
-        assertBadges(List.of("100-" + (100 + owner)), boxes);
+        assertBadges(message, leading(100, message), boxes);
         assertEquals(ally + 48, line.width(SPLITTER));
         Style badge = cells(vanilla).get(1).getValue();
         assertEquals(RANK.getClickEvent(), badge.getClickEvent());
@@ -746,6 +746,18 @@ class ChatLayoutTest {
         assertEquals(name, line.styleAt(SPLITTER, ally + 23));
         assertEquals(BODY, line.styleAt(SPLITTER, ally + 47));
         assertNull(line.styleAt(SPLITTER, ally + 48));
+    }
+
+    @Test
+    void aGradientSenderKeepsItsLineForTheGlintWithoutMovingAnything() throws Exception {
+        Component message = Component.literal("<")
+                .append(ColoredText.parse("<gradient:#ff0000:#0000ff>Ally</gradient>"))
+                .append("> look");
+        useConfig(legacy(false, false));
+        FormattedCharSequence line = wrap(message, WIDE).getFirst();
+        ChatLayout layout = assertInstanceOf(ChatLayout.class, line);
+        assertEquals(cells(vanilla(message, WIDE).getFirst()), cells(layout));
+        assertEquals(SPLITTER.stringWidth(vanilla(message, WIDE).getFirst()), layout.width(SPLITTER), 0.5F);
     }
 
     @Test
@@ -764,11 +776,11 @@ class ChatLayoutTest {
         int owner = widths(message).getFirst();
         List<ChatReply.Box> boxes = new ArrayList<>();
         assertEquals(sender(102 + owner, "Ally", " look <here>"), draw(line, boxes));
-        assertBadges(List.of("100-" + (100 + owner)), boxes);
+        assertBadges(message, drawn(100, badges(message).getFirst()), boxes);
         show(ChatUrls.head("Ally"));
         boxes.clear();
         assertEquals(sender(112 + owner, "Ally", " look <here>"), draw(line, boxes));
-        assertBadges(List.of("110-" + (110 + owner)), boxes);
+        assertBadges(message, drawn(110, badges(message).getFirst()), boxes);
         int ally = owner + 12;
         for (int x = 0; x < 10; x++) {
             assertEquals(name, line.styleAt(SPLITTER, x), "x " + x);
@@ -798,7 +810,9 @@ class ChatLayoutTest {
         List<ChatReply.Box> boxes = new ArrayList<>();
         assertEquals(message.getString(), text(line));
         assertEquals(List.of(ally + " Ally: hi ", rest + "   yo", "end " + (rest + 24)), draw(line, boxes));
-        assertBadges(List.of("100-" + (owner - 2), owner + "-" + (vip - 2), vip + "-" + (ally - 2), last + "-" + rest), boxes);
+        List<RankBadges.Badge> badges = badges(message);
+        assertBadges(message, runs(drawn(100, badges.getFirst()), drawn(owner, badges.get(1)), drawn(vip, badges.get(2)),
+                drawn(last, badges.get(3))), boxes);
     }
 
     @ParameterizedTest
@@ -812,11 +826,11 @@ class ChatLayoutTest {
         int ally = 100 + widths.getFirst() + 2 + widths.get(1) + 2;
         List<ChatReply.Box> boxes = new ArrayList<>();
         assertTrue(draw(line, boxes).getFirst().startsWith(ally + " Ally"));
-        assertBadges(leading(100, message), boxes);
+        assertBadges(message, leading(100, message), boxes);
         show(ChatUrls.head("Ally"));
         boxes.clear();
         assertTrue(draw(line, boxes).getFirst().startsWith((ally + 10) + " Ally"));
-        assertBadges(leading(110, message), boxes);
+        assertBadges(message, leading(110, message), boxes);
         for (int width = ally - 100; width <= 200; width++) {
             for (FormattedCharSequence wrapped : wrap(message, width)) {
                 assertFits(wrapped, width);
@@ -831,7 +845,7 @@ class ChatLayoutTest {
             Component message = Component.literal(text);
             List<ChatReply.Box> boxes = new ArrayList<>();
             draw(line(message), boxes);
-            assertBadges(leading(100, message), boxes);
+            assertBadges(message, leading(100, message), boxes);
         }
     }
 
@@ -855,7 +869,7 @@ class ChatLayoutTest {
         List<ChatReply.Box> boxes = new ArrayList<>();
         int text = 110 + widths(message).stream().mapToInt(width -> width + 2).sum();
         assertEquals(List.of(text + " Steve: hi", "end " + (text + 54)), draw(line, boxes));
-        assertBadges(leading(110, message), boxes);
+        assertBadges(-1, message, leading(110, message), boxes);
         assertEquals(cells(vanilla(message, WIDE).getFirst()), cells(line));
     }
 
@@ -950,7 +964,7 @@ class ChatLayoutTest {
         List<ChatReply.Box> boxes = new ArrayList<>();
         ChatLayout line = assertInstanceOf(ChatLayout.class, wrap(message, WIDE).getFirst());
         assertEquals(List.of(text + " " + " " + level + " ", name + " " + rest, "end " + (name + rest.length() * CHAR)), draw(line, boxes));
-        assertBadges(List.of("110-" + text, rank + "-" + (name - 2)), boxes);
+        assertBadges(message, runs(List.of("110-" + text), drawn(rank, badges(message).get(1))), boxes);
     }
 
     @Test
@@ -1009,7 +1023,7 @@ class ChatLayoutTest {
         int rest = vip + widths(message).get(1);
         List<ChatReply.Box> boxes = new ArrayList<>();
         assertEquals(List.of((100 + ally) + " Ally: hi ", (110 + emote) + "  ", (100 + rest) + "  yo", "end " + (118 + rest)), draw(line, boxes));
-        assertBadges(List.of("110-" + (110 + owner), (100 + vip) + "-" + (100 + rest)), boxes);
+        assertBadges(message, runs(drawn(110, badges(message).getFirst()), drawn(100 + vip, badges(message).get(1))), boxes);
         assertEquals(rest + 18, line.width(SPLITTER));
         for (int x = 0; x < 10; x++) {
             assertEquals(name, line.styleAt(SPLITTER, x), "x " + x);
@@ -1038,7 +1052,7 @@ class ChatLayoutTest {
         ChatLayout line = line(discord("hi"));
         List<ChatReply.Box> boxes = new ArrayList<>();
         assertEquals(List.of("120 Ally: hi", "end 168"), draw(line, boxes));
-        assertBadges(0, List.of("110-118"), boxes);
+        assertBadges(discord("hi"), List.of("110-118"), boxes);
         assertEquals("[Discord] Ally: hi", text(line));
         assertEquals(name, line.styleAt(SPLITTER, 0));
         assertEquals(name, line.styleAt(SPLITTER, 9));
@@ -1108,11 +1122,11 @@ class ChatLayoutTest {
         int owner = widths(message).get(1);
         List<ChatReply.Box> boxes = new ArrayList<>();
         assertEquals(List.of((112 + owner) + " Ally: hi", "end " + (160 + owner)), draw(line, boxes));
-        assertBadges(List.of("100-108", "110-" + (110 + owner)), boxes);
+        assertBadges(message, runs(List.of("100-108"), drawn(110, badges(message).get(1))), boxes);
         show(AVATAR);
         boxes.clear();
         assertEquals(List.of((122 + owner) + " Ally: hi", "end " + (170 + owner)), draw(line, boxes));
-        assertBadges(List.of("110-118", "120-" + (120 + owner)), boxes);
+        assertBadges(message, runs(List.of("110-118"), drawn(120, badges(message).get(1))), boxes);
         assertEquals(70 + owner, line.width(SPLITTER));
         assertEquals(name, line.styleAt(SPLITTER, 0));
         assertEquals(name, line.styleAt(SPLITTER, 9));
@@ -1143,7 +1157,7 @@ class ChatLayoutTest {
         boxes.clear();
         int end = 146 + widths(Component.literal("[Admin]")).getFirst();
         assertEquals(List.of("110 Ally: ", end + "  yo", "end " + (end + 18)), draw(body, boxes));
-        assertBadges(List.of("100-108", "146-" + end), boxes);
+        assertBadges(Component.literal("[Admin]"), runs(List.of("100-108"), drawn(146, badges(Component.literal("[Admin]")).getFirst())), boxes);
         assertEquals(Style.EMPTY, body.styleAt(SPLITTER, 45));
         assertEquals(BODY, body.styleAt(SPLITTER, 46));
         assertEquals(BODY, body.styleAt(SPLITTER, end - 83));
@@ -1160,7 +1174,7 @@ class ChatLayoutTest {
         List<ChatReply.Box> boxes = new ArrayList<>();
         int end = CHAR + widths(message).getFirst();
         assertEquals(List.of("100  ", (100 + end) + "  yo", "end " + (118 + end)), draw(line, boxes));
-        assertBadges(List.of("106-" + (100 + end)), boxes);
+        assertBadges(message, drawn(106, badges(message).getFirst()), boxes);
         assertEquals(Style.EMPTY, line.styleAt(SPLITTER, 5));
         assertEquals(RANK.getClickEvent(), line.styleAt(SPLITTER, 6).getClickEvent());
         assertEquals(RANK.getClickEvent(), line.styleAt(SPLITTER, end - 1).getClickEvent());
@@ -1226,17 +1240,38 @@ class ChatLayoutTest {
         return ((List<String>) field(Showcase.class, "CHAT").get(null)).stream().<Component>map(ColoredText::parse).toList();
     }
 
+    private static List<RankBadges.Badge> badges(Component message) {
+        return RankBadges.find(message, 0, message.getString().length());
+    }
+
     private static List<Integer> widths(Component message) {
-        return RankBadges.find(message, 0, message.getString().length()).stream().map(RankBadges::width).toList();
+        return badges(message).stream().map(RankBadges::width).toList();
+    }
+
+    /** The columns a badge at {@code x} covers: a rank casts a shadow one column wide, and its icon tile stands free. */
+    private static List<String> drawn(int x, RankBadges.Badge badge) {
+        int end = x + RankBadges.width(badge);
+        if (badge.title() || badge.icon() != null) {
+            return List.of(x + "-" + end);
+        }
+        if (RankBadges.art(badge) == null) {
+            return List.of(x + "-" + (end + 1));
+        }
+        return List.of(x + "-" + (x + 8), (x + 9) + "-" + (end + 1));
+    }
+
+    @SafeVarargs
+    private static List<String> runs(List<String>... badges) {
+        return Stream.of(badges).flatMap(List::stream).toList();
     }
 
     /** The columns of the badges of a message that starts with all of them, the first one at {@code x}. */
     private static List<String> leading(int x, Component message) {
         List<String> columns = new ArrayList<>();
         int left = x;
-        for (int width : widths(message)) {
-            columns.add(left + "-" + (left + width));
-            left += width + 2;
+        for (RankBadges.Badge badge : badges(message)) {
+            columns.addAll(drawn(left, badge));
+            left += RankBadges.width(badge) + 2;
         }
         return columns;
     }
@@ -1269,15 +1304,17 @@ class ChatLayoutTest {
         return layout.width(SPLITTER);
     }
 
-    private static void assertBadges(List<String> expected, List<ChatReply.Box> boxes) {
-        assertBadges(-1, expected, boxes);
+    private static void assertBadges(Component message, List<String> expected, List<ChatReply.Box> boxes) {
+        assertBadges(0, message, expected, boxes);
     }
 
-    /** A plate starts one pixel above its text line and a logo on it. */
-    private static void assertBadges(int top, List<String> expected, List<ChatReply.Box> boxes) {
+    /** A title starts one pixel above its text line, a rank and a logo on it. */
+    private static void assertBadges(int top, Component message, List<String> expected, List<ChatReply.Box> boxes) {
         assertEquals(expected, columns(boxes));
         assertEquals(top, boxes.stream().mapToInt(ChatReply.Box::top).min().orElseThrow());
-        assertEquals(8, boxes.stream().mapToInt(ChatReply.Box::bottom).max().orElseThrow());
+        // The tails of a ribbon rank and their shadow reach one row further down than any other badge.
+        boolean ribbon = badges(message).stream().anyMatch(badge -> !badge.title() && badge.shape() == RankBadges.Shape.RIBBON);
+        assertEquals(ribbon ? 9 : 8, boxes.stream().mapToInt(ChatReply.Box::bottom).max().orElseThrow());
     }
 
     private static List<String> columns(List<ChatReply.Box> boxes) {
@@ -1489,6 +1526,20 @@ class ChatLayoutTest {
         @Override
         public MultiBufferSource.BufferSource bufferSource() {
             return new Quads(boxes);
+        }
+
+        // Only the glint over a gradient name draws like this, and whether it shows depends on the clock.
+        @Override
+        public void enableScissor(int minX, int minY, int maxX, int maxY) {
+        }
+
+        @Override
+        public void disableScissor() {
+        }
+
+        @Override
+        public int drawString(Font font, FormattedCharSequence text, float x, float y, int color, boolean shadow) {
+            return 0;
         }
 
         @Override

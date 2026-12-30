@@ -1,46 +1,83 @@
 package com.senne.betterui;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.math.Axis;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.util.Locale;
 import net.minecraft.Util;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FastColor;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 
-/** The level-up above the crosshair: two lines open, the level types out, small pluses drift and it all fades. */
+/**
+ * The level-up above the crosshair: the letters tumble in, XP orbs fly into the old level, the new one slams in with
+ * glint particles, and a plate names what it unlocked.
+ */
 @EventBusSubscriber(modid = "betterui", value = Dist.CLIENT)
 final class LevelUpOverlay {
     private static final LevelUpQueue QUEUE = new LevelUpQueue();
 
-    private static final String LABEL = "LEVEL UP";
-    private static final int GOLD = 0xFFC23D;
-    private static final int PALE_GOLD = 0xFFF3C4;
-    private static final int TYPING = 0xFFE08A;
+    private static final String WORD = "Level";
+    // The letters of the glyph texture, one column each.
+    private static final String LETTERS = "Levl0123456789";
+    private static final int CELL = 16;
+    private static final int LABEL_ROW = 0;
+    private static final int OLD_ROW = 1;
+    private static final int NEW_ROW = 2;
+    private static final int WHITE_ROW = 3;
+    // The top and bottom color of each row but the white one.
+    private static final int[][] INKS = {{0xFFF2B0, 0xFFB020}, {0xE8EDF5, 0x93A0B8}, {0xFFF6C8, 0xFF9D1C}};
+    private static final int OUTLINE = 0x2A1704;
+    // Mock-up pixels per font pixel, and the height of a letter image in font pixels.
+    private static final int FONT_SIZE = 10;
+    private static final int LETTER_HEIGHT = 13;
     private static final int WHITE = 0xFFFFFF;
-    private static final int PLAIN_FROM = 0xA9B9E6;
+    private static final int GOLD = 0xFFB020;
+    private static final int PLATE = 0xD70C0E18;
+    private static final int PLAIN_FROM = 0xC4D0F5;
     private static final int PLAIN_TO = 0x7F97FF;
-    private static final int LINE_LENGTH = 50;
-    private static final float NUMBER_SCALE = 3;
     static final int SHADE_WIDTH = 144;
     static final int SHADE_HEIGHT = 64;
     // Just above what the soft edge still has at the border of its grid, so that border is fully clear.
     private static final float SHADE_FLOOR = 0.045F;
-    // Each plus: its place from the middle of the number line, and its strength.
-    private static final float[][] PLUSES = {
-            {-110, 10, 1F}, {-87, 26, 0.6F}, {-72, 3, 0.45F}, {110, 11, 1F},
-            {86, 28, 0.6F}, {71, 1, 0.45F}, {134, -2, 0.5F}, {-135, -1, 0.5F}};
+
+    private static final ResourceLocation GLYPHS = ResourceLocation.fromNamespaceAndPath("betterui", "level_up_glyphs");
+    private static final ResourceLocation FONT = ResourceLocation.withDefaultNamespace("textures/font/ascii.png");
+    private static final ResourceLocation ORB = ResourceLocation.withDefaultNamespace("textures/entity/experience_orb.png");
+    private static final ResourceLocation[] GLINT = new ResourceLocation[8];
+
+    static {
+        for (int i = 0; i < GLINT.length; i++) {
+            GLINT[i] = ResourceLocation.withDefaultNamespace("textures/particle/glitter_" + i + ".png");
+        }
+    }
+
+    // The width of each letter in font pixels, known once the texture is made.
+    @Nullable
+    private static int[] widths;
+    @Nullable
+    private static ItemStack nameTag;
 
     private LevelUpOverlay() {
     }
@@ -74,87 +111,277 @@ final class LevelUpOverlay {
     }
 
     static void draw(GuiGraphics g, Font font, LevelUpQueue.Notice notice, float t) {
-        float out = clamp((t - LevelUpQueue.OUT_MILLIS / 1000F) / 0.4F);
-        float left = 1 - out;
+        int[] width = glyphs();
+        float scale = (float) Minecraft.getInstance().getWindow().getGuiScale();
+        // A font pixel is a whole number of screen pixels; on GUI scale 3 the mock-up is matched exactly.
+        float unit = Math.round(scale * FONT_SIZE / 3) / (FONT_SIZE * scale);
         int cx = g.guiWidth() / 2;
-        int top = Math.max(12, g.guiHeight() / 2 - 70) - (int) (out * 8);
-        shade(g, cx, top + 18, 50 * clamp(t / 0.4F) * left);
-        heading(g, cx, top, t, left);
-        number(g, font, cx, top + 12, notice.level(), t, left);
-        if (t > 0.55F) {
-            pluses(g, cx, top + 12, t, left);
+        int cy = Math.max(40, g.guiHeight() / 2 - 62);
+        float left = 1 - LevelUpMotion.leaving(t);
+        shade(g, cx, cy + Math.round(7 * unit), 50 * LevelUpMotion.clamp(t / 0.4F) * left);
+
+        String old = Integer.toString(notice.oldLevel());
+        String now = Integer.toString(notice.level());
+        float wordWidth = width(width, WORD) + advance(4);
+        float nowWidth = width(width, now);
+        float from = -(wordWidth + nowWidth) / 2;
+        float number = from + wordWidth + nowWidth / 2;
+        float first = from + advance(width[0]) / 2F;
+
+        g.pose().pushPose();
+        g.pose().translate(cx, cy, 0);
+        g.pose().scale(unit, unit, 1);
+        ring(g, number, t);
+        orbs(g, number, t);
+        float x = from;
+        for (int i = 0; i < WORD.length(); i++) {
+            float step = advance(width[LETTERS.indexOf(WORD.charAt(i))]);
+            letter(g, WORD.charAt(i), LABEL_ROW, width, LevelUpMotion.word(i, x + step / 2, x + step / 2 - first, t));
+            x += step;
         }
-        if (t > 1.05F && !notice.unlocks().isEmpty()) {
-            unlockLine(g, font, cx, top + 45, notice, left * clamp((t - 1.05F) / 0.25F));
+        float oldX = number - width(width, old) / 2F;
+        for (int i = 0; i < old.length(); i++) {
+            float step = advance(width[LETTERS.indexOf(old.charAt(i))]);
+            letter(g, old.charAt(i), OLD_ROW, width, LevelUpMotion.oldDigit(i, oldX + step / 2, t));
+            oldX += step;
+        }
+        x = from + wordWidth;
+        for (int i = 0; i < now.length(); i++) {
+            float step = advance(width[LETTERS.indexOf(now.charAt(i))]);
+            letter(g, now.charAt(i), NEW_ROW, width,
+                    LevelUpMotion.newDigit(i, WORD.length() + 1 + i, x + step / 2, x + step / 2 - first, t));
+            x += step;
+        }
+        sparks(g, number, t);
+        g.pose().popPose();
+        g.flush();
+        if (!notice.unlocks().isEmpty()) {
+            unlockPlate(g, font, cx, cy + Math.round(92 * unit), notice, t);
         }
     }
 
-    private static void heading(GuiGraphics g, int cx, int top, float t, float left) {
-        float open = 1 - (float) Math.pow(1 - clamp(t / 0.35F), 3);
-        int length = (int) (LINE_LENGTH * open);
-        int edge = Ui.smallWidth(LABEL) / 2 + 5;
-        int gold = argb(left, GOLD);
-        g.fill(cx - edge - 1, top + 2, cx - edge + 1, top + 3, gold);
-        g.fill(cx + edge - 1, top + 2, cx + edge + 1, top + 3, gold);
-        g.fill(cx - edge - 3 - length, top + 2, cx - edge - 3, top + 3, gold);
-        g.fill(cx + edge + 3, top + 2, cx + edge + 3 + length, top + 3, gold);
-        int letters = Math.min(LABEL.length(), Math.max(0, (int) ((t - 0.12F) / 0.05F)));
-        if (letters > 0) {
-            Ui.small(g, LABEL.substring(0, letters), cx - Ui.smallWidth(LABEL) / 2, top, gold);
-        }
+    private static int advance(int width) {
+        return (width + 1) * FONT_SIZE;
     }
 
-    private static void number(GuiGraphics g, Font font, int cx, int top, int level, float t, float left) {
-        String full = "Level " + level;
-        int letters = Math.min(full.length(), Math.max(0, (int) ((t - 0.3F) / 0.06F)));
-        if (letters == 0 || alpha(left) < 4) {
+    private static int width(int[] width, String text) {
+        int sum = 0;
+        for (int i = 0; i < text.length(); i++) {
+            sum += advance(width[LETTERS.indexOf(text.charAt(i))]);
+        }
+        return sum;
+    }
+
+    private static void letter(GuiGraphics g, char c, int row, int[] width, @Nullable LevelUpMotion.Letter at) {
+        if (at == null || at.alpha() <= 0 || at.scale() <= 0.02F) {
             return;
         }
-        Component text = letters < full.length()
-                ? Component.literal(full.substring(0, letters)).withColor(TYPING)
-                : gradient(full, PALE_GOLD, GOLD);
+        int column = LETTERS.indexOf(c);
+        int pixels = width[column] + 3;
+        float halfWidth = pixels * FONT_SIZE / 2F;
+        float halfHeight = LETTER_HEIGHT * FONT_SIZE / 2F;
         g.pose().pushPose();
-        g.pose().translate(cx - font.width(full) * NUMBER_SCALE / 2, top, 0);
-        g.pose().scale(NUMBER_SCALE, NUMBER_SCALE, 1);
-        g.drawString(font, text, 0, 0, argb(left, WHITE));
+        g.pose().translate(at.x(), at.y(), 0);
+        g.pose().mulPose(Axis.ZP.rotationDegrees(at.angle()));
+        g.pose().scale(at.scale(), at.scale(), 1);
+        Matrix4f pose = g.pose().last().pose();
+        VertexConsumer out = g.bufferSource().getBuffer(RenderType.text(GLYPHS));
+        glyph(out, pose, column, row, pixels, halfWidth, halfHeight, argb(at.alpha(), WHITE));
+        if (at.flash() * at.alpha() > 0) {
+            glyph(out, pose, column, WHITE_ROW, pixels, halfWidth, halfHeight, argb(at.flash() * at.alpha(), WHITE));
+        }
         g.pose().popPose();
     }
 
-    private static void pluses(GuiGraphics g, int cx, int top, float t, float left) {
-        int drift = (int) ((t - 0.55F) * 6) / 2;
-        for (int i = 0; i < PLUSES.length; i++) {
-            float strength = PLUSES[i][2];
-            float seen = left * strength * clamp((t - 0.55F - i * 0.05F) / 0.25F);
-            if (seen <= 0) {
-                continue;
-            }
-            int color = argb(seen, GOLD);
-            int x = cx + (int) PLUSES[i][0];
-            int y = top + (int) PLUSES[i][1] - drift;
-            if (strength == 1) {
-                g.fill(x - 3, y, x + 4, y + 2, color);
-                g.fill(x, y - 3, x + 2, y, color);
-                g.fill(x, y + 2, x + 2, y + 5, color);
-            } else {
-                g.fill(x - 2, y, x + 3, y + 1, color);
-                g.fill(x, y - 2, x + 1, y, color);
-                g.fill(x, y + 1, x + 1, y + 3, color);
+    private static void glyph(VertexConsumer out, Matrix4f pose, int column, int row, int pixels, float halfWidth,
+            float halfHeight, int color) {
+        float u = column * CELL;
+        float v = row * CELL;
+        float across = LETTERS.length() * CELL;
+        float down = (WHITE_ROW + 1) * CELL;
+        textured(out, pose, -halfWidth, -halfHeight, halfWidth, halfHeight,
+                u / across, v / down, (u + pixels) / across, (v + LETTER_HEIGHT) / down, color);
+    }
+
+    private static void ring(GuiGraphics g, float number, float t) {
+        VertexConsumer out = g.bufferSource().getBuffer(RenderType.gui());
+        Matrix4f pose = g.pose().last().pose();
+        for (LevelUpMotion.Dot dot : LevelUpMotion.ring(number, t)) {
+            int color = argb(dot.alpha(), 0xFFE08A);
+            float x = dot.x() - dot.size() / 2F;
+            float y = dot.y() - dot.size() / 2F;
+            out.addVertex(pose, x, y, 0).setColor(color);
+            out.addVertex(pose, x, y + dot.size(), 0).setColor(color);
+            out.addVertex(pose, x + dot.size(), y + dot.size(), 0).setColor(color);
+            out.addVertex(pose, x + dot.size(), y, 0).setColor(color);
+        }
+    }
+
+    private static void orbs(GuiGraphics g, float number, float t) {
+        VertexConsumer out = g.bufferSource().getBuffer(RenderType.text(ORB));
+        Matrix4f pose = g.pose().last().pose();
+        for (LevelUpMotion.Orb orb : LevelUpMotion.orbs(number, t)) {
+            int red = (int) ((Math.sin(orb.colorTime() * 9) + 1) / 2 * 204);
+            int blue = (int) ((Math.sin(orb.colorTime() * 9 + 4) + 1) * 25.5);
+            float u = orb.frame() % 4 / 4F;
+            float v = orb.frame() / 4 / 4F;
+            textured(out, pose, orb.x() - 24, orb.y() - 24, orb.x() + 24, orb.y() + 24, u, v, u + 0.25F, v + 0.25F,
+                    0xFF000000 | red << 16 | 0xFF00 | blue);
+        }
+    }
+
+    private static void sparks(GuiGraphics g, float number, float t) {
+        var sparks = LevelUpMotion.sparks(number, t);
+        Matrix4f pose = g.pose().last().pose();
+        // One batch for each frame of the glint texture.
+        for (int frame = 0; frame < GLINT.length; frame++) {
+            VertexConsumer out = null;
+            for (LevelUpMotion.Spark spark : sparks) {
+                if (spark.frame() != frame) {
+                    continue;
+                }
+                if (out == null) {
+                    out = g.bufferSource().getBuffer(RenderType.text(GLINT[frame]));
+                }
+                float half = spark.size() * 4;
+                textured(out, pose, spark.x() - half, spark.y() - half, spark.x() + half, spark.y() + half,
+                        0, 0, 1, 1, 0xFF000000 | spark.rgb());
             }
         }
     }
 
-    private static void unlockLine(GuiGraphics g, Font font, int cx, int top, LevelUpQueue.Notice notice, float seen) {
-        if (alpha(seen) < 4) {
+    private static void textured(VertexConsumer out, Matrix4f pose, float x0, float y0, float x1, float y1,
+            float u0, float v0, float u1, float v1, int color) {
+        out.addVertex(pose, x0, y0, 0).setColor(color).setUv(u0, v0).setLight(LightTexture.FULL_BRIGHT);
+        out.addVertex(pose, x0, y1, 0).setColor(color).setUv(u0, v1).setLight(LightTexture.FULL_BRIGHT);
+        out.addVertex(pose, x1, y1, 0).setColor(color).setUv(u1, v1).setLight(LightTexture.FULL_BRIGHT);
+        out.addVertex(pose, x1, y0, 0).setColor(color).setUv(u1, v0).setLight(LightTexture.FULL_BRIGHT);
+    }
+
+    /** The widths of the letters; the first call draws them, from the game's font, into one texture that stays. */
+    private static int[] glyphs() {
+        if (widths != null) {
+            return widths;
+        }
+        Minecraft client = Minecraft.getInstance();
+        int[] measured = new int[LETTERS.length()];
+        NativeImage atlas = new NativeImage(LETTERS.length() * CELL, (WHITE_ROW + 1) * CELL, true);
+        try (InputStream in = client.getResourceManager().getResourceOrThrow(FONT).open();
+                NativeImage sheet = NativeImage.read(in)) {
+            int cell = sheet.getWidth() / 16;
+            for (int column = 0; column < LETTERS.length(); column++) {
+                char c = LETTERS.charAt(column);
+                boolean[][] ink = new boolean[9][8];
+                int right = 0;
+                for (int x = 0; x < 8; x++) {
+                    for (int y = 0; y < 8; y++) {
+                        if (sheet.getPixelRGBA((c & 15) * cell + x * cell / 8, (c >> 4) * cell + y * cell / 8) >>> 24 != 0) {
+                            // Bold: every pixel once more to the right.
+                            ink[x][y] = true;
+                            ink[x + 1][y] = true;
+                            right = Math.max(right, x);
+                        }
+                    }
+                }
+                measured[column] = right + 2;
+                for (int row = 0; row <= WHITE_ROW; row++) {
+                    bake(atlas, column * CELL, row, ink);
+                }
+            }
+        } catch (IOException e) {
+            atlas.close();
+            throw new UncheckedIOException(e);
+        }
+        client.getTextureManager().register(GLYPHS, new DynamicTexture(atlas));
+        widths = measured;
+        return measured;
+    }
+
+    // Outline all around, one font pixel of thickness below, then the face with a light top edge.
+    private static void bake(NativeImage atlas, int left, int row, boolean[][] ink) {
+        int top = row * CELL;
+        if (row != WHITE_ROW) {
+            for (int x = 0; x < ink.length; x++) {
+                for (int y = 0; y < ink[x].length; y++) {
+                    if (!ink[x][y]) {
+                        continue;
+                    }
+                    for (int dx = -1; dx <= 1; dx++) {
+                        for (int dy = -1; dy <= 2; dy++) {
+                            put(atlas, left + 1 + x + dx, top + 1 + y + dy, OUTLINE);
+                        }
+                    }
+                }
+            }
+        }
+        for (int x = 0; x < ink.length; x++) {
+            for (int y = 0; y < ink[x].length; y++) {
+                if (ink[x][y]) {
+                    int depth = row == WHITE_ROW ? WHITE : FastColor.ARGB32.lerp(0.45F, INKS[row][1], 0) & WHITE;
+                    put(atlas, left + 1 + x, top + 2 + y, depth);
+                }
+            }
+        }
+        for (int x = 0; x < ink.length; x++) {
+            for (int y = 0; y < ink[x].length; y++) {
+                if (!ink[x][y]) {
+                    continue;
+                }
+                int face = WHITE;
+                if (row != WHITE_ROW) {
+                    face = FastColor.ARGB32.lerp(y / 7F, INKS[row][0], INKS[row][1]);
+                    if (y == 0 || !ink[x][y - 1]) {
+                        face = FastColor.ARGB32.lerp(0.55F, face, WHITE);
+                    }
+                }
+                put(atlas, left + 1 + x, top + 1 + y, face & WHITE);
+            }
+        }
+    }
+
+    private static void put(NativeImage image, int x, int y, int rgb) {
+        image.setPixelRGBA(x, y, FastColor.ABGR32.fromArgb32(0xFF000000 | rgb));
+    }
+
+    private static void unlockPlate(GuiGraphics g, Font font, int cx, int top, LevelUpQueue.Notice notice, float t) {
+        float open = LevelUpMotion.clamp((t - LevelUpMotion.SLAM - 0.25F) / 0.35F);
+        if (open <= 0) {
             return;
         }
+        float gone = LevelUpMotion.clamp((t - 4.1F) / 0.3F);
         LevelUpQueue.Unlock first = notice.unlocks().get(0);
-        String lead = first.label() + " unlocked: ";
+        String lead = "New " + first.label().toLowerCase(Locale.ROOT) + ":";
         String more = notice.unlocks().size() > 1 ? " +" + (notice.unlocks().size() - 1) + " more" : "";
-        String name = Ui.fit(font, first.name(), g.guiWidth() - 16 - font.width(lead) - font.width(more));
+        int room = g.guiWidth() - 16 - 28 - font.width(lead) - font.width(more);
+        // Bold adds a pixel to every letter.
+        String name = Ui.fit(font, first.name(), room - first.name().length());
         int from = first.colors().isEmpty() ? PLAIN_FROM : first.colors().get(0);
         int to = first.colors().isEmpty() ? PLAIN_TO : first.colors().get(first.colors().size() - 1);
-        Component line = Component.literal(lead).append(gradient(name, from, to)).append(more);
-        g.drawString(font, line, cx - font.width(line) / 2, top, argb(seen, WHITE));
+        Component styled = gradient(name, from, to).withStyle(style -> style.withBold(true));
+        int full = 28 + font.width(lead) + font.width(styled) + font.width(more);
+        int wide = Math.round(full * LevelUpMotion.back(open, 1.3F) * (1 - gone) / 2) * 2;
+        if (wide <= 3) {
+            return;
+        }
+        g.fill(cx - wide / 2, top, cx + wide / 2, top + 16, PLATE);
+        g.fill(cx - wide / 2, top, cx + wide / 2, top + 1, 0xFF000000 | GOLD);
+        g.fill(cx - wide / 2, top + 15, cx + wide / 2, top + 16, 0xFF000000 | GOLD);
+        if (open < 1 || gone > 0) {
+            return;
+        }
+        int x = cx - full / 2;
+        if (nameTag == null) {
+            nameTag = new ItemStack(Items.NAME_TAG);
+        }
+        g.pose().pushPose();
+        g.pose().translate(x + 4, top + 2, 0);
+        g.pose().scale(0.75F, 0.75F, 1);
+        g.renderItem(nameTag, 0, 0);
+        g.pose().popPose();
+        g.drawString(font, lead, x + 18, top + 5, 0xFF000000 | WHITE);
+        int afterName = x + 18 + font.width(lead) + 3;
+        g.drawString(font, styled, afterName, top + 5, 0xFF000000 | WHITE);
+        g.drawString(font, more, afterName + font.width(styled), top + 5, 0xFF000000 | WHITE);
     }
 
     private static MutableComponent gradient(String text, int from, int to) {
@@ -202,15 +429,7 @@ final class LevelUpOverlay {
         return Math.max(0, soft - SHADE_FLOOR) / (1 - SHADE_FLOOR);
     }
 
-    private static int alpha(float seen) {
-        return (int) (clamp(seen) * 255);
-    }
-
     private static int argb(float seen, int rgb) {
-        return alpha(seen) << 24 | rgb;
-    }
-
-    private static float clamp(float value) {
-        return Math.max(0, Math.min(1, value));
+        return (int) (LevelUpMotion.clamp(seen) * 255) << 24 | rgb;
     }
 }

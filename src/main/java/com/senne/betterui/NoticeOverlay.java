@@ -1,18 +1,13 @@
 package com.senne.betterui;
 
 import com.senne.betterui.mixin.ToastComponentAccessor;
+import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.PlayerFaceRenderer;
 import net.minecraft.client.gui.screens.ChatScreen;
-import net.minecraft.client.multiplayer.PlayerInfo;
-import net.minecraft.client.resources.DefaultPlayerSkin;
-import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.util.FastColor;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -22,26 +17,19 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.CustomizeGuiOverlayEvent;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import org.jetbrains.annotations.Nullable;
 
 /** Draws the notices below toasts, boss bars and effect icons, and only where no menu is open. */
 @EventBusSubscriber(modid = "betterui", value = Dist.CLIENT)
 final class NoticeOverlay {
-    static final int WIDTH = 180;
-    private static final int LOW = 37;
-    private static final int GAP = 7;
+    static final int WIDTH = 190;
+    private static final int MARGIN = 2;
+    private static final int GAP = 2;
     private static final int TOP = 12;
     private static final int TOAST_SLOT = 32;
-    private static final int TEXT_X = 37;
-    private static final int TEXT_Y = 15;
-    private static final int TEXT_WIDTH = WIDTH - TEXT_X - 6;
-    private static final int ROW = 10;
-    private static final int FILL = 0xEE141A29;
-    private static final int EDGE = 0xFF05070C;
-    private static final int PLATE = 0xFF0B0F19;
-    private static final int MONEY = 0xFFFFB938;
-    private static final int HINT = 0xFF9AA6BF;
 
     private static final NoticeQueue QUEUE = new NoticeQueue();
+    private static final List<NoticeQueue.Entry> DRAWN = new ArrayList<>();
     private static long lastFrame;
     private static int bossBottom;
     private static int bossRight;
@@ -54,7 +42,7 @@ final class NoticeOverlay {
         NoticeHandlers.notices((kind, data) -> {
             NoticeQueue.Card card = NoticeQueue.Card.read(kind, data);
             if (card != null) {
-                QUEUE.add(card);
+                QUEUE.add(card, Util.getMillis());
             }
         });
     }
@@ -62,6 +50,27 @@ final class NoticeOverlay {
     @SubscribeEvent
     static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         QUEUE.clear();
+        DRAWN.clear();
+    }
+
+    /** The topmost invitation on screen that keys can answer; null while a menu or the chat is open. */
+    @Nullable
+    static NoticeQueue.Card actionable() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.screen != null || hidden(minecraft)) {
+            return null;
+        }
+        long now = Util.getMillis();
+        for (NoticeQueue.Entry entry : DRAWN) {
+            if (entry.answerable(now)) {
+                return entry.card;
+            }
+        }
+        return null;
+    }
+
+    static void dismiss(NoticeQueue.Card card) {
+        QUEUE.dismiss(card);
     }
 
     @SubscribeEvent
@@ -84,11 +93,15 @@ final class NoticeOverlay {
                 (g, delta) -> render(g));
     }
 
+    private static boolean hidden(Minecraft minecraft) {
+        return minecraft.player == null || minecraft.options.hideGui || minecraft.getDebugOverlay().showDebugScreen()
+                || minecraft.options.keyPlayerList.isDown();
+    }
+
     private static void render(GuiGraphics g) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null || minecraft.options.hideGui || minecraft.getDebugOverlay().showDebugScreen()
-                || minecraft.options.keyPlayerList.isDown()
-                || minecraft.screen != null && !(minecraft.screen instanceof ChatScreen)) {
+        DRAWN.clear();
+        if (hidden(minecraft) || minecraft.screen != null && !(minecraft.screen instanceof ChatScreen)) {
             return;
         }
         int top = top(((ToastComponentAccessor) minecraft.getToasts()).betterui$slots().length(), bossBottom, bossRight,
@@ -98,11 +111,15 @@ final class NoticeOverlay {
             return;
         }
         long now = Util.getMillis();
-        QUEUE.advance(Math.clamp(now - lastFrame, 0, 100));
+        long millis = Math.clamp(now - lastFrame, 0, 100);
         lastFrame = now;
         int y = top;
-        for (NoticeQueue.Entry entry : QUEUE.shown()) {
-            y += draw(g, minecraft, entry.card, g.guiWidth() - WIDTH + Math.round(entry.outside() * (WIDTH + 2)), y) + GAP;
+        for (NoticeQueue.Entry entry : QUEUE.advance(millis, g.guiHeight() - top, GAP, NoticeArt::height)) {
+            int x = g.guiWidth() - WIDTH - MARGIN + Math.round(entry.outside() * (WIDTH + MARGIN + 2));
+            if (x < g.guiWidth()) {
+                DRAWN.add(entry);
+            }
+            y += NoticeArt.render(g, entry.card, x, y, entry.seen() / 1000.0, entry.elapsed(now)) + GAP;
         }
     }
 
@@ -127,47 +144,5 @@ final class NoticeOverlay {
             }
         }
         return bottom;
-    }
-
-    private static int draw(GuiGraphics g, Minecraft minecraft, NoticeQueue.Card card, int x, int y) {
-        Font font = minecraft.font;
-        List<String> lines = Ui.wrap(font, card.text(), TEXT_WIDTH, 3);
-        int rows = lines.size() + (card.money() == null ? 0 : 1) + (card.hint() == null ? 0 : 1);
-        int height = Math.max(LOW, TEXT_Y + rows * ROW + 2);
-        g.fill(x - 1, y - 1, x + WIDTH, y, EDGE);
-        g.fill(x - 1, y + height, x + WIDTH, y + height + 1, EDGE);
-        g.fill(x - 1, y, x, y + height, EDGE);
-        g.fill(x + 80, y, x + WIDTH, y + height, FILL);
-        int glow = FastColor.ARGB32.lerp(0.7F, card.accent() & 0xFFFFFF | 0xEE000000, FILL);
-        for (int step = 0; step < 40; step++) {
-            g.fill(x + step * 2, y, x + step * 2 + 2, y + height, FastColor.ARGB32.lerp(step / 39F, glow, FILL));
-        }
-        g.fill(x, y, x + 2, y + height, card.accent());
-        g.fill(x + 7, y + 6, x + 32, y + 31, PLATE);
-        if (card.head() != null) {
-            PlayerFaceRenderer.draw(g, skin(minecraft, card), x + 11, y + 10, 16);
-        } else {
-            g.renderItem(ChatIcons.stack(card.picture()), x + 11, y + 10);
-        }
-        Ui.small(g, card.title(), x + TEXT_X, y + 6, card.accent());
-        int row = y + TEXT_Y;
-        for (String line : lines) {
-            g.drawString(font, line, x + TEXT_X, row, 0xFFFFFFFF);
-            row += ROW;
-        }
-        if (card.money() != null) {
-            ShopArt.icon(g, ShopArt.Icon.COIN, x + TEXT_X, row, 1, UiPalette.GOLD);
-            g.drawString(font, Ui.fit(font, card.money(), TEXT_WIDTH - 11), x + TEXT_X + 11, row, MONEY);
-            row += ROW;
-        }
-        if (card.hint() != null) {
-            g.drawString(font, Ui.fit(font, card.hint(), TEXT_WIDTH), x + TEXT_X, row, HINT);
-        }
-        return height;
-    }
-
-    private static PlayerSkin skin(Minecraft minecraft, NoticeQueue.Card card) {
-        PlayerInfo player = minecraft.getConnection() == null ? null : minecraft.getConnection().getPlayerInfo(card.head());
-        return player != null ? player.getSkin() : DefaultPlayerSkin.get(card.head());
     }
 }

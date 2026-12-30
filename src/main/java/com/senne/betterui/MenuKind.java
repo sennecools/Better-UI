@@ -43,7 +43,7 @@ public enum MenuKind {
         view(SHOP, "New admin listing", "....C....", ".........", ".C.CCC.C.", "....C....", "K...K....");
         view(SHOP, "Edit admin listing", "....C....", ".........", ".C.CCC.C.", "....C....", "K...K...K");
         for (String title : new String[]{"Confirm purchase", "Confirm sale", "Remove listing?", "Feature listing?",
-                "Buy a slot?", "Cancel buy order?"}) {
+                "Buy a slot?", "Cancel buy order?", "Accept request?"}) {
             view(SHOP, title, ".........", "..K.C.K..", ".........");
         }
         view(SHOP, "Trade", "SC.....CS", "CCCSSSCCC", "CCCSSSCCC", "CCCSSSCCC", ".........", "...KKK...");

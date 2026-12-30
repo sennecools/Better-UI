@@ -23,12 +23,13 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 
-/** The questions of a shop that are not a purchase or a sale: what goes away, what it costs and what comes back. */
+/** The questions that are not a purchase or a sale: what goes away, what it costs and what comes back. */
 final class DecisionView implements MenuView {
     static final String REMOVE = "Remove listing?";
     static final String FEATURE = "Feature listing?";
     static final String SLOT = "Buy a slot?";
     static final String CANCEL_ORDER = "Cancel buy order?";
+    static final String REQUEST = "Accept request?";
 
     private static final int NONE = -1;
     private static final int YES = 11;
@@ -74,7 +75,9 @@ final class DecisionView implements MenuView {
         LISTING,
         FEATURE,
         PLACE,
-        ORDER
+        ORDER,
+        /** Another player asks for a game with a stake. */
+        GAME
     }
 
     record Line(String text, int color) {
@@ -147,6 +150,7 @@ final class DecisionView implements MenuView {
         private static final String ADMIN_NAME = "Remove ";
         private static final String CANCELS = "Click to cancel your order";
         private static final Pattern WANTED = Pattern.compile("(\\d{1,18}) of (\\d{1,18})");
+        private static final Pattern INVITATION = Pattern.compile("wants to play (.+) for (.+)\\.");
         private static final Pattern DURATION = Pattern.compile("(\\d{1,9})([hm]) (\\d{1,2})([ms])");
 
         @Nullable
@@ -161,6 +165,7 @@ final class DecisionView implements MenuView {
                 case FEATURE -> feature(name, lines, ShopFacts.of(entry));
                 case SLOT -> place(name, lines);
                 case CANCEL_ORDER -> order(name, lines);
+                case REQUEST -> game(name, lines);
                 default -> null;
             };
         }
@@ -212,6 +217,18 @@ final class DecisionView implements MenuView {
         }
 
         @Nullable
+        private static Question game(String name, List<String> lines) {
+            Matcher invitation = INVITATION.matcher(fromEnd(lines, 2, ""));
+            String balance = fromEnd(lines, 1, "Balance: ");
+            if (!invitation.matches() || balance.isEmpty()) {
+                return null;
+            }
+            String cost = invitation.group(2);
+            return new Question(Kind.GAME, name, null, List.of(invitation.group(1)), cost, Money.of(cost), balance,
+                    Purse.of(balance, cost), "", 0, 0);
+        }
+
+        @Nullable
         private static Question order(String name, List<String> lines) {
             String each = fromEnd(lines, 4, "Pays: ");
             Matcher wanted = WANTED.matcher(fromEnd(lines, 3, "Wanted: "));
@@ -259,6 +276,7 @@ final class DecisionView implements MenuView {
                 case FEATURE -> List.of("Feature listing?");
                 case PLACE -> List.of("Buy one more place?", "Buy one place?");
                 case ORDER -> List.of("Cancel your buy order?", "Cancel buy order?");
+                case GAME -> List.of("Play " + terms.getFirst() + " for coins?", "Play for coins?");
             };
         }
 
@@ -268,6 +286,7 @@ final class DecisionView implements MenuView {
                 case FEATURE -> List.of("Feature for " + cost, "Feature listing", "Feature");
                 case PLACE -> List.of("Buy for " + cost, "Buy place", "Buy");
                 case ORDER -> List.of("Cancel order");
+                case GAME -> List.of("Play for " + cost, "Play");
             };
         }
 
@@ -276,7 +295,7 @@ final class DecisionView implements MenuView {
         }
 
         boolean removes() {
-            return kind != Kind.FEATURE && kind != Kind.PLACE;
+            return kind != Kind.FEATURE && kind != Kind.PLACE && kind != Kind.GAME;
         }
 
         /** The line above the buttons, longest first; empty when there is nothing to add. */
@@ -288,6 +307,7 @@ final class DecisionView implements MenuView {
                 case FEATURE -> purse().enough() ? List.of("Featured items come first under Newest") : List.of("You do not have enough coins");
                 case PLACE -> purse().enough() ? List.of("You pay once and keep the place") : List.of("You do not have enough coins");
                 case ORDER -> List.of();
+                case GAME -> purse().enough() ? List.of("You pay when the game starts") : List.of("You do not have enough coins");
             };
         }
 
@@ -334,6 +354,11 @@ final class DecisionView implements MenuView {
                     lines.add(new Line(left + " no longer wanted", UiPalette.TEXT));
                     lines.add(new Line("Got " + (total - left) + " of " + total, UiPalette.MUTED));
                     lines.add(new Line(terms.getFirst(), UiPalette.GOLD));
+                }
+                case GAME -> {
+                    lines.add(new Line("You pay " + cost, UiPalette.GOLD));
+                    lines.add(new Line(terms.getFirst() + " against " + name, UiPalette.TEXT));
+                    lines.add(balanceLine());
                 }
             }
             return List.copyOf(lines);
@@ -386,7 +411,7 @@ final class DecisionView implements MenuView {
         Rect subject(Kind kind) {
             return !wide ? left : switch (kind) {
                 case OWN_LISTING, LISTING -> middle;
-                case FEATURE, PLACE -> right;
+                case FEATURE, PLACE, GAME -> right;
                 case ADMIN_LISTING, ORDER -> left;
             };
         }
@@ -404,7 +429,7 @@ final class DecisionView implements MenuView {
     // Nobody pays a price that the window has no room for; only drawing knows the font.
     private boolean priced = true;
 
-    /** Whether the menu asks one of the four questions with everything this view tells; else the ordinary layout shows its lines. */
+    /** Whether the menu asks one of these questions with everything this view tells; else the ordinary layout shows its lines. */
     boolean supports(String title, List<MenuEntry> entries) {
         this.title = title;
         return question(entries) != null;
@@ -593,7 +618,7 @@ final class DecisionView implements MenuView {
                 switch (question.kind()) {
                     case OWN_LISTING, LISTING -> removal();
                     case ADMIN_LISTING -> cleared();
-                    case FEATURE, PLACE -> payment();
+                    case FEATURE, PLACE, GAME -> payment();
                     case ORDER -> order();
                 }
                 note();
@@ -761,6 +786,8 @@ final class DecisionView implements MenuView {
             price(places.middle());
             if (question.kind() == Kind.FEATURE && question.listing() != null) {
                 stall(places.right(), question.listing());
+            } else if (question.kind() == Kind.GAME) {
+                opponent(places.right());
             } else {
                 newPlace(places.right());
             }
@@ -867,6 +894,14 @@ final class DecisionView implements MenuView {
             line(listing.stock() < 0 ? List.of("Unlimited") : listing.stock() == 0 ? List.of("Sold out")
                     : List.of(listing.stock() + " in stock", listing.stock() + " left", Long.toString(listing.stock())), box, y,
                     ShopArt.color(listing.level()));
+        }
+
+        private void opponent(Rect box) {
+            Ui.card(g, box, State.PLAIN, false);
+            Column column = column(box, question.name(), 2);
+            cube(g, font, question.name(), column.picture(), false);
+            line(List.of("wants to play"), box, column.row(0), UiPalette.MUTED);
+            line(question.terms(), box, column.row(1), UiPalette.CYAN);
         }
 
         private void newPlace(Rect box) {

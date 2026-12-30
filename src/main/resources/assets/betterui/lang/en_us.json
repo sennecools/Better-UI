@@ -1,6 +1,8 @@
 {
   "key.categories.betterui": "Better-UI",
   "key.betterui.open": "Open Better-UI",
+  "key.betterui.notice_accept": "Accept Invitation",
+  "key.betterui.notice_decline": "Decline Invitation",
   "message.betterui.unsupported": "Better-UI is not available on this server",
   "options.betterui.title": "Better-UI Settings",
   "options.betterui.modern": "Modern",

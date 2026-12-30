@@ -74,15 +74,15 @@ A variant that is gone is a barrier without a price. It is never a card and cann
 ## Wide small letters
 
 `Ui.small` draws the 5 pixel high letters of `BadgeFont` (W5), one GUI pixel per pixel, with a shadow, in one color or a
-gradient. `Ui.smallWidth` gives their width. They are capitals only and are for short labels: badges, the title of a notice,
-the server bars and the large first line of the tab list. Never write a sentence or an amount in them.
+gradient. `Ui.smallWidth` gives their width. Use these capitals for short labels such as badges, notice titles,
+server bars and the large first line of the tab list. Never write a sentence or an amount in them.
 
 ## Screens over the game
 
 | Part | Rules |
 |---|---|
-| `NoticeOverlay` | at most 3 notices at the top right, below toasts, boss bars and effect icons; hidden while a menu, the player list or the debug screen is open. A server sends them with `Notices.show` |
-| `LevelUpOverlay` | the level-up above the crosshair for about 3 seconds; level-ups close together become one, and one that a screen held back for 30 seconds is dropped |
+| `NoticeOverlay` | Shows up to three notices below toasts, boss bars and effect icons. Menus, the player list and the debug screen hide them. With no menu or chat open, Y and N answer the top invitation. Players can rebind both keys. A paid invitation opens a confirmation screen. The server sends notices with `Notices.show`. |
+| `LevelUpOverlay` | the level-up above the crosshair for a few seconds; level-ups close together become one, and one that a screen held back for 30 seconds is dropped |
 | `TabList` | every style but `vanilla`; the server's header and footer as sent, one group per server, own server first. It adds columns, then lowers the rows, and only then shrinks the whole panel |
 
 ## Places

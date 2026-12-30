@@ -3,6 +3,7 @@ package com.senne.betterui.mixin;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.senne.betterui.MenuScale;
+import com.senne.betterui.NoticeKeys;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
 import org.spongepowered.asm.mixin.Final;
@@ -17,7 +18,9 @@ abstract class MouseHandlerMixin {
 
     @WrapMethod(method = "onPress")
     private void betterui$press(long window, int button, int action, int modifiers, Operation<Void> original) {
-        MenuScale.run(minecraft.screen, () -> original.call(window, button, action, modifiers));
+        if (!NoticeKeys.mouse(window, button, action)) {
+            MenuScale.run(minecraft.screen, () -> original.call(window, button, action, modifiers));
+        }
     }
 
     @WrapMethod(method = "onScroll")

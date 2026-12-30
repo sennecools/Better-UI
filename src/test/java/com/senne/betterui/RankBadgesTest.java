@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -44,6 +45,7 @@ class RankBadgesTest {
     Path directory;
 
     private ChatConfig.Values original;
+    private final Predicate<String> online = RankBadges.online;
 
     @BeforeEach
     void useTheOriginalLook() {
@@ -53,6 +55,7 @@ class RankBadgesTest {
 
     @AfterEach
     void restoreConfig() {
+        RankBadges.online = online;
         ChatConfig.set(directory.resolve("restore.json"), original);
     }
 
@@ -129,6 +132,72 @@ class RankBadgesTest {
     })
     void otherTextIsLeftAlone(String text) {
         assertEquals(List.of(), find(Component.literal(text)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "[Helper] senne1009: hi",
+        "<[Helper] senne1009> hi",
+        "[Helper] senne1009",
+        "[Helper] senne1009 #AFK",
+        "[Helper] senne1009  240h",
+        "[Helper] \u265B senne1009: hi",
+        "[Helper] Champion senne1009: hi",
+        "[12:34] [ATM10] \u2605128 [Helper] senne1009: hi",
+        "[SkyBlock] [Helper] senne1009: hi",
+        "Reply: hey\n[Helper] senne1009: hi"
+    })
+    void anUnknownRankInFrontOfAPlayerIsAPlainBadge(String text) {
+        RankBadges.online = "senne1009"::equals;
+        List<Badge> badges = find(Component.literal(text)).stream().filter(badge -> badge.label().equals("HELPER")).toList();
+        assertEquals(List.of("[Helper]"), slices(text, badges));
+        Badge badge = badges.getFirst();
+        assertNull(badge.icon());
+        assertNull(RankBadges.art(badge));
+        assertEquals(RankBadges.Shape.BOX, badge.shape());
+        assertEquals(BadgeFont.width("HELPER") + 4, RankBadges.width(badge));
+        assertArrayEquals(new int[] {0x5A6478, 0x737D91}, badge.stops());
+        assertTrue(BadgeFont.covers(badge.label()));
+    }
+
+    @Test
+    void anUnknownRankKeepsItsOwnSignsAndGradient() {
+        RankBadges.online = name -> true;
+        assertEquals("VIP+", only(Component.literal("[VIP+] senne1009: hi")).label());
+        assertEquals("CO-OWNER", only(Component.literal("[Co-Owner] senne1009: hi")).label());
+        MutableComponent line = Component.empty()
+                .append(Component.literal("[He").withColor(0x112233))
+                .append(Component.literal("lp]").withColor(0x445566))
+                .append(" senne1009: hi");
+        assertArrayEquals(new int[] {0x112233, 0x112233, 0x445566, 0x445566}, only(line).stops());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "[Server] hello",
+        "[BANK] Weekly interest: 5 coins",
+        "[Waypoint] X: 10 Y: 64",
+        "[LagWatch] Warning: low",
+        "[SkyBlock] senne1009 joined the game",
+        "[SkyBlock] senne1009 has made the advancement [Stone Age]",
+        "senne1009: use [Helper] senne1009",
+        "<senne1009> [random] senne1009",
+        "[12:34] senne1009: hi",
+        "[12] senne1009: hi",
+        "[Helper]: senne1009",
+        "[Helper]\nsenne1009: hi",
+        "[seventeen letters] senne1009",
+        "[Helper] nobody: hi",
+        "[Helper] senne1009_the_2nd: hi"
+    })
+    void otherBracketsStayTextWhilePlayersAreOnline(String text) {
+        RankBadges.online = "senne1009"::equals;
+        assertEquals(List.of(), find(Component.literal(text)));
+    }
+
+    @Test
+    void withoutAServerNoOneIsOnline() {
+        assertEquals(List.of(), find(Component.literal("[Helper] senne1009: hi")));
     }
 
     @Test
@@ -367,10 +436,11 @@ class RankBadgesTest {
         }
     }
 
+    // The padding holds the icon tile, both sides of the plate and the ribbon tails.
     @ParameterizedTest
-    @CsvSource({"[Owner], OWNER, SLANTED, 14", "[Insanium], INSANIUM, SLANTED, 14", "[Imperium], IMPERIUM, POINTED, 14",
-        "[Supremium], SUPREMIUM, POINTED, 14", "[Moderator], MOD, BOX, 8", "[Admin], ADMIN, BOX, 8",
-        "[Inferium], INFERIUM, BOX, 8", "[Prudentium], PRUDENTIUM, BOX, 8", "[Tertium], TERTIUM, BOX, 8", "[vip], VIP, BOX, 8"})
+    @CsvSource({"[Owner], OWNER, RIBBON, 25", "[Insanium], INSANIUM, RIBBON, 25", "[Imperium], IMPERIUM, POINTED, 19",
+        "[Supremium], SUPREMIUM, SLANTED, 21", "[Moderator], MOD, BOX, 13", "[Admin], ADMIN, BOX, 13",
+        "[Inferium], INFERIUM, BOX, 13", "[Prudentium], PRUDENTIUM, BOX, 13", "[Tertium], TERTIUM, BOX, 13", "[vip], VIP, BOX, 4"})
     void ranksHaveTheShapeOfTheirTierAroundTheirShortLabel(String text, String label, RankBadges.Shape shape, int padding) {
         Badge badge = only(Component.literal(text).withStyle(ChatFormatting.BOLD));
         assertNull(badge.icon());

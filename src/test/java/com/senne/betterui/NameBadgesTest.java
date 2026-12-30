@@ -12,6 +12,8 @@ import java.util.function.Function;
 import java.util.function.IntUnaryOperator;
 import java.util.function.ToDoubleFunction;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import net.minecraft.Util;
 import net.minecraft.ChatFormatting;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.gui.Font;
@@ -88,16 +90,18 @@ class NameBadgesTest {
     void enableBadges() throws Exception {
         useConfig(BADGES);
         Language.inject(clientLanguage);
+        BadgeRenderer.clock = () -> 0;
     }
 
     @AfterAll
     static void restoreClient() throws Exception {
         field(ChatConfig.class, "values").set(null, originalConfig);
         Language.inject(originalLanguage);
+        BadgeRenderer.clock = Util::getMillis;
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "Ally", "Owner Ally", "Ally [", "[Owner Ally", "Owner] Ally", "[] Ally", "[12h] Ally", "[random] Ally",
+    @ValueSource(strings = {"", "Ally","Owner Ally", "Ally [", "[Owner Ally", "Owner] Ally", "[] Ally", "[12h] Ally", "[random] Ally",
             "Champion Ally", "Ally  240h"})
     void nameWithoutRankIsLeftToVanilla(String name) throws Exception {
         assertVanilla(Component.literal(name));
@@ -203,7 +207,7 @@ class NameBadgesTest {
         Component name = Component.literal("A[VIP] B");
         Font uneven = font(UNEVEN);
         int badgeEnd = 5 + badgeWidth(name);
-        assertEquals(List.of("100 A", "badge 105.." + (100 + badgeEnd), 100 + badgeEnd + GAP + " B"), draw(uneven, name).events);
+        assertEquals(List.of("100 A", "badge 105.." + (100 + badgeEnd + 1), 100 + badgeEnd + GAP + " B"), draw(uneven, name).events);
         assertEquals(badgeEnd + GAP + 5, NameBadges.width(uneven, name));
     }
 
@@ -236,32 +240,52 @@ class NameBadgesTest {
         int alpha = visible >>> 24;
         assertTrue(canvas.badge.stream().anyMatch(vertex -> (vertex.color & 0xFFFFFF) == 0));
         assertTrue(canvas.badge.stream().allMatch(vertex ->
-                vertex.color >>> 24 == ((vertex.color & 0xFFFFFF) == 0 ? alpha * 0xDD / 255 : alpha)));
+                vertex.color >>> 24 == ((vertex.color & 0xFFFFFF) == 0 ? alpha * 0x96 / 255 : alpha)));
     }
 
     @ParameterizedTest
-    @CsvSource({"[Owner], 19", "[Mod], 19", "[Prudentium], 19", "[Mons], 20"})
-    void plateTakesThePixelAboveTheTabRowAndALogoStaysInIt(String name, int top) throws Exception {
+    @CsvSource({"[Owner], 29", "[Mod], 28", "[Prudentium], 28", "[Mons], 28"})
+    void aRankAndALogoStandOnTheTabRowAndARibbonTailReachesBelowIt(String name, int bottom) throws Exception {
         List<Vertex> badge = draw(font, Component.literal(name)).badge;
-        assertEquals(top, min(badge, vertex -> vertex.y));
+        assertEquals(20, min(badge, vertex -> vertex.y));
+        assertEquals(bottom, max(badge, vertex -> vertex.y));
+    }
+
+    @Test
+    void aTitleTakesThePixelAboveTheTabRow() throws Exception {
+        List<Vertex> badge = draw(font, title("").append("Ally")).badge;
+        assertEquals(19, min(badge, vertex -> vertex.y));
         assertEquals(28, max(badge, vertex -> vertex.y));
     }
 
     @ParameterizedTest
     @EnumSource(value = Font.DisplayMode.class, names = {"NORMAL", "SEE_THROUGH"})
-    void nameTagLabelIsCentredInItsPill(Font.DisplayMode mode) {
+    void nameTagLabelIsCentredInItsPlate(Font.DisplayMode mode) {
+        Component name = Component.literal("[Owner]");
+        int width = badgeWidth(name);
         Buffers drawn = new Buffers();
-        assertTrue(NameBadges.drawInWorld(font, Component.literal("[Owner]"), 0, 0, -1, new Matrix4f(), drawn, mode, 0, LIGHT));
-        RenderType background = drawn.vertices.getFirst().type;
-        List<Vertex> pill = drawn.vertices.stream().filter(vertex -> vertex.type == background).toList();
-        List<Vertex> label = drawn.vertices.stream().filter(vertex -> vertex.type != background).toList();
-        List<Vertex> ink = label.stream().filter(vertex -> vertex.color == -1).toList();
-        assertEquals(-1, min(pill, vertex -> vertex.y));
-        assertEquals(8, max(pill, vertex -> vertex.y));
-        assertEquals(min(ink, vertex -> vertex.y) - min(pill, vertex -> vertex.y), max(pill, vertex -> vertex.y) - max(ink, vertex -> vertex.y));
-        assertEquals(min(ink, vertex -> vertex.x), max(pill, vertex -> vertex.x) - max(ink, vertex -> vertex.x));
-        assertTrue(min(label, vertex -> vertex.x) > 0 && max(label, vertex -> vertex.x) < max(pill, vertex -> vertex.x));
-        assertTrue(min(label, vertex -> vertex.y) > -1 && max(label, vertex -> vertex.y) < 8);
+        assertTrue(NameBadges.drawInWorld(font, name, 0, 0, -1, new Matrix4f(), drawn, mode, 0, LIGHT));
+        RenderType type = mode == Font.DisplayMode.NORMAL ? RenderType.textBackground() : RenderType.textBackgroundSeeThrough();
+        assertTrue(drawn.vertices.stream().allMatch(vertex -> vertex.type == type && vertex.light == LIGHT));
+        // Only the plate reaches the first row right of the icon; the ribbon tails start below it.
+        List<Vertex> rim = IntStream.range(0, drawn.vertices.size() / 4)
+                .mapToObj(quad -> drawn.vertices.subList(quad * 4, quad * 4 + 4))
+                .filter(quad -> max(quad, vertex -> vertex.y) == 1 && min(quad, vertex -> vertex.x) >= RankBadges.TILE_ADVANCE)
+                .flatMap(List::stream)
+                .toList();
+        double left = min(rim, vertex -> vertex.x);
+        double right = max(rim, vertex -> vertex.x);
+        assertEquals(RankBadges.TILE_ADVANCE + RankBadges.RIBBON_TAIL, left);
+        assertEquals(width - RankBadges.RIBBON_TAIL, right);
+        List<Vertex> ink = drawn.vertices.stream().filter(vertex -> vertex.color == -1 && vertex.x >= left).toList();
+        assertEquals(1, min(ink, vertex -> vertex.y));
+        assertEquals(6, max(ink, vertex -> vertex.y));
+        assertEquals(3, min(ink, vertex -> vertex.x) - left);
+        assertEquals(3, right - max(ink, vertex -> vertex.x));
+        assertEquals(0, min(drawn.vertices, vertex -> vertex.y));
+        assertEquals(9, max(drawn.vertices, vertex -> vertex.y));
+        assertEquals(0, min(drawn.vertices, vertex -> vertex.x));
+        assertEquals(width + 1, max(drawn.vertices, vertex -> vertex.x));
     }
 
     // The passes of a name tag: through walls, in plain sight, and the only one of a sneaking player.
@@ -576,7 +600,7 @@ class NameBadgesTest {
         shown = tag.show(font, vanillaTag("Ally", null), "Ally", null);
         assertLayout(shown, "\u265B ", "<MYTHIC>", "+2", "Ally");
         useConfig(NO_BADGES);
-        assertVanilla(tag.show(font, vanillaTag("Ally", null), "Ally", null));
+        assertVanillaInWorld(tag.show(font, vanillaTag("Ally", null), "Ally", null));
     }
 
     private static Component nameTag(Component name, PlayerTeam team, Component line) {
@@ -667,12 +691,22 @@ class NameBadgesTest {
         }
     }
 
+    @Test
+    void aGradientNameWithoutABadgeIsDrawnHereForItsGlint() throws Exception {
+        assertTrue(NameBadges.draw(canvas(), font, gradient("Ally"), 100, 20, -1));
+        assertFalse(NameBadges.draw(canvas(), font, Component.literal("Ally"), 100, 20, -1));
+    }
+
     private static void assertVanilla(Component name) throws Exception {
-        assertEquals(font.width(name), NameBadges.width(font, name));
         Canvas canvas = canvas();
         assertFalse(NameBadges.draw(canvas, font, name, 100, 20, -1));
         assertTrue(canvas.texts.isEmpty());
         assertTrue(canvas.buffers.vertices.isEmpty());
+        assertVanillaInWorld(name);
+    }
+
+    private static void assertVanillaInWorld(Component name) throws Exception {
+        assertEquals(font.width(name), NameBadges.width(font, name));
         Buffers buffers = new Buffers();
         assertFalse(NameBadges.drawInWorld(font, name, 0, 0, -1, new Matrix4f(), buffers, Font.DisplayMode.NORMAL, 0x3F000000, LIGHT));
         assertTrue(buffers.vertices.isEmpty());
@@ -689,8 +723,10 @@ class NameBadgesTest {
         for (String part : parts) {
             if (part.startsWith("<")) {
                 int start = x;
-                x += badgeWidth(name, part.substring(1, part.length() - 1));
-                events.add("badge " + start + ".." + x);
+                RankBadges.Badge badge = badge(name, part.substring(1, part.length() - 1));
+                x += RankBadges.width(badge);
+                // A rank casts a shadow one column past its width.
+                events.add("badge " + start + ".." + (badge.title() || badge.icon() != null ? x : x + 1));
             } else if (part.startsWith("+")) {
                 x += Integer.parseInt(part.substring(1));
             } else {
@@ -706,9 +742,8 @@ class NameBadgesTest {
         return RankBadges.width(badges(name).getFirst());
     }
 
-    private static int badgeWidth(Component name, String label) {
-        RankBadges.Badge labelled = badges(name).stream().filter(badge -> badge.label().equals(label)).findFirst().orElseThrow();
-        return RankBadges.width(labelled);
+    private static RankBadges.Badge badge(Component name, String label) {
+        return badges(name).stream().filter(badge -> badge.label().equals(label)).findFirst().orElseThrow();
     }
 
     private static List<RankBadges.Badge> badges(Component name) {
@@ -880,6 +915,7 @@ class NameBadgesTest {
         private List<Drawn> texts;
         private List<Vertex> badge;
         private PoseStack pose;
+        private boolean clipped;
 
         private Canvas() {
             super(null, null);
@@ -895,6 +931,16 @@ class NameBadgesTest {
             return buffers;
         }
 
+        @Override
+        public void enableScissor(int minX, int minY, int maxX, int maxY) {
+            clipped = true;
+        }
+
+        @Override
+        public void disableScissor() {
+            clipped = false;
+        }
+
         // Every badge is flushed at once, so the vertices since the last flush are one badge.
         @Override
         public void flush() {
@@ -905,6 +951,10 @@ class NameBadgesTest {
 
         @Override
         public int drawString(Font font, FormattedCharSequence text, float x, float y, int color, boolean shadow) {
+            // The clipped redraws of the glint depend on the clock and do not belong to the layout.
+            if (clipped) {
+                return 0;
+            }
             Matrix4f matrix = pose.last().pose();
             Vector3f at = matrix.transformPosition(x, y, 0, new Vector3f());
             events.add((int) at.x + " " + cells(text).stream().map(Map.Entry::getKey).collect(Collectors.joining()));

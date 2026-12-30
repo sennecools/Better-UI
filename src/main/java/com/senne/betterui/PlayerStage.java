@@ -120,18 +120,29 @@ final class PlayerStage {
 
     private static void nameplate(GuiGraphics g, Font font, Component name, int x, int width, int bottom, float z) {
         int room = width - 2 * (MARGIN + PAD);
-        int natural = font.width(name);
+        int natural = NameBadges.width(font, name);
         if (room <= 0 || natural == 0) {
             return;
         }
         float scale = Math.clamp((float) room / natural, MIN_NAME_SCALE, 1F);
-        FormattedText shown = WardrobePreview.fit(font.getSplitter(), name, (int) Math.ceil(room / scale));
-        int textWidth = font.width(shown);
+        String player = Minecraft.getInstance().getUser().getName();
+        FormattedText shown = fit(font, name, player, (int) Math.ceil(room / scale));
+        Component badged = shown instanceof Component component ? component : null;
+        int textWidth = badged != null ? NameBadges.width(font, badged) : font.width(shown);
+        int textY = (PLATE_HEIGHT - GLYPH) / 2;
         g.pose().pushPose();
         g.pose().translate(x + (width - Math.round(textWidth * scale)) / 2, bottom - PLATE_HEIGHT * scale, z);
         g.pose().scale(scale, scale, 1);
         g.fill(-PAD, 0, textWidth + PAD, PLATE_HEIGHT, PLATE);
-        g.drawString(font, Language.getInstance().getVisualOrder(shown), 0, (PLATE_HEIGHT - GLYPH) / 2, TEXT, false);
+        if (badged == null || !NameBadges.draw(g, font, badged, 0, textY, TEXT)) {
+            g.drawString(font, Language.getInstance().getVisualOrder(shown), 0, textY, TEXT, false);
+        }
         g.pose().popPose();
+    }
+
+    /** The name in at most {@code room} pixels; one with rank badges stays a component and gives up labels before the name. */
+    static FormattedText fit(Font font, Component name, String player, int room) {
+        boolean ranked = ChatConfig.rankBadges() && !RankBadges.find(name, 0, name.getString().length()).isEmpty();
+        return ranked ? NameBadges.fit(font, name, player, room) : WardrobePreview.fit(font.getSplitter(), name, room);
     }
 }

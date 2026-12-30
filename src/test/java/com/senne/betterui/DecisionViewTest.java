@@ -38,6 +38,7 @@ class DecisionViewTest {
     private static final String FEATURE = LISTING + "Feature for 24h 0m\nCost: 500 coins\nBalance: 2,500 coins";
     private static final String PLACE = "Price: 1,000 coins\nBalance: 2,500 coins";
     private static final String ORDER = "Pays: 6 coins each\nWanted: 24 of 64\nBuyer: Alex\nClick to cancel your order";
+    private static final String GAME = "wants to play Connect four for 100 coins.\nBalance: 2,500 coins";
     private static final String LONG_NAME = "Enchanted Netherite Chestplate of the Ancient City and the Deep Dark";
 
     private final DecisionView view = new DecisionView();
@@ -58,7 +59,9 @@ class DecisionViewTest {
             new Case(DecisionView.SLOT, "Extra shop slot", PLACE),
             new Case(DecisionView.SLOT, "Extra shop slot", PLACE.replace("1,000 coins", "$1,234,567.89").replace("2,500 coins", "$9,234,567.89")),
             new Case(DecisionView.CANCEL_ORDER, "Blaze Rod", ORDER),
-            new Case(DecisionView.CANCEL_ORDER, "Blaze Rod", ORDER.replace("24 of 64", "999999 of 1000000")));
+            new Case(DecisionView.CANCEL_ORDER, "Blaze Rod", ORDER.replace("24 of 64", "999999 of 1000000")),
+            new Case(DecisionView.REQUEST, "Alex", GAME),
+            new Case(DecisionView.REQUEST, "Alex", GAME.replace("100 coins", "1,234,567.89 coins")));
 
     @BeforeAll
     static void startClient() throws Exception {
@@ -305,6 +308,23 @@ class DecisionViewTest {
         assertTrue(small.contains("Unsold items go to your inbox") && small.contains("128 items in stock now"), small);
         assertFalse(small.contains("You get back"), small);
         assertEquals(List.of("Remove listing", "Unsold items go to your inbox"), view.describe(11, slot -> ItemStack.EMPTY));
+    }
+
+    @Test
+    void aGameForCoinsShowsWhoAsksThePriceAndTheBalance() {
+        ViewCanvas canvas = show(LARGE, DecisionView.REQUEST, "Alex", GAME);
+        assertShows(canvas, "Play Connect four for coins?", "You pay", "100 coins", "2,500 coins", "2,400 coins", "Alex", "wants to play",
+                "Connect four", "You pay when the game starts", "Play for 100 coins", "Cancel");
+        String small = show(SMALL, DecisionView.REQUEST, "Alex", GAME).joined();
+        assertTrue(small.contains("You pay 100 coins") && small.contains("Alex") && small.contains("2,500"), small);
+        assertEquals(List.of("Play for 100 coins", "You pay 100 coins"), view.describe(11, slot -> ItemStack.EMPTY));
+        assertShows(show(LARGE, DecisionView.REQUEST, "Alex", GAME.replace("2,500", "99")), "You do not have enough coins");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "Balance: 5 coins", "wants to play Connect four for 100 coins.", "wants something\nBalance: 5 coins"})
+    void aRequestWithoutPriceOrBalanceIsNotGuessed(String lore) {
+        assertFalse(supports(DecisionView.REQUEST, lore));
     }
 
     @Test

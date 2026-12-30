@@ -2293,6 +2293,7 @@ class NativeMenuScreenTest {
             case "Feature listing?" -> put(13, "Steak", "Price: 20 coins for 16 items, 1.25 coins each", "Per purchase: 16 items", "Stock: 64",
                     "Sold: 0", "Feature for 24h 0m", "Cost: 500 coins", "Balance: 5000 coins");
             case "Buy a slot?" -> put(13, "Extra shop slot", "Price: 1000 coins", "Balance: 5000 coins");
+            case "Accept request?" -> put(13, "Alex", "wants to play Connect four for 100 coins.", "Balance: 5000 coins");
             default -> put(13, "Steak", CANCEL_TERMS);
         }
     }
@@ -2309,7 +2310,7 @@ class NativeMenuScreenTest {
 
     @ParameterizedTest(name = "{0} marked {1}")
     @CsvSource({
-            "Remove listing?, true", "Feature listing?, true", "Buy a slot?, true", "Cancel buy order?, true",
+            "Remove listing?, true", "Feature listing?, true", "Buy a slot?, true", "Cancel buy order?, true", "Accept request?, true",
             "Remove listing?, false", "Feature listing?, false", "Buy a slot?, false", "Cancel buy order?, false"
     })
     void questionsGetTheirOwnViewAndKeepTheirButtons(String title, boolean marked) throws Exception {

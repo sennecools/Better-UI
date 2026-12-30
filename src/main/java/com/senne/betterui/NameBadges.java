@@ -139,23 +139,62 @@ public final class NameBadges {
         return shortened;
     }
 
-    /** Draws the name like {@link GuiGraphics#drawString}, or returns false when it has no badges. */
+    /** Draws the name like {@link GuiGraphics#drawString}, or returns false when it has no badges and no gradient. */
     public static boolean draw(GuiGraphics g, Font original, Component name, int x, int y, int color) {
         List<Piece> pieces = pieces(name);
+        int visible = visible(color);
         if (pieces.isEmpty()) {
-            return false;
+            FormattedCharSequence text = name.getVisualOrderText();
+            if (!NameGlint.gradient(letters(text, nameStart(text), Integer.MAX_VALUE))) {
+                return false;
+            }
+            g.drawString(original, text, x, y, color);
+            glint(g, original, text, x, y, visible >>> 24);
+            return true;
         }
         Font font = UiFonts.select(original);
-        int visible = visible(color);
         ChatLine.TextDrawer drawer = (text, textX) -> g.drawString(font, text, textX, y, visible);
         place(font.getSplitter(), pieces, (piece, at) -> {
             if (piece.badge == null) {
                 drawer.draw(piece.text, x + at);
+                if (piece == pieces.getLast()) {
+                    glint(g, font, piece.text, x + at, y, visible >>> 24);
+                }
             } else {
                 BadgeRenderer.draw(g, piece.badge, x + at, y, visible >>> 24, drawer);
             }
         });
         return true;
+    }
+
+    private static void glint(GuiGraphics g, Font font, FormattedCharSequence text, int x, int y, int alpha) {
+        int start = nameStart(text);
+        float before = font.getSplitter().stringWidth(letters(text, 0, start));
+        NameGlint.draw(g, font, letters(text, start, Integer.MAX_VALUE), x + before, y, alpha);
+    }
+
+    // The name follows the last uncolored space, the one Better-TabList puts behind its labels.
+    private static int nameStart(FormattedCharSequence text) {
+        int[] seen = new int[2];
+        text.accept((index, style, codePoint) -> {
+            seen[0]++;
+            if (Character.isWhitespace(codePoint) && style.getColor() == null) {
+                seen[1] = seen[0];
+            }
+            return true;
+        });
+        return seen[1];
+    }
+
+    // Counts letters, because a composed sequence does not number them.
+    private static FormattedCharSequence letters(FormattedCharSequence text, int from, int to) {
+        return sink -> {
+            int[] at = {0};
+            return text.accept((index, style, codePoint) -> {
+                int letter = at[0]++;
+                return letter < from || letter >= to || sink.accept(index, style, codePoint);
+            });
+        };
     }
 
     /** Draws the name like {@link Font#drawInBatch} without a shadow, or returns false when it has no badges. */

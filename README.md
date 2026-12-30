@@ -91,12 +91,20 @@ Trading, Pig race and Connect four need SimpleEconomy 2.4.0 or newer on the serv
 
 With SimpleEconomy 2.6.0 on the server, sales, buy orders, new inbox items, your daily reward, trade requests and game
 invites slide in at the top right. At most three show at once, and they wait while a menu is open. With Better-Leveling
-1.4.0, a new level and what you unlocked appear above the crosshair for about three seconds.
+1.4.0, a new level and what you unlocked appear above the crosshair for a few seconds.
+
+Gold notices show rewards and deliveries. Blue notices show invitations. The frames come from the game's Advancements
+screen, so your resource pack can change them. Details such as stock left and time to answer appear when the server
+provides them. An invitation can stay open after its notice slides away. You can still answer it in chat until it expires.
+
+An invitation shows the keys to accept or decline it, **Y** and **N** unless you change them in Controls. They work only
+while the notice is on screen with no menu or chat open, and answer the notice on top. A key press alone never spends
+coins: an answer that costs coins first opens the confirm screen.
 
 ### Chat and player list
 
 - Player faces next to messages
-- Rank badges in chat, in the player list and above players, with a shape for every tier
+- Rank badges with their own icon in chat, in the player list, in the Wardrobe and above players
 - A welcome with the server's name and Discord and website buttons, on servers that set one up
 - Level-up messages in their own colors, and item and coin icons in server messages
 - Chat colors and name plates from the Wardrobe
