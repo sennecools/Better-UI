@@ -33,6 +33,10 @@ final class LevelUpOverlay {
     private static final int PLAIN_TO = 0x7F97FF;
     private static final int LINE_LENGTH = 50;
     private static final float NUMBER_SCALE = 3;
+    static final int SHADE_WIDTH = 144;
+    static final int SHADE_HEIGHT = 64;
+    // Just above what the soft edge still has at the border of its grid, so that border is fully clear.
+    private static final float SHADE_FLOOR = 0.045F;
     // Each plus: its place from the middle of the number line, and its strength.
     private static final float[][] PLUSES = {
             {-110, 10, 1F}, {-87, 26, 0.6F}, {-72, 3, 0.45F}, {110, 11, 1F},
@@ -172,8 +176,8 @@ final class LevelUpOverlay {
         VertexConsumer buffer = g.bufferSource().getBuffer(RenderType.gui());
         Matrix4f pose = g.pose().last().pose();
         int cell = 8;
-        for (int x = -144; x < 144; x += cell) {
-            for (int y = -64; y < 64; y += cell) {
+        for (int x = -SHADE_WIDTH; x < SHADE_WIDTH; x += cell) {
+            for (int y = -SHADE_HEIGHT; y < SHADE_HEIGHT; y += cell) {
                 corner(buffer, pose, cx, cy, x, y, strength);
                 corner(buffer, pose, cx, cy, x, y + cell, strength);
                 corner(buffer, pose, cx, cy, x + cell, y + cell, strength);
@@ -184,13 +188,18 @@ final class LevelUpOverlay {
     }
 
     private static void corner(VertexConsumer buffer, Matrix4f pose, int cx, int cy, int x, int y, float strength) {
+        buffer.addVertex(pose, cx + x, cy + y, 0).setColor((int) (strength * shadeAt(x, y)) << 24 | 0x080A12);
+    }
+
+    /** How dark the shade is at a place from its middle, from 0 to 1. */
+    static float shadeAt(int x, int y) {
         float rx = 113;
         float ry = 35;
         float radius = (float) Math.hypot(x / rx, y / ry);
         float slope = (float) Math.hypot(x / (rx * rx), y / (ry * ry));
         float outside = radius < 0.01F ? -ry : (radius - 1) * radius / slope;
-        float alpha = strength / (1 + (float) Math.exp(outside / 9));
-        buffer.addVertex(pose, cx + x, cy + y, 0).setColor((int) alpha << 24 | 0x080A12);
+        float soft = 1 / (1 + (float) Math.exp(outside / 9));
+        return Math.max(0, soft - SHADE_FLOOR) / (1 - SHADE_FLOOR);
     }
 
     private static int alpha(float seen) {
