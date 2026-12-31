@@ -417,7 +417,9 @@ final class OrderFillView implements MenuView {
             for (int i = 0; i < cards.size(); i++) {
                 Card card = cards.get(i);
                 Option option = order.options().get(i);
-                art.card(card, words(option), option.slot() == main, option.slot() == pointed, () -> pile(card, option, piles, scale));
+                try (Motion.Scope moving = Motion.card(g, card.box(), i, option.available() && option.slot() == pointed)) {
+                    art.card(card, words(option), option.slot() == main, option.slot() == pointed, () -> pile(card, option, piles, scale));
+                }
             }
             String most = order.most() + (order.most() == 1 ? " item" : " items");
             art.band(band, stack, order.typed(), order.typed() ? List.of("Up to " + most, most)

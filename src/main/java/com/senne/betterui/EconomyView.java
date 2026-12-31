@@ -322,7 +322,15 @@ final class EconomyView implements MenuView {
                 heading(List.of("Earn and play", "Earn"), boxes.get(Place.DAILY).x(), boxes.get(Place.DAILY).right());
             }
             float nameScale = nameScale();
-            boxes.forEach((place, box) -> door(place, box, nameScale));
+            int index = 0;
+            for (Map.Entry<Place, Rect> entry : boxes.entrySet()) {
+                Place place = entry.getKey();
+                Rect box = entry.getValue();
+                boolean hovered = shown.doors().get(place).open() && pointed == place.slot;
+                try (Motion.Scope moving = Motion.card(g, box, index++, hovered)) {
+                    door(place, box, nameScale);
+                }
+            }
         }
 
         private void purse() {

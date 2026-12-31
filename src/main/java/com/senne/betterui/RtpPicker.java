@@ -231,6 +231,8 @@ final class RtpPicker {
     private boolean priced = true;
     /** The only entry is a message of the server, such as "Nothing to show". */
     private boolean notice;
+    private int across = 1;
+    private int turned;
     @Nullable
     private Choice choice;
     @Nullable
@@ -266,6 +268,8 @@ final class RtpPicker {
         int current = Math.clamp(page, 0, pages - 1);
         int from = current * perPage;
         cards = cards(found.subList(from, Math.min(found.size(), from + perPage)), columns, rows);
+        across = columns;
+        turned = current;
 
         MenuEntry chosen = selected != null && found.contains(selected) && teleports(selected) ? selected
                 : cards.stream().filter(Card::open).map(Card::entry).findFirst().orElse(null);
@@ -312,10 +316,19 @@ final class RtpPicker {
             names.clear();
             measured = font;
         }
+        // Typing in the search field does not replay the cards, another page or mod does.
+        Motion.section(List.of(turned, label(PAGE), label(MOD)));
         Painter painter = new Painter(g, font, stacks, pointed);
         painter.left();
-        painter.preview(dimension);
+        try (Motion.Scope in = Motion.enter(g, panel, 1)) {
+            painter.preview(dimension);
+        }
         painter.help();
+    }
+
+    private String label(int slot) {
+        MenuEntry entry = slots.get(slot);
+        return entry == null ? "" : entry.name();
     }
 
     /** What the narrator says; empty keeps the usual label of the item. */
@@ -584,8 +597,11 @@ final class RtpPicker {
                 ShopArt.icon(g, Icon.FIND, find.x() + (find.width() - Icon.FIND.width()) / 2, find.y() + (find.height() - Icon.FIND.height()) / 2,
                         1, UiPalette.MUTED);
             }
-            for (Card card : cards) {
-                card(card);
+            for (int i = 0; i < cards.size(); i++) {
+                Card card = cards.get(i);
+                try (Motion.Scope moving = Motion.card(g, card.box(), i % across + i / across, lit(card))) {
+                    card(card);
+                }
             }
             if (cards.isEmpty()) {
                 boolean here = slots.keySet().stream().anyMatch(slot -> slot < LIST_SLOTS);
@@ -629,11 +645,15 @@ final class RtpPicker {
             button(MOD, null, List.of(name, value, Ui.fit(font, value, buttons.get(MOD).width() - 2 * Ui.SMALL)), look);
         }
 
+        private boolean lit(Card card) {
+            return card.open() && pointed == card.entry().slot();
+        }
+
         private void card(Card card) {
             Rect box = card.box();
             int slot = card.entry().slot();
             boolean current = card.entry().equals(selected());
-            boolean hovered = card.open() && pointed == slot;
+            boolean hovered = lit(card);
             Ui.card(g, box, current ? Ui.State.CHOSEN : Ui.State.PLAIN, hovered);
 
             boolean large = box.height() >= LARGE_CARD;
@@ -645,8 +665,11 @@ final class RtpPicker {
             int size = Math.round(ICON * scale);
             if (scale > 0) {
                 int behind = current ? UiPalette.CHOSEN_FILL : hovered ? UiPalette.HOVER : UiPalette.RAISED;
-                ShopArt.item(g, font, stacks.apply(slot), box.x() + (box.width() - size) / 2, picture.y() + (picture.height() - size) / 2,
-                        scale, card.open() || notice ? 0 : SHADE, behind);
+                int x = box.x() + (box.width() - size) / 2;
+                int y = picture.y() + (picture.height() - size) / 2;
+                try (Motion.Scope tilt = Motion.lively(g, x + size / 2F, y + size / 2F, Motion.hover(box, hovered))) {
+                    ShopArt.item(g, font, stacks.apply(slot), x, y, scale, card.open() || notice ? 0 : SHADE, behind);
+                }
             }
             List<String> name = names.computeIfAbsent(slot,
                     id -> Ui.wrap(font, MenuPainter.clean(card.entry().name()), box.width() - 2 * Ui.SMALL, twoLines ? 2 : 1));

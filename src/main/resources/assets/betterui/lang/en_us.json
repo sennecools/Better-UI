@@ -23,6 +23,8 @@
   "options.betterui.chat_animations.description": "New messages slide and fade in",
   "options.betterui.reply_banners": "Reply Banners",
   "options.betterui.reply_banners.description": "The quoted message above a reply",
+  "options.betterui.menu_animations": "Menu animations",
+  "options.betterui.menu_animations.description": "Movement in the Better-UI menus",
   "options.betterui.update_check": "Update Check",
   "options.betterui.update_check.description": "Tells you when a new version is out",
   "options.betterui.auto_update": "Update Automatically",

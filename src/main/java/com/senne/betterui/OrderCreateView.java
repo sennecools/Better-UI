@@ -372,19 +372,23 @@ final class OrderCreateView implements MenuView {
             if (frame != null) {
                 frame.draw(g, font, "What do you want to buy?", "Click what you want more of");
                 terms();
-                flow();
+                try (Motion.Scope in = Motion.enter(g, flow, 0)) {
+                    flow();
+                }
             } else if (complete) {
                 label(List.of("How many"), many);
                 label(List.of("You pay for each", "Price for each", "Price each", "For each"), each);
             }
-            if (!complete) {
-                sentences(List.of(shown.missing() ? NO_ITEM : "Close the inventory to set your price"), summary, UiPalette.TEXT);
-            } else if (shown.state() == State.WAITING) {
-                sentences(shown.problems(), summary, UiPalette.RED);
-            } else if (frame != null) {
-                coins();
-            } else {
-                facts();
+            try (Motion.Scope in = Motion.enter(g, summary, 1)) {
+                if (!complete) {
+                    sentences(List.of(shown.missing() ? NO_ITEM : "Close the inventory to set your price"), summary, UiPalette.TEXT);
+                } else if (shown.state() == State.WAITING) {
+                    sentences(shown.problems(), summary, UiPalette.RED);
+                } else if (frame != null) {
+                    coins();
+                } else {
+                    facts();
+                }
             }
             // The order button comes last, because every amount before it decides whether it works.
             for (Cell cell : cells) {

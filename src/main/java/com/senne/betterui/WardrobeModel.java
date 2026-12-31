@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.IntFunction;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -28,6 +29,7 @@ final class WardrobeModel {
     static final int NAME_PLATE = 47;
     private static final String SAMPLE_MESSAGE = "Good game, everyone";
     private static final char SWATCH = '█';
+    private static final String SHORTENED = "\u2026";
     private static final int FIRST_COSMETIC = 9;
     private static final int LAST_COSMETIC = 44;
     private static final int PREVIOUS_PAGE = 45;
@@ -59,7 +61,8 @@ final class WardrobeModel {
     record ChatSample(Component name, Optional<NamePlates.Plate> plate, Component message) {
     }
 
-    private final Map<Integer, Worn> worn = new HashMap<>();
+    // An empty value is a tab that is proven to have nothing equipped; a missing one has not been seen.
+    private final Map<Integer, Optional<Worn>> worn = new HashMap<>();
     private List<Item> items = List.of();
     private int owned;
     private int total;
@@ -149,35 +152,116 @@ final class WardrobeModel {
                 .findFirst().orElse(-1);
     }
 
-    /** The ranked name in the previewed style and whatever is known to be equipped on the other tabs. */
+    /** The name above the player with the previewed cosmetic and whatever is known to be equipped on the other tabs. */
+    PlayerStage.Tag tag(List<MenuEntry> entries, IntFunction<ItemStack> stacks, String rankPrefix, String username,
+            @Nullable Component listed) {
+        Map<Integer, Optional<Component>> cosmetics = cosmetics(entries, stacks);
+        Component name = listed == null ? unlisted(cosmetics, rankPrefix, username)
+                : dressed(HomeView.name(listed, rankPrefix, username), cosmetics, username);
+        Optional<NamePlates.Plate> plate = cosmetics.containsKey(NAME_PLATE)
+                ? cosmetics.get(NAME_PLATE).flatMap(sample -> plate(sample, username))
+                : Optional.ofNullable(listed).flatMap(NamePlates::find);
+        return new PlayerStage.Tag(name, plate.orElse(null));
+    }
+
+    /** {@link #tag} for a player who is not in the tab list. */
     Component nameplate(List<MenuEntry> entries, IntFunction<ItemStack> stacks, String rankPrefix, String username) {
-        Map<Integer, Component> styles = styles(entries, stacks);
+        return tag(entries, stacks, rankPrefix, username, null).name();
+    }
+
+    private static Component unlisted(Map<Integer, Optional<Component>> cosmetics, String rankPrefix, String username) {
         MutableComponent labels = Component.empty();
         for (int tab : new int[]{BADGE, TITLE}) {
-            if (styles.containsKey(tab)) {
-                labels.append(styles.get(tab)).append(" ");
-            }
+            on(cosmetics, tab).ifPresent(label -> labels.append(label).append(" "));
         }
         Component rank = ColoredText.parse(rankPrefix);
-        if (styles.containsKey(NAME_GRADIENT)) {
-            return Component.empty().append(rank).append(labels).append(styles.get(NAME_GRADIENT));
+        Optional<Component> gradient = on(cosmetics, NAME_GRADIENT);
+        if (gradient.isPresent()) {
+            return Component.empty().append(rank).append(labels).append(gradient.get());
         }
-        // Without a gradient the name continues in the last colour of the prefix, so both are parsed together.
-        Component ranked = ColoredText.parse(rankPrefix + username);
         if (labels.getSiblings().isEmpty()) {
-            return ranked;
+            return ColoredText.parse(rankPrefix + username);
         }
-        List<TabPlaytime.Cell> cells = TabPlaytime.cells(ranked);
-        Component name = TabPlaytime.join(cells.subList(TabPlaytime.cells(rank).size(), cells.size()));
-        return Component.empty().append(rank).append(labels).append(name);
+        return Component.empty().append(rank).append(labels).append(TabPlaytime.join(plainName(rankPrefix, username)));
+    }
+
+    // The tab list line is what others see, but it can lag behind the wardrobe and knows nothing of a preview.
+    private static Component dressed(Component line, Map<Integer, Optional<Component>> cosmetics, String username) {
+        List<TabPlaytime.Cell> cells = TabPlaytime.cells(line);
+        String text = TabPlaytime.join(cells).getString();
+        int at = text.lastIndexOf(username);
+        // A nickname hides where the cosmetics sit, so such a line stays as it is.
+        if (at < 0 || Stream.of(TITLE, BADGE, NAME_GRADIENT).noneMatch(cosmetics::containsKey)) {
+            return line;
+        }
+        int name = text.codePointCount(0, at);
+        int title = titleStart(cells, name);
+        int badge = title > 1 && Character.isWhitespace(cells.get(title - 1).codePoint())
+                && CosmeticBadges.known(cells.get(title - 2).codePoint()) ? title - 2 : title;
+        // Replaced from the back, so the positions in front stay valid.
+        if (cosmetics.containsKey(NAME_GRADIENT)) {
+            List<TabPlaytime.Cell> shown = cells.subList(name, name + username.length());
+            boolean graded = shown.stream().map(cell -> cell.style().getColor()).distinct().count() > 1;
+            // Live rank formats reset the colour before the name, and a one-colour name has no gradient to remove.
+            replace(cells, name, name + username.length(), on(cosmetics, NAME_GRADIENT).map(TabPlaytime::cells)
+                    .orElseGet(() -> graded ? TabPlaytime.cells(Component.literal(username)) : List.copyOf(shown)));
+        }
+        if (cosmetics.containsKey(TITLE)) {
+            replace(cells, title, name, label(on(cosmetics, TITLE)));
+        }
+        if (cosmetics.containsKey(BADGE)) {
+            replace(cells, badge, title, label(on(cosmetics, BADGE)));
+        }
+        return TabPlaytime.join(cells);
+    }
+
+    // The title as the world tag finds it, or one that Better-TabList had to shorten.
+    private static int titleStart(List<TabPlaytime.Cell> cells, int name) {
+        Component line = TabPlaytime.join(cells);
+        String text = line.getString();
+        int end = text.offsetByCodePoints(0, name);
+        String front = text.substring(0, end).stripTrailing();
+        List<RankBadges.Badge> labels = RankBadges.find(line, 0, end);
+        if (!labels.isEmpty() && labels.getLast().title() && labels.getLast().end() == front.length()) {
+            return text.codePointCount(0, labels.getLast().start());
+        }
+        if (!front.endsWith(SHORTENED)) {
+            return name;
+        }
+        int start = front.codePointCount(0, front.length()) - 1;
+        // A rank ends in a bracket and the level in a digit, and no title holds either.
+        while (start > 0 && cells.get(start - 1).style().getColor() != null && cells.get(start - 1).codePoint() != ']'
+                && !Character.isDigit(cells.get(start - 1).codePoint())) {
+            start--;
+        }
+        while (Character.isWhitespace(cells.get(start).codePoint())) {
+            start++;
+        }
+        return start;
+    }
+
+    // Without a gradient the name continues in the last colour of the prefix, so both are parsed together.
+    private static List<TabPlaytime.Cell> plainName(String rankPrefix, String username) {
+        List<TabPlaytime.Cell> ranked = TabPlaytime.cells(ColoredText.parse(rankPrefix + username));
+        return ranked.subList(TabPlaytime.cells(ColoredText.parse(rankPrefix)).size(), ranked.size());
+    }
+
+    // A badge or title with the uncolored space behind it, or nothing.
+    private static List<TabPlaytime.Cell> label(Optional<Component> cosmetic) {
+        return cosmetic.map(shown -> TabPlaytime.cells(Component.empty().append(shown).append(" "))).orElse(List.of());
+    }
+
+    private static void replace(List<TabPlaytime.Cell> cells, int from, int to, List<TabPlaytime.Cell> with) {
+        cells.subList(from, to).clear();
+        cells.addAll(from, with);
     }
 
     /** The sender and a message as chat shows them with the chosen name plate and text colour. */
     ChatSample chatSample(List<MenuEntry> entries, IntFunction<ItemStack> stacks, String username) {
-        Map<Integer, Component> styles = styles(entries, stacks);
-        return new ChatSample(styles.getOrDefault(NAME_GRADIENT, Component.literal(username)),
-                Optional.ofNullable(styles.get(NAME_PLATE)).flatMap(sample -> plate(sample, username)),
-                styles.getOrDefault(CHAT_COLOR, Component.literal(SAMPLE_MESSAGE)));
+        Map<Integer, Optional<Component>> cosmetics = cosmetics(entries, stacks);
+        return new ChatSample(on(cosmetics, NAME_GRADIENT).orElseGet(() -> Component.literal(username)),
+                on(cosmetics, NAME_PLATE).flatMap(sample -> plate(sample, username)),
+                on(cosmetics, CHAT_COLOR).orElseGet(() -> Component.literal(SAMPLE_MESSAGE)));
     }
 
     /** A plate sample on a card shows its fill and border colour as two swatches. */
@@ -200,17 +284,21 @@ final class WardrobeModel {
     }
 
     // The worn style of every tab seen so far, with the previewed one in place of the open tab's.
-    private Map<Integer, Component> styles(List<MenuEntry> entries, IntFunction<ItemStack> stacks) {
+    private Map<Integer, Optional<Component>> cosmetics(List<MenuEntry> entries, IntFunction<ItemStack> stacks) {
         int category = category(entries, stacks);
         if (category >= TITLE && category <= NAME_GRADIENT || category == CHAT_COLOR || category == NAME_PLATE) {
             remember(category, entries, stacks);
         }
-        Map<Integer, Component> styles = new HashMap<>();
-        worn.forEach((tab, cosmetic) -> styles.put(tab, cosmetic.style()));
+        Map<Integer, Optional<Component>> cosmetics = new HashMap<>();
+        worn.forEach((tab, cosmetic) -> cosmetics.put(tab, cosmetic.map(Worn::style)));
         if (selected != null && view.category() == category) {
-            style(stacks.apply(selected.entry().slot())).ifPresent(style -> styles.put(category, style));
+            style(stacks.apply(selected.entry().slot())).ifPresent(style -> cosmetics.put(category, Optional.of(style)));
         }
-        return styles;
+        return cosmetics;
+    }
+
+    private static Optional<Component> on(Map<Integer, Optional<Component>> cosmetics, int tab) {
+        return cosmetics.getOrDefault(tab, Optional.empty());
     }
 
     // The equipped cosmetic can be on another page, so its absence only counts where it would be listed.
@@ -218,12 +306,16 @@ final class WardrobeModel {
         List<Item> page = page(entries);
         if (!page.isEmpty() && page.getFirst().state() == State.EQUIPPED) {
             MenuEntry equipped = page.getFirst().entry();
-            style(stacks.apply(equipped.slot())).ifPresent(style -> worn.put(category, new Worn(equipped.name(), style)));
+            style(stacks.apply(equipped.slot()))
+                    .ifPresent(style -> worn.put(category, Optional.of(new Worn(equipped.name(), style))));
             return;
         }
-        Worn known = worn.get(category);
-        if (known != null && (isOnlyPage(entries) || page.stream().anyMatch(item -> item.entry().name().equals(known.name())))) {
-            worn.remove(category);
+        Optional<Worn> known = worn.get(category);
+        boolean listed = known != null && known
+                .filter(cosmetic -> page.stream().anyMatch(item -> item.entry().name().equals(cosmetic.name())))
+                .isPresent();
+        if (listed || isOnlyPage(entries) && (known != null || !page.isEmpty())) {
+            worn.put(category, Optional.empty());
         }
     }
 

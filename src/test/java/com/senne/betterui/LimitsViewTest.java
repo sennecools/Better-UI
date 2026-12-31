@@ -35,6 +35,7 @@ import net.minecraft.client.gui.font.glyphs.BakedGlyph;
 import net.minecraft.network.chat.Style;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -90,6 +91,13 @@ class LimitsViewTest {
     @BeforeEach
     void forget() {
         SPOKEN.clear();
+        Motion.enabled = () -> false;
+    }
+
+    @AfterEach
+    void stopMoving() {
+        Motion.reset();
+        Motion.enabled = ChatConfig::menuAnimations;
     }
 
     static Stream<Arguments> screens() {

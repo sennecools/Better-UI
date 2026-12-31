@@ -282,11 +282,14 @@ final class MyShopView implements MenuView {
             if (board.started()) {
                 places();
             }
+            int shown = 0;
             for (Cell cell : cells) {
                 Rect box = new Rect(cell.x(), cell.y(), cell.width(), cell.height());
                 boolean hovered = cell.slot() == pointed;
                 if (tiles.get(cell.slot()) instanceof Tile tile) {
-                    tile(tile, box, hovered);
+                    try (Motion.Scope moving = Motion.card(g, box, shown++, hovered)) {
+                        tile(tile, box, hovered);
+                    }
                 } else {
                     button(cell.slot(), box, hovered);
                 }

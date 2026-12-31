@@ -13,10 +13,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.IntStream;
+import net.minecraft.Util;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -176,6 +179,18 @@ class RtpViewTest {
         private void walkToTheLastLocalPage() {
             show(layout.pages() - 1);
         }
+    }
+
+    @BeforeEach
+    void still() {
+        Motion.enabled = () -> false;
+    }
+
+    @AfterEach
+    void stopMoving() {
+        Motion.reset();
+        Motion.clock = Util::getMillis;
+        Motion.enabled = ChatConfig::menuAnimations;
     }
 
     @Test

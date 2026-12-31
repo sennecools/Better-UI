@@ -491,7 +491,11 @@ final class GamesView implements MenuView {
             if (toggle != null) {
                 toggle(hovered(toggle));
             }
-            cards.forEach(this::card);
+            for (int i = 0; i < cards.size(); i++) {
+                try (Motion.Scope moving = Motion.card(g, cards.get(i).area(), i, lit(cards.get(i)))) {
+                    card(cards.get(i));
+                }
+            }
             backButton();
             int left = frame.back().right() + Ui.NORMAL;
             Ui.text(g, font, "Invites come in chat. Click one to join.", new Rect(left, foot.y(), foot.right() - left, foot.height()),
@@ -503,7 +507,13 @@ final class GamesView implements MenuView {
             if (tiles.isEmpty()) {
                 Ui.text(g, font, "Nobody else is online", room(line.y()), Ui.Type.HEADING, Ui.Align.CENTER, UiPalette.MUTED);
             }
-            tiles.forEach(this::person);
+            Motion.section(GameData.number(info.tag(), "page"));
+            for (int i = 0; i < tiles.size(); i++) {
+                Tile tile = tiles.get(i);
+                try (Motion.Scope moving = Motion.card(g, tile.area(), i % grid.columns() + i / grid.columns(), lit(tile))) {
+                    person(tile);
+                }
+            }
             help();
             choices.forEach(this::choice);
             backButton();
@@ -546,7 +556,7 @@ final class GamesView implements MenuView {
             Rect box = card.area();
             Rect art = card.art();
             boolean on = card.enabled();
-            boolean hovered = on && hovered(card.item());
+            boolean hovered = lit(card);
             Ui.card(g, box, Ui.State.PLAIN, hovered);
             preview(card.game(), art);
             if (!on) {
@@ -604,7 +614,7 @@ final class GamesView implements MenuView {
             Person person = tile.person();
             Rect box = tile.area();
             boolean on = person.enabled();
-            boolean hovered = on && hovered(person.item());
+            boolean hovered = lit(tile);
             Ui.card(g, box, person.picked() ? Ui.State.CHOSEN : Ui.State.PLAIN, hovered);
             int fill = person.picked() ? UiPalette.CHOSEN_FILL : UiPalette.RAISED;
             int face = grid.face();
@@ -613,12 +623,12 @@ final class GamesView implements MenuView {
             int stateColor = person.picked() ? UiPalette.CYAN : UiPalette.MUTED;
             if (grid.upright()) {
                 int room = box.width() - 2 * Ui.SMALL;
-                face(person, box.x() + (box.width() - face) / 2, box.y() + (box.height() - UPRIGHT_TEXT - face) / 2 + 2, face, on, fill);
+                face(tile, box.x() + (box.width() - face) / 2, box.y() + (box.height() - UPRIGHT_TEXT - face) / 2 + 2, face, fill);
                 line(person.name(), box.x() + Ui.SMALL, box.bottom() - 2 * Ui.LINE - 4, room, Ui.Align.CENTER, color);
                 line(state, box.x() + Ui.SMALL, box.bottom() - Ui.LINE - 3, room, Ui.Align.CENTER, stateColor);
                 return;
             }
-            face(person, box.x() + Ui.SMALL, box.y() + (box.height() - face) / 2, face, on, fill);
+            face(tile, box.x() + Ui.SMALL, box.y() + (box.height() - face) / 2, face, fill);
             int left = box.x() + face + 2 * Ui.SMALL;
             int room = box.right() - Ui.SMALL - left;
             boolean two = !state.isEmpty() && box.height() >= 2 * Ui.LINE;
@@ -629,14 +639,26 @@ final class GamesView implements MenuView {
             }
         }
 
-        private void face(Person person, int x, int y, int size, boolean on, int behind) {
-            if (size >= 16) {
-                ShopArt.item(g, font, stacks.apply(person.item().slot()), x, y, size / 16F, on ? 0 : 0.65F, behind);
-                return;
-            }
-            ShopArt.head(g, font, person.name(), x, y, size);
-            if (!on) {
-                g.fill(x, y, x + size, y + size, MenuPainter.alpha(behind, 0xA0));
+        private boolean lit(Card card) {
+            return card.enabled() && hovered(card.item());
+        }
+
+        private boolean lit(Tile tile) {
+            return tile.person().enabled() && hovered(tile.person().item());
+        }
+
+        private void face(Tile tile, int x, int y, int size, int behind) {
+            Person person = tile.person();
+            boolean on = person.enabled();
+            try (Motion.Scope tilt = Motion.lively(g, x + size / 2F, y + size / 2F, Motion.hover(tile.area(), lit(tile)))) {
+                if (size >= 16) {
+                    ShopArt.item(g, font, stacks.apply(person.item().slot()), x, y, size / 16F, on ? 0 : 0.65F, behind);
+                    return;
+                }
+                ShopArt.head(g, font, person.name(), x, y, size);
+                if (!on) {
+                    g.fill(x, y, x + size, y + size, MenuPainter.alpha(behind, 0xA0));
+                }
             }
         }
 

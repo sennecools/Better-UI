@@ -5,6 +5,7 @@ import com.senne.betterui.HubLayout.Rect;
 import java.util.List;
 import java.util.Locale;
 import java.util.OptionalDouble;
+import java.util.function.BiConsumer;
 import java.util.stream.Stream;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -160,13 +161,19 @@ final class EventsView {
         }
 
         void draw(BetterUiScreen s) {
-            stage.draw(s, layout.stage());
-            board.draw(s, layout.board());
+            arrive(s, stage::draw, layout.stage(), 0);
+            arrive(s, board::draw, layout.board(), 1);
             if (layout.prizes().height() > 0) {
-                prizes.draw(s, layout.prizes());
+                arrive(s, prizes::draw, layout.prizes(), 2);
             }
             if (layout.types().height() > 0) {
-                types.draw(s, layout.types());
+                arrive(s, types::draw, layout.types(), 3);
+            }
+        }
+
+        private static void arrive(BetterUiScreen s, BiConsumer<BetterUiScreen, Rect> part, Rect area, int index) {
+            try (Motion.Scope in = Motion.enter(s.graphics(), area, index)) {
+                part.accept(s, area);
             }
         }
     }

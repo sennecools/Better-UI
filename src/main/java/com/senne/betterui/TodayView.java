@@ -86,6 +86,7 @@ final class TodayView {
     private static final String COINS = "One reward every day";
     private static final String OPEN_COINS = "Open daily coins";
     private static final String COLLECT = "Collect";
+    private static final int FLASH_Z = 200;
     private static final String ON_SCREEN = "On screen";
     private static final String PINNED = "Pinned";
     private static final String BAR_OFF = "the Challenge bar is off";
@@ -791,20 +792,30 @@ final class TodayView {
         }
         Layout layout = page.layout();
         if (layout.streak().height() > 0) {
-            streak(s, page.leveling(), layout.streak());
+            try (Motion.Scope in = Motion.enter(s.graphics(), layout.streak(), 0)) {
+                streak(s, page.leveling(), layout.streak());
+            }
         }
-        if (page.coins() != null && canOpen(Actions.Menu.DAILY_REWARD)) {
-            coins(s, page.coins(), layout.coins());
-        } else {
-            coins(s, page.listed(), layout.coins());
+        try (Motion.Scope in = Motion.enter(s.graphics(), layout.coins(), 1)) {
+            if (page.coins() != null && canOpen(Actions.Menu.DAILY_REWARD)) {
+                coins(s, page.coins(), layout.coins());
+                collected(s.graphics(), page.coins(), layout.coins());
+            } else {
+                coins(s, page.listed(), layout.coins());
+            }
         }
-        xp(s, page.experience(), page.note(), layout.xp());
+        try (Motion.Scope in = Motion.enter(s.graphics(), layout.xp(), 2)) {
+            xp(s, page.experience(), page.note(), layout.xp());
+        }
         hints(s, page.hints(), layout.hints());
         if (page.cards().isEmpty()) {
             notice(s, page.listed(), layout.notice());
         }
+        int order = 3;
         for (Card card : page.cards()) {
-            card(s, card, page.paid());
+            try (Motion.Scope in = Motion.enter(s.graphics(), card.area(), order++)) {
+                finishing(s, card, page.paid());
+            }
         }
         if (layout.heading().height() > 0) {
             heading(s, page.paid(), page.finished(), layout.bonus().size() > 1, layout.heading());
@@ -1079,7 +1090,8 @@ final class TodayView {
         y += GLYPH;
         if (experience.fraction() >= 0) {
             int color = experience.daily() ? UiPalette.GREEN : UiPalette.CYAN;
-            ShopArt.pieces(g, new Rect(x, y + gap, width, bar), filled(experience.fraction(), PIECES), PIECES, color);
+            Rect pieces = new Rect(x, y + gap, width, bar);
+            ShopArt.pieces(g, pieces, (int) Motion.fill(pieces, filled(experience.fraction(), PIECES)), PIECES, color);
             y += gap + bar;
         }
         for (String line : note) {
@@ -1185,6 +1197,38 @@ final class TodayView {
         return lines;
     }
 
+    /** A challenge that finishes while the page is open pops, flashes green and throws sparks. */
+    private void finishing(BetterUiScreen s, Card card, boolean paid) {
+        GuiGraphics g = s.graphics();
+        Quest quest = card.body().quest();
+        Rect area = card.area();
+        float t = Motion.flash(List.of(quest.id(), quest.name()), quest.done());
+        if (t < 0) {
+            card(s, card, paid);
+            return;
+        }
+        int cx = area.x() + area.width() / 2;
+        int cy = area.y() + area.height() / 2;
+        float pop = 1 + 0.025F * (float) Math.sin(Math.min(1, t * Motion.FLASH / Motion.POP) * Math.PI);
+        try (Motion.Scope popped = Motion.scaled(g, cx, cy, pop)) {
+            card(s, card, paid);
+            flash(g, area, UiPalette.GREEN, t);
+        }
+        Motion.sparks(g, cx, cy, area.width() / 2, area.height() / 2, t, 0xFF5AD584, 0xFFC9FFDC);
+    }
+
+    /** The coin card flashes gold once the server says the coins are no longer waiting. */
+    private static void collected(GuiGraphics g, Coins coins, Rect area) {
+        float t = Motion.flash("today-collected", !coins.ready());
+        if (t >= 0) {
+            flash(g, area, UiPalette.GOLD, t);
+        }
+    }
+
+    private static void flash(GuiGraphics g, Rect area, int color, float t) {
+        g.fill(area.x(), area.y(), area.right(), area.bottom(), FLASH_Z, MenuPainter.alpha(color, Math.round(90 * (1 - t))));
+    }
+
     private void card(BetterUiScreen s, Card card, boolean paid) {
         GuiGraphics g = s.graphics();
         Font font = s.font();
@@ -1210,7 +1254,8 @@ final class TodayView {
 
         boolean warn = quest.offer() != null && armed(quest.offer().arg());
         if (at.bar().height() > 0) {
-            ShopArt.pieces(g, at.bar(), filled(quest.fraction(), quest.places()), quest.places(), accent);
+            int shown = (int) Motion.fill(at.bar(), filled(quest.fraction(), quest.places()));
+            ShopArt.pieces(g, at.bar(), shown, quest.places(), accent);
             if (body.labelled()) {
                 Fact progress = progress(quest, warn);
                 ShopArt.text(g, font, progress.text(), at.bar().right() + FACT_GAP, at.bar().y(), 1, progress.color());

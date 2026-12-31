@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.IntUnaryOperator;
 import java.util.stream.Stream;
+import net.minecraft.Util;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -26,7 +27,9 @@ import net.minecraft.network.chat.Style;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -153,6 +156,18 @@ class EventStageTest {
                         FISHING, FISHING_TOGETHER, CATCHING, BATTLES, HARVEST, NEW_KIND, OLD_LIST, OLDEST, HUNT,
                         forScreen(HUNT, SCREEN_TASK, SCREEN_RULES), CRAFT_DONE, HUNT_DONE, forScreen(HUNT_DONE, SCREEN_TASK, SCREEN_RULES), IDLE, "{}"))
                 .flatMap(events -> SIZES.stream().map(size -> Arguments.of(events, size[0], size[1])));
+    }
+
+    @BeforeEach
+    void still() {
+        Motion.enabled = () -> false;
+    }
+
+    @AfterEach
+    void stopMoving() {
+        Motion.reset();
+        Motion.clock = Util::getMillis;
+        Motion.enabled = ChatConfig::menuAnimations;
     }
 
     @ParameterizedTest
@@ -772,6 +787,25 @@ class EventStageTest {
             Host host = new Host(LIST, size[0], size[1]);
             assertEquals(2, host.canvas.icons(ShopArt.Icon.CHECK).size(), size[0] + "x" + size[1]);
         }
+    }
+
+    @Test
+    void aStepThatWasJustFinishedFlashes() {
+        Motion.enabled = () -> true;
+        long[] now = {1_000_000};
+        Motion.reset();
+        Motion.clock = () -> now[0];
+        Host host = new Host(LIST, WIDTH, HEIGHT);
+        assertFalse(flashed(host));
+        host.show(LIST.replace("\"Iron Ingot\",\"done\":false", "\"Iron Ingot\",\"done\":true"));
+        assertTrue(flashed(host));
+        now[0] += Motion.FLASH;
+        host.draw();
+        assertFalse(flashed(host));
+    }
+
+    private static boolean flashed(Host host) {
+        return host.canvas.fills.stream().anyMatch(fill -> fill.z() == 200 && (fill.color() & 0xFFFFFF) == (UiPalette.GREEN & 0xFFFFFF));
     }
 
     @Test

@@ -179,8 +179,13 @@ record ModalShell(int x, int y, int width, int height) {
 
     /** Without the coins while the balance would give away a result that is still to come. */
     void draw(GuiGraphics g, Font original, String active, int mouseX, int mouseY, boolean coins) {
-        Font font = UiFonts.select(original);
         g.fill(0, 0, g.guiWidth(), g.guiHeight(), DIM);
+        drawWindow(g, original, active, mouseX, mouseY, coins);
+    }
+
+    /** All but the dimmed background, which stands still while the window opens. */
+    void drawWindow(GuiGraphics g, Font original, String active, int mouseX, int mouseY, boolean coins) {
+        Font font = UiFonts.select(original);
         drawPanel(g);
 
         Nav nav = nav(font::width);
@@ -189,24 +194,35 @@ record ModalShell(int x, int y, int width, int height) {
         for (int i = 0; i < TARGETS.size(); i++) {
             Target target = TARGETS.get(i);
             drawTab(g, font, target, nav.tabs().get(i), nav.scale(), target.isActive(active), target == hovered, stats.tps());
+            if (target.isActive(active)) {
+                HubLayout.Rect line = Motion.slide("nav", nav.tabs().get(i));
+                g.fill(line.x(), line.bottom() - 1, line.right(), line.bottom() + 1, UiPalette.CYAN);
+            }
         }
         int middle = y + NAV_HEIGHT / 2;
         g.fill(nav.separatorX(), middle - HOVER_INSET, nav.separatorX() + 1, middle + HOVER_INSET, UiPalette.BORDER);
-        if (coins && showsPill(nav.coins(), stats.coins())) {
-            drawPill(g, font, ShopArt.Icon.COIN, amount(stats.coins()), nav.coins(), nav.scale(), UiPalette.GOLD, hovered == COINS && available(COINS));
+        boolean balance = coins && showsPill(nav.coins(), stats.coins());
+        Motion.pill(balance ? nav.coins() : null);
+        if (balance) {
+            String value = Motion.balance(amount(stats.coins()));
+            g.pose().pushPose();
+            g.pose().translate(0, -Motion.bump(), 0);
+            drawPill(g, font, ShopArt.Icon.COIN, value, nav.coins(), nav.scale(), Motion.bumpColor(UiPalette.GOLD),
+                    hovered == COINS && available(COINS));
+            g.pose().popPose();
         }
         if (showsPill(nav.level(), stats.level())) {
             drawPill(g, font, null, stats.level(), nav.level(), nav.scale(), UiPalette.TEXT, hovered == LEVEL && available(LEVEL));
         }
         if (coins) {
-            boolean over = nav.settings().contains(mouseX, mouseY);
-            drawButton(g, ShopArt.Icon.GEAR, nav.settings(), nav.scale(), over ? UiPalette.HOVER : UiPalette.RAISED, UiPalette.TEXT);
+            float over = Motion.hover(nav.settings(), nav.settings().contains(mouseX, mouseY));
+            drawButton(g, ShopArt.Icon.GEAR, nav.settings(), nav.scale(), Motion.mix(UiPalette.RAISED, UiPalette.HOVER, over), UiPalette.TEXT);
         } else {
             // Opening another page would show the settled balance before the coin lands.
             g.fill(x + 1, y + 1, nav.close().x(), y + NAV_HEIGHT - 1, DIM);
         }
-        boolean closing = nav.close().contains(mouseX, mouseY);
-        drawButton(g, ShopArt.Icon.CROSS, nav.close(), nav.scale(), closing ? UiPalette.CLOSE_HOVER : UiPalette.CLOSE_FILL, 0xFFFFFFFF);
+        float closing = Motion.hover(nav.close(), nav.close().contains(mouseX, mouseY));
+        drawButton(g, ShopArt.Icon.CROSS, nav.close(), nav.scale(), Motion.mix(UiPalette.CLOSE_FILL, UiPalette.CLOSE_HOVER, closing), 0xFFFFFFFF);
     }
 
     private void drawPanel(GuiGraphics g) {
@@ -219,13 +235,12 @@ record ModalShell(int x, int y, int width, int height) {
                                 boolean current, boolean pointed, @Nullable Double tps) {
         boolean enabled = available(target);
         boolean hovered = enabled && pointed;
-        if (hovered) {
-            g.fill(area.x(), area.y() + HOVER_INSET, area.right(), area.bottom() - HOVER_INSET, UiPalette.HOVER);
+        float lit = Motion.hover(area, hovered);
+        if (lit > 0) {
+            g.fill(area.x(), area.y() + HOVER_INSET, area.right(), area.bottom() - HOVER_INSET,
+                    MenuPainter.alpha(UiPalette.HOVER, Math.round((UiPalette.HOVER >>> 24) * lit)));
         }
-        if (current) {
-            g.fill(area.x(), area.bottom() - 1, area.right(), area.bottom() + 1, UiPalette.CYAN);
-        }
-        int color = current ? UiPalette.CYAN : !enabled ? UiPalette.DISABLED : hovered ? UiPalette.TEXT : UiPalette.MUTED;
+        int color = current ? UiPalette.CYAN : !enabled ? UiPalette.DISABLED : Motion.mix(UiPalette.MUTED, UiPalette.TEXT, lit);
         boolean warning = showsHealth(target) && tps != null && tps < UNHEALTHY_TPS;
         int dotSpace = warning ? Math.round((DOT_GAP + DOT_SIZE) * scale) : 0;
         HubLayout.Rect label = new HubLayout.Rect(area.x(), area.y(), area.width() - dotSpace, area.height());
@@ -289,8 +304,11 @@ record ModalShell(int x, int y, int width, int height) {
 
     /** Whether the bar of a window this size shows exactly this amount of coins right now. */
     static boolean showsCoins(int screenWidth, int screenHeight, Font font, String amount) {
-        return ClientUi.header().coins().equals(amount)
-                && showsPill(of(screenWidth, screenHeight).nav(UiFonts.select(font)::width).coins(), amount);
+        return ClientUi.header().coins().equals(amount) && showsCoinPill(screenWidth, screenHeight, font);
+    }
+
+    static boolean showsCoinPill(int screenWidth, int screenHeight, Font font) {
+        return showsPill(of(screenWidth, screenHeight).nav(UiFonts.select(font)::width).coins(), ClientUi.header().coins());
     }
 
     private static boolean showsPill(@Nullable HubLayout.Rect area, String value) {

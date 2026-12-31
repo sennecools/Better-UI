@@ -736,13 +736,31 @@ final class ShopView implements MenuView {
                     ShopArt.icon(g, Icon.FIND, searchBox.x() + 6, searchBox.y() + (searchBox.height() - Icon.FIND.height()) / 2, 1, UiPalette.CYAN);
                 }
             }
-            detail();
+            Motion.section(layout.page());
+            try (Motion.Scope stall = Motion.slideIn(g, detail)) {
+                detail();
+                for (Cell cell : layout.cells()) {
+                    if (cell.slot() == ACTION || wide && cell.slot() == BALANCE) {
+                        Rect box = new Rect(cell.x(), cell.y(), cell.width(), cell.height());
+                        if (cell.slot() == ACTION) {
+                            Ui.button(g, font, box, null, actionLabels(),
+                                    buyable(selected) ? ShopArt.Look.PRIMARY : ShopArt.Look.QUIET, pointed == ACTION);
+                        } else {
+                            balance(box);
+                        }
+                    }
+                }
+            }
+            int cards = 0;
             for (Cell cell : layout.cells()) {
+                if (cell.slot() == ACTION || wide && cell.slot() == BALANCE) {
+                    continue;
+                }
                 Rect box = new Rect(cell.x(), cell.y(), cell.width(), cell.height());
                 if (offers.get(cell.slot()) instanceof Offer offer) {
-                    card(offer, box);
-                } else if (cell.slot() == ACTION) {
-                    Ui.button(g, font, box, null, actionLabels(), buyable(selected) ? ShopArt.Look.PRIMARY : ShopArt.Look.QUIET, pointed == ACTION);
+                    try (Motion.Scope moving = Motion.card(g, box, cards++, offer.slot() == pointed)) {
+                        card(offer, box);
+                    }
                 } else if (cell.slot() == BALANCE) {
                     balance(box);
                 } else if (controls.get(cell.slot()) instanceof Control control) {
@@ -775,13 +793,15 @@ final class ShopView implements MenuView {
             if (!showsBalance()) {
                 return;
             }
+            // Only one amount per frame may feed the count, and a visible pill already does.
+            String owned = ModalShell.showsCoinPill(g.guiWidth(), g.guiHeight(), font) ? balance : Motion.balance(balance);
             if (wide) {
-                String lack = lackBelow() ? Ui.fitting(font, lack(), box.width() - font.width(balance) - Ui.NORMAL) : "";
+                String lack = lackBelow() ? Ui.fitting(font, lack(), box.width() - font.width(owned) - Ui.NORMAL) : "";
                 line(lack, box.x(), box.y(), box.width(), Align.LEFT, UiPalette.ORANGE);
-                pair(new Fact(lack.isEmpty() ? "Balance" : "", balance, UiPalette.GOLD, number(balance)), box.x(), box.y(), box.width());
+                pair(new Fact(lack.isEmpty() ? "Balance" : "", owned, UiPalette.GOLD, number(owned)), box.x(), box.y(), box.width());
                 return;
             }
-            Ui.number(g, font, List.of(balance, number(balance)), box, Type.BODY, Align.RIGHT, UiPalette.GOLD);
+            Ui.number(g, font, List.of(owned, number(owned)), box, Type.BODY, Align.RIGHT, UiPalette.GOLD);
         }
 
         private List<String> lack() {
@@ -815,7 +835,10 @@ final class ShopView implements MenuView {
                 int y = icon + size / 2;
                 ShopArt.glow(g, middle, y, Math.min(CARD_GLOW, reach(box, middle, y)), UiPalette.CYAN);
             }
-            ShopArt.item(g, font, stacks.apply(offer.slot()), middle - size / 2, icon, scale, out ? SOLD_OUT_SHADE : 0, fill);
+            float lit = out ? 0 : Motion.hover(box, offer.slot() == pointed);
+            try (Motion.Scope alive = Motion.lively(g, middle, icon + size / 2F, lit)) {
+                ShopArt.item(g, font, stacks.apply(offer.slot()), middle - size / 2, icon, scale, out ? SOLD_OUT_SHADE : 0, fill);
+            }
             over(() -> marks(offer, box, state, current, icon + size));
             Rect inside = new Rect(box.x() + Ui.TIGHT, priceTop, box.width() - 2 * Ui.TIGHT, GLYPH);
             if (named) {
@@ -867,6 +890,11 @@ final class ShopView implements MenuView {
             }
         }
 
+        // The first offer comes with the menu; only a pick drops onto the counter.
+        private long picked() {
+            return Motion.since("stall", selected.slot() + " " + selected.name());
+        }
+
         private void stand(boolean large) {
             Rect stage = new Rect(detail.x() + 1, detail.y() + 1, detail.width() - 2, detail.height() - (large ? 136 : 98) - 1);
             int awning = large ? 24 : 16;
@@ -878,13 +906,16 @@ final class ShopView implements MenuView {
             int left = detail.x() + padding();
             int room = detail.width() - 2 * padding();
             int y = stage.bottom();
-            title(left, y + (large ? 13 : 6), room);
-            shop(left, y + (large ? 35 : 26), room);
-            terms(left, y + (large ? 54 : 37), room, large);
-            if ((lackBelow() || confirming()) && !(wide && showsBalance())) {
-                int line = detail.bottom() - padding() - actionHeight() - Ui.LINE - Ui.TIGHT;
-                line(longest(lackBelow() ? lack() : nextStep(), room), left, line, room, Align.CENTER,
-                        lackBelow() ? UiPalette.ORANGE : UiPalette.TEXT);
+            Rect words = new Rect(detail.x() + 1, y, detail.width() - 2, detail.bottom() - 1 - y);
+            try (Motion.Scope told = Motion.from(g, words, picked(), 80, Motion.CARD_RISE, 0, UiPalette.RAISED)) {
+                title(left, y + (large ? 13 : 6), room);
+                shop(left, y + (large ? 35 : 26), room);
+                terms(left, y + (large ? 54 : 37), room, large);
+                if ((lackBelow() || confirming()) && !(wide && showsBalance())) {
+                    int line = detail.bottom() - padding() - actionHeight() - Ui.LINE - Ui.TIGHT;
+                    line(longest(lackBelow() ? lack() : nextStep(), room), left, line, room, Align.CENTER,
+                            lackBelow() ? UiPalette.ORANGE : UiPalette.TEXT);
+                }
             }
         }
 
@@ -921,6 +952,8 @@ final class ShopView implements MenuView {
             int away = size / 2 + small / 3;
             long items = selected.terms().bundleSize();
             g.pose().pushPose();
+            g.pose().translate(0, Math.max(Motion.drop(picked()), Math.min(0, detail.y() - (floor - size))), 0);
+            g.pose().pushPose();
             g.pose().translate(0, 0, BEHIND_Z);
             if (items > 1) {
                 ShopArt.item(g, font, stack, middle + away - small / 2, floor - small, half, 0, 0);
@@ -930,6 +963,7 @@ final class ShopView implements MenuView {
             }
             g.pose().popPose();
             ShopArt.item(g, font, stack, middle - size / 2, floor - size, scale, 0, 0);
+            g.pose().popPose();
         }
 
         @SuppressWarnings("deprecation")
@@ -1024,7 +1058,7 @@ final class ShopView implements MenuView {
             line(shown, left, y, room, Align.RIGHT, UiPalette.MUTED);
             line(stock, left, y + Ui.LINE + 1, room, Align.RIGHT, selected.soldOut() ? UiPalette.RED : UiPalette.GREEN);
             int free = room - Math.max(font.width(shown), font.width(stock)) - Ui.NORMAL;
-            cost(g, font, price, new Rect(left, y + 1, free, Type.TITLE.height()), type, Align.LEFT,
+            cost(g, font, Motion.counted(price, 0, Motion.out(picked(), 100, 400)), new Rect(left, y + 1, free, Type.TITLE.height()), type, Align.LEFT,
                     selected.missing().isEmpty() || selected.soldOut() ? UiPalette.GOLD : UiPalette.ORANGE);
         }
 
@@ -1035,7 +1069,9 @@ final class ShopView implements MenuView {
             int size = ICON * scale;
             int y = detail.y() + Ui.SMALL;
             int icon = detail.x() + (detail.width() - size) / 2;
-            ShopArt.item(g, font, stacks.apply(selected.slot()), icon, y, scale, 0, 0);
+            try (Motion.Scope popped = Motion.scaled(g, icon + size / 2F, y + size / 2F, Motion.pop(picked()))) {
+                ShopArt.item(g, font, stacks.apply(selected.slot()), icon, y, scale, 0, 0);
+            }
             if (selected.featured()) {
                 ShopArt.icon(g, Icon.STAR, left, y, 1, UiPalette.GOLD);
             }

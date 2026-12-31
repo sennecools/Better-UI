@@ -61,7 +61,9 @@ class EventsViewTest {
     private static final Set<Integer> SURFACES = Set.of(UiPalette.BACKDROP, UiPalette.RAISED, UiPalette.HOVER, UiPalette.DISABLED,
             UiPalette.PANEL_BOTTOM, DONE);
     private static final Set<Integer> MARKS = Set.of(UiPalette.BORDER, UiPalette.MUTED, UiPalette.CYAN, UiPalette.GREEN, UiPalette.GOLD,
-            UiPalette.TEXT, UiPalette.RED, SILVER, BRONZE);
+            UiPalette.TEXT, UiPalette.RED, SILVER, BRONZE,
+            // The lower edge of a main button.
+            Motion.mix(UiPalette.CYAN, 0xFF000000, 0.45F));
     /** What a text may say in each color; a color that is not here is not for text. */
     private static final Map<Integer, String> MEANINGS = Map.of(
             UiPalette.TEXT, ".*",

@@ -8,6 +8,7 @@ import java.util.TreeMap;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.item.ItemStack;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -379,6 +381,144 @@ class WardrobeModelTest {
 
         assertEquals(Optional.of(new NamePlates.Plate(0x5A2FB0, 0xB48CFF, PLAYER)), sample.plate());
         assertEquals(0x9BD8FF, sample.message().getSiblings().getFirst().getStyle().getColor().getValue());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {WardrobeModel.TITLE, WardrobeModel.BADGE, WardrobeModel.NAME_GRADIENT, WardrobeModel.NAME_PLATE})
+    void everyNameCategoryFollowsEquippedPreviewAndRemoval(int category) {
+        Component listed = listed();
+        cards(category, EQUIPPED, OWNED);
+        assertTag(tag(listed), category, false);
+
+        model.preview(10);
+        assertTag(tag(listed), category, true);
+        model.preview(-1);
+        assertTag(tag(listed), category, false);
+
+        // The tab list line is still the old one right after the server has unequipped.
+        cards(category, OWNED, OWNED);
+        PlayerStage.Tag removed = tag(listed);
+        String name = removed.name().getString();
+        assertTrue(name.startsWith("\u260565 [Owner] ") && name.endsWith(PLAYER), name);
+        assertEquals(category != WardrobeModel.BADGE, name.contains("\u2726"), name);
+        assertEquals(category != WardrobeModel.TITLE, name.contains("Legend"), name);
+        assertEquals(category != WardrobeModel.NAME_GRADIENT, colors(removed).contains(0x2193B0), name);
+        assertEquals(category == WardrobeModel.NAME_PLATE ? null : plateA(), removed.plate());
+    }
+
+    @ParameterizedTest
+    // Slots 4–7 hold the join, leave and death messages and the level-up effect.
+    @ValueSource(ints = {TRAIL, 4, 5, 6, 7, WardrobeModel.CHAT_COLOR})
+    void otherCategoriesLeaveTheNameTagAsOthersSeeIt(int category) {
+        open(category);
+        style(9, "Worn", "Particle: minecraft:flame", 0x123456, EQUIPPED);
+        style(10, "Other", "Particle: minecraft:heart", 0x654321, OWNED);
+        update("");
+        assertSameTag(HomeView.tag(listed(), RANK, PLAYER), tag(listed()));
+        model.preview(10);
+        assertSameTag(HomeView.tag(listed(), RANK, PLAYER), tag(listed()));
+    }
+
+    @Test
+    void homeAndWardrobeShowTheSameNameTagBeforeAndAfterTheTabsWereSeen() {
+        PlayerStage.Tag home = HomeView.tag(listed(), RANK, PLAYER);
+        assertSameTag(home, tag(listed()));
+
+        for (int category : new int[]{WardrobeModel.TITLE, WardrobeModel.BADGE, WardrobeModel.NAME_GRADIENT,
+                WardrobeModel.NAME_PLATE}) {
+            cards(category, EQUIPPED, OWNED);
+            assertSameTag(home, tag(listed()));
+        }
+    }
+
+    private static final String RANK = "&c[Owner] ";
+
+    private PlayerStage.Tag tag(Component listed) {
+        return model.tag(List.copyOf(entries.values()), stacks::get, RANK, PLAYER, listed);
+    }
+
+    /** What Better-TabList sends for a player who wears the first cosmetic of every name category. */
+    private static Component listed() {
+        // Better-TabList puts the plate mark on the letters of the name.
+        MutableComponent name = letters(0x2193B0);
+        name.getSiblings().forEach(letter -> ((MutableComponent) letter)
+                .withStyle(style -> style.withInsertion("betterleveling:plate:5a2fb0:b48cff:" + PLAYER)));
+        return Component.empty()
+                .append(Component.literal("\u260565 ").withColor(0xFFAA00))
+                .append(Component.literal("[Ow").withColor(0xFF5555))
+                .append(Component.literal("ner] ").withColor(0xFF9966))
+                .append(Component.literal("\u2726").withColor(0xFFFF55)).append(" ")
+                .append(Component.literal("Legend").withColor(0xFF55FF)).append(" ")
+                .append(name)
+                .append(Component.literal("  12h").withColor(0xAAAAAA));
+    }
+
+    private static MutableComponent letters(int first) {
+        MutableComponent name = Component.empty();
+        for (int index = 0; index < PLAYER.length(); index++) {
+            name.append(Component.literal(PLAYER.substring(index, index + 1)).withColor(first + index));
+        }
+        return name;
+    }
+
+    private static NamePlates.Plate plateA() {
+        return new NamePlates.Plate(0x5A2FB0, 0xB48CFF, PLAYER);
+    }
+
+    // Slot 9 is what the tab list line shows, slot 10 is the other choice.
+    private void cards(int category, String first, String second) {
+        open(category);
+        card(9, "First", sample(category, false), first);
+        card(10, "Second", sample(category, true), second);
+        update("");
+    }
+
+    private static Component sample(int category, boolean other) {
+        if (category == WardrobeModel.TITLE) {
+            return Component.literal(other ? "Knight" : "Legend").withColor(other ? 0x5555FF : 0xFF55FF);
+        }
+        if (category == WardrobeModel.BADGE) {
+            return Component.literal(other ? "\u265B" : "\u2726").withColor(other ? 0xFFD700 : 0xFFFF55);
+        }
+        if (category == WardrobeModel.NAME_GRADIENT) {
+            return letters(other ? 0xC00000 : 0x2193B0);
+        }
+        return Component.literal(PLAYER + " ")
+                .append(Component.literal("\u2588").withColor(other ? 0x102030 : 0x5A2FB0))
+                .append(Component.literal("\u2588").withColor(other ? 0x405060 : 0xB48CFF));
+    }
+
+    private void card(int slot, String name, Component sample, String status) {
+        ItemStack stack = new ItemStack(Items.PAPER);
+        stack.set(DataComponents.LORE, new ItemLore(List.of(sample, Component.literal(status))));
+        stacks.put(slot, stack);
+        entries.put(slot, new MenuEntry(slot, name, sample.getString() + "\n" + status, MenuKind.Role.CARD));
+    }
+
+    private static void assertTag(PlayerStage.Tag tag, int category, boolean previewed) {
+        boolean title = previewed && category == WardrobeModel.TITLE;
+        boolean badge = previewed && category == WardrobeModel.BADGE;
+        boolean gradient = previewed && category == WardrobeModel.NAME_GRADIENT;
+        String expected = "\u260565 [Owner] " + (badge ? "\u265B " : "\u2726 ") + (title ? "Knight " : "Legend ") + PLAYER;
+        assertEquals(expected, tag.name().getString());
+        List<Integer> colors = colors(tag);
+        assertEquals(gradient ? 0xC00000 : 0x2193B0, colors.get(colors.size() - PLAYER.length()));
+        assertTrue(colors.contains(title ? 0x5555FF : 0xFF55FF), colors.toString());
+        assertTrue(colors.contains(badge ? 0xFFD700 : 0xFFFF55), colors.toString());
+        assertEquals(previewed && category == WardrobeModel.NAME_PLATE
+                ? new NamePlates.Plate(0x102030, 0x405060, PLAYER) : plateA(), tag.plate());
+    }
+
+    private static void assertSameTag(PlayerStage.Tag expected, PlayerStage.Tag actual) {
+        assertEquals(expected.name().getString(), actual.name().getString());
+        assertEquals(colors(expected), colors(actual));
+        assertEquals(expected.plate(), actual.plate());
+    }
+
+    // The colour of every letter; how the line is split into components does not matter.
+    private static List<Integer> colors(PlayerStage.Tag tag) {
+        return TabPlaytime.cells(tag.name()).stream().filter(cell -> !Character.isWhitespace(cell.codePoint()))
+                .map(cell -> cell.style().getColor() == null ? -1 : cell.style().getColor().getValue()).toList();
     }
 
     private void wear() {

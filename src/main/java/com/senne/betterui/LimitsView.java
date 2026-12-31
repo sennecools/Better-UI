@@ -363,10 +363,13 @@ final class LimitsView {
         if (groups.isEmpty()) {
             return notice(s, limits == null ? "Not available on this server" : "No blocks are limited on this server", width, height);
         }
+        Motion.section(groupPage);
         Group selected = selected();
         Layout layout = Layout.of(width, height, groups.size());
         list(s, layout, selected);
-        detail(s, selected, layout.detail());
+        try (Motion.Scope in = Motion.enter(s.graphics(), layout.detail(), 1)) {
+            detail(s, selected, layout.detail());
+        }
         return layout.height();
     }
 
@@ -430,9 +433,13 @@ final class LimitsView {
         int pages = pages(groups.size(), layout.rows());
         groupPage = Math.min(groupPage, pages - 1);
         int y = area.y();
+        int index = 0;
         for (Group group : page(groups, groupPage, layout.rows())) {
             int height = group.isUnusedBan() ? Math.min(BAN_ROW, layout.rowHeight()) : layout.rowHeight();
-            card(s, group, group == selected, new Rect(area.x(), y, area.width(), height));
+            Rect row = new Rect(area.x(), y, area.width(), height);
+            try (Motion.Scope in = Motion.card(s.graphics(), row, Math.min(index++, 3), s.pointed(row))) {
+                card(s, group, group == selected, row);
+            }
             y += height + ROW_GAP;
         }
         if (layout.pager() != null) {
@@ -447,8 +454,9 @@ final class LimitsView {
         s.hit(area, group.name(), Stream.concat(state, selected ? Stream.of("Selected") : Stream.of()).toList(), () -> select(group));
 
         int pad = area.width() >= ROOMY_CARD ? LARGE_PAD : PAD;
+        float hover = Motion.hover(area, s.pointed(area));
         if (group.isForbidden()) {
-            ban(s, group, area, pad);
+            ban(s, group, area, pad, hover);
             return;
         }
         boolean roomy = area.height() >= ROOMY_ROW;
@@ -462,16 +470,19 @@ final class LimitsView {
 
         int bottom = area.bottom() - (roomy ? 15 : 13);
         int top = y + (roomy ? 15 : 11);
-        places(s, group, new Rect(x, top, inner, Math.min(MAX_PLACE, bottom - (roomy ? 5 : 3) - top)));
+        places(s, group, new Rect(x, top, inner, Math.min(MAX_PLACE, bottom - (roomy ? 5 : 3) - top)), hover);
         usage(s, group, x, bottom, inner);
     }
 
     /** One line through the picture says it all; numbers only follow when somebody still has such a block or another limit. */
-    private static void ban(BetterUiScreen s, Group group, Rect area, int pad) {
+    private static void ban(BetterUiScreen s, Group group, Rect area, int pad, float hover) {
         int size = ITEM * 3 / 2;
         int x = area.x() + pad;
         if (!group.icon().isEmpty()) {
-            struck(s, group.icon(), x + size / 2 + 2, area.y() + area.height() / 2, size);
+            int middle = area.y() + area.height() / 2;
+            try (Motion.Scope tilt = Motion.lively(s.graphics(), x + size / 2F + 2, middle, hover)) {
+                struck(s, group.icon(), x + size / 2 + 2, middle, size);
+            }
             x += size + 2 * SPACE;
         }
         int room = area.right() - pad - x;
@@ -486,13 +497,13 @@ final class LimitsView {
     }
 
     /** Every allowed block is one place, filled or empty; a limit with more places than fit is a bar. */
-    private static void places(BetterUiScreen s, Group group, Rect band) {
+    private static void places(BetterUiScreen s, Group group, Rect band, float hover) {
         GuiGraphics g = s.graphics();
         Usage usage = group.places();
         ItemStack icon = group.icon();
         if (usage == null) {
             if (!icon.isEmpty()) {
-                ShopArt.place(g, s.font(), new Rect(band.x(), band.y(), band.height(), band.height()), icon, group.inUse());
+                picture(s, new Rect(band.x(), band.y(), band.height(), band.height()), icon, group.inUse(), hover);
             }
             return;
         }
@@ -512,15 +523,22 @@ final class LimitsView {
         }
         int x = band.x();
         if (!icon.isEmpty()) {
-            ShopArt.place(g, s.font(), new Rect(x, band.y(), band.height(), band.height()), icon, usage.used() > 0);
+            picture(s, new Rect(x, band.y(), band.height(), band.height()), icon, usage.used() > 0, hover);
             x += band.height() + SPACE;
         }
         Rect bar = new Rect(x, band.y() + (band.height() - PIECE_HEIGHT) / 2, band.right() - x, PIECE_HEIGHT);
         int color = usage.fraction() >= 1 ? UiPalette.RED : usage.fraction() >= WARNING ? UiPalette.ORANGE : UiPalette.CYAN;
         if (limit <= MAX_PIECES && bar.width() >= MIN_PIECE * limit) {
-            ShopArt.pieces(g, bar, filled, limit, color);
+            int shown = Math.round(Motion.fill("limit " + group.key(), filled / (double) limit) * limit);
+            ShopArt.pieces(g, bar, shown, limit, color);
         } else {
             ShopArt.bar(g, bar, usage.fraction(), color);
+        }
+    }
+
+    private static void picture(BetterUiScreen s, Rect place, ItemStack icon, boolean filled, float hover) {
+        try (Motion.Scope tilt = Motion.lively(s.graphics(), place.x() + place.width() / 2F, place.y() + place.height() / 2F, hover)) {
+            ShopArt.place(s.graphics(), s.font(), place, icon, filled);
         }
     }
 
@@ -737,8 +755,10 @@ final class LimitsView {
 
     private static int notice(BetterUiScreen s, String message, int width, int height) {
         Rect area = new Rect(0, 0, width, height);
-        Ui.card(s.graphics(), area, Ui.State.PLAIN, false);
-        centered(s, message, area, (height - GLYPH) / 2, UiPalette.MUTED);
+        try (Motion.Scope in = Motion.enter(s.graphics(), area, 0)) {
+            Ui.card(s.graphics(), area, Ui.State.PLAIN, false);
+            centered(s, message, area, (height - GLYPH) / 2, UiPalette.MUTED);
+        }
         return height;
     }
 

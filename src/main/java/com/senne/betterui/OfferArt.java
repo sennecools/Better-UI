@@ -154,7 +154,11 @@ record OfferArt(GuiGraphics g, Font font) {
     void card(Card card, Words words, boolean main, boolean hovered, Runnable pictures) {
         boolean open = words.reasons().isEmpty();
         Ui.card(g, card.box(), State.PLAIN, open && hovered);
-        pictures.run();
+        Rect art = card.art();
+        float lit = Motion.hover(card.box(), open && hovered);
+        try (Motion.Scope alive = Motion.lively(g, art.x() + art.width() / 2F, art.y() + art.height() / 2F, lit)) {
+            pictures.run();
+        }
         Type size = card.number().height() >= 3 * GLYPH ? Type.HERO : card.number().height() >= 2 * GLYPH ? Type.TITLE : Type.BODY;
         Ui.number(g, font, List.of(words.number()), card.number(), size, Align.CENTER, open ? UiPalette.TEXT : UiPalette.MUTED);
         if (shown(card.unit())) {
@@ -164,7 +168,10 @@ record OfferArt(GuiGraphics g, Font font) {
             money(card.price(), words.value(), 0, open ? UiPalette.GOLD : UiPalette.MUTED);
         }
         if (shown(card.button())) {
-            Ui.button(g, font, card.button(), null, words.labels(), main ? Look.PRIMARY : Look.QUIET, false);
+            // Only on the card whose purchase the server just confirmed.
+            boolean bought = Motion.bought(card.box());
+            Ui.button(g, font, card.button(), null, bought ? List.of("Bought!", "Bought") : words.labels(),
+                    bought ? Look.BOUGHT : main ? Look.PRIMARY : Look.QUIET, false);
         }
         if (!open) {
             paragraph(reason(words.reasons(), card.reason().width(), lines(card.reason())), card.reason(), UiPalette.RED);

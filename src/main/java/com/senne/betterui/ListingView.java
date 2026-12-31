@@ -447,7 +447,11 @@ final class ListingView implements MenuView {
     }
 
     private static boolean besideItem(MenuEntry action) {
-        return action.slot() == VISIT || action.slot() == FAVORITE;
+        return besideItem(action.slot());
+    }
+
+    private static boolean besideItem(int slot) {
+        return slot == VISIT || slot == FAVORITE;
     }
 
     private void placeLinks() {
@@ -537,7 +541,14 @@ final class ListingView implements MenuView {
             if (side == null) {
                 strip(page.strip());
             } else {
-                panel(side);
+                try (Motion.Scope moving = Motion.slideIn(g, side.panel())) {
+                    panel(side);
+                    for (Link link : links) {
+                        if (besideItem(link.slot())) {
+                            Ui.button(g, font, link.box(), link.icon(), link.labels(), Look.QUIET, pointed == link.slot());
+                        }
+                    }
+                }
             }
             heading();
             // At rest the first amount has the main button; the pointer moves it, so there is never more than one.
@@ -546,11 +557,15 @@ final class ListingView implements MenuView {
             for (int i = 0; i < cards.size(); i++) {
                 Card card = cards.get(i);
                 Option option = amounts.get(i);
-                art.card(card, words(option), option.slot() == main, option.slot() == pointed,
-                        () -> pictures(card.art(), card.box(), option.amount(), option.available()));
+                try (Motion.Scope moving = Motion.card(g, card.box(), i, option.available() && option.slot() == pointed)) {
+                    art.card(card, words(option), option.slot() == main, option.slot() == pointed,
+                            () -> pictures(card.art(), card.box(), option.amount(), option.available()));
+                }
             }
             if (manage != null && other != null) {
-                manage(manage, other);
+                try (Motion.Scope moving = Motion.card(g, manage, 0, pointed == other.slot())) {
+                    manage(manage, other);
+                }
             }
             if (typed != null && other != null) {
                 art.band(typed, stack, other.available(), other.available() ? List.of(other.note()) : other.reasons(), pointed == other.slot());
@@ -558,7 +573,7 @@ final class ListingView implements MenuView {
             for (Link link : links) {
                 if (link.slot() == BACK) {
                     Ui.back(g, font, link.box(), pointed == BACK);
-                } else {
+                } else if (side == null || !besideItem(link.slot())) {
                     Ui.button(g, font, link.box(), link.icon(), link.labels(), Look.QUIET, pointed == link.slot());
                 }
             }
@@ -588,7 +603,9 @@ final class ListingView implements MenuView {
             boolean out = !selling && facts.level() == Level.OUT;
             ShopArt.panel(g, at.panel(), UiPalette.RAISED, 0);
             art.glow(big, at.panel(), big.width() * 4 / 5, out ? UiPalette.RED : UiPalette.CYAN);
-            ShopArt.item(g, font, stack, big.x(), big.y(), big.width() / (float) ICON, out ? OfferArt.DIM : 0, UiPalette.RAISED);
+            try (Motion.Scope hopped = Motion.hop(g, big)) {
+                ShopArt.item(g, font, stack, big.x(), big.y(), big.width() / (float) ICON, out ? OfferArt.DIM : 0, UiPalette.RAISED);
+            }
             if (!selling && facts.terms().bundleSize() > 1) {
                 art.times(facts.terms().bundleSize(), big, at.panel().right() - Ui.SMALL);
             }

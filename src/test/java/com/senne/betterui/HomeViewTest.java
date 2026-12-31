@@ -901,6 +901,36 @@ class HomeViewTest {
         assertEquals("[VIP] Ally", HomeView.name(null, "[VIP] ", "Ally").getString());
     }
 
+    @Test
+    void theNameTagShowsEverythingThatOthersSeeInTheTabList() {
+        // Better-TabList puts the plate mark on the letters of the name.
+        String mark = "betterleveling:plate:5a2fb0:b48cff:Ally";
+        Component listed = Component.empty()
+                .append(Component.literal("\u260565 ").withColor(0xFFAA00))
+                .append(Component.literal("[Owner] ").withColor(0xFF5555))
+                .append(Component.literal("\u2726").withColor(0xFFFF55)).append(" ")
+                .append(Component.literal("Legend").withColor(0xFF55FF)).append(" ")
+                .append(Component.literal("Al").withStyle(style -> style.withColor(0x2193B0).withInsertion(mark)))
+                .append(Component.literal("ly").withStyle(style -> style.withColor(0x6DD5ED).withInsertion(mark)))
+                .append(Component.literal("  12h").withColor(0xAAAAAA));
+
+        PlayerStage.Tag tag = HomeView.tag(listed, "&c[Owner] ", "Ally");
+
+        assertEquals("\u260565 [Owner] \u2726 Legend Ally", tag.name().getString());
+        assertEquals(new NamePlates.Plate(0x5A2FB0, 0xB48CFF, "Ally"), tag.plate());
+        List<Integer> colors = TabPlaytime.cells(tag.name()).stream().filter(cell -> !Character.isWhitespace(cell.codePoint()))
+                .map(cell -> cell.style().getColor().getValue()).distinct().toList();
+        assertEquals(List.of(0xFFAA00, 0xFF5555, 0xFFFF55, 0xFF55FF, 0x2193B0, 0x6DD5ED), colors);
+    }
+
+    @Test
+    void theNameTagWithoutATabListNameHasTheRankAndNoPlate() {
+        PlayerStage.Tag tag = HomeView.tag(null, "[VIP] ", "Ally");
+
+        assertEquals("[VIP] Ally", tag.name().getString());
+        assertNull(tag.plate());
+    }
+
     private static HubPage page(String... sections) {
         return HubPage.of(Tab.OVERVIEW, 660, 350).show(root(sections));
     }

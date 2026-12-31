@@ -257,17 +257,22 @@ final class CategoriesView implements MenuView {
         void draw() {
             text(Ui.fitting(font, HEADING, title.width()), title, Type.TITLE, Align.LEFT, UiPalette.TEXT);
             shelves.forEach(this::shelf);
+            int shown = 0;
             for (Cell cell : cells) {
                 Rect box = new Rect(cell.x(), cell.y(), cell.width(), cell.height());
                 boolean hovered = cell.slot() == pointed;
                 if (cell.slot() == BACK) {
                     Ui.back(g, font, box, hovered);
-                } else if (!wide) {
-                    tile(choices.get(cell.slot()), box, hovered);
-                } else if (cell.slot() == ALL) {
-                    everything(box, hovered);
-                } else {
-                    place(choices.get(cell.slot()), box, hovered);
+                    continue;
+                }
+                try (Motion.Scope moving = Motion.card(g, box, shown++, hovered)) {
+                    if (!wide) {
+                        tile(choices.get(cell.slot()), box, hovered);
+                    } else if (cell.slot() == ALL) {
+                        everything(box, hovered);
+                    } else {
+                        place(choices.get(cell.slot()), box, hovered);
+                    }
                 }
             }
         }

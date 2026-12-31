@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.IntStream;
+import net.minecraft.Util;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.TagParser;
@@ -24,7 +25,9 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.ItemLore;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -44,6 +47,42 @@ class GamesViewTest {
     @AfterAll
     static void stopClient() throws Exception {
         NativeMenuScreenTest.stopClient();
+    }
+
+    @BeforeEach
+    void still() {
+        Motion.enabled = () -> false;
+    }
+
+    @AfterEach
+    void stopMoving() {
+        Motion.reset();
+        Motion.clock = Util::getMillis;
+        Motion.enabled = ChatConfig::menuAnimations;
+    }
+
+    @Test
+    void theCardsComeInOneAfterTheOtherAndThePointedOneRises() {
+        Motion.enabled = () -> true;
+        lobby("IDLE", 0, true, false);
+        arrange(960, 540);
+        long[] now = {1_000_000};
+        Motion.clock = () -> now[0];
+        Motion.reset();
+        Motion.frame();
+        now[0] += Motion.CARD_DELAY + Motion.CARD_STEP;
+        ViewCanvas arriving = draw(-1);
+        now[0] += 10_000;
+        ViewCanvas resting = draw(-1);
+        int first = arriving.text("Coinflip").area().y() - resting.text("Coinflip").area().y();
+        int last = arriving.text("Connect four").area().y() - resting.text("Connect four").area().y();
+        assertTrue(first > 0 && last > first, first + " " + last);
+
+        draw(20);
+        now[0] += 1_000;
+        ViewCanvas pointed = draw(20);
+        assertEquals(-Motion.LIFT, pointed.text("Coinflip").area().y() - resting.text("Coinflip").area().y());
+        assertEquals(resting.text("Pig race"), pointed.text("Pig race"));
     }
 
     static ItemStack stack(Item item, String tag, String name, String... lore) {

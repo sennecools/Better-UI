@@ -22,6 +22,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.font.FontSet;
@@ -32,6 +33,7 @@ import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -207,6 +209,18 @@ class EventBoardTest {
     static Stream<Arguments> boards() {
         return Stream.of(HUNT, OLD_HUNT, IDLE, OLD_IDLE, LONG, "{}", "{\"title\":\"Trivia\"}")
                 .flatMap(events -> SIZES.stream().map(size -> Arguments.of(events, size[0], size[1])));
+    }
+
+    @BeforeEach
+    void still() {
+        Motion.enabled = () -> false;
+    }
+
+    @AfterEach
+    void stopMoving() {
+        Motion.reset();
+        Motion.clock = Util::getMillis;
+        Motion.enabled = ChatConfig::menuAnimations;
     }
 
     @ParameterizedTest

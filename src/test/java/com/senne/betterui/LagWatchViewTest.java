@@ -40,7 +40,9 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.FastColor;
 import net.minecraft.world.item.ItemStack;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -82,6 +84,17 @@ class LagWatchViewTest {
     @AfterAll
     static void stopClient() throws Exception {
         HubPage.stopClient();
+    }
+
+    @BeforeEach
+    void still() {
+        Motion.enabled = () -> false;
+    }
+
+    @AfterEach
+    void stopMoving() {
+        Motion.reset();
+        Motion.enabled = ChatConfig::menuAnimations;
     }
 
     static Stream<Arguments> pages() {

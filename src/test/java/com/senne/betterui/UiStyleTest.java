@@ -178,28 +178,28 @@ class UiStyleTest {
     }
 
     private static Map<Feature, Boolean> allFeatures(boolean enabled) {
-        return features(enabled, enabled, enabled, enabled, enabled, enabled, enabled, enabled);
+        return features(enabled, enabled, enabled, enabled, enabled, enabled, enabled, enabled, enabled);
     }
 
     // The updates do not change the look of the game, so the vanilla style leaves them alone.
     private static Map<Feature, Boolean> onlyTheUpdateCheck() {
-        return features(false, false, false, false, false, false, true, true);
+        return features(false, false, false, false, false, false, true, true, false);
     }
 
     private static Map<Feature, Boolean> rawFeatures(Values values) {
         return features(values.chatHeads(), values.rankBadges(), values.discordEmotes(), values.inlineImages(),
-                values.chatAnimations(), values.replyBanners(), values.updateCheck(), values.autoUpdate());
+                values.chatAnimations(), values.replyBanners(), values.updateCheck(), values.autoUpdate(), values.menuAnimations());
     }
 
     private static Map<Feature, Boolean> effectiveFeatures() {
         return features(ChatConfig.chatHeads(), ChatConfig.rankBadges(), ChatConfig.discordEmotes(),
                 ChatConfig.inlineImages(), ChatConfig.chatAnimations(), ChatConfig.replyBanners(), ChatConfig.updateCheck(),
-                ChatConfig.autoUpdate());
+                ChatConfig.autoUpdate(), ChatConfig.menuAnimations());
     }
 
     private static Map<Feature, Boolean> features(boolean chatHeads, boolean rankBadges, boolean discordEmotes,
             boolean inlineImages, boolean chatAnimations, boolean replyBanners, boolean updateCheck,
-            boolean autoUpdate) {
+            boolean autoUpdate, boolean menuAnimations) {
         Map<Feature, Boolean> features = new EnumMap<>(Feature.class);
         features.put(Feature.CHAT_HEADS, chatHeads);
         features.put(Feature.RANK_BADGES, rankBadges);
@@ -209,6 +209,7 @@ class UiStyleTest {
         features.put(Feature.REPLY_BANNERS, replyBanners);
         features.put(Feature.UPDATE_CHECK, updateCheck);
         features.put(Feature.AUTO_UPDATE, autoUpdate);
+        features.put(Feature.MENU_ANIMATIONS, menuAnimations);
         return features;
     }
 }

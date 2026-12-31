@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.StringSplitter;
 import net.minecraft.client.gui.Font;
@@ -35,7 +36,6 @@ public final class NameBadges {
     // A letter, because the bidirectional algorithm has to treat a badge like the Latin label it stands for.
     private static final String PLACEHOLDER = "A";
     private static final int GAP = 3;
-    private static final int NAME_TAG_GAP = 2;
     // The disc of an icon; like a rank badge it casts its shadow past its width.
     private static final int ICON_WIDTH = CosmeticBadges.SIZE - 1;
     private static final String ELLIPSIS = "...";
@@ -47,14 +47,20 @@ public final class NameBadges {
     private static final Map<AbstractClientPlayer, NameTag> NAME_TAGS = new MapMaker().weakKeys().makeMap();
     @Nullable
     private static Split last;
+    @Nullable
+    private static WorldName world;
 
     /** The equipped badge cosmetic in the tint that its glyph has. */
-    private record Icon(int codePoint, int rgb) {
+    record Icon(int codePoint, int rgb) {
     }
 
     /** Either text, a badge or an icon, with the pixels to leave free in front of it; text can stand on a name plate. */
-    private record Piece(@Nullable FormattedCharSequence text, @Nullable RankBadges.Badge badge, @Nullable Icon icon, int gap,
+    record Piece(@Nullable FormattedCharSequence text, @Nullable RankBadges.Badge badge, @Nullable Icon icon, int gap,
             @Nullable NamePlates.Plate plate) {
+    }
+
+    /** The pixels of a line that a name plate takes, from its left edge. */
+    record Span(int from, int to) {
     }
 
     /** What takes the place of a range of the name. */
@@ -66,7 +72,7 @@ public final class NameBadges {
     }
 
     /** The pieces of a name in visual order, which like vanilla's own visual order only depend on the language. */
-    private record Split(Component name, Language language, boolean gui, boolean badges, @Nullable NamePlates.Plate plate,
+    private record Split(Component name, Language language, boolean badges, @Nullable NamePlates.Plate plate,
             List<Piece> pieces) {
     }
 
@@ -80,7 +86,7 @@ public final class NameBadges {
     }
 
     @FunctionalInterface
-    private interface Placer {
+    interface Placer {
         void place(Piece piece, int x);
     }
 
@@ -88,27 +94,43 @@ public final class NameBadges {
     }
 
     public static int width(Font original, Component name) {
-        return width(original, name, true, null);
+        return width(original, name, null);
     }
 
     /** The width in the tab list with a name plate, which adds nothing when the line does not show the plate's name. */
-    static int width(Font original, Component name, NamePlates.Plate plate) {
-        return width(original, name, true, plate);
-    }
-
-    /** The width above a player, where the badge cosmetic stays the glyph of the font. */
-    public static int worldWidth(Font original, Component name) {
-        return width(original, name, false, null);
-    }
-
-    private static int width(Font original, Component name, boolean gui, @Nullable NamePlates.Plate plate) {
+    static int width(Font original, Component name, @Nullable NamePlates.Plate plate) {
         Font font = UiFonts.select(original);
-        List<Piece> pieces = pieces(name, gui, plate);
+        List<Piece> pieces = pieces(name, plate);
         return pieces.isEmpty() ? font.width(name) : Mth.ceil(place(font.getSplitter(), pieces, (piece, x) -> {
         }));
     }
 
-    /** The name to draw above a player: that of vanilla, with the title, earned badge and name gradient that the tab list shows. */
+    /** Where {@link #draw} puts the plate, or null when the line does not show the plate's name. */
+    static @Nullable Span plateSpan(Font original, Component name, NamePlates.Plate plate) {
+        StringSplitter splitter = UiFonts.select(original).getSplitter();
+        List<Span> spans = new ArrayList<>();
+        place(splitter, pieces(name, plate), (piece, x) -> {
+            if (piece.plate != null) {
+                spans.add(new Span(x, Mth.ceil(x + splitter.stringWidth(piece.text) + NamePlates.EXTRA_WIDTH)));
+            }
+        });
+        return spans.isEmpty() ? null : new Span(spans.getFirst().from, spans.getLast().to);
+    }
+
+    /** The width above a player, with the name plate of the {@link #nameTag} that was asked for last. */
+    public static int worldWidth(Font original, Component name) {
+        return worldName(original, name).width;
+    }
+
+    // Vanilla measures and draws the name tag right after it was asked for.
+    private static WorldName worldName(Font original, Component name) {
+        if (world == null || world.name != name || !world.current(original)) {
+            world = new WorldName(original, name, NamePlates.find(name).orElse(null));
+        }
+        return world;
+    }
+
+    /** The name to draw above a player: the line that Home and the tab list show, or else that of vanilla. */
     public static Component nameTag(Font font, AbstractClientPlayer player, Component name) {
         NameTag tag = NAME_TAGS.computeIfAbsent(player, key -> new NameTag());
         if (tag.tick != player.tickCount) {
@@ -175,7 +197,7 @@ public final class NameBadges {
 
     /** Whether the name is drawn here with badges or icons, so its width differs from that of the font. */
     static boolean badged(Component name) {
-        return !pieces(name, true, null).isEmpty();
+        return !pieces(name, null).isEmpty();
     }
 
     /** Draws the name like {@link GuiGraphics#drawString}, or returns false when it has no badges and no gradient. */
@@ -186,11 +208,11 @@ public final class NameBadges {
     /** {@link #draw} with the player's name on a name plate, if there is one. */
     static boolean draw(GuiGraphics g, Font original, Component name, int x, int y, int color,
             @Nullable NamePlates.Plate plate) {
-        List<Piece> pieces = pieces(name, true, plate);
+        List<Piece> pieces = pieces(name, plate);
         int visible = visible(color);
         if (pieces.isEmpty()) {
             FormattedCharSequence text = name.getVisualOrderText();
-            if (!NameGlint.gradient(letters(text, nameStart(text), Integer.MAX_VALUE))) {
+            if (!NameGlint.gradient(playerName(text))) {
                 return false;
             }
             g.drawString(original, text, x, y, color);
@@ -228,9 +250,16 @@ public final class NameBadges {
     }
 
     private static void glint(GuiGraphics g, Font font, FormattedCharSequence text, int x, int y, int alpha) {
-        int start = nameStart(text);
-        float before = font.getSplitter().stringWidth(letters(text, 0, start));
-        NameGlint.draw(g, font, letters(text, start, Integer.MAX_VALUE), x + before, y, alpha);
+        float before = font.getSplitter().stringWidth(beforePlayerName(text));
+        NameGlint.draw(g, font, playerName(text), x + before, y, alpha);
+    }
+
+    static FormattedCharSequence playerName(FormattedCharSequence text) {
+        return letters(text, nameStart(text), Integer.MAX_VALUE);
+    }
+
+    static FormattedCharSequence beforePlayerName(FormattedCharSequence text) {
+        return letters(text, 0, nameStart(text));
     }
 
     // The name follows the last uncolored space, the one Better-TabList puts behind its labels.
@@ -257,28 +286,10 @@ public final class NameBadges {
         };
     }
 
-    /** Draws the name like {@link Font#drawInBatch} without a shadow, or returns false when it has no badges. */
+    /** Draws the name like {@link Font#drawInBatch} without a shadow, or returns false when vanilla draws it the same. */
     public static boolean drawInWorld(Font original, Component name, float x, float y, int color, Matrix4f pose,
             MultiBufferSource buffers, Font.DisplayMode mode, int background, int light) {
-        List<Piece> pieces = pieces(name, false, null);
-        if (pieces.isEmpty()) {
-            return false;
-        }
-        Font font = UiFonts.select(original);
-        int visible = visible(color);
-        float width = place(font.getSplitter(), pieces, (piece, at) -> {
-            if (piece.badge == null) {
-                font.drawInBatch(piece.text, x + at, y, visible, false, pose, buffers, mode, 0, light);
-            } else {
-                BadgeRenderer.drawInWorld(piece.badge, x + at, y, visible, pose, buffers, mode, light);
-            }
-        });
-        if (background != 0) {
-            // Last like in vanilla, because it lies in front of the text. An empty text has a background from -1 to 1.
-            Matrix4f stretched = new Matrix4f(pose).translate(x + width / 2, 0, 0).scale(width / 2 + 1, 1, 1);
-            font.drawInBatch(FormattedCharSequence.EMPTY, 0, y, visible, false, stretched, buffers, mode, background, light);
-        }
-        return true;
+        return worldName(original, name).draw(x, y, visible(color), pose, buffers, mode, background, light);
     }
 
     // The same as Font.adjustColor, which is private.
@@ -287,7 +298,7 @@ public final class NameBadges {
     }
 
     /** Puts the pieces next to each other, each on a whole pixel, and returns where the last one ends. */
-    private static float place(StringSplitter splitter, List<Piece> pieces, Placer placer) {
+    static float place(StringSplitter splitter, List<Piece> pieces, Placer placer) {
         float end = 0;
         for (Piece piece : pieces) {
             int x = Mth.ceil(end) + piece.gap;
@@ -300,7 +311,7 @@ public final class NameBadges {
     }
 
     /** The pieces of the name, or none when it has no badges and no plate. */
-    private static List<Piece> pieces(Component name, boolean gui, @Nullable NamePlates.Plate plate) {
+    static List<Piece> pieces(Component name, @Nullable NamePlates.Plate plate) {
         boolean badges = ChatConfig.rankBadges();
         if (!badges && plate == null) {
             return List.of();
@@ -308,32 +319,28 @@ public final class NameBadges {
         // Vanilla measures and draws the same name several times in a row.
         Language language = Language.getInstance();
         Split split = last;
-        if (split == null || split.name != name || split.language != language || split.gui != gui || split.badges != badges
+        if (split == null || split.name != name || split.language != language || split.badges != badges
                 || !Objects.equals(split.plate, plate)) {
-            split = new Split(name, language, gui, badges, plate, split(name, language, gui, plate));
+            split = new Split(name, language, badges, plate, split(name, language, plate));
             last = split;
         }
         return split.pieces;
     }
 
-    private static List<Piece> split(Component name, Language language, boolean gui, @Nullable NamePlates.Plate plate) {
-        if (gui) {
-            name = ranked(name);
-        }
+    private static List<Piece> split(Component name, Language language, @Nullable NamePlates.Plate plate) {
+        name = ranked(name);
         List<Mark> marks = new ArrayList<>();
         if (ChatConfig.rankBadges()) {
             for (RankBadges.Badge badge : RankBadges.find(name, 0, name.getString().length())) {
                 marks.add(new Mark(badge.start(), badge.end(), badge, null));
             }
-            if (gui) {
-                List<TabPlaytime.Cell> cells = TabPlaytime.cells(name);
-                int index = cosmetic(cells);
-                if (index >= 0) {
-                    TabPlaytime.Cell cell = cells.get(index);
-                    marks.add(new Mark(cell.offset(), cell.offset() + Character.charCount(cell.codePoint()), null,
-                            new Icon(cell.codePoint(), cell.style().getColor().getValue())));
-                    marks.sort(Comparator.comparingInt(Mark::start));
-                }
+            List<TabPlaytime.Cell> cells = TabPlaytime.cells(name);
+            int index = cosmetic(cells);
+            if (index >= 0) {
+                TabPlaytime.Cell cell = cells.get(index);
+                marks.add(new Mark(cell.offset(), cell.offset() + Character.charCount(cell.codePoint()), null,
+                        new Icon(cell.codePoint(), cell.style().getColor().getValue())));
+                marks.sort(Comparator.comparingInt(Mark::start));
             }
         }
         Range plated = plate == null ? null : range(name, plate.name());
@@ -342,7 +349,7 @@ public final class NameBadges {
         }
         Marker marker = new Marker(marks, plated);
         name.visit(marker, Style.EMPTY);
-        Collector collector = new Collector(marker.marks, gui ? GAP : NAME_TAG_GAP, plate);
+        Collector collector = new Collector(marker.marks, plate);
         language.getVisualOrder(FormattedText.composite(marker.characters)).accept(collector);
         collector.addText();
         return collector.pieces;
@@ -444,28 +451,53 @@ public final class NameBadges {
         private int tick = -1;
         private @Nullable Component line;
         private Component vanilla;
-        private ChatConfig.Values config;
-        private @Nullable Split shown;
+        private @Nullable WorldName shown;
 
         void follow(@Nullable Component current) {
-            if (line != current) {
+            if (line != current || shown != null && shown.resized()) {
                 line = current;
                 shown = null;
             }
         }
 
         Component show(Font font, Component name, String player, @Nullable PlayerTeam team) {
-            Language language = Language.getInstance();
-            if (shown == null || shown.language != language || config != ChatConfig.current() || !name.equals(vanilla)) {
+            if (shown == null || !shown.current(font) || !name.equals(vanilla)) {
                 vanilla = name;
-                config = ChatConfig.current();
-                Component decorated = line == null || !isVanilla(name, player, team) ? name
-                        : Cosmetics.of(line, player).addTo(font, name, team == null ? 0 : TabPlaytime.cells(team.getPlayerPrefix()).size());
-                shown = new Split(decorated, language, false, ChatConfig.rankBadges(), null,
-                        split(decorated, language, false, null));
+                shown = line == null || !isVanilla(name, player, team) ? new WorldName(font, name, null)
+                        : decorated(font, line, name, player, team);
             }
-            last = shown;
+            world = shown;
             return shown.name;
+        }
+
+        private static WorldName decorated(Font font, Component line, Component name, String player, @Nullable PlayerTeam team) {
+            PlayerStage.Tag home = HomeView.tag(line, "", player);
+            Component shown = home.name();
+            if (!replaces(shown, player, team)) {
+                int start = team == null ? 0 : TabPlaytime.cells(team.getPlayerPrefix()).size();
+                shown = Cosmetics.of(line, player).addTo(font, name, start);
+            }
+            return new WorldName(font, shown, home.plate());
+        }
+
+        /** Whether the line surely names the player, by nickname only behind a label, and shows all that the team adds. */
+        private static boolean replaces(Component line, String player, @Nullable PlayerTeam team) {
+            Component plain = TabPlaytime.join(TabPlaytime.cells(line));
+            String text = plain.getString();
+            if (team != null && (team.getColor() != ChatFormatting.RESET || !text.contains(words(team.getPlayerPrefix()))
+                    || !text.contains(words(team.getPlayerSuffix())))) {
+                return false;
+            }
+            int name = wordStart(text, player);
+            if (name >= 0 && text.substring(name + player.length()).isBlank()) {
+                return true;
+            }
+            List<RankBadges.Badge> labels = RankBadges.find(plain, 0, text.length());
+            return !labels.isEmpty() && !text.substring(labels.getLast().end()).isBlank();
+        }
+
+        private static String words(Component part) {
+            return TabPlaytime.join(TabPlaytime.cells(part)).getString().strip();
         }
 
         /** Whether the name is what vanilla makes of the player and the team, without anything from another mod. */
@@ -550,7 +582,7 @@ public final class NameBadges {
             Component untitled = TabPlaytime.join(cells);
             cells.addAll(start + badge.size(), title);
             Component titled = TabPlaytime.join(cells);
-            return worldWidth(font, titled) <= NAME_TAG_ROOM ? titled : untitled;
+            return width(font, titled) <= NAME_TAG_ROOM ? titled : untitled;
         }
     }
 
@@ -633,15 +665,13 @@ public final class NameBadges {
     /** Collects the pieces in visual order, with a fixed gap behind every badge and icon in place of any whitespace there. */
     private static final class Collector implements FormattedCharSink {
         private final Map<String, Mark> marks;
-        private final int gap;
         private final List<Piece> pieces = new ArrayList<>();
         private final List<FormattedCharSequence> run = new ArrayList<>();
         private final @Nullable NamePlates.Plate plate;
         private boolean plated;
 
-        private Collector(Map<String, Mark> marks, int gap, @Nullable NamePlates.Plate plate) {
+        private Collector(Map<String, Mark> marks, @Nullable NamePlates.Plate plate) {
             this.marks = marks;
-            this.gap = gap;
             this.plate = plate;
         }
 
@@ -674,7 +704,7 @@ public final class NameBadges {
 
         private void add(@Nullable FormattedCharSequence text, @Nullable RankBadges.Badge badge, @Nullable Icon icon) {
             boolean behindMark = !pieces.isEmpty() && pieces.getLast().text == null;
-            pieces.add(new Piece(text, badge, icon, behindMark ? gap : 0, text != null && plated ? plate : null));
+            pieces.add(new Piece(text, badge, icon, behindMark ? GAP : 0, text != null && plated ? plate : null));
         }
     }
 

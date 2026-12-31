@@ -585,25 +585,37 @@ final class LagWatchView {
         }
         Layout layout = page.layout();
         if (page.meter() == null) {
-            strip(s, page.live(), layout.server());
-            base(s, page);
+            try (Motion.Scope in = Motion.enter(s.graphics(), layout.server(), 0)) {
+                strip(s, page.live(), layout.server());
+            }
+            try (Motion.Scope in = Motion.enter(s.graphics(), layout.base(), 1)) {
+                base(s, page);
+            }
             Rect card = layout.history();
-            Ui.card(s.graphics(), card, Ui.State.PLAIN, false);
-            ShopArt.text(s.graphics(), s.font(), SERVER, card.x() + PAD, card.y() + PAD, 1, UiPalette.TEXT);
-            history(s, page.graph());
+            try (Motion.Scope in = Motion.enter(s.graphics(), card, 2)) {
+                Ui.card(s.graphics(), card, Ui.State.PLAIN, false);
+                ShopArt.text(s.graphics(), s.font(), SERVER, card.x() + PAD, card.y() + PAD, 1, UiPalette.TEXT);
+                history(s, page.graph());
+            }
         } else {
-            server(s, page.live(), page.meter(), layout.server());
-            history(s, page.graph());
-            base(s, page);
+            try (Motion.Scope in = Motion.enter(s.graphics(), layout.server(), 0)) {
+                server(s, page.live(), page.meter(), layout.server());
+                history(s, page.graph());
+            }
+            try (Motion.Scope in = Motion.enter(s.graphics(), layout.base(), 1)) {
+                base(s, page);
+            }
         }
         return layout.height();
     }
 
     private static int unavailable(BetterUiScreen s, int width) {
         Rect card = new Rect(0, 0, width, 2 * PAD + LINE + GLYPH + 1);
-        Ui.card(s.graphics(), card, Ui.State.PLAIN, false);
-        ShopArt.text(s.graphics(), s.font(), "LagWatch", PAD, PAD, 1, UiPalette.TEXT);
-        ShopArt.text(s.graphics(), s.font(), "Not available on this server", PAD, PAD + LINE + 1, 1, UiPalette.MUTED);
+        try (Motion.Scope in = Motion.enter(s.graphics(), card, 0)) {
+            Ui.card(s.graphics(), card, Ui.State.PLAIN, false);
+            ShopArt.text(s.graphics(), s.font(), "LagWatch", PAD, PAD, 1, UiPalette.TEXT);
+            ShopArt.text(s.graphics(), s.font(), "Not available on this server", PAD, PAD + LINE + 1, 1, UiPalette.MUTED);
+        }
         s.hit(card, "LagWatch: Not available on this server", List.of(), null);
         return card.height();
     }
@@ -677,7 +689,7 @@ final class LagWatchView {
         ShopArt.arc(g, cx, cy, radius, width, slow + ARC_GAP, heavy - ARC_GAP, measured ? UiPalette.ORANGE : UiPalette.BORDER);
         ShopArt.arc(g, cx, cy, radius, width, heavy + ARC_GAP, 90, measured ? UiPalette.RED : UiPalette.BORDER);
         if (measured) {
-            ShopArt.needle(g, cx, cy, radius * 3 / 4, live.mspt().getAsDouble() / METER_END);
+            ShopArt.needle(g, cx, cy, radius * 3 / 4, Motion.fill("lagwatch needle", live.mspt().getAsDouble() / METER_END));
         }
     }
 
@@ -706,7 +718,7 @@ final class LagWatchView {
         URI viewer = graph.viewer();
         if (viewer != null) {
             Rect link = new Rect(area.right() - Icon.LINK.width() - 4, area.y() - 4, Icon.LINK.width() + 8, GLYPH + 8);
-            ShopArt.icon(g, Icon.LINK, link.x() + 4, area.y() + 1, 1, s.pointed(link) ? UiPalette.TEXT : UiPalette.CYAN);
+            ShopArt.icon(g, Icon.LINK, link.x() + 4, area.y() + 1, 1, Motion.mix(UiPalette.CYAN, UiPalette.TEXT, Motion.hover(link, s.pointed(link))));
             s.hit(link, VIEWER, List.of("Opens the LagWatch website"), () -> ConfirmLinkScreen.confirmLinkNow(s, viewer, false));
         }
     }
@@ -814,7 +826,11 @@ final class LagWatchView {
             map(s, scan.ground(), scan.calm(), page.outside(), page.chunkTip(), body.map());
         }
         for (int i = 0; i < body.rows().size(); i++) {
-            cause(s, scan.causes().get(i), i + 1, body.rows().get(i));
+            Rect row = body.rows().get(i);
+            Entry entry = scan.causes().get(i);
+            try (Motion.Scope in = Motion.card(g, row, Math.min(i, 3), entry.shows() && s.pointed(row))) {
+                cause(s, entry, i + 1, row);
+            }
         }
         if (body.state().height() > 0) {
             state(s, scan, body.state());
@@ -883,7 +899,9 @@ final class LagWatchView {
         if (entry.picture().isEmpty()) {
             centered(g, font, Integer.toString(rank), tile.x() + ROW / 2, tile.y() + (ROW - 2 * GLYPH) / 2 + 1, 2, UiPalette.MUTED);
         } else {
-            ShopArt.item(g, font, entry.picture(), tile.x() + 2, tile.y() + 2, 1.5F, 0, 0);
+            try (Motion.Scope tilt = Motion.lively(g, tile.x() + ROW / 2F, tile.y() + ROW / 2F, Motion.hover(row, hovered))) {
+                ShopArt.item(g, font, entry.picture(), tile.x() + 2, tile.y() + 2, 1.5F, 0, 0);
+            }
         }
 
         int x = row.x() + ROW_TEXT;

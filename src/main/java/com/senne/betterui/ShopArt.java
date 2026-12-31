@@ -32,6 +32,7 @@ final class ShopArt {
     private static final float ITEM_Z = 150;
     private static final int OVER_ITEM_Z = 200;
     private static final float DIM = 0.65F;
+    private static final float LIP_SHADE = 0.45F;
     private static final int DASH = 3;
     private static final int GLOW_SLICES = 32;
     private static final int[] GLOW_ALPHA = {46, 31, 17, 7, 0};
@@ -227,6 +228,8 @@ final class ShopArt {
     enum Look {
         PRIMARY(UiPalette.CYAN, 0, UiPalette.BACKDROP, UiPalette.BACKDROP, MenuPainter.alpha(UiPalette.TEXT, 0x40)),
         GOLD(UiPalette.GOLD, 0, UiPalette.BACKDROP, UiPalette.BACKDROP, MenuPainter.alpha(UiPalette.TEXT, 0x40)),
+        /** A main button right after the server said that the purchase went through. */
+        BOUGHT(UiPalette.GREEN, 0, UiPalette.BACKDROP, UiPalette.BACKDROP, MenuPainter.alpha(UiPalette.TEXT, 0x40)),
         QUIET(UiPalette.BACKDROP, UiPalette.BORDER, UiPalette.TEXT, UiPalette.MUTED, MenuPainter.alpha(UiPalette.CYAN, 0x30)),
         OUTLINED(UiPalette.BACKDROP, UiPalette.CYAN, UiPalette.CYAN, UiPalette.CYAN, MenuPainter.alpha(UiPalette.CYAN, 0x30)),
         DANGER(0xFF2A1A26, 0, UiPalette.RED, UiPalette.RED, MenuPainter.alpha(UiPalette.RED, 0x30)),
@@ -440,10 +443,11 @@ final class ShopArt {
     }
 
     static void bar(GuiGraphics g, Rect r, double fraction, int color) {
-        int length = (int) (r.width() * Math.clamp(fraction, 0, 1));
+        float shown = Motion.fill(r, fraction);
+        int length = (int) (r.width() * Math.clamp(shown, 0, 1));
         together(g, () -> {
             box(g, r.x(), r.y(), r.width(), r.height(), UiPalette.BACKDROP);
-            box(g, r.x(), r.y(), fraction > 0 ? Math.max(1, length) : 0, r.height(), color);
+            box(g, r.x(), r.y(), shown > 0 ? Math.max(1, length) : 0, r.height(), color);
         });
     }
 
@@ -640,24 +644,38 @@ final class ShopArt {
 
     /** As above, with a text that never gets larger than the given scale. */
     static void button(GuiGraphics g, Font font, Rect r, @Nullable Icon icon, List<String> labels, Look look, boolean hovered, float largest) {
+        float lit = Motion.hover(r, hovered);
+        int down = Math.min(1, Motion.sink(g, r));
+        float shake = Motion.shake(g, r);
+        // A main button has a dark lower edge; pressed, its face goes down over the edge instead of moving past its box.
+        boolean main = look == Look.PRIMARY || look == Look.GOLD || look == Look.BOUGHT;
+        Rect face = main ? new Rect(r.x(), r.y(), r.width(), r.height() - down) : r;
+        g.pose().pushPose();
+        g.pose().translate(shake, down, 0);
         Caption caption = caption(font, r, icon, labels, largest);
         int left = caption == null ? 0 : r.x() + (r.width() - caption.width(font)) / 2;
         together(g, () -> {
-            plate(g, r, look.fill, look.outline);
-            if (hovered && look.light != 0) {
-                plate(g, r, look.light, look.light | 0xFF000000);
+            plate(g, face, look.fill, look.outline);
+            if (lit > 0 && look.light != 0) {
+                plate(g, face, MenuPainter.alpha(look.light, Math.round((look.light >>> 24) * lit)), MenuPainter.alpha(look.light, Math.round(255 * lit)));
+            }
+            if (main && down == 0) {
+                Edges out = Edges.of(g, r);
+                Edges in = out.inside();
+                area(g, in.left(), in.bottom(), in.right(), out.bottom(), Motion.mix(look.fill, 0xFF000000, LIP_SHADE));
             }
             if (caption != null && caption.icon() != null) {
                 int scale = caption.iconScale();
                 // A quiet button has a muted icon, but a grey coin would say that it is off.
                 boolean picture = caption.icon() == Icon.COIN || caption.icon() == Icon.XP;
-                int color = picture ? look.text : hovered && look == Look.QUIET ? UiPalette.CYAN : look.icon;
+                int color = picture ? look.text : look == Look.QUIET ? Motion.mix(look.icon, UiPalette.CYAN, lit) : look.icon;
                 paint(g, caption.icon(), left, r.y() + (r.height() - caption.icon().height() * scale) / 2, scale, color);
             }
         });
         if (caption != null && !caption.label().isEmpty()) {
             text(g, font, caption.label(), left + caption.iconWidth(), r.y() + middle(r.height(), caption.scale()), caption.scale(), look.text);
         }
+        g.pose().popPose();
     }
 
     /** At the depth of the pose: lift it to z 200 for a text over an item. */

@@ -2,6 +2,21 @@
 
 Notes for older versions are on the [releases page](https://github.com/sennecools/Better-UI/releases).
 
+## 4.3.0
+
+- **Menus that move.** The window and its cards slide into place, what you point at lifts and lights up, buttons press
+  down, and tabs and pages change smoothly. Clicks work from the first moment.
+- **See what happens.** Coins fly to and from your balance while it counts, bars fill, a finished challenge flashes and
+  what you equip pops. **Bought!** shows only after the server confirms a purchase, and a refusal shakes the button.
+- **Your choice.** Turn off **Menu animations** in the settings to have everything in place at once. The Vanilla style
+  has none.
+- **Your whole look above your head.** The name above a player now shows the same line as the Wardrobe, Home and the
+  player list: level star, rank, badge, title, name color or gradient, and name plate. It hides and dims as normal name
+  tags do, and your own stays hidden in first person.
+
+Name plates above players need Better-Leveling 1.4.0 and Better-TabList 1.12.0 on the server, with `show_cosmetics` on.
+Without a plate the name looks as it did before.
+
 ## 4.2.0
 
 - **Always up to date.** A normal start of the game now installs the newest Better-UI before the mods load, so you play

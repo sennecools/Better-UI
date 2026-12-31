@@ -253,10 +253,18 @@ final class AdminShopsView implements MenuView {
             if (titled) {
                 heading();
             }
-            stalls.forEach(this::stall);
+            for (int i = 0; i < stalls.size(); i++) {
+                Stall stall = stalls.get(i);
+                try (Motion.Scope moving = Motion.card(g, stall.box(), i, pointed == stall.shop().slot())) {
+                    stall(stall);
+                }
+            }
             for (Cell cell : cells) {
                 if (cell.slot() == CREATE) {
-                    create(new Rect(cell.x(), cell.y(), cell.width(), cell.height()), pointed == CREATE);
+                    Rect box = new Rect(cell.x(), cell.y(), cell.width(), cell.height());
+                    try (Motion.Scope moving = Motion.card(g, box, stalls.size(), !processing && pointed == CREATE)) {
+                        create(box, pointed == CREATE);
+                    }
                 }
             }
             if (controls.contains(BACK)) {

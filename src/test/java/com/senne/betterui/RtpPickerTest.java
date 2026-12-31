@@ -14,13 +14,16 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.TreeSet;
 import java.util.stream.IntStream;
+import net.minecraft.Util;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -46,6 +49,18 @@ class RtpPickerTest {
     @AfterAll
     static void stopClient() throws Exception {
         NativeMenuScreenTest.stopClient();
+    }
+
+    @BeforeEach
+    void still() {
+        Motion.enabled = () -> false;
+    }
+
+    @AfterEach
+    void stopMoving() {
+        Motion.reset();
+        Motion.clock = Util::getMillis;
+        Motion.enabled = ChatConfig::menuAnimations;
     }
 
     @Test
@@ -595,6 +610,27 @@ class RtpPickerTest {
         picker.draw(canvas, ViewCanvas.FONT, RtpPickerTest::stack, NONE, dimension);
         canvas.assertInside(LARGE);
         assertFalse(canvas.joined().contains(dimension) && !dimension.isEmpty(), "the floor is not the name of a place");
+    }
+
+    @Test
+    void anotherPageComesInAgainButTypingDoesNot() {
+        Motion.enabled = () -> true;
+        List<MenuEntry> menu = menu(30, PAID, 1, 1, 30);
+        long[] now = {1_000_000};
+        Motion.clock = () -> now[0];
+        Motion.reset();
+        Motion.frame();
+        arrange(LARGE, menu, 0);
+        now[0] += 10_000;
+        int resting = draw(NONE).stacks.getFirst().area().y();
+        picker.arrange(LARGE, menu, "a", 0, null, false);
+        assertEquals(resting, draw(NONE).stacks.getFirst().area().y());
+
+        arrange(LARGE, menu, 1);
+        int arriving = draw(NONE).stacks.getFirst().area().y();
+        assertTrue(arriving > resting && arriving < resting + Motion.CARD_RISE);
+        now[0] += Motion.CARD;
+        assertEquals(resting, draw(NONE).stacks.getFirst().area().y());
     }
 
     private void check(Rect area, MenuLayout layout) {

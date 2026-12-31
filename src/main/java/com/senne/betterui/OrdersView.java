@@ -416,7 +416,12 @@ final class OrdersView implements MenuView {
                     }
                 }
             }
-            notes.forEach(this::note);
+            for (int i = 0; i < notes.size(); i++) {
+                Note note = notes.get(i);
+                try (Motion.Scope moving = Motion.card(g, note.box(), i, pointed == note.order().slot())) {
+                    note(note);
+                }
+            }
             if (orders.isEmpty()) {
                 nothing();
             } else {

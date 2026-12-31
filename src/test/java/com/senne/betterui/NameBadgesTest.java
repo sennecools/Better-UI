@@ -58,9 +58,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class NameBadgesTest {
     private static final int CHAR = 6;
     private static final float UNEVEN = 4.5F;
-    private static final String HALF_PIXEL = "|";
     private static final int GAP = 3;
-    private static final int NAME_TAG_GAP = 2;
     private static final int LIGHT = 0x00A00050;
     private static final ChatConfig.Values BADGES = legacy(true);
     private static final ChatConfig.Values NO_BADGES = legacy(false);
@@ -228,10 +226,53 @@ class NameBadgesTest {
     }
 
     @Test
-    void nameTagKeepsTheGlyphOfTheCosmetic() {
+    void nameTagShowsTheIconOfTheCosmeticLikeTheTabList() {
         Component name = Component.empty().append(Component.literal("\u265B").withColor(0xFFD700)).append(" Ally");
-        assertEquals(6 * CHAR, NameBadges.worldWidth(font, name));
-        assertEquals(CosmeticBadges.SIZE - 1 + GAP + 4 * CHAR, NameBadges.width(font, name));
+        int icon = CosmeticBadges.SIZE - 1 + GAP;
+        assertEquals(icon + 4 * CHAR, NameBadges.width(font, name));
+        assertEquals(icon + 4 * CHAR, NameBadges.worldWidth(font, name));
+        Buffers drawn = new Buffers();
+        assertTrue(NameBadges.drawInWorld(font, name, 0, 0, 0x20FFFFFF, new Matrix4f(), drawn, Font.DisplayMode.SEE_THROUGH, 0, LIGHT));
+        List<Vertex> disc = drawn.vertices.stream().filter(vertex -> vertex.type == RenderType.textBackgroundSeeThrough()).toList();
+        assertEquals(CosmeticBadges.SIZE, max(disc, vertex -> vertex.x));
+        assertTrue(disc.stream().allMatch(vertex -> vertex.light == LIGHT && vertex.color >>> 24 <= 0x20));
+    }
+
+    @Test
+    void nameTagBackgroundStopsAtThePlate() {
+        String mark = "betterleveling:plate:5a2fb0:b48cff:Ally";
+        Component name = Component.literal("[Owner] ").append(Component.literal("Ally").withStyle(Style.EMPTY.withInsertion(mark)))
+                .append(" AFK");
+        int plate = badgeWidth(name) + GAP;
+        int behind = plate + 4 * CHAR + NamePlates.EXTRA_WIDTH;
+        assertEquals(List.of("-1..%d".formatted(plate), "%d..%d".formatted(behind, behind + 4 * CHAR + 1)), backgrounds(name));
+        assertEquals(List.of(), backgrounds(Component.literal("Ally").withStyle(Style.EMPTY.withInsertion(mark))));
+        assertEquals(List.of("-1..%d".formatted(4 * CHAR + 1)), backgrounds(gradient("Ally")));
+    }
+
+    // A mod that sorts the render types drew the dark bar first, and in front it kept the badges out of the depth buffer.
+    @ParameterizedTest
+    @EnumSource(value = Font.DisplayMode.class, names = {"NORMAL", "SEE_THROUGH"})
+    void nameTagBackgroundNeverHidesABadge(Font.DisplayMode mode) {
+        int background = 0x3F010203;
+        Buffers drawn = new Buffers();
+        Component name = wardrobeLine("\u265B", "Mythic", gradient("Ally"));
+        assertTrue(NameBadges.drawInWorld(font, name, 0, 0, 0x20FFFFFF, new Matrix4f(), drawn, mode, background, LIGHT));
+        RenderType plain = mode == Font.DisplayMode.NORMAL ? RenderType.textBackground() : RenderType.textBackgroundSeeThrough();
+        List<Vertex> bar = drawn.vertices.subList(0, 4);
+        List<Vertex> pieces = drawn.vertices.subList(4, drawn.vertices.size());
+        assertTrue(bar.stream().allMatch(vertex -> vertex.type == plain && vertex.color == background));
+        assertTrue(pieces.stream().noneMatch(vertex -> vertex.color == background));
+        assertTrue(max(bar, vertex -> vertex.z) < min(pieces, vertex -> vertex.z));
+    }
+
+    private static List<String> backgrounds(Component name) {
+        int background = 0x3F010203;
+        Buffers drawn = new Buffers();
+        assertTrue(NameBadges.drawInWorld(font, name, 0, 0, -1, new Matrix4f(), drawn, Font.DisplayMode.NORMAL, background, LIGHT));
+        List<Vertex> bars = drawn.vertices.stream().filter(vertex -> vertex.color == background).toList();
+        return IntStream.range(0, bars.size() / 4).mapToObj(bar -> bars.subList(bar * 4, bar * 4 + 4))
+                .map(bar -> Math.round(min(bar, vertex -> vertex.x)) + ".." + Math.round(max(bar, vertex -> vertex.x))).toList();
     }
 
     @Test
@@ -386,17 +427,20 @@ class NameBadgesTest {
         assertTrue(NameBadges.drawInWorld(font, name, x, y, color, pose, drawn, mode, background, LIGHT));
 
         Buffers expected = new Buffers();
+        int textX = badgeWidth(name) + GAP;
+        float width = textX + text.length() * advance;
+        if (background != 0) {
+            Matrix4f behind = new Matrix4f(pose).translate(0, 0, -0.25F);
+            VertexConsumer bar = expected.getBuffer(mode == Font.DisplayMode.SEE_THROUGH ? RenderType.textBackgroundSeeThrough()
+                    : RenderType.textBackground());
+            bar.addVertex(behind, x - 1, y - 1, 0).setColor(background).setLight(LIGHT);
+            bar.addVertex(behind, x - 1, y + 9, 0).setColor(background).setLight(LIGHT);
+            bar.addVertex(behind, x + width + 1, y + 9, 0).setColor(background).setLight(LIGHT);
+            bar.addVertex(behind, x + width + 1, y - 1, 0).setColor(background).setLight(LIGHT);
+        }
         RankBadges.Badge badge = badges(name).getFirst();
         BadgeRenderer.drawInWorld(badge, x, y, color, pose, expected, mode, LIGHT);
-        int textX = badgeWidth(name) + NAME_TAG_GAP;
-        float width = textX + text.length() * advance;
         font.drawInBatch(Component.literal(text), x + textX, y, color, false, pose, expected, mode, 0, LIGHT);
-        if (background != 0) {
-            Buffers plain = new Buffers();
-            Component sameWidth = Component.literal(HALF_PIXEL.repeat((int) (width * 2)));
-            font.drawInBatch(sameWidth, x, y, color, false, pose, plain, mode, background, LIGHT);
-            expected.vertices.addAll(plain.vertices.subList(plain.vertices.size() - 4, plain.vertices.size()));
-        }
         assertVertices(expected.vertices, drawn.vertices);
     }
 
@@ -544,16 +588,38 @@ class NameBadgesTest {
     }
 
     @Test
-    void nameTagShowsTheTitleBadgeAndGradientOfTheTabLine() throws Exception {
+    void nameTagIsTheTabLineWithoutThePlaytime() throws Exception {
         Component name = vanillaTag("Ally", null);
         Component shown = nameTag(name, null, wardrobeLine("\u265B", "Mythic", gradient("Ally")));
-        assertEquals("\u265B Mythic Ally", shown.getString());
-        assertLayout(shown, "*\u265B", "+3", "<MYTHIC>", "+3", "Ally");
-        assertEquals(tagCells(gradient("Ally"), Style.EMPTY), lastCells(shown, 4));
-        assertEquals("\u265B Ally", nameTag(name, null, wardrobeLine("\u265B", "", Component.literal("Ally"))).getString());
-        assertEquals("Mythic Ally", nameTag(name, null, wardrobeLine("", "Mythic", Component.literal("Ally"))).getString());
-        Component plain = nameTag(name, null, wardrobeLine("\u265B", "Mythic", Component.literal("Ally").withStyle(ChatFormatting.WHITE)));
-        assertEquals(cells(name.getVisualOrderText()), lastCells(plain, 4));
+        assertEquals("[ATM10] [Owner] \u265B Mythic Ally", shown.getString());
+        assertLayout(shown, "<ATM10>", "+3", "<OWNER>", "+3", "*\u265B", "+3", "<MYTHIC>", "+3", "Ally");
+        assertEquals(NameBadges.width(font, shown), NameBadges.worldWidth(font, shown));
+        assertEquals(cells(gradient("Ally").getVisualOrderText()), lastCells(shown, 4));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Ally", "\u265B Ally", "[ATM10] \u00BB Ally  12h", "\u00A77[ATM10] [Owner] \u265B Mythic Ally  12h",
+            "[Owner] Mr Bobcat  12h", "[Owner] Ally Cat"})
+    void nameTagShowsNicknamesAndAwayPlayersLikeHome(String text) {
+        Component line = Component.literal(text);
+        Component shown = nameTag(vanillaTag("Ally", null), null, line);
+        assertEquals(cells(HomeView.tag(line, "", "Ally").name().getVisualOrderText()), cells(shown.getVisualOrderText()));
+    }
+
+    @Test
+    void nameTagKeepsTheColorOfTheTeam() {
+        PlayerTeam team = new PlayerTeam(new Scoreboard(), "red");
+        team.setColor(ChatFormatting.RED);
+        Component name = vanillaTag("Ally", team);
+        assertSame(name, nameTag(name, team, wardrobeLine("", "", Component.literal("Ally"))));
+    }
+
+    @Test
+    void nameTagDoesNotRepeatTheRankOfTheTeam() {
+        PlayerTeam team = new PlayerTeam(new Scoreboard(), "sorting");
+        team.setPlayerPrefix(Component.literal("[Owner] "));
+        assertEquals("[ATM10] [Owner] \u265B Ally",
+                nameTag(vanillaTag("Ally", team), team, wardrobeLine("\u265B", "", Component.literal("Ally"))).getString());
     }
 
     @Test
@@ -577,55 +643,45 @@ class NameBadgesTest {
     @ValueSource(strings = {"\u2726", "\u263D", "\u265B", "\u2742", "\u266B", "\u2600", "\u2764", "\u2744", "\u2694", "\u26CF", "\u26A1", "\u2620",
             "\u262F", "\uD83D\uDD31"})
     void nameTagKnowsEveryEarnedBadge(String badge) {
-        assertEquals(badge + " Ally", nameTag(vanillaTag("Ally", null), null, wardrobeLine(badge, "", Component.literal("Ally"))).getString());
+        PlayerTeam team = team();
+        assertEquals("[Owner] " + badge + " Ally *", nameTag(vanillaTag("Ally", team), team, wardrobeLine(badge, "", Component.literal("Ally"))).getString());
     }
 
     @Test
     void nameTagWithoutSureCosmeticsIsLeftToVanilla() {
         Component name = vanillaTag("Ally", null);
         assertSame(name, nameTag(name, null, null));
-        for (String line : List.of("", "Ally", "[ATM10] [Owner] Ally  12h", "[ATM10] Bob  12h", "240h", "[ATM10] \u00BB Ally  12h",
-                "\u00A77[ATM10] \u265B Mythic Ally  12h", "\u265B Ally")) {
+        for (String line : List.of("", "240h", "Bob", "BigAlly", "Ally | 23ms", "[Owner]", "[Owner]  7h")) {
             assertSame(name, nameTag(name, null, Component.literal(line)), line);
         }
-        for (String nick : List.of("Mr Bobcat", "BigAlly", "Big Ally", "Ally Cat", "Ally_", "ally")) {
-            assertSame(name, nameTag(name, null, wardrobeLine("", "", gradient(nick))), nick);
-        }
-        assertSame(name, nameTag(name, null, wardrobeLine("\u265B", "Mythic", gradient("Mr Bobcat"))));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"Unheard Of", "Professionally A\u2026", "Myth\u2026"})
-    void nameTagKeepsTheBadgeAndGradientBesideATitleThatItDoesNotKnow(String title) {
-        Component name = vanillaTag("Ally", null);
-        Component shown = nameTag(name, null, wardrobeLine("\u265B", title, gradient("Ally")));
-        assertEquals("\u265B Ally", shown.getString());
-        assertEquals(tagCells(gradient("Ally"), Style.EMPTY), lastCells(shown, 4));
-        Component colored = nameTag(name, null, wardrobeLine("", title, gradient("Ally")));
-        assertEquals("Ally", colored.getString());
-        assertEquals(tagCells(gradient("Ally"), Style.EMPTY), lastCells(colored, 4));
-        assertSame(name, nameTag(name, null, wardrobeLine("", title, Component.literal("Ally").withStyle(ChatFormatting.WHITE))));
-    }
-
-    @Test
-    void nameTagOfAnAwayPlayerIsLeftToVanilla() {
-        Component name = vanillaTag("Ally", null);
-        for (String cosmetics : List.of("\u265B ", "Mythic ", "\u265B Unheard Of ", "\u265B Professionally A\u2026 ")) {
-            Component line = Component.literal("\u00A77[ATM10] [Owner] " + cosmetics + "Ally  12h");
-            assertSame(name, nameTag(name, null, line), cosmetics);
-        }
+    void nameTagOfATeamKeepsTheBadgeAndGradientBesideATitleThatItDoesNotKnow(String title) {
+        PlayerTeam team = team();
+        Component name = vanillaTag("Ally", team);
+        List<Map.Entry<String, Style>> letters = tagCells(gradient("Ally"), Style.EMPTY.withBold(true));
+        Component shown = nameTag(name, team, wardrobeLine("\u265B", title, gradient("Ally")));
+        assertEquals("[Owner] \u265B Ally *", shown.getString());
+        assertEquals(letters, lastCells(shown, 6).subList(0, 4));
+        Component colored = nameTag(name, team, wardrobeLine("", title, gradient("Ally")));
+        assertEquals("[Owner] Ally *", colored.getString());
+        assertEquals(letters, lastCells(colored, 6).subList(0, 4));
+        assertSame(name, nameTag(name, team, wardrobeLine("", title, Component.literal("Ally").withStyle(ChatFormatting.WHITE))));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"Mr Ally", "\u265B Ally", "Mythic Ally", "\u265B Mythic Ally", "Unheard Of Ally", "Professionally A\u2026 Ally"})
     void nicknameNeverPassesForATitleOrBadge(String nick) {
-        Component name = vanillaTag("Ally", null);
+        PlayerTeam team = team();
+        Component name = vanillaTag("Ally", team);
         List<Component> nicks = List.of(gradient(nick), letters(nick, index -> index % 2 == 0 ? 0xFF5555 : 0x55FFFF),
                 Component.literal(nick).withStyle(ChatFormatting.WHITE), Component.literal(nick));
         for (Component styled : nicks) {
             for (String title : List.of("", "Mythic", "Unheard Of", "Professionally A\u2026")) {
-                assertSame(name, nameTag(name, null, wardrobeLine("", title, styled)), title);
-                assertSame(name, nameTag(name, null, wardrobeLine("\u265B", title, styled)), title);
+                assertSame(name, nameTag(name, team, wardrobeLine("", title, styled)), title);
+                assertSame(name, nameTag(name, team, wardrobeLine("\u265B", title, styled)), title);
             }
         }
     }
@@ -645,15 +701,24 @@ class NameBadgesTest {
     }
 
     @Test
-    void tooWideNameTagGivesUpOnlyItsTitle() {
+    void tooWideNameTagOfATeamGivesUpOnlyItsTitle() {
         String player = "SixteenLetters16";
         PlayerTeam team = team();
         Component name = vanillaTag(player, team);
         Component shown = nameTag(player, name, team, wardrobeLine("\u265B", "Professionally AFK", gradient(player)));
         assertEquals("[Owner] \u265B " + player + " *", shown.getString());
         assertEquals(tagCells(gradient(player), Style.EMPTY.withBold(true)), lastCells(shown, player.length() + 2).subList(0, player.length()));
-        assertEquals("\u265B Professionally AFK Ally",
-                nameTag(vanillaTag("Ally", null), null, wardrobeLine("\u265B", "Professionally AFK", gradient("Ally"))).getString());
+    }
+
+    @Test
+    void wideNameTagKeepsItsWholeTitle() {
+        String player = "SixteenLetters16";
+        MutableComponent letters = gradient(player).withStyle(Style.EMPTY.withInsertion("betterleveling:plate:5a2fb0:b48cff:" + player));
+        Component line = Component.literal("\u260565 ").append(wardrobeLine("\u265B", "Professionally AFK", letters));
+        Component shown = nameTag(player, vanillaTag(player, null), null, line);
+        assertEquals("\u260565 [ATM10] [Owner] \u265B Professionally AFK " + player, shown.getString());
+        PlayerStage.Tag home = HomeView.tag(line, "", player);
+        assertEquals(NameBadges.width(font, home.name(), home.plate()), NameBadges.worldWidth(font, shown));
     }
 
     @Test
@@ -666,15 +731,15 @@ class NameBadgesTest {
         assertSame(shown, tag.show(font, vanillaTag("Ally", null), "Ally", null));
 
         tag.follow(wardrobeLine("", "Champion", Component.literal("Ally")));
-        assertEquals("Champion Ally", tag.show(font, vanillaTag("Ally", null), "Ally", null).getString());
+        assertEquals("[ATM10] [Owner] Champion Ally", tag.show(font, vanillaTag("Ally", null), "Ally", null).getString());
         PlayerTeam team = team();
         assertEquals("[Owner] Champion Ally *", tag.show(font, vanillaTag("Ally", team), "Ally", team).getString());
         tag.follow(null);
         assertEquals("Ally", tag.show(font, vanillaTag("Ally", null), "Ally", null).getString());
 
-        tag.follow(line);
+        tag.follow(wardrobeLine("\u265B", "Mythic", Component.literal("Ally")));
         shown = tag.show(font, vanillaTag("Ally", null), "Ally", null);
-        assertLayout(shown, "*\u265B", "+3", "<MYTHIC>", "+3", "Ally");
+        assertLayout(shown, "<ATM10>", "+3", "<OWNER>", "+3", "*\u265B", "+3", "<MYTHIC>", "+3", "Ally");
         useConfig(NO_BADGES);
         assertVanillaInWorld(tag.show(font, vanillaTag("Ally", null), "Ally", null));
     }
@@ -908,7 +973,7 @@ class NameBadgesTest {
 
         @Override
         public GlyphInfo getGlyphInfo(int character, boolean filterFishyGlyphs) {
-            return new Glyph(character == HALF_PIXEL.charAt(0) ? 0.5F : advance);
+            return new Glyph(advance);
         }
 
         @Override

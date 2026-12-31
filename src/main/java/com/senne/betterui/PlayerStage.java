@@ -8,14 +8,12 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.FormattedText;
 import net.minecraft.util.Mth;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 
-/** Draws the lit stage with the local player and their nameplate, shared by Home and Wardrobe. */
+/** Draws the lit stage with the local player and their name tag, shared by Home and Wardrobe. */
 final class PlayerStage {
     /** Height at the bottom that stays free for the actions and progress of the caller. */
     static final int RESERVED = 64;
@@ -27,14 +25,13 @@ final class PlayerStage {
     private static final int VIGNETTE = 0x48000000;
     private static final int LIGHT = 0x486F8FD8;
     private static final int SHADOW = 0x78000000;
-    private static final int PLATE = 0xB00A0D14;
+    private static final int BAR = 0xB00A0D14;
     private static final int TEXT = 0xFFE6E8EC;
 
     private static final int MARGIN = 8;
     private static final int PAD = 5;
     private static final int GLYPH = 8;
-    private static final int PLATE_HEIGHT = 14;
-    private static final float MIN_NAME_SCALE = 0.75F;
+    private static final int BAR_HEIGHT = 14;
 
     // Sizes of the player in blocks, so they grow with the scale.
     private static final float FIGURE_HEIGHT = 2.2F;
@@ -45,16 +42,26 @@ final class PlayerStage {
     private static final float ENTITY_Z = 50;
     private static final int RIM_POINTS = 32;
 
+    /** What the name line shows: the whole decorated name, and the plate its player name stands on. */
+    record Tag(Component name, @Nullable NamePlates.Plate plate) {
+    }
+
     private PlayerStage() {
     }
 
     static void render(GuiGraphics g, int x, int y, int width, int height, int mouseX, int mouseY,
-            @Nullable Component nameplate, String trailParticle, @Nullable GuiParticles.Burst burst) {
+            @Nullable Tag tag, String trailParticle, @Nullable GuiParticles.Burst burst) {
+        render(g, x, y, width, height, mouseX, mouseY, tag, trailParticle, burst, 1);
+    }
+
+    /** {@code pop} scales the player around the feet, for a fresh equip. */
+    static void render(GuiGraphics g, int x, int y, int width, int height, int mouseX, int mouseY,
+            @Nullable Tag tag, String trailParticle, @Nullable GuiParticles.Burst burst, float pop) {
         if (width <= 0 || height <= 0) {
             return;
         }
         int floor = y + height - RESERVED;
-        int scale = (int) Math.min((floor - y - MARGIN - PLATE_HEIGHT) / FIGURE_HEIGHT, width / FIGURE_WIDTH);
+        int scale = (int) Math.min((floor - y - MARGIN - BAR_HEIGHT) / FIGURE_HEIGHT, width / FIGURE_WIDTH);
         backdrop(g, x, y, width, height);
         if (scale > 0) {
             float centerX = x + width / 2F;
@@ -74,8 +81,10 @@ final class PlayerStage {
             g.pose().pushPose();
             // A figure this large would otherwise sink into the backdrop when it leans back.
             g.pose().translate(0, 0, REACH * scale - ENTITY_Z);
-            InventoryScreen.renderEntityInInventoryFollowsMouse(g, x, head, x + width, floor, scale, Y_OFFSET,
-                    mouseX, mouseY, minecraft.player);
+            try (Motion.Scope popped = Motion.scaled(g, x + width / 2F, floor - FEET * scale, pop)) {
+                InventoryScreen.renderEntityInInventoryFollowsMouse(g, x, head, x + width, floor, scale, Y_OFFSET,
+                        mouseX, mouseY, minecraft.player);
+            }
             g.pose().popPose();
             // The figure tilts around its feet by this angle, and the particles have to pass in front of and behind it.
             float tilt = (float) Math.atan(((head + floor) / 2F - mouseY) / 40F) * 20 * Mth.DEG_TO_RAD;
@@ -84,8 +93,8 @@ final class PlayerStage {
                     trailParticle, burst, Util.getMillis());
             g.disableScissor();
         }
-        if (nameplate != null) {
-            nameplate(g, UiFonts.select(minecraft.font), nameplate, x, width, head, 2 * REACH * scale);
+        if (tag != null) {
+            nameTag(g, UiFonts.select(minecraft.font), tag, x, width, head, 2 * REACH * scale);
         }
     }
 
@@ -118,31 +127,39 @@ final class PlayerStage {
         }
     }
 
-    private static void nameplate(GuiGraphics g, Font font, Component name, int x, int width, int bottom, float z) {
-        int room = width - 2 * (MARGIN + PAD);
-        int natural = NameBadges.width(font, name);
-        if (room <= 0 || natural == 0) {
-            return;
-        }
-        float scale = Math.clamp((float) room / natural, MIN_NAME_SCALE, 1F);
-        String player = Minecraft.getInstance().getUser().getName();
-        FormattedText shown = fit(font, name, player, (int) Math.ceil(room / scale));
-        Component badged = shown instanceof Component component ? component : null;
-        int textWidth = badged != null ? NameBadges.width(font, badged) : font.width(shown);
-        int textY = (PLATE_HEIGHT - GLYPH) / 2;
-        g.pose().pushPose();
-        g.pose().translate(x + (width - Math.round(textWidth * scale)) / 2, bottom - PLATE_HEIGHT * scale, z);
-        g.pose().scale(scale, scale, 1);
-        g.fill(-PAD, 0, textWidth + PAD, PLATE_HEIGHT, PLATE);
-        if (badged == null || !NameBadges.draw(g, font, badged, 0, textY, TEXT)) {
-            g.drawString(font, Language.getInstance().getVisualOrder(shown), 0, textY, TEXT, false);
-        }
-        g.pose().popPose();
+    /** The scale at which a name line of {@code contentWidth} pixels, plate or bar padding included, fits the stage. */
+    static float nameScale(int width, int contentWidth) {
+        return Math.min(1F, (float) (width - 2 * MARGIN) / contentWidth);
     }
 
-    /** The name in at most {@code room} pixels; one with badges or icons stays a component and gives up labels before the name. */
-    static FormattedText fit(Font font, Component name, String player, int room) {
-        return NameBadges.badged(name) ? NameBadges.fit(font, name, player, room)
-                : WardrobePreview.fit(font.getSplitter(), name, room);
+    /** The name line standing on {@code bottom}; the dark bar stops where a name plate is its own backdrop. */
+    static void nameTag(GuiGraphics g, Font font, Tag tag, int x, int width, int bottom, float z) {
+        int textWidth = NameBadges.width(font, tag.name(), tag.plate());
+        if (width <= 2 * MARGIN || textWidth == 0) {
+            return;
+        }
+        NameBadges.Span plate = tag.plate() == null ? null : NameBadges.plateSpan(font, tag.name(), tag.plate());
+        int left = plate == null || plate.from() > 0 ? PAD : 0;
+        int right = plate == null || plate.to() < textWidth ? PAD : 0;
+        int content = left + textWidth + right;
+        float scale = nameScale(width, content);
+        g.pose().pushPose();
+        g.pose().translate(x + (width - Math.round(content * scale)) / 2 + left * scale, bottom - BAR_HEIGHT * scale, z);
+        g.pose().scale(scale, scale, 1);
+        if (plate == null) {
+            g.fill(-PAD, 0, textWidth + PAD, BAR_HEIGHT, BAR);
+        } else {
+            if (left > 0) {
+                g.fill(-PAD, 0, plate.from(), BAR_HEIGHT, BAR);
+            }
+            if (right > 0) {
+                g.fill(plate.to(), 0, textWidth + PAD, BAR_HEIGHT, BAR);
+            }
+        }
+        int textY = (BAR_HEIGHT - GLYPH) / 2;
+        if (!NameBadges.draw(g, font, tag.name(), 0, textY, TEXT, tag.plate())) {
+            g.drawString(font, tag.name(), 0, textY, TEXT, false);
+        }
+        g.pose().popPose();
     }
 }

@@ -694,13 +694,15 @@ final class TradeView implements MenuView {
                 confirmNote();
             } else {
                 arrows();
-                if (plan.board()) {
-                    bar(plan.middle());
-                    if (full(area)) {
-                        marked(ShopArt.Icon.SHIELD, "Nothing moves until you both confirm", plan.page().answers().note(), UiPalette.TEXT);
+                try (Motion.Scope ignored = Motion.enter(g, plan.middle(), 3)) {
+                    if (plan.board()) {
+                        bar(plan.middle());
+                    } else {
+                        bell();
                     }
-                } else {
-                    bell();
+                }
+                if (plan.board() && full(area)) {
+                    marked(ShopArt.Icon.SHIELD, "Nothing moves until you both confirm", plan.page().answers().note(), UiPalette.TEXT);
                 }
             }
             plan.buttons().forEach(this::button);
@@ -711,27 +713,50 @@ final class TradeView implements MenuView {
             boolean confirming = deal.confirming();
             boolean framed = spot.panel().width() > 0;
             boolean apart = plan.board() || confirming || !framed;
-            if (framed) {
-                Ui.card(g, spot.panel(), apart ? Ui.State.PLAIN : state(side), false);
+            boolean own = side.own();
+            if (!apart) {
+                int index = own ? 0 : 1;
+                try (Motion.Scope ignored = Motion.enter(g, spot.panel(), index)) {
+                    Ui.card(g, spot.panel(), state(side), false);
+                    offered(side, spot, index);
+                    who(side, spot);
+                }
+                return;
             }
-            if (apart) {
+            // The host draws the inventory afterwards, so the panel under it must not fade over it.
+            try (Motion.Scope ignored = own && plan.inventory() != null ? Motion.Scope.NONE : Motion.enter(g, spot.person(), own ? 0 : 3)) {
                 Ui.card(g, spot.person(), state(side), false);
+                who(side, spot);
             }
+            int index = own ? 1 : 2;
+            try (Motion.Scope ignored = framed ? Motion.enter(g, spot.panel(), index) : Motion.Scope.NONE) {
+                if (framed) {
+                    Ui.card(g, spot.panel(), Ui.State.PLAIN, false);
+                }
+                offered(side, spot, index);
+            }
+        }
+
+        private void offered(Side side, Spot spot, int index) {
+            boolean confirming = deal.confirming();
             if (plan.board() && confirming) {
                 goods(side, spot);
-            } else {
-                if (spot.caption().width() > 0) {
-                    Ui.text(g, font, caption(side), spot.caption(), Ui.Type.HEADING, confirming ? Ui.Align.LEFT : Ui.Align.CENTER, color(side));
-                }
-                coins(side, spot.coins());
-                if (!confirming) {
-                    offer(side);
-                } else if (side.places().isEmpty()) {
-                    nothing(side, spot);
-                } else {
-                    side.places().forEach(place -> shown(place, plan.places().get(place.slot())));
-                }
+                return;
             }
+            if (spot.caption().width() > 0) {
+                Ui.text(g, font, caption(side), spot.caption(), Ui.Type.HEADING, confirming ? Ui.Align.LEFT : Ui.Align.CENTER, color(side));
+            }
+            coins(side, spot.coins(), index);
+            if (!confirming) {
+                offer(side, index);
+            } else if (side.places().isEmpty()) {
+                nothing(side, spot);
+            } else {
+                side.places().forEach(place -> shown(place, plan.places().get(place.slot())));
+            }
+        }
+
+        private void who(Side side, Spot spot) {
             if (side.own() && plan.inventory() != null) {
                 you(spot.person(), plan.inventory());
             } else if (spot.column()) {
@@ -885,9 +910,15 @@ final class TradeView implements MenuView {
             }
         }
 
-        private void coins(Side side, Rect box) {
+        private void coins(Side side, Rect box, int index) {
             boolean editable = side.own() && !deal.confirming();
             boolean hovered = editable && pointed == YOUR_COINS;
+            try (Motion.Scope ignored = deal.confirming() ? Motion.Scope.NONE : Motion.card(g, box, index, hovered)) {
+                amount(side, box, editable, hovered);
+            }
+        }
+
+        private void amount(Side side, Rect box, boolean editable, boolean hovered) {
             if (!deal.confirming()) {
                 Ui.card(g, box, side.coinFacts().contains(CHANGED) ? Ui.State.CHANGED : editable ? Ui.State.GOLD : Ui.State.FIELD, hovered);
             }
@@ -1094,33 +1125,45 @@ final class TradeView implements MenuView {
                     split ? UiPalette.TEXT : renamed ? UiPalette.ORANGE : UiPalette.MUTED);
         }
 
-        private void offer(Side side) {
+        private void offer(Side side, int index) {
             Map<Integer, Place> filled = side.places().stream().collect(Collectors.toMap(Place::slot, place -> place));
             boolean next = side.own();
             for (int slot : Deal.slots(side.own())) {
                 Rect box = plan.places().get(slot);
                 Place place = filled.get(slot);
                 if (place != null) {
-                    boolean changed = place.changed();
-                    Ui.card(g, box, changed ? Ui.State.CHANGED : Ui.State.FIELD, side.own() && slot == pointed);
-                    ItemStack stack = stacks.apply(slot);
-                    item(stack, box, "");
-                    if (changed && plan.board() && box.width() >= TAGGED_FROM) {
-                        tag(deal.was(place, stack.getCount()), box, plan.spot(side.own()));
-                    } else if (changed) {
-                        String mark = Ui.fitting(font, List.of(deal.was(place, stack.getCount()), "changed", "!").stream()
-                                .filter(value -> !value.isEmpty()).toList(), box.width() - 2);
-                        over(mark, box.x() + 2, box.y() + 1, 1, UiPalette.ORANGE);
+                    boolean hovered = side.own() && slot == pointed;
+                    try (Motion.Scope ignored = Motion.card(g, box, index, hovered)) {
+                        offered(side, place, box, hovered);
                     }
                 } else if (stacks.apply(slot).isEmpty()) {
                     // The server fills the places that its settings close.
-                    Ui.card(g, box, Ui.State.FIELD, false);
-                    if (next && box.width() >= PLACE) {
-                        ShopArt.Icon plus = ShopArt.Icon.PLUS;
-                        ShopArt.icon(g, plus, box.x() + (box.width() - plus.width()) / 2, box.y() + (box.height() - plus.height()) / 2, 1, UiPalette.DISABLED);
+                    try (Motion.Scope ignored = Motion.card(g, box, index, false)) {
+                        Ui.card(g, box, Ui.State.FIELD, false);
+                        if (next && box.width() >= PLACE) {
+                            ShopArt.Icon plus = ShopArt.Icon.PLUS;
+                            ShopArt.icon(g, plus, box.x() + (box.width() - plus.width()) / 2, box.y() + (box.height() - plus.height()) / 2, 1,
+                                    UiPalette.DISABLED);
+                        }
                     }
                     next = false;
                 }
+            }
+        }
+
+        private void offered(Side side, Place place, Rect box, boolean hovered) {
+            boolean changed = place.changed();
+            Ui.card(g, box, changed ? Ui.State.CHANGED : Ui.State.FIELD, hovered);
+            ItemStack stack = stacks.apply(place.slot());
+            try (Motion.Scope ignored = Motion.lively(g, box.x() + box.width() / 2F, box.y() + box.height() / 2F, Motion.hover(box, hovered))) {
+                item(stack, box, "");
+            }
+            if (changed && plan.board() && box.width() >= TAGGED_FROM) {
+                tag(deal.was(place, stack.getCount()), box, plan.spot(side.own()));
+            } else if (changed) {
+                String mark = Ui.fitting(font, List.of(deal.was(place, stack.getCount()), "changed", "!").stream()
+                        .filter(value -> !value.isEmpty()).toList(), box.width() - 2);
+                over(mark, box.x() + 2, box.y() + 1, 1, UiPalette.ORANGE);
             }
         }
 

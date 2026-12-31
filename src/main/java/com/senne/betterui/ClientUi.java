@@ -33,6 +33,7 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.client.settings.KeyConflictContext;
 import org.jetbrains.annotations.Nullable;
@@ -206,9 +207,9 @@ public final class ClientUi {
         Pictures.loggedOut();
     }
 
-    // Player shops have free-form titles, so they are only recognizable once their contents arrive.
+    // Player shops have free-form titles, so they are only recognizable once their contents arrive, which can be between two ticks.
     @SubscribeEvent
-    static void upgradeShop(ClientTickEvent.Post event) {
+    static void upgradeShop(RenderFrameEvent.Pre event) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.player == null || !isVanillaChest(minecraft.screen)) {
             return;

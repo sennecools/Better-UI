@@ -404,7 +404,12 @@ final class ShopsView implements MenuView {
                 Ui.text(g, font, TITLE, frame.title(), Type.TITLE, Align.LEFT, UiPalette.TEXT);
             }
             headings.forEach(this::heading);
-            stalls.forEach(this::stall);
+            for (int i = 0; i < stalls.size(); i++) {
+                Stall stall = stalls.get(i);
+                try (Motion.Scope moving = Motion.card(g, stall.box(), i, pointed == stall.shop().slot())) {
+                    stall(stall);
+                }
+            }
             if (controls.contains(BACK)) {
                 Ui.back(g, font, frame.back(), pointed == BACK);
             }

@@ -3,6 +3,7 @@ package com.senne.betterui;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.senne.betterui.HubLayout.Rect;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -77,13 +78,17 @@ final class BetterUiConfigScreen extends Screen {
     }
 
     /** A full page has headings and a card for the notifications; a narrow one is a single column without the example. */
-    record Layout(ModalShell shell, boolean full, Rect styles, Rect note, Rect example, Rect list, Rect notices, Rect update, Rect done) {
+    record Layout(ModalShell shell, boolean full, Rect styles, Rect note, Rect example, Rect list, Rect notices, Rect lower, Rect done) {
         static final int HEADING = 16;
         static final int MIN_ROW = 12;
         private static final int MAX_ROW = 31;
-        private static final int UPDATES = 2;
-        private static final int LISTED = ChatConfig.Feature.values().length - UPDATES;
-        private static final int ROWS = LISTED + 1 + UPDATES;
+        /** The switches that are not about chat, below the notifications. */
+        static final List<ChatConfig.Feature> LOWER =
+                List.of(ChatConfig.Feature.MENU_ANIMATIONS, ChatConfig.Feature.UPDATE_CHECK, ChatConfig.Feature.AUTO_UPDATE);
+        static final List<ChatConfig.Feature> LISTED =
+                Arrays.stream(ChatConfig.Feature.values()).filter(feature -> !LOWER.contains(feature)).toList();
+        private static final int SWITCHES = LISTED.size() + LOWER.size();
+        private static final int ROWS = SWITCHES + 1;
         private static final int LARGE_WIDTH = 600;
         private static final int LARGE_HEIGHT = 300;
         private static final int FULL_WIDTH = 500;
@@ -114,17 +119,20 @@ final class BetterUiConfigScreen extends Screen {
             int bottom = large ? example.bottom() : area.bottom();
             int gap = large ? Ui.NORMAL : Ui.SMALL;
             int room = bottom - top - 2 * gap;
-            int row = Math.clamp((room - (large ? 60 : 40)) / (LISTED + UPDATES), MIN_ROW, MAX_ROW);
-            Rect list = new Rect(x, top, width, LISTED * row);
-            Rect notices = new Rect(x, list.bottom() + gap, width, room - (LISTED + UPDATES) * row);
-            return new Layout(shell, true, styles, note, example, list, notices, new Rect(x, notices.bottom() + gap, width, UPDATES * row), frame.back());
+            int row = Math.clamp((room - (large ? 60 : 40)) / SWITCHES, MIN_ROW, MAX_ROW);
+            Rect list = new Rect(x, top, width, LISTED.size() * row);
+            Rect notices = new Rect(x, list.bottom() + gap, width, room - SWITCHES * row);
+            Rect lower = new Rect(x, notices.bottom() + gap, width, LOWER.size() * row);
+            return new Layout(shell, true, styles, note, example, list, notices, lower, frame.back());
         }
 
         private static Layout compact(ModalShell shell, Rect area) {
             // Lower in a low window, so that every row keeps its smallest height.
             int spare = area.height() - LINE - 2 * Ui.SMALL - ROWS * MIN_ROW;
             Rect styles = new Rect(area.x(), area.y(), area.width(), Math.clamp(spare, 18, 34));
-            Rect note = new Rect(area.x(), styles.bottom() + Ui.SMALL, area.width(), LINE);
+            // Without room for the note, the styles explain themselves in a tooltip.
+            Rect note = spare < 18 ? new Rect(area.x(), styles.bottom(), 0, 0)
+                    : new Rect(area.x(), styles.bottom() + Ui.SMALL, area.width(), LINE);
             int top = note.bottom() + Ui.SMALL;
             int right = area.width() * 3 / 5;
             PageFrame frame = PageFrame.of(area);
@@ -142,9 +150,13 @@ final class BetterUiConfigScreen extends Screen {
 
         private static Layout rows(ModalShell shell, Rect styles, Rect note, Rect example, Rect area, Rect done) {
             int row = Math.clamp(area.height() / ROWS, MIN_ROW, MAX_ROW);
-            Rect list = new Rect(area.x(), area.y(), area.width(), LISTED * row);
-            Rect notices = new Rect(area.x(), list.bottom(), area.width(), row);
-            return new Layout(shell, false, styles, note, example, list, notices, new Rect(area.x(), notices.bottom(), area.width(), UPDATES * row), done);
+            Rect list = new Rect(area.x(), area.y(), area.width(), LISTED.size() * row);
+            // In the lowest narrow window Notifications has no row left and sits beside Done.
+            boolean aside = area.height() < ROWS * MIN_ROW;
+            Rect notices = aside ? new Rect(done.right() + Ui.SMALL, done.y(), area.right() - done.right() - Ui.SMALL, done.height())
+                    : new Rect(area.x(), list.bottom(), area.width(), row);
+            Rect lower = new Rect(area.x(), aside ? list.bottom() : notices.bottom(), area.width(), LOWER.size() * row);
+            return new Layout(shell, false, styles, note, example, list, notices, lower, done);
         }
 
         Rect style(UiStyle style) {
@@ -155,17 +167,16 @@ final class BetterUiConfigScreen extends Screen {
         }
 
         Rect feature(ChatConfig.Feature feature) {
-            if (feature.ordinal() >= LISTED) {
-                int row = update.height() / UPDATES;
-                return new Rect(update.x(), update.y() + (feature.ordinal() - LISTED) * row, update.width(), row);
-            }
-            int height = list.height() / LISTED;
-            return new Rect(list.x(), list.y() + feature.ordinal() * height, list.width(), height);
+            boolean below = LOWER.contains(feature);
+            Rect panel = below ? lower : list;
+            List<ChatConfig.Feature> switches = below ? LOWER : LISTED;
+            int height = panel.height() / switches.size();
+            return new Rect(panel.x(), panel.y() + switches.indexOf(feature) * height, panel.width(), height);
         }
 
         /** Whether a row follows another one on the same panel. */
         boolean follows(Rect row) {
-            return row.y() != list.y() && (!full || row.y() != update.y() && row.y() != notices.y());
+            return row.y() != list.y() && row.y() < lower.bottom() && (!full || row.y() != lower.y() && row.y() != notices.y());
         }
     }
 
@@ -201,10 +212,11 @@ final class BetterUiConfigScreen extends Screen {
         for (UiStyle style : UiStyle.values()) {
             addRenderableWidget(new StyleButton(style));
         }
-        for (ChatConfig.Feature feature : ChatConfig.Feature.values()) {
-            if (feature == ChatConfig.Feature.UPDATE_CHECK) {
-                rows.add(addRenderableWidget(new NoticesRow()));
-            }
+        for (ChatConfig.Feature feature : Layout.LISTED) {
+            rows.add(addRenderableWidget(new FeatureRow(feature)));
+        }
+        rows.add(addRenderableWidget(new NoticesRow()));
+        for (ChatConfig.Feature feature : Layout.LOWER) {
             rows.add(addRenderableWidget(new FeatureRow(feature)));
         }
         addRenderableWidget(new DoneButton(layout.done(), this::onClose));
@@ -256,10 +268,13 @@ final class BetterUiConfigScreen extends Screen {
             ShopArt.text(g, font, "Style", layout.styles().x(), layout.styles().y() - Layout.HEADING, 1.5F, UiPalette.TEXT);
             ShopArt.text(g, font, "In chat", list.x(), list.y() - Layout.HEADING, 1.5F, UiPalette.TEXT);
             Ui.card(g, list, Ui.State.PLAIN, false);
-            Ui.card(g, layout.update(), Ui.State.PLAIN, false);
+            Ui.card(g, layout.lower(), Ui.State.PLAIN, false);
             drawSaved(g, font);
         } else {
-            Ui.card(g, new Rect(list.x(), list.y(), list.width(), layout.update().bottom() - list.y()), Ui.State.PLAIN, false);
+            Ui.card(g, new Rect(list.x(), list.y(), list.width(), layout.lower().bottom() - list.y()), Ui.State.PLAIN, false);
+            if (layout.notices().y() >= layout.lower().bottom()) {
+                Ui.card(g, layout.notices(), Ui.State.PLAIN, false);
+            }
         }
         int y = layout.note().y();
         for (FormattedCharSequence line : note.subList(0, Math.min(note.size(), layout.note().height() / LINE))) {
@@ -663,6 +678,11 @@ final class BetterUiConfigScreen extends Screen {
                     g.fill(14, 3, 16, 10, UiPalette.CYAN);
                     g.fill(19, 5, 35, 8, UiPalette.MUTED);
                     g.fill(4, 16, 35, 19, UiPalette.TEXT);
+                });
+                case MENU_ANIMATIONS -> together(g, () -> {
+                    g.fill(2, 11, 12, 21, MenuPainter.alpha(UiPalette.CYAN, 60));
+                    g.fill(14, 7, 24, 17, MenuPainter.alpha(UiPalette.CYAN, 120));
+                    g.fill(26, 3, 36, 13, UiPalette.CYAN);
                 });
                 case UPDATE_CHECK -> pixels(g, UP, 11, 5, 2);
                 case AUTO_UPDATE -> pixels(g, AGAIN, 10, 4, 2);

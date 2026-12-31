@@ -18,6 +18,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FastColor;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 
 /** Draws a rank badge as its logo or as its small label on a plate, the same way on the screen and in the world. */
 final class BadgeRenderer {
@@ -28,8 +29,11 @@ final class BadgeRenderer {
     private static final int WHITE = 0xFFFFFFFF;
     private static final int BLACK = 0xFF000000;
     private static final int CACHED = 256;
-    // Far enough in front of the text background, which the font puts at 0.01, for the depth buffer to tell them apart.
+    // Separate the see-through badge from the other layers of the name tag.
     private static final float LIFT = 0.1F;
+    // Shared, because only the render thread draws and a buffer keeps neither of them.
+    private static final Matrix4f LIFTED = new Matrix4f();
+    private static final Vector3f CORNER = new Vector3f();
     private static final Map<Key, Sprite> SPRITES = new LinkedHashMap<>(16, 0.75F, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<Key, Sprite> eldest) {
@@ -56,17 +60,36 @@ final class BadgeRenderer {
 
     static void drawInWorld(RankBadges.Badge badge, float x, float y, int color, Matrix4f pose,
             MultiBufferSource buffers, Font.DisplayMode mode, int light) {
-        boolean seeThrough = mode == Font.DisplayMode.SEE_THROUGH;
-        // Sneaking names only have the translucent NORMAL pass, whose final background has to cover the badge like the glyphs.
-        Matrix4f lifted = mode == Font.DisplayMode.NORMAL ? pose : new Matrix4f(pose).translate(0, 0, LIFT);
-        int alpha = fontAlpha(color);
+        inWorld(badge).draw(x, y, color, pose, buffers, mode, light);
+    }
+
+    /** The badge looked up once for a name that is drawn in every frame. */
+    static InWorld inWorld(RankBadges.Badge badge) {
         if (badge.icon() != null) {
-            RenderType type = seeThrough ? RenderType.textSeeThrough(logo(badge)) : RenderType.text(logo(badge));
-            logo(buffers.getBuffer(type), lifted, light, x, y, alpha);
-            return;
+            ResourceLocation logo = logo(badge);
+            return new InWorld(null, RenderType.text(logo), RenderType.textSeeThrough(logo), 0);
         }
-        RenderType type = seeThrough ? RenderType.textBackgroundSeeThrough() : RenderType.textBackground();
-        sprite(badge).draw(buffers.getBuffer(type), lifted, light, x, top(badge, y), alpha, NameGlint.sweep(clock.getAsLong()));
+        return new InWorld(sprite(badge), RenderType.textBackground(), RenderType.textBackgroundSeeThrough(), top(badge, 0));
+    }
+
+    /** A badge above a player: a painted one, or else the logo of its render types. */
+    record InWorld(@Nullable Sprite sprite, RenderType plain, RenderType seeThrough, float top) {
+        void draw(float x, float y, int color, Matrix4f pose, MultiBufferSource buffers, Font.DisplayMode mode, int light) {
+            // Sneaking names use the depth-tested NORMAL pass. The bar is already behind the badge.
+            Matrix4f lifted = mode == Font.DisplayMode.NORMAL ? pose : LIFTED.set(pose).translate(0, 0, LIFT);
+            VertexConsumer buffer = buffers.getBuffer(mode == Font.DisplayMode.SEE_THROUGH ? seeThrough : plain);
+            if (sprite == null) {
+                logo(buffer, lifted, light, x, y, fontAlpha(color));
+            } else {
+                sprite.draw(buffer, lifted, light, x, y + top, fontAlpha(color), NameGlint.sweep(clock.getAsLong()));
+            }
+        }
+    }
+
+    /** Like {@link VertexConsumer#addVertex(Matrix4f, float, float, float)}, which makes a new vector for every corner. */
+    static VertexConsumer vertex(VertexConsumer buffer, Matrix4f pose, float x, float y) {
+        pose.transformPosition(x, y, 0, CORNER);
+        return buffer.addVertex(CORNER.x, CORNER.y, CORNER.z);
     }
 
     private static float top(RankBadges.Badge badge, float y) {
@@ -81,10 +104,10 @@ final class BadgeRenderer {
     private static void logo(VertexConsumer buffer, Matrix4f pose, int light, float x, float y, int alpha) {
         int size = RankBadges.LOGO;
         int color = FastColor.ARGB32.color(alpha, Look.WHITE);
-        buffer.addVertex(pose, x, y, 0).setColor(color).setUv(0, 0).setLight(light);
-        buffer.addVertex(pose, x, y + size, 0).setColor(color).setUv(0, 1).setLight(light);
-        buffer.addVertex(pose, x + size, y + size, 0).setColor(color).setUv(1, 1).setLight(light);
-        buffer.addVertex(pose, x + size, y, 0).setColor(color).setUv(1, 0).setLight(light);
+        vertex(buffer, pose, x, y).setColor(color).setUv(0, 0).setLight(light);
+        vertex(buffer, pose, x, y + size).setColor(color).setUv(0, 1).setLight(light);
+        vertex(buffer, pose, x + size, y + size).setColor(color).setUv(1, 1).setLight(light);
+        vertex(buffer, pose, x + size, y).setColor(color).setUv(1, 0).setLight(light);
     }
 
     // The font draws a color with almost no alpha as opaque, and the badge has to match the rest of the name.
@@ -345,10 +368,10 @@ final class BadgeRenderer {
         }
 
         private static void quad(VertexConsumer buffer, Matrix4f pose, int light, float left, float top, float right, int color) {
-            buffer.addVertex(pose, left, top, 0).setColor(color).setLight(light);
-            buffer.addVertex(pose, left, top + 1, 0).setColor(color).setLight(light);
-            buffer.addVertex(pose, right, top + 1, 0).setColor(color).setLight(light);
-            buffer.addVertex(pose, right, top, 0).setColor(color).setLight(light);
+            vertex(buffer, pose, left, top).setColor(color).setLight(light);
+            vertex(buffer, pose, left, top + 1).setColor(color).setLight(light);
+            vertex(buffer, pose, right, top + 1).setColor(color).setLight(light);
+            vertex(buffer, pose, right, top).setColor(color).setLight(light);
         }
     }
 }

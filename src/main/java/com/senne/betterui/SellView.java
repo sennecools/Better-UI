@@ -442,18 +442,19 @@ final class SellView implements MenuView {
                             : cell.slot() == ALL && deal.everything() ? Look.OUTLINED : Look.QUIET, hovered);
                 }
             }
-            if (steps.isEmpty()) {
-                sentences(List.of(missing ? NO_ITEM : "Close the inventory to set your price"), UiPalette.TEXT);
-            } else if (frame != null) {
-                earnings();
-            } else {
-                totals();
+            try (Motion.Scope in = Motion.enter(g, summary, 1)) {
+                if (steps.isEmpty()) {
+                    sentences(List.of(missing ? NO_ITEM : "Close the inventory to set your price"), UiPalette.TEXT);
+                } else if (frame != null) {
+                    earnings();
+                } else {
+                    totals();
+                }
             }
         }
 
         private void panels(FormFrame form) {
             Ui.card(g, terms, Ui.State.PLAIN, false);
-            Ui.card(g, shop, Ui.State.PLAIN, false);
             if (single) {
                 FormFrame.sentences(g, font, List.of("Sold one at a time, so you only set a price."), form.below(), UiPalette.MUTED);
             } else {
@@ -468,7 +469,10 @@ final class SellView implements MenuView {
                             Ui.Type.BODY, aside ? Ui.Align.LEFT : Ui.Align.CENTER, aside ? UiPalette.TEXT : UiPalette.MUTED);
                 }
             });
-            purchases(form.gap());
+            try (Motion.Scope in = Motion.enter(g, shop, 0)) {
+                Ui.card(g, shop, Ui.State.PLAIN, false);
+                purchases(form.gap());
+            }
         }
 
         private void arrow(int centerX, int centerY, int size, int color) {

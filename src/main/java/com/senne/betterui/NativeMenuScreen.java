@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -100,6 +101,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             SELL_TITLE, ListingView.TITLE, DAILY_TITLE, CREATE_ORDER_TITLE, FILL_ORDER_TITLE, INBOX_TITLE,
             LOBBY_TITLE, CREATE_FLIP_TITLE, ACCEPT_FLIP_TITLE, NEW_ADMIN_TITLE, EDIT_ADMIN_TITLE))
             .flatMap(Set::stream).collect(Collectors.toUnmodifiableSet());
+    private static final int LISTING_ITEM = 4;
+    private static final int DEAL_ITEM = 13;
     private static final Set<Integer> TYPED_STOCK_SLOTS = Set.of(14, 23);
     // These open straight from the navigation, so their Back item leads somewhere the player never was.
     private static final Set<String> TOP_TABS = Set.of(TODAY_TITLE, WARDROBE_TITLE);
@@ -145,6 +148,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     private int page;
     // The way to the server's page that was asked for, 1 or -1; its cards open at the end where the player comes in.
     private int landing;
+    // Server pages that arrived; their cards come in like a new page.
+    private int turns;
+    private boolean turning;
     private int selected = -1;
     private boolean activateHeld;
     private boolean escapeHeld;
@@ -182,6 +188,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     // Chosen again on every rebuild, because the items decide it as well as the title.
     @Nullable
     private MenuView custom;
+    // Which listing this menu shows, or null in every other menu.
+    @Nullable
+    private Motion.Offer listing;
     private EditBox search;
     @Nullable
     private HubLayout.Rect searchFrame;
@@ -536,8 +545,13 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             }
         }
         custom = customView();
+        listing = custom == listingView ? Motion.Offer.of(entries.get(LISTING_ITEM)) : null;
         if (cardsChanged && landing != 0) {
             page = landing > 0 ? 0 : Integer.MAX_VALUE;
+        }
+        if (cardsChanged && turning) {
+            turning = false;
+            turns++;
         }
         acceptSent &= asksToAccept();
         if (changed && filled) {
@@ -1052,6 +1066,8 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         landing = slot == serverPage(true) ? 1 : slot == serverPage(false) ? -1 : 0;
         lastSent = slot;
         sentPress = mousePress;
+        turning = landing != 0;
+        trackSent(slot);
         if (kind == MenuKind.ECONOMY && roleTitle.equals(ACCEPT_FLIP_TITLE) && slot == ACCEPT_SLOT) {
             acceptSent = true;
             hideCoins(true);
@@ -1064,6 +1080,37 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         }
         refresh();
         return true;
+    }
+
+    // Called right before the click goes out, so a press that sends nothing never counts.
+    private void trackSent(int slot) {
+        MenuEntry chosen = entries.get(slot);
+        if (chosen == null) {
+            return;
+        }
+        String name = MenuPainter.clean(chosen.name());
+        if (listing != null && isAmount(chosen)) {
+            Motion.chose(listing, name);
+        } else if (wardrobe()) {
+            // The dressing room has no confirmation menu: the armed cosmetic says so in its last line.
+            if (MenuPainter.clean(chosen.lore()).endsWith("Click again to confirm")) {
+                Motion.asked(Motion.Question.cosmetic(menu.containerId, name));
+            }
+        } else if (name.equals("Confirm")) {
+            Motion.asked(CONFIRMATIONS.contains(roleTitle) ? Motion.Question.deal(menu.containerId, entries.get(DEAL_ITEM))
+                    : Motion.Question.other(menu.containerId, roleTitle));
+        }
+    }
+
+    private static boolean isAmount(MenuEntry entry) {
+        return entry.role() == MenuKind.Role.CARD && entry.slot() != LISTING_ITEM;
+    }
+
+    @Nullable
+    private HubLayout.Rect amountArea(String name) {
+        return entries.values().stream().filter(entry -> isAmount(entry) && MenuPainter.clean(entry.name()).equals(name))
+                .map(entry -> cell(entry.slot())).filter(Objects::nonNull)
+                .map(cell -> new HubLayout.Rect(cell.x(), cell.y(), cell.width(), cell.height())).findFirst().orElse(null);
     }
 
     // Today shows the same challenges, so the menu with only those is for servers without it.
@@ -1095,6 +1142,10 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         refresh();
+        Motion.frame();
+        if (!entries.isEmpty()) {
+            Motion.page(List.of(kind, roleTitle, turns));
+        }
         if (popup.isEmpty()) {
             renderMenu(g, mouseX, mouseY, partialTick);
         } else {
@@ -1110,6 +1161,14 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         int target = pointed == null ? -1 : selected >= 0 ? selected : slotAt(pointed, mouseX, mouseY);
         hoveredSlot = isSlot(target) ? menu.getSlot(target) : null;
         renderBackground(g, mouseX, mouseY, partialTick);
+        Motion.Scope opening = Motion.content(g, shell);
+        if (!hidesCoins && settingsButton.isFocused()) {
+            outline(g, shell.settingsArea(font::width));
+        }
+        if (toolbarHeight() > 0) {
+            Ui.text(g, font, heading(), headingArea, Ui.Type.TITLE, Ui.Align.LEFT, UiPalette.TEXT);
+        }
+        Motion.showing(menu.containerId, listing, this::amountArea);
         if (!entries.isEmpty()) {
             if (custom != null) {
                 custom.draw(g, font, this::stack, target);
@@ -1137,6 +1196,11 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
             g.renderOutline(pointed.x() - 1, pointed.y() - 1, pointed.width() + 2, pointed.height() + 2, UiPalette.CYAN);
             g.pose().popPose();
         }
+        opening.close();
+        if (Motion.panelShown() < 1) {
+            return;
+        }
+        Motion.overlay(g, font);
 
         int tooltipX = byKeyboard ? pointed.x() + pointed.width() / 2 : mouseX;
         int tooltipY = byKeyboard ? pointed.y() + pointed.height() : mouseY;
@@ -1352,13 +1416,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
     @Override
     protected void renderBg(GuiGraphics g, float partialTick, int mouseX, int mouseY) {
         Font font = UiFonts.select(this.font);
-        shell.draw(g, font, activeTab(kind, roleTitle), mouseX, mouseY, !hidesCoins);
-
-        if (!hidesCoins && settingsButton.isFocused()) {
-            outline(g, shell.settingsArea(font::width));
-        }
-        if (toolbarHeight() > 0) {
-            Ui.text(g, font, heading(), headingArea, Ui.Type.TITLE, Ui.Align.LEFT, UiPalette.TEXT);
+        g.fill(0, 0, width, height, ModalShell.DIM);
+        try (Motion.Scope opening = Motion.window(g, shell)) {
+            shell.drawWindow(g, font, activeTab(kind, roleTitle), mouseX, mouseY, !hidesCoins);
         }
     }
 
@@ -1423,6 +1483,9 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
         selected = -1;
         if (finishesDoubleClick(x, y) || finishesPick(x, y)) {
             return true;
+        }
+        if (button == InputConstants.MOUSE_BUTTON_LEFT) {
+            Motion.press(x, y);
         }
         if (!popup.isEmpty()) {
             clickPopup(x, y, button);
@@ -1554,6 +1617,10 @@ public final class NativeMenuScreen extends AbstractContainerScreen<ChestMenu> {
                     // Key repeat must not confirm a purchase twice.
                     if (selected >= 0 && !activateHeld) {
                         activateHeld = true;
+                        MenuLayout.Cell chosen = cell(selected);
+                        if (chosen != null) {
+                            Motion.press(chosen.x() + chosen.width() / 2.0, chosen.y() + chosen.height() / 2.0);
+                        }
                         press(selected, hasControlDown() ? 1 : 0, hasShiftDown());
                     }
                     return true;

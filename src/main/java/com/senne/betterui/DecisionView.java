@@ -656,6 +656,12 @@ final class DecisionView implements MenuView {
         }
 
         private void list() {
+            try (Motion.Scope in = Motion.enter(g, places.left(), 0)) {
+                summaryCard();
+            }
+        }
+
+        private void summaryCard() {
             Rect box = places.left();
             Ui.card(g, box, question.kind() == Kind.ADMIN_LISTING ? State.STOPPED : State.PLAIN, false);
             int size = Math.min(32, size(box.width() / 4, box.height() - Ui.NORMAL));
@@ -685,30 +691,35 @@ final class DecisionView implements MenuView {
             boolean empty = question.stock() == 0;
             Rect shop = places.left();
             Rect goal = places.right();
-            Ui.card(g, shop, State.PLAIN, false);
-            Ui.card(g, goal, State.PLAIN, false);
+            try (Motion.Scope in = Motion.enter(g, shop, 0)) {
+                Ui.card(g, shop, State.PLAIN, false);
+                Column from = column(shop, own ? "Your shop" : "The shop", 2);
+                picture(barrel, from.picture(), 0);
+                terms(question.terms(), shop, from.row(0), UiPalette.MUTED);
+                line(List.of("No longer for sale", "Not for sale"), shop, from.row(1), UiPalette.RED);
+            }
 
-            Column from = column(shop, own ? "Your shop" : "The shop", 2);
-            picture(barrel, from.picture(), 0);
-            terms(question.terms(), shop, from.row(0), UiPalette.MUTED);
-            line(List.of("No longer for sale", "Not for sale"), shop, from.row(1), UiPalette.RED);
-
-            Column to = column(goal, own ? "Your inbox" : "The stock", 2);
-            if (own) {
-                glow(to.picture(), goal, UiPalette.CYAN);
-                picture(inbox, to.picture(), 0);
-                String claim = question.stock() == 1 ? "Claim it there" : "Claim them there";
-                line(empty ? List.of("Nothing to claim", "Nothing") : List.of(claim, "Claim there"), goal, to.row(0),
-                        empty ? UiPalette.MUTED : UiPalette.GREEN);
-            } else {
-                float scale = to.picture().height() / (float) SPRITE;
-                centered("?", center(goal), to.picture().y() + to.picture().height() / 4, scale, UiPalette.ORANGE);
-                line(List.of("Not known where it goes", "Not known"), goal, to.row(0), UiPalette.ORANGE);
+            try (Motion.Scope in = Motion.enter(g, goal, 2)) {
+                Ui.card(g, goal, State.PLAIN, false);
+                Column to = column(goal, own ? "Your inbox" : "The stock", 2);
+                if (own) {
+                    glow(to.picture(), goal, UiPalette.CYAN);
+                    picture(inbox, to.picture(), 0);
+                    String claim = question.stock() == 1 ? "Claim it there" : "Claim them there";
+                    line(empty ? List.of("Nothing to claim", "Nothing") : List.of(claim, "Claim there"), goal, to.row(0),
+                            empty ? UiPalette.MUTED : UiPalette.GREEN);
+                } else {
+                    float scale = to.picture().height() / (float) SPRITE;
+                    centered("?", center(goal), to.picture().y() + to.picture().height() / 4, scale, UiPalette.ORANGE);
+                    line(List.of("Not known where it goes", "Not known"), goal, to.row(0), UiPalette.ORANGE);
+                }
             }
 
             String count = question.stock() > 0 ? "x" + question.stock() : "";
             String caption = empty ? "No stock left" : question.stock() > 0 ? "In stock now" : "This listing";
-            goods(places.middle(), caption, count, empty ? UiPalette.MUTED : own ? UiPalette.CYAN : UiPalette.ORANGE);
+            try (Motion.Scope in = Motion.enter(g, places.middle(), 1)) {
+                goods(places.middle(), caption, count, empty ? UiPalette.MUTED : own ? UiPalette.CYAN : UiPalette.ORANGE);
+            }
         }
 
         private void goods(Rect box, String caption, String count, int color) {
@@ -727,16 +738,29 @@ final class DecisionView implements MenuView {
         }
 
         private void cleared() {
+            try (Motion.Scope in = Motion.enter(g, places.left(), 0)) {
+                listing();
+            }
+            Rect between = places.middle();
+            try (Motion.Scope in = Motion.enter(g, between, 1)) {
+                CounterArt.arrow(g, new Rect(between.x() + Ui.SMALL, between.y() + between.height() / 2 - TIP, between.width() - Ui.NORMAL, 2 * TIP),
+                        UiPalette.RED, false);
+            }
+            try (Motion.Scope in = Motion.enter(g, places.right(), 2)) {
+                lost();
+            }
+        }
+
+        private void listing() {
             Rect listing = places.left();
             Ui.card(g, listing, State.STOPPED, false);
             Column column = column(listing, question.name(), 1);
             glow(column.picture(), listing, UiPalette.RED);
             picture(item, column.picture(), 0);
             line(List.of("from the admin shop", "in the admin shop", "Admin shop"), listing, column.row(0), UiPalette.MUTED);
-            Rect between = places.middle();
-            CounterArt.arrow(g, new Rect(between.x() + Ui.SMALL, between.y() + between.height() / 2 - TIP, between.width() - Ui.NORMAL, 2 * TIP),
-                    UiPalette.RED, false);
+        }
 
+        private void lost() {
             Rect all = places.right();
             Rect stock = new Rect(all.x(), all.y(), all.width(), all.height() / 2);
             Ui.card(g, stock, State.PLAIN, false);
@@ -776,6 +800,24 @@ final class DecisionView implements MenuView {
         }
 
         private void payment() {
+            try (Motion.Scope in = Motion.enter(g, places.left(), 0)) {
+                payer();
+            }
+            try (Motion.Scope in = Motion.enter(g, places.middle(), 1)) {
+                price(places.middle());
+            }
+            try (Motion.Scope in = Motion.enter(g, places.right(), 2)) {
+                if (question.kind() == Kind.FEATURE && question.listing() != null) {
+                    stall(places.right(), question.listing());
+                } else if (question.kind() == Kind.GAME) {
+                    opponent(places.right());
+                } else {
+                    newPlace(places.right());
+                }
+            }
+        }
+
+        private void payer() {
             Rect payer = places.left();
             Ui.card(g, payer, State.PLAIN, false);
             Column column = column(payer, "You", 2);
@@ -783,14 +825,6 @@ final class DecisionView implements MenuView {
             line(List.of("Your coins"), payer, column.row(0), UiPalette.MUTED);
             purse(g, font, question.purse(), question.balance(), question.cost(),
                     new Rect(payer.x() + Ui.SMALL, column.row(1), payer.width() - Ui.NORMAL, GLYPH));
-            price(places.middle());
-            if (question.kind() == Kind.FEATURE && question.listing() != null) {
-                stall(places.right(), question.listing());
-            } else if (question.kind() == Kind.GAME) {
-                opponent(places.right());
-            } else {
-                newPlace(places.right());
-            }
         }
 
         private void price(Rect box) {
@@ -921,10 +955,20 @@ final class DecisionView implements MenuView {
         }
 
         private void order() {
+            try (Motion.Scope in = Motion.enter(g, places.left(), 0)) {
+                wanted();
+            }
+            try (Motion.Scope in = Motion.enter(g, places.right(), 2)) {
+                buyer();
+            }
+            try (Motion.Scope in = Motion.enter(g, places.middle(), 1)) {
+                unused(places.middle());
+            }
+        }
+
+        private void wanted() {
             Rect wanted = places.left();
-            Rect buyer = places.right();
             Ui.card(g, wanted, State.PLAIN, false);
-            Ui.card(g, buyer, State.PLAIN, false);
             long got = question.total() - question.left();
             Column from = column(wanted, question.name(), 3);
             glow(from.picture(), wanted, UiPalette.CYAN);
@@ -934,11 +978,14 @@ final class DecisionView implements MenuView {
                     (double) got / question.total(), UiPalette.CYAN);
             line(List.of("Got " + got + " of " + question.total(), got + " of " + question.total(), got + "/" + question.total()),
                     wanted, from.row(2), UiPalette.MUTED);
+        }
 
+        private void buyer() {
+            Rect buyer = places.right();
+            Ui.card(g, buyer, State.PLAIN, false);
             Column to = column(buyer, "You", 1);
             cube(g, font, "", to.picture(), false);
             line(List.of("Buyer"), buyer, to.row(0), UiPalette.MUTED);
-            unused(places.middle());
         }
 
         private void unused(Rect box) {

@@ -721,11 +721,12 @@ class ShopArtTest {
         assertEquals(switch (look) {
             case PRIMARY -> UiPalette.CYAN;
             case GOLD -> UiPalette.GOLD;
+            case BOUGHT -> UiPalette.GREEN;
             case DANGER -> 0xFF2A1A26;
             case QUIET, OUTLINED, OFF -> UiPalette.BACKDROP;
         }, fill);
         assertEquals(switch (look) {
-            case PRIMARY, GOLD -> UiPalette.BACKDROP;
+            case PRIMARY, GOLD, BOUGHT -> UiPalette.BACKDROP;
             case QUIET -> UiPalette.TEXT;
             case OUTLINED -> UiPalette.CYAN;
             case DANGER -> UiPalette.RED;

@@ -188,6 +188,7 @@ final class DailyView implements MenuView {
     private static final List<String> PRIZE_PILL = List.of("Big reward", "Big");
 
     private final InstantSource clock;
+    private final Runnable collected;
     private List<MenuEntry> read = List.of();
     @Nullable
     private DailyCalendar calendar;
@@ -217,11 +218,12 @@ final class DailyView implements MenuView {
     private int warnings;
 
     DailyView() {
-        this(InstantSource.system());
+        this(InstantSource.system(), ClientUi::requestHeader);
     }
 
-    DailyView(InstantSource clock) {
+    DailyView(InstantSource clock, Runnable collected) {
         this.clock = clock;
+        this.collected = collected;
     }
 
     /** Whether slot 4 says one of the known things; anything else keeps the ordinary layout. */
@@ -342,6 +344,10 @@ final class DailyView implements MenuView {
         }
         words = Words.of(calendar);
         if (calendar.state().settled()) {
+            // The server credits the coins before it sends the collected day, so the balance can be asked for now.
+            if (board != null && board.state() == State.READY && calendar.state() == State.DONE) {
+                collected.run();
+            }
             board = calendar;
             rule = Rule.of(calendar.streak());
             caption = Rule.caption(calendar.streak());

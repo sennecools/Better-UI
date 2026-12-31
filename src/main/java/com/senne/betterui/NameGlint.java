@@ -14,11 +14,11 @@ final class NameGlint {
     private static final long CYCLE = 3500;
     private static final long START = 900;
     private static final long SWEEP = 1100;
-    private static final int WIDTH = 6;
-    private static final int OPACITY = 235;
+    static final int WIDTH = 6;
+    static final int OPACITY = 235;
     private static final float LIFT = 0.05F;
     // The rows from a top to a bottom of a text line, and how far right the stripe is there, which makes it slant.
-    private static final int[][] SLANT = {{0, 1, 4}, {1, 4, 3}, {4, 7, 2}, {7, 9, 1}};
+    static final int[][] SLANT = {{0, 1, 4}, {1, 4, 3}, {4, 7, 2}, {7, 9, 1}};
 
     private NameGlint() {
     }
@@ -27,6 +27,11 @@ final class NameGlint {
     static float sweep(long millis) {
         long into = millis % CYCLE - START;
         return into > 0 && into < SWEEP ? (float) into / SWEEP : -1;
+    }
+
+    /** Where the stripe is on its way over a name of the given width at {@code x}, before the slant is added. */
+    static int left(float x, int width, float sweep) {
+        return Mth.floor(x) - 20 + Math.round(sweep * (width + 30));
     }
 
     /** Whether nearly every letter has another color than the one in front of it, unlike a label in front of a plain name. */
@@ -63,7 +68,7 @@ final class NameGlint {
             return;
         }
         int width = Mth.ceil(font.getSplitter().stringWidth(name));
-        int left = Mth.floor(x) - 20 + Math.round(sweep * (width + 30));
+        int left = left(x, width, sweep);
         FormattedCharSequence white = sink -> name.accept(
                 (index, style, codePoint) -> sink.accept(index, style.withColor(0xFFFFFF), codePoint));
         g.pose().pushPose();

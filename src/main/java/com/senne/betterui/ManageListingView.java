@@ -439,16 +439,26 @@ final class ManageListingView implements MenuView {
         void draw() {
             title(places.title());
             if (places.buyer() != null) {
-                buyer(places.buyer());
+                try (Motion.Scope in = Motion.enter(g, places.buyer().panel(), 0)) {
+                    buyer(places.buyer());
+                }
             }
             if (places.feature() != null && desk.feature() != null) {
-                feature(places.feature(), desk.feature());
+                Rect box = places.feature().box();
+                boolean hovered = desk.feature().slot() != NONE && !desk.processing() && pointed == StockDesk.FEATURE;
+                try (Motion.Scope moving = Motion.card(g, box, 1, hovered)) {
+                    feature(places.feature(), desk.feature());
+                }
             }
             if (places.deal() != null) {
-                deal(places.deal());
+                try (Motion.Scope in = Motion.enter(g, places.deal().panel(), 2)) {
+                    deal(places.deal());
+                }
             }
             if (places.stock() != null) {
-                stock(places.stock());
+                try (Motion.Scope in = Motion.enter(g, places.stock().panel(), 3)) {
+                    stock(places.stock());
+                }
             }
             if (desk.back()) {
                 Ui.back(g, font, places.back(), pointed == StockDesk.BACK);

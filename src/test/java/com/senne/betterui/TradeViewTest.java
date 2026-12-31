@@ -13,11 +13,13 @@ import java.util.TreeMap;
 import java.util.function.IntFunction;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import net.minecraft.Util;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -43,6 +45,38 @@ class TradeViewTest {
     @AfterAll
     static void stopClient() throws Exception {
         NativeMenuScreenTest.stopClient();
+    }
+
+    @AfterEach
+    void stopMoving() {
+        Motion.reset();
+        Motion.clock = Util::getMillis;
+        Motion.enabled = ChatConfig::menuAnimations;
+    }
+
+    @Test
+    void theOpeningNeverCoversTheInventoryAndEndsWhereTheStillPageIs() {
+        editing();
+        offers();
+        arrange(960, 540);
+        Motion.enabled = () -> false;
+        ViewCanvas still = draw(-1);
+
+        long[] now = {1_000};
+        Motion.clock = () -> now[0];
+        Motion.enabled = () -> true;
+        Motion.frame();
+        Rect pockets = view.inventory();
+        // Only a fade lies this high; the host draws the slots after the page, and they would be lost under it.
+        List<Rect> fades = draw(-1).fills.stream().filter(fill -> fill.z() > 200).map(ViewCanvas.Fill::area).toList();
+        assertFalse(fades.isEmpty());
+        for (Rect fade : fades) {
+            Rect covered = fade.intersect(pockets);
+            assertTrue(covered.width() == 0 || covered.height() == 0, fade + " covers the inventory");
+        }
+
+        now[0] += 1_000;
+        assertEquals(still.fills, draw(-1).fills);
     }
 
     @Test

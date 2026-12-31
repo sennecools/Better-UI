@@ -238,11 +238,18 @@ public class BetterUiScreen extends Screen {
 
     @Override
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        shell.draw(g, font, shellLabel(tab), mouseX, mouseY);
+        g.fill(0, 0, width, height, ModalShell.DIM);
+        try (Motion.Scope opening = Motion.window(g, shell)) {
+            shell.drawWindow(g, font, shellLabel(tab), mouseX, mouseY, true);
+        }
     }
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        Motion.frame();
+        if (root != null) {
+            Motion.page(tab);
+        }
         super.render(g, mouseX, mouseY, partialTick);
         this.graphics = g;
         this.mouseX = mouseX;
@@ -250,6 +257,7 @@ public class BetterUiScreen extends Screen {
         hits.clear();
         Hit chosen = null;
         HubLayout.Rect view = layout.viewport();
+        Motion.Scope opening = Motion.content(g, shell);
         g.enableScissor(view.x(), view.y(), view.right(), view.bottom());
         if (root == null) {
             contentHeight = 0;
@@ -281,7 +289,11 @@ public class BetterUiScreen extends Screen {
         if (root != null && problem != null) {
             g.drawString(font, fit(problem, view.width()), view.x(), view.bottom() + 1, UiPalette.RED, false);
         }
-        renderTip(g, chosen);
+        opening.close();
+        if (Motion.panelShown() == 1) {
+            Motion.overlay(g, font);
+            renderTip(g, chosen);
+        }
         // A click that waited for the first frame was still aimed at the menu before this page.
         if (openedBySettles == Long.MAX_VALUE) {
             openedBySettles = Util.getMillis() + NativeMenuScreen.DOUBLE_CLICK_MILLIS;
@@ -414,6 +426,7 @@ public class BetterUiScreen extends Screen {
             if (finishesDoubleClick(x, y)) {
                 return true;
             }
+            Motion.press(x, y);
             if (shell.click(x, y, this::onClose, this::openSettings)) {
                 return true;
             }
@@ -552,6 +565,8 @@ public class BetterUiScreen extends Screen {
             return false;
         }
         spend(keyCode);
+        HubLayout.Rect area = chosen.area();
+        Motion.press(area.x() + area.width() / 2.0, area.y() + area.height() / 2.0);
         press(chosen);
         return true;
     }
@@ -654,7 +669,7 @@ public class BetterUiScreen extends Screen {
 
         @Override
         protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-            if (isFocused()) {
+            if (isFocused() && Motion.panelShown() == 1) {
                 g.renderOutline(getX(), getY(), getWidth(), getHeight(), UiPalette.CYAN);
             }
         }

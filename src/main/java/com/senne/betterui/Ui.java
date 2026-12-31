@@ -156,7 +156,8 @@ final class Ui {
     }
 
     static void card(GuiGraphics g, Rect box, State state, boolean hovered) {
-        ShopArt.panel(g, box, hovered && state == State.PLAIN ? UiPalette.HOVER : state.fill, hovered ? UiPalette.CYAN : state.border);
+        float lit = Motion.hover(box, hovered);
+        ShopArt.panel(g, box, state == State.PLAIN ? Motion.mix(state.fill, UiPalette.HOVER, lit) : state.fill, Motion.mix(state.border, UiPalette.CYAN, lit));
     }
 
     /** One line in the middle of the height of the box. A text that does not fit at any size of the type is cut with dots. */

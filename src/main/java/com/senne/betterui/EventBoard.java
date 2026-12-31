@@ -1406,7 +1406,8 @@ final class EventBoard implements Part {
                     SOFT);
             int width = prize == null ? area.width() : area.width() - BUNDLE - SPACE;
             int pieces = Math.min(PIECES, total.goal());
-            ShopArt.pieces(g, new Rect(area.x(), area.y() + barY, width, BAR), filled(total, pieces), pieces, UiPalette.GOLD);
+            float shown = Motion.fill(List.of("event-gift", total.goal()), filled(total, pieces) / (double) pieces);
+            ShopArt.pieces(g, new Rect(area.x(), area.y() + barY, width, BAR), Math.round(shown * pieces), pieces, UiPalette.GOLD);
         }
 
         /** Full only when the goal is reached, and a little is never hidden. */

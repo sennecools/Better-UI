@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.IntUnaryOperator;
@@ -81,8 +82,10 @@ final class DressRoom {
     private int armed = NONE;
     private long armedAt;
     @Nullable
-    private Component nameplate;
-    private String nameplateRank = "";
+    private PlayerStage.Tag nameTag;
+    private String nameTagRank = "";
+    @Nullable
+    private Component nameTagListed;
     @Nullable
     private WardrobeModel.ChatSample chatSample;
     @Nullable
@@ -111,7 +114,7 @@ final class DressRoom {
         page = openPage;
         this.query = query;
         model.update(all, category, query);
-        nameplate = null;
+        nameTag = null;
         burst = model.selected() == null ? null : burst;
 
         boolean paged = this.entries.containsKey(PREVIOUS_PAGE) || this.entries.containsKey(NEXT_PAGE);
@@ -218,11 +221,16 @@ final class DressRoom {
     }
 
     void draw(GuiGraphics g, Font font, int mouseX, int mouseY, HeaderStats stats) {
-        if (nameplate == null || !nameplateRank.equals(stats.rankPrefix())) {
-            nameplateRank = stats.rankPrefix();
+        Component listed = HomeView.listed();
+        if (nameTag == null || !nameTagRank.equals(stats.rankPrefix()) || !Objects.equals(nameTagListed, listed)) {
+            nameTagRank = stats.rankPrefix();
+            nameTagListed = listed;
             String username = Minecraft.getInstance().getUser().getName();
-            nameplate = model.nameplate(all, stacks, nameplateRank, username);
+            nameTag = model.tag(all, stacks, nameTagRank, username, listed);
             chatSample = model.chatSample(all, stacks, username);
+        }
+        if (category != NONE) {
+            Motion.section(List.of(category, page));
         }
         new Painter(g, UiFonts.select(font), mouseX, mouseY).draw(stats);
     }
@@ -273,7 +281,7 @@ final class DressRoom {
 
     private void preview(int slot) {
         model.preview(slot);
-        nameplate = null;
+        nameTag = null;
         int[] colors = category == LEVEL_UP ? fireworks(stacks.apply(slot)) : new int[0];
         burst = colors.length == 0 ? null : new GuiParticles.Burst(clock.getAsLong(), colors);
     }
@@ -469,6 +477,18 @@ final class DressRoom {
         };
     }
 
+    private static boolean bought(WardrobeModel.Item item) {
+        return item.state() != WardrobeModel.State.EQUIPPED && Motion.purchased(item.entry().name());
+    }
+
+    // A click on "Bought!" still equips, so it needs no state of its own.
+    static List<String> actionLabels(WardrobeModel.Item item) {
+        if (bought(item)) {
+            return List.of("Bought!", "Bought");
+        }
+        return List.of(item.action(), item.action().split(" · ")[0]);
+    }
+
     private static List<Component> lore(ItemStack stack) {
         return stack.getOrDefault(DataComponents.LORE, ItemLore.EMPTY).lines();
     }
@@ -536,6 +556,8 @@ final class DressRoom {
         private static final int EFFECT_HEIGHT = 32;
         private static final int MARKER = 2;
         private static final int SAMPLE_MIDDLE = 22;
+        private static final int LIP = 1;
+        private static final float EDGE_LIGHT = 0.45F;
 
         private final GuiGraphics g;
         private final Font font;
@@ -554,20 +576,17 @@ final class DressRoom {
 
         void draw(HeaderStats stats) {
             Rect stage = layout.stage();
-            PlayerStage.render(g, stage.x(), stage.y(), stage.width(), stage.height(), mouseX, mouseY, nameplate,
-                    trail(hovered == null ? NONE : hovered.id(), stats), burst);
+            float pop = equipPop();
+            PlayerStage.render(g, stage.x(), stage.y(), stage.width(), stage.height(), mouseX, mouseY, nameTag,
+                    trail(hovered == null ? NONE : hovered.id(), stats), burst, pop);
             action();
             if (chatSample != null && (category == WardrobeModel.CHAT_COLOR || category == WardrobeModel.NAME_PLATE)) {
                 chatLine(stage, chatSample);
             }
             rail();
             header();
-            for (int i = 0; i < layout.messages().size(); i++) {
-                if (entries.containsKey(FIRST_MESSAGE + i)) {
-                    chip(FIRST_MESSAGE + i, layout.messages().get(i), MESSAGE_LABELS.get(i), category == FIRST_MESSAGE + i);
-                }
-            }
-            cards();
+            messageChips();
+            cards(pop);
             pager();
             if (drawerOpen) {
                 drawer();
@@ -576,6 +595,17 @@ final class DressRoom {
             } else if (isMessage(category) && isCard(focus)) {
                 focusedMessage();
             }
+        }
+
+        // Only the server's equipped state counts; a search that hides the item starts a new watch.
+        private float equipPop() {
+            if (all.isEmpty()) {
+                return 1;
+            }
+            int equipped = model.items().stream().filter(item -> item.state() == WardrobeModel.State.EQUIPPED)
+                    .mapToInt(item -> item.entry().slot()).findFirst().orElse(NONE);
+            float pop = Motion.pop(Motion.since(List.of("equip", category, page, query), equipped));
+            return equipped == NONE ? 1 : pop;
         }
 
         private void action() {
@@ -589,27 +619,56 @@ final class DressRoom {
                 return;
             }
             centered(MenuPainter.clean(item.entry().name()), area, area.width(), area.y() - 14, UiPalette.TEXT);
-            String label = pick(room, item.action(), item.action().split(" · ")[0]);
+            List<String> labels = actionLabels(item);
+            String label = pick(room, labels.getFirst(), labels.getLast());
             if (!item.enabled()) {
                 UiPalette.tile(g, area.x(), area.y(), area.width(), area.height(), false);
                 lock(besideIcon(label, area, room, textY, LOCK, UiPalette.MUTED), textY, UiPalette.MUTED);
                 return;
             }
             double hold = hold();
-            boolean filled = item.state() != WardrobeModel.State.EQUIPPED && hold == 1;
-            UiPalette.tile(g, area.x(), area.y(), area.width(), area.height(), isHovered(ACTION));
-            if (filled) {
-                g.fill(area.x(), area.y(), area.right(), area.bottom(), UiPalette.CYAN);
-                if (isHovered(ACTION)) {
-                    g.fill(area.x(), area.y(), area.right(), area.bottom(), SHINE);
-                }
-            } else if (hold < 1) {
-                int progress = (int) (area.width() * hold);
-                g.fill(area.x(), area.y(), area.x() + progress, area.bottom(), MenuPainter.alpha(UiPalette.CYAN, 0x60));
+            boolean confirmed = bought(item);
+            boolean filled = confirmed || item.state() != WardrobeModel.State.EQUIPPED && hold == 1;
+            int face = confirmed ? UiPalette.GREEN : UiPalette.CYAN;
+            float light = light(ACTION, area);
+            // A main button stands on a dark edge and goes down onto it.
+            int lip = filled ? LIP : 0;
+            if (lip > 0) {
+                g.fill(area.x(), area.y(), area.right(), area.bottom(), Motion.mix(face, 0xFF000000, 0.45F));
             }
-            // The button itself can be cyan, so its focus ring needs a gap.
-            focusRing(ACTION, new Rect(area.x() - 2, area.y() - 2, area.width() + 4, area.height() + 4));
-            centered(label, area, room, textY, filled ? UiPalette.BACKDROP : UiPalette.TEXT);
+            try (Motion.Scope moved = pressed(area, Motion.shake(g, area))) {
+                if (filled) {
+                    g.fill(area.x(), area.y(), area.right(), area.bottom() - lip, face);
+                    if (light > 0) {
+                        g.fill(area.x(), area.y(), area.right(), area.bottom() - lip,
+                                MenuPainter.alpha(SHINE, Math.round((SHINE >>> 24) * light)));
+                    }
+                } else {
+                    g.fill(area.x(), area.y(), area.right(), area.bottom(), Motion.mix(UiPalette.RAISED, UiPalette.HOVER, light));
+                }
+                if (!filled && hold < 1) {
+                    int progress = (int) (area.width() * hold);
+                    g.fill(area.x(), area.y(), area.x() + progress, area.bottom(), MenuPainter.alpha(UiPalette.CYAN, 0x60));
+                }
+                // The button itself can be cyan, so its focus ring needs a gap.
+                focusRing(ACTION, new Rect(area.x() - 2, area.y() - 2, area.width() + 4, area.height() + 4));
+                centered(label, area, room, textY, filled ? UiPalette.BACKDROP : UiPalette.TEXT);
+            }
+        }
+
+        // Soft hover light, which the keyboard focus gets too.
+        private float light(int id, Rect area) {
+            return Motion.hover(area, isHovered(id) || focus == id && Motion.on());
+        }
+
+        private Motion.Scope pressed(Rect area, float aside) {
+            int down = Math.min(1, Motion.sink(g, area));
+            if (down == 0 && aside == 0) {
+                return Motion.Scope.NONE;
+            }
+            g.pose().pushPose();
+            g.pose().translate(aside, down, 0);
+            return g.pose()::popPose;
         }
 
         // The open chat tabs show their choice the way a chat line will.
@@ -636,6 +695,7 @@ final class DressRoom {
         }
 
         private void rail() {
+            Rect open = null;
             for (int i = 0; i < TABS.size(); i++) {
                 Tab tab = TABS.get(i);
                 int slot = serverSlot(tab.id());
@@ -644,27 +704,39 @@ final class DressRoom {
                 }
                 Rect area = layout.tabs().get(i);
                 boolean active = slot == category;
-                railButton(tab.id(), area, tab.label(), active);
-                if (area.height() >= TAB_WITH_ICON) {
-                    icon(slot, area.x() + (area.width() - ICON) / 2, area.y() + 5);
+                open = active ? area : open;
+                try (Motion.Scope moved = pressed(area, 0)) {
+                    railButton(tab.id(), area, tab.label(), active);
+                    if (area.height() >= TAB_WITH_ICON) {
+                        icon(slot, area.x() + (area.width() - ICON) / 2, area.y() + 5);
+                    }
                 }
+            }
+            if (open != null) {
+                // A slide runs along x, so the marker of this upright rail goes in and comes out with x and y swapped.
+                Rect marker = Motion.slide("wardrobe rail", new Rect(open.y(), open.x(), open.height(), MARKER));
+                g.fill(marker.y(), marker.x(), marker.y() + marker.height(), marker.x() + marker.width(), UiPalette.CYAN);
             }
             if (toggles.isEmpty()) {
                 return;
             }
             Rect area = layout.options();
-            railButton(OPTIONS, area, "Display", drawerOpen);
-            if (area.height() >= TAB_WITH_ICON) {
-                sliders(area.x() + (area.width() - 14) / 2, area.y() + 7);
+            try (Motion.Scope moved = pressed(area, 0)) {
+                railButton(OPTIONS, area, "Display", drawerOpen);
+                if (drawerOpen) {
+                    g.fill(area.x(), area.y(), area.x() + MARKER, area.bottom(), UiPalette.CYAN);
+                }
+                if (area.height() >= TAB_WITH_ICON) {
+                    sliders(area.x() + (area.width() - 14) / 2, area.y() + 7);
+                }
             }
         }
 
         private void railButton(int id, Rect area, String label, boolean active) {
-            if (active || isHovered(id)) {
-                UiPalette.tile(g, area.x(), area.y(), area.width(), area.height(), true);
-            }
-            if (active) {
-                g.fill(area.x(), area.y(), area.x() + MARKER, area.bottom(), UiPalette.CYAN);
+            float light = light(id, area);
+            if (active || light > 0) {
+                g.fill(area.x(), area.y(), area.right(), area.bottom(),
+                        MenuPainter.alpha(UiPalette.HOVER, active ? 0xFF : Math.round(0xFF * light)));
             }
             focusRing(id, area);
             int textY = area.height() >= TAB_WITH_ICON ? area.bottom() - GLYPH - 5 : area.y() + (area.height() - GLYPH) / 2;
@@ -692,43 +764,85 @@ final class DressRoom {
             text(label, left, owned.width(), owned.y() + (owned.height() - GLYPH) / 2, UiPalette.MUTED);
         }
 
-        private void chip(int id, Rect area, String label, boolean active) {
-            UiPalette.tile(g, area.x(), area.y(), area.width(), area.height(), active || isHovered(id));
-            if (active) {
-                g.fill(area.x(), area.bottom() - MARKER, area.right(), area.bottom(), UiPalette.CYAN);
+        private void messageChips() {
+            Rect open = null;
+            for (int i = 0; i < layout.messages().size(); i++) {
+                if (entries.containsKey(FIRST_MESSAGE + i)) {
+                    Rect area = layout.messages().get(i);
+                    boolean active = category == FIRST_MESSAGE + i;
+                    open = active ? area : open;
+                    chip(FIRST_MESSAGE + i, area, MESSAGE_LABELS.get(i), active);
+                }
             }
-            focusRing(id, area);
-            centered(label, area, area.width() - 4, area.y() + (area.height() - GLYPH) / 2, active ? UiPalette.TEXT : UiPalette.MUTED);
+            if (open != null) {
+                Rect line = Motion.slide("wardrobe messages", new Rect(open.x(), open.bottom() - MARKER, open.width(), MARKER));
+                g.fill(line.x(), line.y(), line.right(), line.bottom(), UiPalette.CYAN);
+            }
         }
 
-        private void cards() {
+        private void chip(int id, Rect area, String label, boolean active) {
+            float light = light(id, area);
+            try (Motion.Scope moved = pressed(area, 0)) {
+                int fill = active ? UiPalette.HOVER : Motion.mix(UiPalette.RAISED, UiPalette.HOVER, light);
+                g.fill(area.x(), area.y(), area.right(), area.bottom(), fill);
+                focusRing(id, area);
+                centered(label, area, area.width() - 4, area.y() + (area.height() - GLYPH) / 2, active ? UiPalette.TEXT : UiPalette.MUTED);
+            }
+        }
+
+        private void cards(float pop) {
             Rect area = layout.cards();
             if (model.items().isEmpty()) {
                 String notice = all.isEmpty() ? "Loading..." : model.total() == 0 ? "Nothing here yet" : "Nothing matches your search";
                 centered(notice, area, area.width(), area.y() + (area.height() - GLYPH) / 2, UiPalette.MUTED);
                 return;
             }
-            g.enableScissor(area.x(), area.y(), area.right(), area.bottom());
+            // The top row needs room to rise into.
+            int headroom = Motion.on() && Math.round(scroll) == 0 ? (int) Motion.LIFT : 0;
+            g.enableScissor(area.x(), area.y() - headroom, area.right(), area.bottom());
+            int popping = NONE;
             for (int i = 0; i < model.items().size(); i++) {
                 Rect card = layout.card(i, scroll);
-                if (card.intersect(area).height() > 0) {
-                    card(model.items().get(i), card);
+                if (card.intersect(area).height() <= 0) {
+                    continue;
+                }
+                if (pop != 1 && model.items().get(i).state() == WardrobeModel.State.EQUIPPED && card.intersect(area).equals(card)) {
+                    popping = i;
+                } else {
+                    movingCard(i, card, 1);
                 }
             }
             g.disableScissor();
+            if (popping != NONE) {
+                // Outside the clip, so the grown card keeps its edges.
+                movingCard(popping, layout.card(popping, scroll), pop);
+            }
             Rect track = layout.track();
             Rect thumb = layout.thumb(scroll);
             g.fill(track.x(), track.y(), track.right(), track.bottom(), UiPalette.RAISED);
             g.fill(thumb.x(), thumb.y(), thumb.right(), thumb.bottom(), UiPalette.MUTED);
         }
 
-        private void card(WardrobeModel.Item item, Rect area) {
+        private void movingCard(int index, Rect area, float pop) {
+            WardrobeModel.Item item = model.items().get(index);
+            int slot = item.entry().slot();
+            boolean lit = isHovered(slot) || focus == slot && Motion.on();
+            int row = Math.max(0, (area.y() - layout.cards().y()) / (DressLayout.CARD_HEIGHT + DressLayout.GAP));
+            try (Motion.Scope popped = Motion.scaled(g, area.x() + area.width() / 2F, area.y() + area.height() / 2F, pop);
+                    Motion.Scope moved = Motion.card(g, area, index % layout.columns() + row, lit)) {
+                card(item, area, Motion.hover(area, lit));
+            }
+        }
+
+        private void card(WardrobeModel.Item item, Rect area, float light) {
             boolean selected = model.selected() == item;
             boolean locked = item.state() == WardrobeModel.State.LOCKED;
-            boolean raised = selected || isHovered(item.entry().slot());
-            UiPalette.tile(g, area.x(), area.y(), area.width(), area.height(), raised);
+            int fill = selected ? UiPalette.HOVER : Motion.mix(UiPalette.RAISED, UiPalette.HOVER, light);
+            g.fill(area.x(), area.y(), area.right(), area.bottom(), fill);
             if (selected) {
                 g.renderOutline(area.x(), area.y(), area.width(), area.height(), UiPalette.CYAN);
+            } else if (light > 0 && Motion.on()) {
+                g.renderOutline(area.x(), area.y(), area.width(), area.height(), Motion.mix(fill, UiPalette.CYAN, EDGE_LIGHT * light));
             }
             int room = textRoom(area);
             if (samplesItsName(category, item.entry())) {
@@ -737,7 +851,7 @@ final class DressRoom {
                 return;
             }
             if (category == WardrobeModel.TRAIL || category == LEVEL_UP) {
-                effect(item.entry(), area, room, locked, raised ? UiPalette.HOVER : UiPalette.RAISED);
+                effect(item.entry(), area, room, locked, fill, light);
             } else if (category == WardrobeModel.NAME_PLATE) {
                 plateSample(item.entry().slot(), area, room, locked);
             } else {
@@ -766,7 +880,7 @@ final class DressRoom {
             return left;
         }
 
-        private void effect(MenuEntry entry, Rect area, int room, boolean locked, int background) {
+        private void effect(MenuEntry entry, Rect area, int room, boolean locked, int background, float light) {
             String particle = category == WardrobeModel.TRAIL ? WardrobeModel.particle(entry) : "";
             Rect sample = new Rect(area.x() + PAD, area.y() + 4, room, EFFECT_HEIGHT);
             if (!particle.isEmpty() && GuiParticles.sample(g, particle, sample.x(), sample.y(), sample.width(), sample.height())) {
@@ -774,8 +888,10 @@ final class DressRoom {
                 return;
             }
             Rect icon = new Rect(area.x() + (area.width() - ICON) / 2, area.y() + 8, ICON, ICON);
-            icon(entry.slot(), icon.x(), icon.y());
-            dim(icon, locked, background);
+            try (Motion.Scope tilted = Motion.lively(g, icon.x() + ICON / 2F, icon.y() + ICON / 2F, light)) {
+                icon(entry.slot(), icon.x(), icon.y());
+                dim(icon, locked, background);
+            }
             List<Component> lore = lore(stacks.apply(entry.slot()));
             if (category == LEVEL_UP && lore.size() > 1) {
                 sampleLine(WardrobePreview.fit(font.getSplitter(), lore.get(1), room), area, area.y() + 27, 1, locked);
@@ -870,9 +986,16 @@ final class DressRoom {
         }
 
         private void toggle(MenuEntry entry, Rect area) {
+            float light = light(entry.slot(), area);
+            try (Motion.Scope moved = pressed(area, 0)) {
+                g.fill(area.x(), area.y(), area.right(), area.bottom(), Motion.mix(UiPalette.RAISED, UiPalette.HOVER, light));
+                switchRow(entry, area);
+            }
+        }
+
+        private void switchRow(MenuEntry entry, Rect area) {
             String name = MenuPainter.clean(entry.name());
             MenuLabels.Toggle toggle = MenuLabels.Toggle.parse(name);
-            UiPalette.tile(g, area.x(), area.y(), area.width(), area.height(), isHovered(entry.slot()));
             focusRing(entry.slot(), area);
             int textY = area.y() + (area.height() - GLYPH) / 2;
             int room = area.width() - 2 * PAD;

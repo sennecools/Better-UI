@@ -265,8 +265,12 @@ final class RtpHub {
         aimed = aims;
 
         Painter painter = new Painter(g, font);
-        painter.scene(places.scene(), dimension);
-        painter.random(pointed);
+        try (Motion.Scope in = Motion.enter(g, places.scene(), 0)) {
+            painter.scene(places.scene(), dimension);
+        }
+        try (Motion.Scope in = Motion.enter(g, places.offer(), 1)) {
+            painter.random(pointed);
+        }
         painter.search(pointed == SEARCH);
         painter.card(places.biomes(), BIOMES, BIOME_BLOCKS, UiPalette.GREEN, pointed == BIOMES);
         painter.card(places.structures(), STRUCTURES, STRUCTURE_BLOCKS, UiPalette.CYAN, pointed == STRUCTURES);
@@ -482,12 +486,14 @@ final class RtpHub {
             if (search == null || row.height() < GLYPH || textX > row.right()) {
                 return;
             }
-            card(row, hovered);
-            String label = Ui.fitting(font, Stream.of(search.note(), search.name()).filter(text -> !text.isEmpty()).toList(),
-                    row.right() - Ui.SMALL - textX);
-            int y = row.y() + (row.height() - GLYPH) / 2;
-            ShopArt.icon(g, Icon.FIND, x, y, 1, UiPalette.CYAN);
-            ShopArt.text(g, font, label, textX, y, 1, hovered ? UiPalette.TEXT : UiPalette.MUTED);
+            try (Motion.Scope moving = Motion.card(g, row, 2, hovered)) {
+                card(row, hovered);
+                String label = Ui.fitting(font, Stream.of(search.note(), search.name()).filter(text -> !text.isEmpty()).toList(),
+                        row.right() - Ui.SMALL - textX);
+                int y = row.y() + (row.height() - GLYPH) / 2;
+                ShopArt.icon(g, Icon.FIND, x, y, 1, UiPalette.CYAN);
+                ShopArt.text(g, font, label, textX, y, 1, hovered ? UiPalette.TEXT : UiPalette.MUTED);
+            }
         }
 
         // Placed from the bottom up, so a low card loses its blocks before its words.
@@ -496,7 +502,13 @@ final class RtpHub {
             if (offer == null) {
                 return;
             }
-            card(box, hovered);
+            try (Motion.Scope moving = Motion.card(g, box, slot == BIOMES ? 2 : 3, hovered)) {
+                card(box, hovered);
+                face(offer, box, blocks, light, hovered);
+            }
+        }
+
+        private void face(Offer offer, Rect box, List<ItemStack> blocks, int light, boolean hovered) {
             boolean roomy = box.height() >= ROOMY_CARD;
             Rect inner = inset(box, roomy ? Ui.WIDE : Ui.SMALL);
             boolean priced = !offer.price().isEmpty() || !offer.cooldown().isEmpty();
@@ -518,7 +530,7 @@ final class RtpHub {
                 return;
             }
 
-            heap(blocks, band(inner, inner.y(), nameY - Ui.SMALL), box, light);
+            heap(blocks, band(inner, inner.y(), nameY - Ui.SMALL), box, light, Motion.hover(box, hovered));
             ShopArt.text(g, font, Ui.fit(font, offer.name(), (int) (nameRoom / scale)), inner.x(), nameY, scale, hovered ? UiPalette.CYAN : UiPalette.TEXT);
             if (noted) {
                 ShopArt.text(g, font, note, inner.x(), bottom - GLYPH, 1, shortage.isEmpty() ? UiPalette.MUTED : UiPalette.ORANGE);
@@ -556,7 +568,7 @@ final class RtpHub {
             return right;
         }
 
-        private void heap(List<ItemStack> blocks, Rect room, Rect box, int light) {
+        private void heap(List<ItemStack> blocks, Rect room, Rect box, int light, float lit) {
             if (room.height() < LEAST_HEAP) {
                 return;
             }
@@ -564,7 +576,9 @@ final class RtpHub {
             int middleY = room.y() + room.height() / 2;
             int radius = Math.min(GLOW, Math.min(middleY - box.y(), box.width() / 2) - 1);
             ShopArt.glow(g, middleX, middleY, radius, light);
-            ShopArt.heap(g, font, blocks, room);
+            try (Motion.Scope tilt = Motion.lively(g, middleX, middleY, lit)) {
+                ShopArt.heap(g, font, blocks, room);
+            }
         }
 
         private void hint(Rect strip) {

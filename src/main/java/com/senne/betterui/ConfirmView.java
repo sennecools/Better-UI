@@ -496,11 +496,24 @@ final class ConfirmView implements MenuView {
             int payY = payTop + shown.payHeight() / 2;
             glow(middle, itemY, UiPalette.CYAN);
             glow(middle, payY, deal.payable() ? UiPalette.GOLD : UiPalette.RED);
-            panel(shown.left());
-            panel(shown.right());
+            try (Motion.Scope in = Motion.enter(g, shown.left().area(), 0)) {
+                panel(shown.left());
+            }
+            try (Motion.Scope in = Motion.enter(g, shown.right().area(), 2)) {
+                panel(shown.right());
+            }
 
             Type heading = shown.title().height() == Type.HERO.height() ? Type.HERO : Type.TITLE;
             Ui.text(g, font, title, shown.title(), heading, Align.CENTER, UiPalette.TEXT);
+            try (Motion.Scope in = Motion.enter(g, centre, 1)) {
+                between(shown, middle, itemY, payTop, payY);
+            }
+            notes(shown.notes());
+        }
+
+        private void between(Scene shown, int middle, int itemY, int payTop, int payY) {
+            Rect centre = shown.centre();
+            Rect item = shown.item();
             centered(deal.buying() ? "You get" : "You sell", centre, shown.giveY(), UiPalette.MUTED);
             ShopArt.item(g, font, stacks.apply(ITEM), item.x(), item.y(), (float) item.height() / ICON, 0, 0);
             count(new Rect(item.x() + item.height() + 2, item.y(), item.width() - item.height() - 2, item.height()));
@@ -517,7 +530,6 @@ final class ConfirmView implements MenuView {
                 lane(from, to, payY, UiPalette.GOLD, true);
                 lane(middle + half + Ui.SMALL, centre.right() - Ui.SMALL, payY, UiPalette.GOLD, true);
             }
-            notes(shown.notes());
         }
 
         private void glow(int x, int y, int color) {
@@ -686,6 +698,12 @@ final class ConfirmView implements MenuView {
         }
 
         private void list() {
+            try (Motion.Scope in = Motion.enter(g, panel, 0)) {
+                facts();
+            }
+        }
+
+        private void facts() {
             Ui.card(g, panel, State.PLAIN, false);
             ShopArt.item(g, font, stacks.apply(ITEM), panel.x() + Ui.SMALL, panel.y() + Ui.SMALL, 1, 0, 0);
             int nameLeft = panel.x() + ICON + Ui.NORMAL;

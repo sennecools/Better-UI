@@ -284,10 +284,17 @@ final class HomeView {
     static int draw(BetterUiScreen s, JsonObject root, int width, int height) {
         Page shown = page(s.font(), root, Layout.of(width, height));
         Layout layout = shown.layout();
-        hero(s, shown, hero(root), layout.hero());
-        today(s, shown, layout.today());
+        try (Motion.Scope in = Motion.enter(s.graphics(), layout.hero(), 0)) {
+            hero(s, shown, hero(root), layout.hero());
+        }
+        try (Motion.Scope in = Motion.enter(s.graphics(), layout.today(), 1)) {
+            today(s, shown, layout.today());
+        }
         List<Action> links = links(s);
-        boolean linksInRoad = road(s, shown, links, layout.road());
+        boolean linksInRoad;
+        try (Motion.Scope in = Motion.enter(s.graphics(), layout.road(), 2)) {
+            linksInRoad = road(s, shown, links, layout.road());
+        }
         stageControls(s, shown.goal(), layout.stage());
         int bottom = layout.height();
         if (!linksInRoad) {
@@ -304,7 +311,7 @@ final class HomeView {
         Rect area = stageArea(viewport, scroll);
         if (area.bottom() > viewport.y()) {
             String trail = EquippedTrail.current(HubData.string(HubData.section(root, "leveling"), "trailParticle"));
-            PlayerStage.render(g, area.x(), area.y(), area.width(), area.height(), mouseX, mouseY, nameplate(), trail, null);
+            PlayerStage.render(g, area.x(), area.y(), area.width(), area.height(), mouseX, mouseY, nameTag(), trail, null);
         }
     }
 
@@ -314,16 +321,27 @@ final class HomeView {
     }
 
     @Nullable
-    private static Component nameplate() {
+    private static PlayerStage.Tag nameTag() {
         LocalPlayer player = Minecraft.getInstance().player;
         if (player == null) {
             return null;
         }
-        PlayerInfo info = player.connection.getPlayerInfo(player.getUUID());
-        return name(info == null ? null : info.getTabListDisplayName(), ClientUi.header().rankPrefix(), player.getGameProfile().getName());
+        return tag(listed(), ClientUi.header().rankPrefix(), player.getGameProfile().getName());
     }
 
-    // Only the tab list name carries the equipped title, badge and gradient outside the wardrobe.
+    /** The own name in the tab list, or null while the server sends none. */
+    static @Nullable Component listed() {
+        LocalPlayer player = Minecraft.getInstance().player;
+        PlayerInfo info = player == null ? null : player.connection.getPlayerInfo(player.getUUID());
+        return info == null ? null : info.getTabListDisplayName();
+    }
+
+    static PlayerStage.Tag tag(@Nullable Component listed, String rankPrefix, String username) {
+        NamePlates.Plate plate = listed == null ? null : NamePlates.find(listed).orElse(null);
+        return new PlayerStage.Tag(name(listed, rankPrefix, username), plate);
+    }
+
+    // Outside the wardrobe only the tab list name carries the level, title, badge, gradient and plate.
     static Component name(@Nullable Component listed, String rankPrefix, String username) {
         if (listed == null) {
             return ColoredText.parse(rankPrefix + username);

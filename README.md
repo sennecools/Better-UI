@@ -119,6 +119,7 @@ the result. Players without Better-UI, or with an older version, keep the boss b
 - Level-up messages in their own colors, and item and coin icons in server messages
 - Chat colors and animated name plates from the Wardrobe
 - A player list grouped per server, with a color for each server and the same name plates as chat
+- Your whole look above your head: level star, rank, badge, title, name color and name plate
 - GIFs and images in the chat itself, and a still picture for many Discord videos
 - A picker for GIFs, stickers and emotes, with GIF search and trending GIFs, on servers that offer it
 - Discord messages with the sender's picture, emotes, replies and reactions
@@ -131,6 +132,12 @@ In **Minecraft+** and **Modern**, the player list has one group per server, with
 heads, ranks, playtime and ping. The server's text above and below the list stays as it is. With many players the list
 adds columns and then makes itself smaller, so that everyone fits.
 
+The name above a player shows the same line as the Wardrobe, Home and the player list. It follows the normal rules for
+name tags: it has the same view distance, sneaking, invisibility and team settings still hide it, it is dim behind blocks,
+and your own name stays hidden in first person. Name plates there need Better-Leveling 1.4.0 and Better-TabList 1.12.0 on
+the server, with `show_cosmetics` on. If a plate is off or unknown, the name looks as it did before. The **Vanilla** style
+keeps the normal name tags, and with `chatAnimations` off the plate does not move. Players without Better-UI see no change.
+
 ## Settings
 
 Click the gear in the menu to change the look or turn features off. You can choose between three styles:
@@ -139,7 +146,9 @@ Click the gear in the menu to change the look or turn features off. You can choo
 |---|---|
 | **Minecraft+** | Minecraft font, with all chat features. This is the default. |
 | **Modern** | Smooth font, with all chat features |
-| **Vanilla** | The normal Minecraft chat and player list. The new menus stay on. |
+| **Vanilla** | The normal Minecraft chat and player list. The new menus stay on, without movement. |
+
+**Menu animations** is on by default in Minecraft+ and Modern. Turn it off to have every menu in place at once.
 
 On servers with Better-UI, open **Notifications** to turn alerts for events, level-ups, shop sales, trade requests
 and game invites on or off. Private messages, restart warnings, refunds and replies to your actions always stay on.

@@ -128,6 +128,9 @@ class NativeMenuScreenTest {
 
     @BeforeAll
     static void startClient() throws Exception {
+        // Screens are checked at rest; the tests of the movement switch it on themselves.
+        Motion.reset();
+        Motion.enabled = () -> false;
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         minecraft = allocate(RecordingMinecraft.class);

@@ -12,9 +12,12 @@ import com.senne.betterui.ShopArt.Icon;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.Util;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -44,6 +47,18 @@ class RtpHubTest {
     @AfterAll
     static void stopClient() throws Exception {
         NativeMenuScreenTest.stopClient();
+    }
+
+    @BeforeEach
+    void still() {
+        Motion.enabled = () -> false;
+    }
+
+    @AfterEach
+    void stopMoving() {
+        Motion.reset();
+        Motion.clock = Util::getMillis;
+        Motion.enabled = ChatConfig::menuAnimations;
     }
 
     @Test
@@ -397,6 +412,26 @@ class RtpHubTest {
         assertTrue(canvas.stacks.stream().anyMatch(stack -> stack.stack().is(Items.GRASS_BLOCK)));
         assertTrue(canvas.stacks.stream().anyMatch(stack -> stack.stack().is(Items.CHISELED_STONE_BRICKS)));
         assertNotEquals(canvas.stacks.get(1).stack().getItem(), canvas.stacks.get(7).stack().getItem());
+    }
+
+    @Test
+    void thePointedCardRisesAndItsPileGrows() {
+        Motion.enabled = () -> true;
+        hub.arrange(LARGE, menu(READY, FREE, BIOMES, STRUCTURES), false);
+        long[] later = {1_000_000};
+        Motion.clock = () -> later[0];
+        Motion.reset();
+        ViewCanvas resting = draw(NOTHING);
+        draw(RtpHub.BIOMES);
+        later[0] += 1_000;
+        ViewCanvas pointed = draw(RtpHub.BIOMES);
+        assertEquals(-Motion.LIFT, pointed.text("Biomes").area().y() - resting.text("Biomes").area().y());
+        assertEquals(resting.text("Structures"), pointed.text("Structures"));
+        assertTrue(grass(pointed).width() > grass(resting).width());
+    }
+
+    private static Rect grass(ViewCanvas canvas) {
+        return canvas.stacks.stream().filter(stack -> stack.stack().is(Items.GRASS_BLOCK)).findFirst().orElseThrow().area();
     }
 
     private Rect pearl(int pointed) {

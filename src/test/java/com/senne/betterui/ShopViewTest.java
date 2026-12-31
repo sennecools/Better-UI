@@ -18,8 +18,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.IntFunction;
+import java.util.function.LongSupplier;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import net.minecraft.client.Minecraft;
@@ -874,6 +876,49 @@ class ShopViewTest {
         assertTrue(draw(BALANCE).shows(balance), "A pointed cell is never blank");
         window(214, 120);
         assertTrue(draw(-1).shows(balance), "A narrow window has no coins in its header");
+    }
+
+    @Test
+    void aMarketBalanceThatDiffersFromTheHeaderDoesNotDisturbTheCount() throws Exception {
+        LongSupplier clock = Motion.clock;
+        BooleanSupplier enabled = Motion.enabled;
+        long[] now = {1_000_000};
+        try {
+            Motion.clock = () -> now[0];
+            Motion.enabled = () -> true;
+            Motion.reset();
+            window(960, 540);
+            view.arrange(LARGE, market(4), "", 0);
+            ClientUi.snapshot("{\"economy\":{\"balance\":\"2,400 coins\"}}");
+            for (int frame = 0; frame < 3; frame++, now[0] += 50) {
+                ViewCanvas canvas = screen();
+                assertTrue(canvas.shows("2,500 coins"), "The market text is raw: " + canvas.joined());
+                assertTrue(canvas.shows("2,400"), "The pill keeps its own amount: " + canvas.joined());
+                assertFalse(canvas.shows("+100") || canvas.shows("-100"), canvas.joined());
+                assertEquals(0, Motion.bump());
+            }
+
+            ClientUi.snapshot("{\"economy\":{\"balance\":\"2,300 coins\"}}");
+            screen();
+            now[0] += Motion.COUNT;
+            ViewCanvas settled = screen();
+            assertTrue(settled.shows("2,300"), settled.joined());
+            assertTrue(settled.shows("-100"), "One real change, counted from the pill's own amount: " + settled.joined());
+            assertTrue(settled.shows("2,500 coins"), settled.joined());
+        } finally {
+            Motion.reset();
+            Motion.clock = clock;
+            Motion.enabled = enabled;
+        }
+    }
+
+    private ViewCanvas screen() {
+        ViewCanvas canvas = new ViewCanvas();
+        Motion.frame();
+        ModalShell.of(canvas.guiWidth(), canvas.guiHeight()).draw(canvas, ViewCanvas.FONT, "", -1, -1);
+        view.draw(canvas, ViewCanvas.FONT, slot -> new ItemStack(Items.DIAMOND, count), -1);
+        Motion.overlay(canvas, ViewCanvas.FONT);
+        return canvas;
     }
 
     @Test

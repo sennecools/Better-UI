@@ -276,14 +276,22 @@ final class AdminShopView implements MenuView {
 
         void draw() {
             heading();
+            int shown = 0;
             for (Cell cell : cells) {
                 Rect box = new Rect(cell.x(), cell.y(), cell.width(), cell.height());
                 boolean hovered = cell.slot() == pointed;
                 switch (cell.slot()) {
-                    case ADD -> add(box, hovered);
                     case AS_BUYER -> Ui.button(g, font, box, Icon.EYE, List.of("See as buyer", "As buyer"), ShopArt.Look.QUIET, hovered);
                     case BACK -> Ui.back(g, font, box, hovered);
-                    default -> card(Objects.requireNonNull(listing(cell.slot())), box, hovered);
+                    default -> {
+                        try (Motion.Scope moving = Motion.card(g, box, shown++, hovered)) {
+                            if (cell.slot() == ADD) {
+                                add(box, hovered);
+                            } else {
+                                card(Objects.requireNonNull(listing(cell.slot())), box, hovered);
+                            }
+                        }
+                    }
                 }
             }
             String text = Ui.fitting(font, listings.isEmpty() ? List.of("Add the first listing")

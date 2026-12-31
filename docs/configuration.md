@@ -18,6 +18,7 @@ These are the default settings. You can copy them as they are:
   "replyBanners": true,
   "updateCheck": true,
   "autoUpdate": true,
+  "menuAnimations": true,
   "apiBaseUrl": "",
   "emotesUrl": ""
 }
@@ -25,7 +26,7 @@ These are the default settings. You can copy them as they are:
 
 | Key | What it does |
 |---|---|
-| `uiStyle` | The look: `minecraft_plus` uses the Minecraft font, `modern` uses a smooth font, and `vanilla` keeps the classic chat, tab list and names and ignores the six switches below it. The menus stay on in every style. |
+| `uiStyle` | The look: `minecraft_plus` uses the Minecraft font, `modern` uses a smooth font, and `vanilla` keeps the classic chat, tab list and names and ignores the six chat switches below it and `menuAnimations`. The menus stay on in every style. |
 | `chatHeads` | Shows player faces beside chat messages. |
 | `rankBadges` | Shows rank and server badges with names. |
 | `discordEmotes` | Shows Discord emotes in chat and turns on the picker for emotes, stickers and GIFs. |
@@ -34,6 +35,7 @@ These are the default settings. You can copy them as they are:
 | `replyBanners` | Shows the quoted message above a reply. |
 | `updateCheck` | Looks for a new version of Better-UI and tells you about it. Works in every style. When it is off, nothing updates. |
 | `autoUpdate` | Installs a new version when the game starts. Works in every style. |
+| `menuAnimations` | Lets the menus move: cards slide in and lift, buttons press down, coins fly and numbers count. Not in the `vanilla` style. |
 | `apiBaseUrl` | The web address of the bot that provides the emotes, stickers and GIFs. Leave it empty to use the bot of the server you play on. |
 | `emotesUrl` | Older setting with the full address of an emote list only. It is used only while `apiBaseUrl` is empty. Leave it empty. |
 

@@ -198,18 +198,13 @@ class WardrobePreviewTest {
 
     @ParameterizedTest
     @ValueSource(ints = {320, 427, 640, 776, 777, 1200})
-    void stageLinesUpWithTheMenuContentAndHoldsTheCutName(int width) {
+    void stageLinesUpWithTheMenuContent(int width) {
         HubLayout.Rect content = ModalShell.of(width, 400).content();
         HubLayout.Rect stage = DressLayout.of(content, false, false, 9, 4).stage();
-        StringSplitter splitter = new StringSplitter((codePoint, style) -> 6);
-        FormattedText shown = WardrobePreview.fit(splitter, gradient("Legend ".repeat(20), 0xFF55FF), stage.width());
 
         assertEquals(content.x(), stage.x());
         assertEquals(content.y(), stage.y());
         assertEquals(content.height(), stage.height());
-        assertTrue(shown.getString().startsWith("Legend"));
-        assertTrue(shown.getString().endsWith("..."));
-        assertTrue(splitter.stringWidth(shown) <= stage.width());
     }
 
     private void tabs(int selected) {

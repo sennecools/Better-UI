@@ -42,7 +42,8 @@ class DailyViewTest {
             content(320, 240), new Rect(13, 48, 244, 130), new Rect(13, 48, 228, 130));
 
     private Instant now = Instant.parse("2026-12-28T13:48:00Z");
-    private final DailyView view = new DailyView(() -> now);
+    private int balanceRequests;
+    private final DailyView view = new DailyView(() -> now, () -> balanceRequests++);
     private MenuLayout layout;
     private Rect area;
     private List<MenuEntry> entries;
@@ -256,7 +257,7 @@ class DailyViewTest {
             "Economy unavailable, Try again later, -1"})
     void anAnswerWithoutDaysHasItsOwnText(String name, String shown, int sent) {
         for (Rect area : AREAS) {
-            DailyView fresh = new DailyView(() -> now);
+            DailyView fresh = new DailyView(() -> now, () -> { });
             MenuLayout layout = fresh.arrange(area, message(name), "", 0);
             assertEquals(List.of(4, 0), layout.cells().stream().map(Cell::slot).toList());
             assertEquals(sent, fresh.press(4, 0, false));
@@ -290,6 +291,44 @@ class DailyViewTest {
         view.reset();
         arrange(LARGE, message("Could not load your streak", "Click to retry"));
         assertFalse(draw(-1).shows("Day 13"), "Old days do not stand beside an error");
+    }
+
+    @Test
+    void theBalanceIsAskedForAsSoonAsTheServerShowsTheClaimAsCollected() {
+        arrange(LARGE, menu(COVERED, 7, 13, "ready"));
+        for (String name : List.of("Claiming...", "Loading...")) {
+            view.reset();
+            arrange(LARGE, message(name));
+        }
+        assertEquals(0, balanceRequests);
+        view.reset();
+        arrange(LARGE, menu(COVERED, 7, 13, "claimed"));
+        assertEquals(1, balanceRequests);
+        view.reset();
+        arrange(LARGE, without(menu(COVERED, 7, 13, "claimed"), 8));
+        assertEquals(1, balanceRequests);
+    }
+
+    @Test
+    void theBalanceIsAskedForWhenTheWaitingAnswersAreSkipped() {
+        arrange(LARGE, menu(COVERED, 7, 13, "ready"));
+        view.reset();
+        arrange(LARGE, menu(COVERED, 7, 13, "claimed"));
+        assertEquals(1, balanceRequests);
+    }
+
+    @Test
+    void noBalanceIsAskedForWithoutAConfirmedClaim() {
+        arrange(LARGE, menu(COVERED, 7, 13, "claimed"));
+        view.reset();
+        arrange(LARGE, menu(COVERED, 7, 14, "ready"));
+        for (String name : List.of("Claiming...", "Loading...")) {
+            view.reset();
+            arrange(LARGE, message(name));
+        }
+        view.reset();
+        arrange(LARGE, menu(COVERED, 7, 14, "ready"));
+        assertEquals(0, balanceRequests);
     }
 
     @Test
@@ -367,7 +406,7 @@ class DailyViewTest {
         for (Rect window : AREAS) {
             for (String state : List.of("ready", "capped", "claimed")) {
                 now = Instant.parse("2026-12-28T13:48:00Z");
-                DailyView fresh = new DailyView(() -> now);
+                DailyView fresh = new DailyView(() -> now, () -> { });
                 fresh.arrange(window, menu(rule, 7, 13, state), "", 0);
                 int changing = state.equals("claimed") ? 16 : 15;
                 assertFalse(fresh.ownTooltip(changing));

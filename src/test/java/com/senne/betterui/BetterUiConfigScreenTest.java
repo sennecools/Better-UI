@@ -226,6 +226,38 @@ class BetterUiConfigScreenTest {
         assertEquals(ChatConfig.DEFAULTS.withStyle(UiStyle.VANILLA).toggled(ChatConfig.Feature.UPDATE_CHECK), saved.getLast());
     }
 
+    @ParameterizedTest(name = "{0}x{1}")
+    @CsvSource({"320, 240", "480, 270", "960, 540"})
+    void menuAnimationsSitsBetweenTheChatAndTheUpdateSwitches(int width, int height) {
+        BetterUiConfigScreen.Layout layout = BetterUiConfigScreen.Layout.of(width, height);
+        Rect row = layout.feature(ChatConfig.Feature.MENU_ANIMATIONS);
+        assertTrue(layout.feature(ChatConfig.Feature.REPLY_BANNERS).bottom() <= row.y());
+        assertTrue(row.bottom() <= layout.feature(ChatConfig.Feature.UPDATE_CHECK).y());
+    }
+
+    @Test
+    void theLowestWindowPutsNotificationsBesideDone() {
+        BetterUiConfigScreen.Layout layout = BetterUiConfigScreen.Layout.of(320, 240);
+        assertEquals(layout.done().y(), layout.notices().y());
+        Canvas canvas = draw(open(320, 240));
+        assertTrue(canvas.texts.containsKey("Notifications"), canvas.texts.keySet().toString());
+        assertTrue(canvas.texts.containsKey("Menu animations"), canvas.texts.keySet().toString());
+    }
+
+    @Test
+    void theVanillaStyleHasNoMenuAnimations() {
+        assertTrue(ChatConfig.menuAnimations());
+        BetterUiConfigScreen screen = open(960, 540);
+        BetterUiConfigScreen.Layout layout = BetterUiConfigScreen.Layout.of(960, 540);
+        click(screen, layout.style(UiStyle.VANILLA));
+        Rect row = layout.feature(ChatConfig.Feature.MENU_ANIMATIONS);
+        screen.mouseClicked(row.x() + 20, row.y() + 5, 0);
+
+        assertFalse(ChatConfig.menuAnimations());
+        assertEquals(List.of(ChatConfig.DEFAULTS.withStyle(UiStyle.VANILLA)), saved);
+        assertTrue(ChatConfig.current().menuAnimations(), "the choice is kept for the other styles");
+    }
+
     @Test
     void withoutTheCheckNothingUpdatesByItself() {
         use(ChatConfig.DEFAULTS.toggled(ChatConfig.Feature.UPDATE_CHECK));
@@ -363,7 +395,8 @@ class BetterUiConfigScreenTest {
                 feature != ChatConfig.Feature.REPLY_BANNERS,
                 "",
                 feature != ChatConfig.Feature.UPDATE_CHECK,
-                feature != ChatConfig.Feature.AUTO_UPDATE);
+                feature != ChatConfig.Feature.AUTO_UPDATE,
+                feature != ChatConfig.Feature.MENU_ANIMATIONS);
     }
 
     private static final class Connection extends ClientPacketListener {

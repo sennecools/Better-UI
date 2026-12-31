@@ -34,6 +34,8 @@ final class EventStage {
     private static final String TO_UNSCRAMBLE = "Unscramble ";
     private static final String BAR_TIP = "The BossBar button also hides event titles";
     private static final String REACHED = "Goal reached!";
+    private static final int FLASH_Z = 200;
+    private static final int FLASH_ALPHA = 120;
     private static final String REACHED_REWARD = REACHED + " Your reward comes when the event ends.";
     private static final String FIRST_POINTS = "Your first points already earn you this";
     private static final String FIRST_POINTS_SHORT = "Your first points earn you this";
@@ -790,6 +792,7 @@ final class EventStage {
         } else if (step.done()) {
             ShopArt.icon(g, Icon.CHECK, r.right() - 11, r.y() + 3, 1, UiPalette.GREEN);
         }
+        finishing(g, step, r);
     }
 
     private void thing(GuiGraphics g, Step step, int x, int y, int size) {
@@ -825,6 +828,16 @@ final class EventStage {
         }
         if (step.done()) {
             ShopArt.icon(g, Icon.CHECK, r.right() - LIST_CHECK + 3, r.y() + (r.height() - Icon.CHECK.height()) / 2, 1, UiPalette.GREEN);
+        }
+        finishing(g, step, r);
+    }
+
+    /** A step that was just finished flashes over its items. */
+    private void finishing(GuiGraphics g, Step step, Rect r) {
+        float t = Motion.flash(List.of("event-step", HubData.string(events, "id"), step.name()), step.done());
+        if (t >= 0) {
+            g.fill(r.x(), r.y(), r.right(), r.bottom(), FLASH_Z, MenuPainter.alpha(UiPalette.GREEN, Math.round(FLASH_ALPHA * (1 - t))));
+            Motion.sparks(g, r.x() + r.width() / 2, r.y() + r.height() / 2, r.width() / 2, r.height() / 2, t, UiPalette.GREEN, UiPalette.GOLD);
         }
     }
 
@@ -864,7 +877,9 @@ final class EventStage {
     private void pieces(GuiGraphics g, Rect area) {
         int places = (int) Math.clamp(goal().orElse(0), 1, PLACES);
         int filled = (int) (places * share() + 1E-6);
-        ShopArt.pieces(g, area, done() > 0 ? Math.max(1, filled) : filled, places, UiPalette.GREEN);
+        filled = done() > 0 ? Math.max(1, filled) : filled;
+        float shown = Motion.fill(List.of("event-progress", HubData.string(events, "id")), filled / (double) places);
+        ShopArt.pieces(g, area, Math.round(shown * places), places, UiPalette.GREEN);
     }
 
     private Part points(int inner) {

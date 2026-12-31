@@ -501,7 +501,9 @@ final class AdminListingView implements MenuView {
                 frame.draw(g, font, parts.containsKey(REMOVE) ? "Edit listing" : "New listing", "Only a copy: you keep yours");
                 salePanel();
                 buybackPanel();
-                verdictPanel();
+                try (Motion.Scope in = Motion.enter(g, verdict, 0)) {
+                    verdictPanel();
+                }
             } else if (terms) {
                 labels.forEach((name, box) -> Ui.text(g, font, name, box, Ui.Type.BODY, Ui.Align.LEFT, UiPalette.TEXT));
                 arrow(sale);
@@ -509,10 +511,13 @@ final class AdminListingView implements MenuView {
             for (Cell cell : cells) {
                 cell(cell.slot(), new Rect(cell.x(), cell.y(), cell.width(), cell.height()));
             }
-            if (!terms) {
-                FormFrame.sentences(g, font, List.of(draft.missing() ? NO_ITEM : "Close the inventory to set the terms"), summary, UiPalette.MUTED);
-            } else {
-                summary();
+            try (Motion.Scope in = Motion.enter(g, summary, 1)) {
+                if (!terms) {
+                    FormFrame.sentences(g, font, List.of(draft.missing() ? NO_ITEM : "Close the inventory to set the terms"), summary,
+                            UiPalette.MUTED);
+                } else {
+                    summary();
+                }
             }
         }
 
